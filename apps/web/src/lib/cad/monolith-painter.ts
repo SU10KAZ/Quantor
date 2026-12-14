@@ -292,9 +292,11 @@ const finiteValues = (record: Readonly<Record<string, number>> | undefined): rea
   return Object.values(record).filter((value) => Number.isFinite(value));
 };
 
-const prepareAxesLines = (data: IMonolithPaintData): readonly IPreparedAxisLine[] => {
-  const { masks, visibleLayers } = data;
-  if (!visibleLayers.axes || !masks.axes) return [];
+const prepareGrid = (
+  masks: CadMonolithSheetMasksRead,
+  roi?: NormBounds,
+): readonly IPreparedAxisLine[] => {
+  if (!masks.axes) return [];
 
   const pageWidth = masks.page_size_pt[0] ?? 0;
   const pageHeight = masks.page_size_pt[1] ?? 0;
@@ -309,14 +311,14 @@ const prepareAxesLines = (data: IMonolithPaintData): readonly IPreparedAxisLine[
   const mediaH = normalizedRot === 90 || normalizedRot === 270 ? pageWidth : pageHeight;
 
   const axesRot = (((masks.axes.rotation_deg ?? 0) % 360) + 360) % 360;
-  const isAxesRot90 = axesRot === 90;
+  const isAxesRot90 = axesRot === 90 || axesRot === 270;
 
   let wx0 = 0;
   let wy0 = 0;
   let wx1 = mediaW;
   let wy1 = mediaH;
 
-  const win = masks.window_pt;
+  const win = roi ? null : masks.window_pt;
   const hasValidWindow =
     win !== null &&
     win.length === 4 &&
@@ -364,8 +366,18 @@ const prepareAxesLines = (data: IMonolithPaintData): readonly IPreparedAxisLine[
 
   const lines: IPreparedAxisLine[] = [];
   const pushSegment = (label: string, x0: number, y0: number, x1: number, y1: number): void => {
-    const [u0, v0] = normalizeMonolithPoint(x0, y0, pageWidth, pageHeight, masks.rotation);
-    const [u1, v1] = normalizeMonolithPoint(x1, y1, pageWidth, pageHeight, masks.rotation);
+    let [u0, v0] = normalizeMonolithPoint(x0, y0, pageWidth, pageHeight, masks.rotation);
+    let [u1, v1] = normalizeMonolithPoint(x1, y1, pageWidth, pageHeight, masks.rotation);
+    if (roi) {
+      const [left, top, right, bottom] = roi;
+      if (Math.max(u0, u1) < left || Math.min(u0, u1) > right ||
+          Math.max(v0, v1) < top || Math.min(v0, v1) > bottom) return;
+      u0 = clamp(u0, left, right);
+      u1 = clamp(u1, left, right);
+      v0 = clamp(v0, top, bottom);
+      v1 = clamp(v1, top, bottom);
+      if (u0 === u1 && v0 === v1) return;
+    }
     lines.push({
       label,
       u0,
@@ -396,6 +408,20 @@ const prepareAxesLines = (data: IMonolithPaintData): readonly IPreparedAxisLine[
 
   return lines;
 };
+
+export const monolithAxisLines = (masks: CadMonolithSheetMasksRead): readonly IPreparedAxisLine[] => {
+  if (!masks.region_grids?.length) return prepareGrid(masks);
+  return masks.region_grids.flatMap(({ roi, axes }) => {
+    const bounds = masks.plan_regions_norm?.[roi - 1];
+    if (!axes || !bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return [];
+    const [left = 0, top = 0, right = 0, bottom = 0] = bounds;
+    if (left < 0 || top < 0 || right > 1 || bottom > 1 || right <= left || bottom <= top) return [];
+    return prepareGrid({ ...masks, axes }, [left, top, right, bottom]);
+  });
+};
+
+const prepareAxesLines = ({ masks, visibleLayers }: IMonolithPaintData) =>
+  visibleLayers.axes ? monolithAxisLines(masks) : [];
 
 type ScreenRects = readonly { x: number; y: number; width: number; height: number }[];
 

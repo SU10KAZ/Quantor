@@ -101,6 +101,37 @@ def _build_engine_zip(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
     return archive_path, pins
 
 
+@pytest.mark.parametrize("legacy", ["", "SUPPORTS_AXES_ONLY = False", "SUPPORTS_AXES_ONLY = 1"])
+def test_axes_only_pin_follows_monolith_checkout(tmp_path: Path, legacy: str) -> None:
+    tool = _load_tool("pin_engine")
+    root = tmp_path / "generators"
+    version = 'GENERATOR_VERSION = "demo"\nraise AssertionError("must not execute")\n'
+    for name in tool.GENERATOR_NAMES:
+        package = root / name / name
+        package.mkdir(parents=True)
+        (package / "version.py").write_text(version + "SUPPORTS_AXES_ONLY = True\n", "utf-8")
+        params = root / name / tool.PARAMS_RELPATH
+        params.parent.mkdir()
+        params.write_bytes(b"{}")
+    (root / "cad_walls" / "cad_walls" / tool.FLOOR3D_RELPATH).write_text(version, "utf-8")
+
+    pins = tool.generators_section(tmp_path, {})
+    assert pins["cad_monolith"]["supports_axes_only"] is True
+    assert "supports_plan_regions" not in pins["cad_monolith"]
+    (root / "cad_monolith" / "cad_monolith" / "version.py").write_text(
+        version + "SUPPORTS_AXES_ONLY = True\nSUPPORTS_PLAN_REGIONS = True\n", "utf-8"
+    )
+    assert tool.generators_section(tmp_path, {})["cad_monolith"]["supports_plan_regions"] is True
+    for name in tool.GENERATOR_NAMES:
+        if name != "cad_monolith":
+            assert "supports_axes_only" not in pins[name]
+
+    (root / "cad_monolith" / "cad_monolith" / "version.py").write_text(version + legacy, "utf-8")
+    downgraded = tool.generators_section(tmp_path, pins)
+    del pins["cad_monolith"]["supports_axes_only"]
+    assert downgraded == pins
+
+
 def test_cad_mep_pin_matches_the_engine_sources() -> None:
     _check_pin("cad_mep")
 

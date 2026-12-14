@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import math
+import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,25 +24,17 @@ from app.models.sheet import Region, Sheet
 _EXCLUDE_BLOCK_TYPES: Final = frozenset({"stamp", "table"})
 _LEGEND_BLOCK_TYPES: Final = frozenset({"text", "table"})
 
-_NON_PLAN_KEYWORDS: Final[tuple[str, ...]] = (
-    "разрез",
-    "узел",
-    "деталь",
-    "фасад",
-    "сечение",
-    "спецификац",
+_OTHER_VIEW = re.compile(
+    r"\b(?:разрез\w*|уз(?:ел|л\w*)|детал\w*|фасад\w*|сечени\w*|спецификац\w*|"
+    r"таблиц\w*|ведомост\w*|аксонометр\w*|аксиометр\w*|изометр\w*)\b"
 )
-_PLAN_GUARD_KEYWORDS: Final[tuple[str, ...]] = (
-    "план",
-    "схема расположения",
-)
-_PLAN_KEYWORDS: Final[tuple[str, ...]] = (
-    "type: план",
-    "план",
-    "схема расположения",
-    "перекрыт",
-    "вертикальн",
-    "фундамент",
+_PLAN_VIEW = re.compile(r"\b(?:план(?:а|ы)?\b|схем[ауы]\s+(?:расположения|вертикальн))")
+_LEGEND_SUBJECT = re.compile(r"\b(?:легенд\w*|примечани\w*|условн\w*\s+обозначени\w*)")
+_ACCOMPANYING_PLAN = re.compile(r"\b(?:и|также)\s+план\s+(?:плит|перекрыти|фундамент|стен|колон)")
+_PLAN_OF_DETAILS = re.compile(r"\b(?:план|схема)(?:\s+расположения)?\s+(?:узл|сечени|разрез)")
+_OTHER_SUBJECT = re.compile(
+    r"\b(?:металлоконструкц|(?:стальн|металлическ)\w*\s+(?:конструкц|каркас|бал|колон|элемент)|"
+    r"гидроизол|котлован|геологическ|геодезическ|генеральн\w*\s+план)"
 )
 _LEGEND_KEYWORDS: Final[tuple[str, ...]] = (
     "условн",
@@ -76,6 +69,8 @@ class SheetRegionContext:
     plan_regions_norm: list[list[float]]
     exclude_regions_norm: list[list[float]]
     legend_notes: list[str]
+    # None: нет свидетельств для автоматического отбора (обработка всего листа).
+    auto_plan: bool | None = None
 
 
 def _validate_coords_norm(raw: object) -> list[float] | None:
@@ -93,37 +88,81 @@ def _validate_coords_norm(raw: object) -> list[float] | None:
     return [x0, y0, x1, y1]
 
 
-def _collect_metadata_strings(value: object, out: list[str]) -> None:
-    """Собрать строковые поля из `legacy_metadata` (включая пары `key: value`)."""
-    if isinstance(value, str):
-        stripped = value.replace("\x00", "").strip()
-        if stripped:
-            out.append(stripped)
-        return
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if isinstance(key, str) and isinstance(item, str):
-                cleaned = item.replace("\x00", "").strip()
-                if cleaned:
-                    out.append(f"{key}: {cleaned}")
-                    out.append(cleaned)
-            else:
-                _collect_metadata_strings(item, out)
-        return
-    if isinstance(value, list):
-        for item in value:
-            _collect_metadata_strings(item, out)
+def _legacy_image_field(node: object, field: str) -> str:
+    """В legacy поля вида бывают вложены в объекты и списки распознавания."""
+    if isinstance(node, dict):
+        value: object = node.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+        children: list[object] = [
+            child
+            for key, child in node.items()
+            if isinstance(key, str)
+            and not any(marker in key.lower() for marker in ("stamp", "штамп", "crop_url"))
+        ]
+    elif isinstance(node, list):
+        children = node
+    else:
+        return ""
+    for child in children:
+        if result := _legacy_image_field(child, field):
+            return result
+    return ""
 
 
-def _region_searchable_text(region: Region) -> str:
-    parts: list[str] = []
-    if isinstance(region.raw_content_md, str):
-        cleaned = region.raw_content_md.replace("\x00", "").strip()
-        if cleaned:
-            parts.append(cleaned)
-    if region.legacy_metadata:
-        _collect_metadata_strings(region.legacy_metadata, parts)
-    return "\n".join(parts).lower()
+type _ImageKind = Literal["plan", "legend_plan", "off_topic", "other", "unknown"]
+
+
+def _classify_image(region: Region) -> _ImageKind:
+    # Штамп повторяется в каждом crop. Его «План» ничего не говорит о виде
+    # конкретного фрагмента, но профильный лист КМ нельзя принять за лист монолита.
+    md = (region.raw_content_md or "").replace("\x00", "").replace("**", "").lower()
+    title = re.search(r"наименование листа:\s*([^|\n]+)", md)
+    if title and _OTHER_SUBJECT.search(title[1]):
+        return "off_topic"
+
+    body = "\n".join(line for line in md.splitlines() if not line.lstrip().startswith(">"))
+    metadata = region.legacy_metadata or {}
+    header = re.search(r"(?:^|\|)\s*type:\s*([^|\n]+)", body, re.MULTILINE)
+    view_type = header[1].strip() if header else _legacy_image_field(metadata, "type")
+
+    # Summary описывает сам crop; Entities и Verification могут ссылаться на
+    # соседние виды. Для старого краткого формата описанием служит простой текст.
+    caption = re.search(r"^(?:summary|description):\s*(.+)", body, re.MULTILINE)
+    subject = body[header.end() :] if header else body
+    if caption:
+        subject = caption[1]
+    elif not subject.strip():
+        for field in ("summary", "title", "description"):
+            if value := _legacy_image_field(metadata, field):
+                subject = value
+                break
+    lead = re.split(r"[.!?](?:\s|$)|\n", subject, maxsplit=1)[0]
+    if _OTHER_SUBJECT.search(lead) or _OTHER_SUBJECT.search(view_type):
+        return "off_topic"
+    if _OTHER_VIEW.search(view_type):
+        return "other"
+    legend = _LEGEND_SUBJECT.search(subject)
+    first_plan = _PLAN_VIEW.search(subject)
+    legend_first = legend is not None and (
+        first_plan is None or legend.start() < first_plan.start()
+    )
+    for sentence in re.split(r"[.!?](?:\s|$)|\n", subject):
+        plan = _PLAN_VIEW.search(sentence)
+        other = _OTHER_VIEW.search(sentence)
+        if _OTHER_SUBJECT.search(sentence) or _PLAN_OF_DETAILS.search(sentence):
+            return "other"
+        if (
+            other
+            and (not plan or other.start() < plan.start())
+            and not _ACCOMPANYING_PLAN.search(sentence)
+        ):
+            return "other"
+        if plan:
+            return "legend_plan" if legend_first else "plan"
+    if _PLAN_VIEW.search(view_type):
+        return "legend_plan" if legend_first else "plan"
+    return "unknown"
 
 
 def _clean_legend_snippet(raw: str) -> str:
@@ -152,6 +191,8 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
     legend_notes: list[str] = []
     seen_notes: set[str] = set()
     fallback_images: list[tuple[float, list[float]]] = []
+    legend_plans: list[list[float]] = []
+    largest_off_topic = 0.0
 
     for region in regions:
         block_type = (region.block_type or "").strip().lower()
@@ -161,13 +202,14 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
             exclude_regions.append(coords)
 
         if block_type == "image" and coords is not None:
-            text = _region_searchable_text(region)
-            has_plan_guard = any(word in text for word in _PLAN_GUARD_KEYWORDS)
-            has_non_plan = any(word in text for word in _NON_PLAN_KEYWORDS)
-            has_plan = any(word in text for word in _PLAN_KEYWORDS)
-            if has_non_plan and not has_plan_guard:
+            kind = _classify_image(region)
+            if kind in ("other", "off_topic"):
                 exclude_regions.append(coords)
-            elif has_plan:
+                if kind == "off_topic":
+                    largest_off_topic = max(largest_off_topic, _box_area(coords))
+            elif kind == "legend_plan":
+                legend_plans.append(coords)
+            elif kind == "plan":
                 plan_regions.append(coords)
             else:
                 area = _box_area(coords)
@@ -187,6 +229,17 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
                     seen_notes.add(snippet)
                     legend_notes.append(snippet)
 
+    # План внутри блока примечаний — ключ к разрезам, если на листе есть
+    # более крупный непрофильный вид. Одна лишь площадь ROI ничего не решает.
+    for coords in legend_plans:
+        if _box_area(coords) < largest_off_topic:
+            exclude_regions.append(coords)
+        else:
+            plan_regions.append(coords)
+
+    # Крупная неописанная картинка остаётся запасной ROI ручного запуска,
+    # но её площадь сама по себе не подтверждает план для авторежима.
+    auto_plan = bool(plan_regions) if regions else None
     if not plan_regions and fallback_images:
         _, largest_coords = max(fallback_images, key=lambda item: item[0])
         plan_regions.append(largest_coords)
@@ -196,7 +249,21 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
         plan_regions_norm=plan_regions,
         exclude_regions_norm=exclude_regions,
         legend_notes=legend_notes,
+        auto_plan=auto_plan,
     )
+
+
+def select_monolith_plan_pages(
+    contexts: Mapping[int, SheetRegionContext], requested: list[int] | None
+) -> list[int] | None:
+    """Явный выбор (1-based) не менять. Для авторежима нужны контексты всех листов.
+
+    None — прежний запуск без ограничения; [] — ничего не запускать. Листы без
+    Region остаются в выборке без ROI, даже если соседний лист распознан.
+    """
+    if requested is not None or not any(ctx.auto_plan is not None for ctx in contexts.values()):
+        return requested
+    return sorted(page for page, ctx in contexts.items() if ctx.auto_plan is not False)
 
 
 async def load_revision_region_contexts(

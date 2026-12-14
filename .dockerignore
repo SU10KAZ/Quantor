@@ -17,8 +17,9 @@
 !packages/ui
 !deploy/docker-compose.yml
 !deploy/update.sh
-# Образ CAD-исполнителя (Dockerfile.cad-worker): только runner, pins и lock; образ API их не копирует.
+# Образ CAD-исполнителя: runner, экстрактор осей, pins и lock; API копирует только pins.
 !tools/cad_engine/quantor_cad_runner.py
+!tools/cad_engine/monolith_axis_scale.py
 !tools/cad_engine/pins.json
 !tools/cad_engine/requirements.linux-cp312.lock.txt
 !tools/cad_model/requirements.linux-cp312.lock.txt

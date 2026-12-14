@@ -10305,6 +10305,51 @@
         "title": "CadMonolithProfileSummaryRead",
         "type": "object"
       },
+      "CadMonolithRegionGridRead": {
+        "description": "Локальная сетка вида в PDF pt. Пустая сетка сохраняет причину отказа.",
+        "properties": {
+          "axes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadMonolithAxesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "building": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building"
+          },
+          "roi": {
+            "title": "Roi",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "roi",
+          "building",
+          "axes",
+          "warnings"
+        ],
+        "title": "CadMonolithRegionGridRead",
+        "type": "object"
+      },
       "CadMonolithRevisionRead": {
         "description": "Сводка и список листов монолита КР по ревизии.",
         "properties": {
@@ -10493,6 +10538,13 @@
               "type": "array"
             },
             "title": "Plan Regions Norm",
+            "type": "array"
+          },
+          "region_grids": {
+            "items": {
+              "$ref": "#/components/schemas/CadMonolithRegionGridRead"
+            },
+            "title": "Region Grids",
             "type": "array"
           },
           "revision_id": {

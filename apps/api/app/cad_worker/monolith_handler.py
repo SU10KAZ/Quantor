@@ -63,6 +63,7 @@ from app.services.cad_monolith_regions import (
     SheetRegionContext,
     filter_page_elements_by_regions,
     load_revision_region_contexts,
+    select_monolith_plan_pages,
 )
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
@@ -114,6 +115,8 @@ def _requested_stage_mode(job: Job) -> MonolithStageMode:
     if raw == "full":
         return "full"
     if raw == "axes_only":
+        if job.payload.get("run_ai_review", False):
+            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "axes_only несовместим с run_ai_review")
         return "axes_only"
     if raw == "calibrate_profile":
         return "calibrate_profile"
@@ -579,6 +582,67 @@ def _apply_region_filters(
     return document.model_copy(update={"pages": updated_pages}), notes_map
 
 
+def _effective_pages(
+    pages: list[int] | None,
+    stage_mode: MonolithStageMode,
+    region_contexts: Mapping[int, SheetRegionContext],
+) -> list[int] | None:
+    if stage_mode == "axes_only":
+        selected = select_monolith_plan_pages(region_contexts, pages)
+        if selected == []:
+            # Пустой --pages для CLI означает весь PDF; не запускать и экстрактор масштаба.
+            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "Для поиска осей нет страниц с планом")
+        return selected
+    if pages is not None or stage_mode not in ("calibrate_profile", "apply_profile"):
+        return pages
+    plan_pages = sorted(p for p, ctx in region_contexts.items() if ctx.plan_regions_norm)
+    return plan_pages or None
+
+
+def _check_region_axes(
+    document: MonolithPagesFile, regions: Mapping[int, list[list[float]]]
+) -> list[int]:
+    """Сверить весь ответ ROI. Не принимать основную сетку за несколько корпусов."""
+    invalid = CadError(ErrorCode.CAD_ENGINE_FAILED, "Диагностика осей не соответствует видам")
+    if {p.page for p in document.pages} != regions.keys():
+        raise invalid
+    complete: list[int] = []
+    for page in document.pages:
+        expected = regions[page.page]
+        views = page.diagnostics.region_candidates
+        if (
+            len(views) != len(expected)
+            or page.elements
+            or page.totals
+            or page.sheet.mode != "axes_only"
+            or (page.scale and page.scale.confirmed)
+        ):
+            raise invalid
+        supported = True
+        for i, view in enumerate(views, 1):
+            if view.roi != i or view.bounds_norm != expected[i - 1]:
+                raise invalid
+            if view.axes is None:
+                if view.building_axes or not view.reason:
+                    raise invalid
+                supported = False
+                continue
+            grids = view.building_axes
+            if len(grids) > 1 and grids.get(view.primary_building or "") != view.axes:
+                raise invalid
+            if grids and view.axes not in grids.values():
+                raise invalid
+            for grid in list(grids.values()) or [view.axes]:
+                if not grid.x_pt or not grid.y_pt or grid.rotation_deg not in (0, 90):
+                    raise invalid
+                labels = grid.x_pt.keys() | grid.y_pt.keys()
+                if view.marker_warnings or not labels.issubset(view.line_confirmed_marks):
+                    supported = False
+        if supported:
+            complete.append(page.page)
+    return sorted(complete)
+
+
 def _argv(
     settings: Settings,
     *,
@@ -591,7 +655,15 @@ def _argv(
     render_overlay_dir: Path | None = None,
     profile_file: Path | None = None,
     calibrate_dir: Path | None = None,
+    stage_mode: MonolithStageMode = "full",
+    supports_axes_only: bool = False,
+    regions_file: Path | None = None,
 ) -> list[str]:
+    if regions_file is not None and (
+        stage_mode != "axes_only" or not supports_axes_only or not pages or scale_files
+        or hints_file or render_overlay_dir or calibrate_dir or profile_file
+    ):
+        raise CadError(ErrorCode.CAD_PARAMS_INVALID, "Несовместимый режим --plan-regions")
     python, runner = settings.cad_engine_python.strip(), cad_monolith.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
         raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор монолита не настроен")
@@ -621,6 +693,8 @@ def _argv(
         str(source),
         *(["--pages", *(str(index) for index in pages)] if pages else []),
         *scale_args,
+        *(["--axes-only"] if stage_mode == "axes_only" and supports_axes_only else []),
+        *(["--plan-regions", str(regions_file)] if regions_file is not None else []),
         "--params",
         str(params),
         *(["--profile", str(profile_file)] if profile_file is not None else []),
@@ -715,15 +789,7 @@ async def execute_cad_monolith(
         region_contexts = await load_revision_region_contexts(
             session, revision_id=revision.id, pages=pages
         )
-        effective_pages = pages
-        if effective_pages is None and stage_mode in (
-            "axes_only",
-            "calibrate_profile",
-            "apply_profile",
-        ):
-            plan_pages = sorted(p for p, ctx in region_contexts.items() if ctx.plan_regions_norm)
-            if plan_pages:
-                effective_pages = plan_pages
+        effective_pages = _effective_pages(pages, stage_mode, region_contexts)
 
         work_root = Path(settings.cad_work_root or Path(tempfile.gettempdir()) / "quantor-cad")
         await asyncio.to_thread(work_root.mkdir, parents=True, exist_ok=True, mode=0o700)
@@ -743,6 +809,11 @@ async def execute_cad_monolith(
 
         try:
             params = cad_monolith.load_params(settings)
+            pin = (
+                cad_pins.load_generator_pin(settings, "cad_monolith")
+                if stage_mode == "axes_only" else None
+            )
+            supports_axes_only = pin is not None and pin.supports_axes_only
         except DomainError as error:
             raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, error.detail) from error
         try:
@@ -811,6 +882,11 @@ async def execute_cad_monolith(
         ai_reviewed_pages: list[int] = []
         files: list[dict[str, Any]] = []
         document: MonolithPagesFile | None = None
+        axes_execution: str | None = None
+        region_pages: dict[int, list[list[float]]] = {}
+        supported_pages: list[int] = []
+        multi_grid_pages: list[int] = []
+        roi_document: MonolithPagesFile | None = None
 
         if stage_mode == "calibrate_profile":
             cal_dir = attempt_dir / "calibrate"
@@ -1151,6 +1227,9 @@ async def execute_cad_monolith(
                 if stage_mode == "axes_only"
                 else "Распознавание конструктива и масок монолита КР по PDF"
             )
+            if stage_mode == "axes_only":
+                axes_execution = "native" if supports_axes_only else "legacy_full"
+                log.info("cad_monolith_axes_mode", job_id=str(job.id), execution=axes_execution)
             job.payload = cad_progress.phase_event(
                 job.payload,
                 attempt,
@@ -1178,6 +1257,8 @@ async def execute_cad_monolith(
                     scale_files=scale_files,
                     hints_file=active_hints_file,
                     profile_file=active_profile_file,
+                    stage_mode=stage_mode,
+                    supports_axes_only=supports_axes_only,
                 ),
                 limit_seconds=float(settings.cad_total_timeout_seconds),
                 poll_interval=settings.worker_heartbeat_interval_seconds,
@@ -1199,12 +1280,65 @@ async def execute_cad_monolith(
                 document, extra_qa_notes = _apply_region_filters(
                     document, region_contexts, extra_qa_notes
                 )
+            elif pin is not None and pin.supports_plan_regions:
+                region_pages = {
+                    p.page: region_contexts[p.page].plan_regions_norm
+                    for p in document.pages
+                    if p.page in region_contexts and region_contexts[p.page].plan_regions_norm
+                }
+                returned = {p.page for p in document.pages}
+                if effective_pages is not None and returned != set(effective_pages):
+                    raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Не все листы осей возвращены")
+                if region_pages:
+                    # Отдельный проход: в CLI масштаб листа несовместим с локальными сетками.
+                    roi_in = attempt_dir / "in" / "plan_regions.json"
+                    roi_out = attempt_dir / "regions"
+                    roi_out.mkdir(mode=0o700)
+                    roi_in.write_text(
+                        json.dumps(
+                            {"schema": "cad_monolith.plan_regions.v1", "pages": region_pages}
+                        ),
+                        encoding="utf-8",
+                    )
+                    roi_pages = sorted(region_pages)
+                    outcome = await _run_while_owned(
+                        session, job, owner, attempt,
+                        _argv(
+                            settings, source=pdf, params=params_file, out_dir=roi_out,
+                            pages=roi_pages, stage_mode=stage_mode, supports_axes_only=True,
+                            regions_file=roi_in,
+                        ),
+                        limit_seconds=float(settings.cad_total_timeout_seconds),
+                        poll_interval=settings.worker_heartbeat_interval_seconds,
+                        memory_limit_mb=settings.cad_max_memory_mb,
+                    )
+                    if outcome is None:
+                        return job
+                    code, output = outcome
+                    if code != 0:
+                        raise _generator_failure(code, output)
+                    roi_files, roi_document = _verified_output(
+                        roi_out, roi_pages, job.payload.get("generator_version")
+                    )
+                    supported_pages = _check_region_axes(roi_document, region_pages)
+                    multi_grid_pages = [
+                        p.page for p in roi_document.pages
+                        if len(p.diagnostics.region_candidates) > 1
+                        or any(len(v.building_axes) > 1 for v in p.diagnostics.region_candidates)
+                    ]
+                    name = "monolith_region_axes.json"
+                    (roi_out / cad_monolith.MONOLITH_PAGES_JSON).replace(out_dir / name)
+                    files.append({**roi_files[0], "name": name})
+                    if not await _still_owned(session, job, owner, attempt):
+                        return job
 
         job.payload = cad_progress.phase_event(
             job.payload,
             attempt,
             "publish",
-            "monolith_pages.json сверен, загрузка масок и сохранение листов",
+            "Сохранение осей и масштаба листов"
+            if stage_mode == "axes_only"
+            else "monolith_pages.json сверен, загрузка масок и сохранение листов",
             cad_progress.now(),
         )
         await session.commit()
@@ -1227,6 +1361,7 @@ async def execute_cad_monolith(
                 force_needs_review=force_needs_review,
                 axes_only=(stage_mode == "axes_only"),
                 region_contexts=region_contexts,
+                region_document=roi_document,
             )
         except DomainError as error:
             await _discard(storage, artifacts)
@@ -1250,11 +1385,15 @@ async def execute_cad_monolith(
         if attempt_dir is not None:
             shutil.rmtree(attempt_dir, ignore_errors=True)
 
-    elements_count = sum(len(page.elements) for page in document.pages)
+    # Полный CLI в режиме совместимости может вернуть элементы, но этап осей масок не создаёт.
+    elements_count = (
+        0 if stage_mode == "axes_only" else sum(len(p.elements) for p in document.pages)
+    )
+    with_masks = 0 if stage_mode == "axes_only" else len(polygons_sha256)
     axes_pages = sorted(
         page.page
         for page in document.pages
-        if page.axes is not None and (bool(page.axes.x_pt) or bool(page.axes.y_pt))
+        if page.axes is not None and page.axes.x_pt and page.axes.y_pt
     )
     scaled_pages = sorted(
         {page.page for page in document.pages if page.scale is not None and page.scale.confirmed}
@@ -1269,16 +1408,25 @@ async def execute_cad_monolith(
         "input_sha256": revision.source_sha256,
         "monolith_pages_sha256": files[0]["sha256"],
         "page_indexes": effective_pages,
+        "processed_pages": sorted(page.page for page in document.pages),
         "axes_pages": axes_pages,
         "scaled_pages": scaled_pages,
         "counts": {
             "pages": published_pages,
-            "with_masks": len(polygons_sha256),
+            "with_masks": with_masks,
             "elements": elements_count,
         },
         "polygons_sha256": {str(k): v for k, v in polygons_sha256.items()},
         "artifacts": artifacts,
     }
+    if axes_execution is not None:
+        result["axes_execution"] = axes_execution
+    if region_pages:
+        result["region_axis_pages"] = sorted(region_pages)
+        result["region_supported_pages"] = supported_pages
+        result["region_multi_grid_pages"] = sorted(multi_grid_pages)
+        result["region_axes_sha256"] = files[-1]["sha256"]
+        result["region_views"] = sum(len(v) for v in region_pages.values())
     if profile_meta is not None:
         result["profile"] = profile_meta
     if ai_reviewed_pages:
@@ -1287,7 +1435,7 @@ async def execute_cad_monolith(
         "cad_monolith_finished",
         job_id=str(job.id),
         pages=published_pages,
-        with_masks=len(polygons_sha256),
+        with_masks=with_masks,
         elements=elements_count,
     )
     job.payload = cad_progress.finish_attempt(

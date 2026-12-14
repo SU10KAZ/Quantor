@@ -7,6 +7,7 @@ import {
   classifyMonolithLayer,
   createMonolithPainter,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
+  monolithAxisLines,
   normalizeMonolithPoint,
 } from './monolith-painter';
 
@@ -218,6 +219,27 @@ describe('classifyMonolithLayer', () => {
     expect(classifyMonolithLayer('wall')).toBe('wall');
     expect(classifyMonolithLayer('core')).toBe('wall');
     expect(classifyMonolithLayer('beam')).toBe('other');
+  });
+});
+
+describe('monolithAxisLines', () => {
+  it('ограничивает сетки визуальными рамками после поворота и не дублирует оси листа', () => {
+    const masks: CadMonolithSheetMasksRead = {
+      ...sampleMasks(90),
+      axes: { x_pt: { legacy: 250 } },
+      plan_regions_norm: [[0.1, 0.1, 0.5, 0.7], [0.6, 0.2, 0.9, 0.9]],
+      region_grids: [
+        { roi: 1, building: '1', axes: { x_pt: { A: 200 } }, warnings: [] },
+        { roi: 2, building: '2', axes: { x_pt: { A: 250, B: 100 }, rotation_deg: 90 }, warnings: [] },
+        { roi: 2, building: null, axes: null, warnings: ['Нет ряда'] },
+      ],
+    };
+    expect(monolithAxisLines(masks).map(({ label, bounds }) => [label, bounds])).toEqual([
+      ['A', [0.1, 0.4, 0.5, 0.4]],
+      ['A', [0.75, 0.2, 0.75, 0.9]],
+      ['B', [0.9, 0.2, 0.9, 0.9]],
+    ]);
+    expect(monolithAxisLines({ ...masks, plan_regions_norm: [] })).toEqual([]);
   });
 });
 

@@ -70,7 +70,9 @@ SECTIONS_ARTIFACT_NAME: Final = re.compile(r"^sections\.json$")
 # Артефакт задания «Фасады» (`cad_facades`, ADR-0048): один файл в корне артефактов задания.
 FACADES_ARTIFACT_NAME: Final = re.compile(r"^facades\.json$")
 # Артефакты задания «Монолит КР» (`cad_monolith`, ADR-0058): полистовой JSON и профиль тома.
-MONOLITH_ARTIFACT_NAME: Final = re.compile(r"^(?:monolith_pages|volume_profile)\.json$")
+MONOLITH_ARTIFACT_NAME: Final = re.compile(
+    r"^(?:monolith_pages|monolith_region_axes|volume_profile)\.json$"
+)
 # Артефакты задания ЭОМ и СС (`cad_eom_route`): отчёт, манифест и файлы в каталоге вида.
 EOM_ARTIFACT_NAME: Final = re.compile(
     r"^(?:report\.json|manifest\.json|"

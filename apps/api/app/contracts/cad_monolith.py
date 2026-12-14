@@ -200,6 +200,21 @@ class MonolithTotalFile(BaseModel):
     area_m2: float | None = None
 
 
+class MonolithRegionCandidateFile(BaseModel):
+    """Сетка одного вида в исходных PDF pt. Не подтверждает масштаб листа."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    roi: int = Field(strict=True, ge=1, le=64)
+    bounds_norm: list[float] = Field(min_length=4, max_length=4)
+    axes: MonolithAxesMeta | None
+    building_axes: dict[str, MonolithAxesMeta]
+    primary_building: str | None = None
+    reason: str | None = None
+    line_confirmed_marks: list[str] = Field(default_factory=list)
+    marker_warnings: list[str] = Field(default_factory=list)
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -208,6 +223,9 @@ class MonolithDiagnosticsFile(BaseModel):
     page_size_pt: list[float] = Field(default_factory=list)
     rotation: int = 0
     window_pt: list[float] | None = None
+    region_candidates: list[MonolithRegionCandidateFile] = Field(
+        default_factory=list, max_length=64
+    )
 
 
 class MonolithPageFile(BaseModel):
@@ -359,6 +377,15 @@ class CadMonolithAxesRead(BaseModel):
     rotation_deg: int = 0
 
 
+class CadMonolithRegionGridRead(BaseModel):
+    """Локальная сетка вида в PDF pt. Пустая сетка сохраняет причину отказа."""
+
+    roi: int
+    building: str | None
+    axes: CadMonolithAxesRead | None
+    warnings: list[str]
+
+
 class CadMonolithMaskElementRead(BaseModel):
     """Один распознанный элемент конструктива с полигонами в координатах страницы (pt)."""
 
@@ -385,6 +412,7 @@ class CadMonolithSheetMasksRead(BaseModel):
     scale_source: str | None = None
     mm_per_pt: float | None = None
     plan_regions_norm: list[list[float]] = Field(default_factory=list)
+    region_grids: list[CadMonolithRegionGridRead] = Field(default_factory=list)
 
 
 class CadMonolithSheetUpdate(BaseModel):

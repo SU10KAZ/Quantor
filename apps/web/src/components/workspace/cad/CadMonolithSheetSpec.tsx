@@ -330,6 +330,19 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
         <p className="m-0 text-xs text-warning">Замечания QA: {sheet.qa_notes.join('; ')}</p>
       )}
 
+      {masks?.region_grids?.length ? (
+        <section className="text-xs">
+          <strong>Оси по видам</strong>
+          {masks.region_grids.map(({ roi, building, axes, warnings }) => (
+            <div key={`${roi}:${building}`}>
+              Вид {roi}{building ? ` · корпус ${building}` : ''} —{' '}
+              {axes ? `X: ${Object.keys(axes.x_pt ?? {}).length}, Y: ${Object.keys(axes.y_pt ?? {}).length}` : 'нет сетки'}
+              {warnings.length > 0 && <p>{warnings.join('; ')}</p>}
+            </div>
+          ))}
+          {masks.region_grids.length > 1 && <p>Масштаб проверяется отдельно для каждой сетки.</p>}
+        </section>
+      ) : null}
       {masksLoading && (
         <p className="m-0 text-xs text-muted" role="status">
           Загрузка поэлементного списка…

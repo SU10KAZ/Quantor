@@ -40,6 +40,8 @@ class GeneratorPin:
     params_sha256: str
     params_canonical_sha256: str
     floor3d_dxf_version: str | None
+    supports_axes_only: bool = False
+    supports_plan_regions: bool = False
 
 
 def pins_path(settings: Settings) -> Path:
@@ -80,9 +82,17 @@ def load_generator_pin(settings: Settings, name: GeneratorName) -> GeneratorPin:
     except ValueError as error:
         raise _pin_error("params_path вне каталога generators.path") from error
     floor3d = entry.get("floor3d_dxf_version")
+    supports_axes_only = entry.get("supports_axes_only", False) if name == "cad_monolith" else False
+    if not isinstance(supports_axes_only, bool):
+        raise _pin_error("поле supports_axes_only должно быть булевым")
+    regions = entry.get("supports_plan_regions", False) if name == "cad_monolith" else False
+    if not isinstance(regions, bool) or (regions and not supports_axes_only):
+        raise _pin_error("supports_plan_regions требует булево значение и supports_axes_only")
     return GeneratorPin(
         generator_version=_text(entry, "generator_version", _VERSION),
         params_relpath=relpath,
+        supports_axes_only=supports_axes_only,
+        supports_plan_regions=regions,
         params_sha256=_text(entry, "params_sha256", _SHA256),
         params_canonical_sha256=_text(entry, "params_canonical_sha256", _SHA256),
         floor3d_dxf_version=(

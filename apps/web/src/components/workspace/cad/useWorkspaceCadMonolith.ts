@@ -8,6 +8,7 @@ import {
   classifyMonolithLayer,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
   type IMonolithPaintData,
+  monolithAxisLines,
   type MonolithLayerKey,
 } from '@/lib/cad/monolith-painter';
 import {
@@ -90,6 +91,7 @@ export const useWorkspaceCadMonolith = ({
   const updateMutation = useUpdateCadMonolithSheet(projectId, revisionId ?? '');
   const createJobMutation = useCreateCadMonolithJob(projectId, revisionId ?? '');
 
+  const { refetch: refetchMasks } = masksQuery;
   const prevJobActiveRef = useRef(jobActive);
   const prevSheetVersionRef = useRef<{ readonly key: string; readonly updatedAt: string } | null>(
     null,
@@ -115,9 +117,9 @@ export const useWorkspaceCadMonolith = ({
       prevVersion.updatedAt !== currentSheet.updated_at;
 
     if (jobFinished || sheetUpdated) {
-      void masksQuery.refetch();
+      void refetchMasks();
     }
-  }, [jobActive, revisionId, currentSheet, masksQuery.refetch]);
+  }, [jobActive, revisionId, currentSheet, refetchMasks]);
 
   const layerCounts = useMemo<Readonly<Record<MonolithLayerKey, number>>>(() => {
     const counts: Record<MonolithLayerKey, number> = {
@@ -129,11 +131,7 @@ export const useWorkspaceCadMonolith = ({
       column: 0,
       other: 0,
     };
-    if (masksQuery.data?.axes) {
-      counts.axes =
-        Object.keys(masksQuery.data.axes.x_pt ?? {}).length +
-        Object.keys(masksQuery.data.axes.y_pt ?? {}).length;
-    }
+    if (masksQuery.data) counts.axes = monolithAxisLines(masksQuery.data).length;
     counts.plan_roi = masksQuery.data?.plan_regions_norm?.length ?? 0;
     for (const el of masksQuery.data?.elements ?? []) {
       counts[classifyMonolithLayer(el.element_class)] += 1;
@@ -143,9 +141,7 @@ export const useWorkspaceCadMonolith = ({
 
   const paintData = useMemo<IMonolithPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
-    const axesCount =
-      Object.keys(masksQuery.data.axes?.x_pt ?? {}).length +
-      Object.keys(masksQuery.data.axes?.y_pt ?? {}).length;
+    const axesCount = layerCounts.axes;
     const planRegionsCount = masksQuery.data.plan_regions_norm?.length ?? 0;
     if (masksQuery.data.elements.length === 0 && axesCount === 0 && planRegionsCount === 0) {
       return null;
@@ -154,7 +150,7 @@ export const useWorkspaceCadMonolith = ({
       masks: masksQuery.data,
       visibleLayers: layers,
     };
-  }, [visible, currentSheet, masksQuery.data, layers]);
+  }, [visible, currentSheet, masksQuery.data, layers, layerCounts.axes]);
 
   if (currentSheet === null) {
     return { paintData: null, side: null, sheetsByPageIndex };

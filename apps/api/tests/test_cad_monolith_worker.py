@@ -25,6 +25,7 @@ from app.cad_worker.monolith_handler import (
     _apply_region_filters,
     _argv,
     _confirmed_scale_factor,
+    _effective_pages,
     _requested_stage_mode,
     _sheet_summary,
     _verified_output,
@@ -39,15 +40,16 @@ from app.contracts.cad_monolith import (
     MonolithPagesFile,
     MonolithScaleMeta,
     MonolithSheetMeta,
+    MonolithStageMode,
 )
 from app.core.config import Settings
 from app.domain import URGENT_JOB_TYPES, JobStatus, JobType, RegionShape
-from app.errors import DomainError
+from app.errors import DomainError, ErrorCode
 from app.main import create_app
 from app.models import Job, Region, Sheet, Workspace
 from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad as cad_service
-from app.services import cad_monolith
+from app.services import cad_monolith, cad_pins
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import SheetRegionContext
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
@@ -62,6 +64,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--pdf")
 parser.add_argument("--pages", nargs="*")
 parser.add_argument("--scale", action="append", default=[])
+parser.add_argument("--axes-only", action="store_true")
+parser.add_argument("--plan-regions")
 parser.add_argument("--params")
 parser.add_argument("--profile", default=None)
 parser.add_argument("--calibrate", default=None)
@@ -193,6 +197,30 @@ if args.pages:
     pages = [p for p in pages if p["page"] in wanted]
 if mode == "bad_page":
     pages[0]["page"] = 7
+if mode == "changed":
+    pages[0]["elements"][0]["polygons_pt"][0][0][0][0] = 15
+if args.plan_regions:
+    assert args.axes_only and not args.scale and not args.profile
+    inputs = json.loads(pathlib.Path(args.plan_regions).read_bytes())
+    assert inputs["schema"] == "cad_monolith.plan_regions.v1"
+    assert sorted(inputs["pages"]) == sorted(args.pages)
+    for page in pages:
+        page["sheet"]["mode"] = "axes_only"
+        page["status"] = "scale_unconfirmed"
+        page["elements"], page["totals"] = [], {}
+        grid = page["axes"]
+        page["diagnostics"]["region_candidates"] = [
+            {"roi": i, "bounds_norm": bounds, "axes": grid, "building_axes": {"1": grid},
+             "line_confirmed_marks": ["1","2","А","Б"] if mode != "missing_line" else ["1"]}
+            for i,bounds in enumerate(inputs["pages"][str(page["page"])],1)
+        ]
+        if mode == "wrong_roi":
+            page["diagnostics"]["region_candidates"][0]["roi"] = 2
+        if mode == "multi_grid":
+            view = page["diagnostics"]["region_candidates"][0]
+            view["primary_building"] = "1"
+            view["building_axes"]["2"] = dict(grid, x_pt={"3": 600, "4": 800})
+            view["line_confirmed_marks"].extend(["3","4"])
 if mode == "nan":
     pages[0]["elements"][0]["area_m2"] = float("nan")
 if mode == "nul":
@@ -217,7 +245,10 @@ def monolith_tools(tmp_path: Path) -> Path:
     return root
 
 
-def _write_pins(tmp_path: Path, params: Path | None) -> str:
+def _write_pins(
+    tmp_path: Path, params: Path | None, *, supports_axes_only: object = None,
+    supports_plan_regions: bool = False,
+) -> str:
     generators: dict[str, Any] = {"path": "generators"}
     if params is not None:
         raw = params.read_bytes()
@@ -227,6 +258,10 @@ def _write_pins(tmp_path: Path, params: Path | None) -> str:
             "params_sha256": hashlib.sha256(raw).hexdigest(),
             "params_canonical_sha256": cad_service.params_sha256(json.loads(raw)),
         }
+        if supports_axes_only is not None:
+            generators["cad_monolith"]["supports_axes_only"] = supports_axes_only
+        if supports_plan_regions:
+            generators["cad_monolith"]["supports_plan_regions"] = True
     target = tmp_path / "pins.json"
     target.write_text(
         json.dumps({"schema": "quantor.cad_engine.pins.v1", "generators": generators}),
@@ -504,6 +539,14 @@ async def test_job_publishes_sheets_masks_and_preserves_approved_status(
         assert after_rerun["approved_count"] == 1
         assert after_rerun["sheets"][0]["mask_status"] == "approved"
         assert after_rerun["latest_job"]["job_id"] == forced_job_id
+
+        (monolith_tools / "mode").write_text("changed")
+        changed = await api.post(f"{base}/jobs", json={"force": True})
+        job3 = await _run_worker(db_session, fake_storage, settings, changed.json()["job_id"])
+        assert job3.status is JobStatus.SUCCEEDED
+        rerun = (await api.get(f"{base}/sheets")).json()
+        assert rerun["approved_count"] == 0
+        assert rerun["sheets"][0]["mask_status"] == "ready"
 
 
 async def test_subset_pages_and_request_validation(
@@ -793,6 +836,67 @@ async def test_worker_skips_unconfirmed_and_diverging_scales(
         assert captured["scales"] == {}
 
 
+@pytest.mark.parametrize("capability", [None, False, True])
+@pytest.mark.parametrize(
+    "mode", ["axes_only", "full", "ai_review", "apply_profile", "calibrate_profile"]
+)
+def test_axes_only_argv_requires_explicit_pin(
+    monolith_tools: Path, tmp_path: Path, capability: bool | None, mode: MonolithStageMode
+) -> None:
+    settings = monolith_settings(monolith_tools, tmp_path)
+    params = monolith_tools / "params" / "v1.json"
+    _write_pins(tmp_path, params, supports_axes_only=capability)
+    pin = cad_pins.load_generator_pin(settings, "cad_monolith")
+    assert pin.supports_axes_only is (capability is True)
+    pdf, out = tmp_path / "s.pdf", tmp_path / "out"
+    cmd = _argv(
+        settings,
+        stage_mode=mode,
+        supports_axes_only=pin.supports_axes_only,
+        source=pdf,
+        params=params,
+        pages=[1, 3],
+        out_dir=out,
+        calibrate_dir=out if mode == "calibrate_profile" else None,
+    )
+    assert cmd == [
+        sys.executable,
+        "-I",
+        str(monolith_tools / "run_monolith.py"),
+        "--pdf",
+        str(pdf),
+        "--pages",
+        "1",
+        "3",
+        *(["--axes-only"] if mode == "axes_only" and capability else []),
+        "--params",
+        str(params),
+        "--calibrate" if mode == "calibrate_profile" else "--out",
+        str(out),
+    ]
+
+
+@pytest.mark.parametrize("invalid", ["true", 1])
+def test_axes_only_pin_rejects_non_boolean(
+    monolith_tools: Path, tmp_path: Path, invalid: object
+) -> None:
+    settings = monolith_settings(monolith_tools, tmp_path)
+    _write_pins(tmp_path, monolith_tools / "params" / "v1.json", supports_axes_only=invalid)
+    with pytest.raises(DomainError, match="supports_axes_only"):
+        cad_pins.load_generator_pin(settings, "cad_monolith")
+
+
+def test_axes_only_page_selection_never_runs_whole_pdf_for_excluded_pages() -> None:
+    excluded = SheetRegionContext(1, [], [], [], auto_plan=False)
+    unknown = SheetRegionContext(2, [], [], [])
+    assert _effective_pages(None, "axes_only", {}) is None
+    assert _effective_pages(None, "axes_only", {2: unknown}) is None
+    assert _effective_pages(None, "axes_only", {1: excluded, 2: unknown}) == [2]
+    assert _effective_pages([1], "axes_only", {1: excluded}) == [1]
+    with pytest.raises(CadError):
+        _effective_pages(None, "axes_only", {1: excluded})
+
+
 def test_argv_supports_profile_and_calibrate_mode(monolith_tools: Path, tmp_path: Path) -> None:
     settings = monolith_settings(monolith_tools, tmp_path)
     pdf = tmp_path / "source.pdf"
@@ -826,6 +930,15 @@ def test_argv_supports_profile_and_calibrate_mode(monolith_tools: Path, tmp_path
     )
     assert "--profile" in cmd_prof and str(profile) in cmd_prof
     assert "--calibrate" not in cmd_prof
+
+
+def test_axes_only_rejects_ai_review() -> None:
+    job = Job(
+        job_type=JobType.CAD_MONOLITH, payload={"stage_mode": "axes_only", "run_ai_review": True}
+    )
+    with pytest.raises(CadError) as failure:
+        _requested_stage_mode(job)
+    assert failure.value.code == ErrorCode.CAD_PARAMS_INVALID
 
 
 def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
@@ -912,7 +1025,9 @@ def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
     assert notes is not None and any("отсечено" in n for n in notes[1])
 
 
+@pytest.mark.parametrize("native_regions", [False, True])
 async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
+    native_regions: bool,
     db_session: AsyncSession,
     build_api: Callable[..., AsyncClient],
     fake_storage: FakeObjectStorage,
@@ -921,6 +1036,11 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = monolith_settings(monolith_tools, tmp_path)
+    if native_regions:
+        _write_pins(
+            tmp_path, monolith_tools / "params" / "v1.json",
+            supports_axes_only=True, supports_plan_regions=True,
+        )
     ctx = make_context()
     async with build_api(ctx, settings=settings) as api:
         project_id, revision_id = await _upload(api, BROKEN_PDF)
@@ -973,6 +1093,17 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
         assert r1.json()["stage_mode"] == "axes_only"
         job1 = await _run_worker(db_session, fake_storage, settings, r1.json()["job_id"])
         assert job1.status is JobStatus.SUCCEEDED, (job1.error_code, job1.error_message)
+        axes_result = cad_service.result_of(job1)
+        assert axes_result["axes_execution"] == ("native" if native_regions else "legacy_full")
+        if native_regions:
+            assert axes_result["region_axis_pages"] == axes_result["region_supported_pages"] == [1]
+            assert axes_result["region_views"] == 1
+            artifact = axes_result["artifacts"][-1]
+            assert artifact["name"] == "monolith_region_axes.json"
+            assert artifact["sha256"] == axes_result["region_axes_sha256"]
+        else:
+            assert "region_axes_sha256" not in axes_result
+        assert axes_result["counts"] == {"pages": 1, "with_masks": 0, "elements": 0}
         assert json.loads((monolith_tools / "args.json").read_text())["pages"] == ["1"]
 
         after_axes = (await api.get(f"{base}/sheets")).json()
@@ -990,6 +1121,13 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
         assert masks_axes["axes"]["origin_x_axis"] == "1"
         assert masks_axes["scale_confirmed"] is True
         assert masks_axes["plan_regions_norm"] == [[0.0, 0.0, 0.70, 0.75]]
+        if native_regions:
+            grid, = masks_axes["region_grids"]
+            assert (grid["roi"], grid["building"], grid["warnings"]) == (1, "1", [])
+            assert grid["axes"]["x_pt"] == masks_axes["axes"]["x_pt"]
+            assert not grid["axes"]["x_mm"]
+        else:
+            assert masks_axes["region_grids"] == []
 
         # Этап 2: calibrate_profile с моком ИИ-калибровщика -> ai_calibrated профиль + маски.
         async def fake_calibrate(*args: object, **kwargs: object) -> dict[str, Any]:
@@ -1019,6 +1157,8 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
         assert after_cal["active_profile"]["overridden_keys"] == ["axis_letters", "hatch_pen_max"]
         assert after_cal["sheets"][0]["mask_status"] == "ready"
         assert after_cal["sheets"][0]["has_masks"] is True
+        calibrated = (await api.get(f"{base}/sheets/1/masks")).json()
+        assert calibrated["region_grids"] == masks_axes["region_grids"]
 
         # Повторный axes_only НЕ затирает готовые маски, но обогащает JSON осями и ROI!
         r_axes_again = await api.post(f"{base}/jobs", json={"stage_mode": "axes_only"})
@@ -1055,3 +1195,32 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
         assert ps["reconciliation_unlocked"] is True
         assert ps["reconciliation_frozen"] is False
         assert ps["stages"][3]["status"] == "ready"
+        if native_regions:
+            for mode in ("multi_grid", "missing_line", "wrong_roi"):
+                (monolith_tools / "mode").write_text(mode)
+                response = await api.post(
+                    f"{base}/jobs", json={"stage_mode": "axes_only", "force": True}
+                )
+                rerun = await _run_worker(
+                    db_session, fake_storage, settings, response.json()["job_id"]
+                )
+                if mode == "wrong_roi":
+                    assert rerun.status is JobStatus.FAILED
+                elif mode == "multi_grid":
+                    assert rerun.status is JobStatus.SUCCEEDED
+                    assert cad_service.result_of(rerun)["region_multi_grid_pages"] == [1]
+                    assert cad_service.result_of(rerun)["region_supported_pages"] == [1]
+                else:
+                    assert rerun.status is JobStatus.SUCCEEDED
+                    assert cad_service.result_of(rerun)["region_supported_pages"] == []
+                latest = (await api.get(f"{base}/sheets")).json()
+                overlay = (await api.get(f"{base}/sheets/1/masks")).json()
+                if mode == "multi_grid":
+                    assert [g["building"] for g in overlay["region_grids"]] == ["1", "2"]
+                    assert overlay["scale_confirmed"] is False
+                    assert overlay["mm_per_pt"] is None
+                    assert latest["pipeline_stages"]["scaled_pages"] == 0
+                    assert latest["pipeline_stages"]["axes_pages"] == 1
+                else:
+                    assert overlay["region_grids"][0]["warnings"]
+                assert latest["pipeline_stages"]["reconciliation_frozen"] is True

@@ -4988,6 +4988,27 @@ export type CadMonolithProfileSummaryRead = {
 };
 
 /**
+ * CadMonolithRegionGridRead
+ *
+ * Локальная сетка вида в PDF pt. Пустая сетка сохраняет причину отказа.
+ */
+export type CadMonolithRegionGridRead = {
+    axes: CadMonolithAxesRead | null;
+    /**
+     * Building
+     */
+    building: string | null;
+    /**
+     * Roi
+     */
+    roi: number;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+};
+
+/**
  * CadMonolithRevisionRead
  *
  * Сводка и список листов монолита КР по ревизии.
@@ -5081,6 +5102,10 @@ export type CadMonolithSheetMasksRead = {
      * Plan Regions Norm
      */
     plan_regions_norm?: Array<Array<number>>;
+    /**
+     * Region Grids
+     */
+    region_grids?: Array<CadMonolithRegionGridRead>;
     /**
      * Revision Id
      */

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -35,7 +36,9 @@ GENERATOR_NAMES = (
 )
 PARAMS_RELPATH = "params/v1.json"
 FLOOR3D_RELPATH = "floor3d_dxf.py"
-VERSION_LINE = re.compile(r'^GENERATOR_VERSION\s*(?::[^=]+)?=\s*"([A-Za-z0-9._-]{1,48})"', re.M)
+VERSION_LINE = re.compile(
+    r'^GENERATOR_VERSION\s*(?::[^=]+)?=\s*"([A-Za-z0-9._-]{1,48})"', re.MULTILINE
+)
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -110,6 +113,25 @@ def read_version(path: Path) -> str:
     return found.group(1)
 
 
+def _supports(path: Path, capability: str) -> bool:
+    try:
+        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, SyntaxError) as error:
+        raise PinError(f"не разобран {path}: {error}") from error
+    supported = False
+    for statement in module.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+        elif isinstance(statement, ast.AnnAssign):
+            target = statement.target
+        else:
+            continue
+        if isinstance(target, ast.Name) and target.id == capability:
+            value = statement.value
+            supported = isinstance(value, ast.Constant) and value.value is True
+    return supported
+
+
 def generators_section(engine: Path, current: dict[str, Any]) -> dict[str, Any]:
     """Раздел `generators` по checkout; порядок ключей сохраняется от прежнего раздела."""
     root_rel = str(current.get("path", GENERATORS_PATH))
@@ -123,12 +145,17 @@ def generators_section(engine: Path, current: dict[str, Any]) -> dict[str, Any]:
             raw = params.read_bytes()
         except OSError as error:
             raise PinError(f"не прочитан {params}: {error}") from error
+        version_path = root / name / name / "version.py"
         entry: dict[str, Any] = {
-            "generator_version": read_version(root / name / name / "version.py"),
+            "generator_version": read_version(version_path),
             "params_path": params_rel,
             "params_sha256": sha256_bytes(raw),
             "params_canonical_sha256": canonical_sha256(raw),
         }
+        if name == "cad_monolith" and _supports(version_path, "SUPPORTS_AXES_ONLY"):
+            entry["supports_axes_only"] = True
+            if _supports(version_path, "SUPPORTS_PLAN_REGIONS"):
+                entry["supports_plan_regions"] = True
         if name == "cad_walls" or "floor3d_dxf_version" in old:
             entry["floor3d_dxf_version"] = read_version(
                 root / "cad_walls" / "cad_walls" / FLOOR3D_RELPATH

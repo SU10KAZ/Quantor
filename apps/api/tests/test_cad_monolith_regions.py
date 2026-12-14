@@ -25,6 +25,7 @@ from app.services.cad_monolith_regions import (
     filter_page_elements_by_regions,
     load_revision_region_contexts,
     normalize_point_from_mediabox,
+    select_monolith_plan_pages,
 )
 
 
@@ -269,6 +270,103 @@ def test_classify_sheet_regions_unit_without_db() -> None:
         ],
     )
     assert fallback_ctx.plan_regions_norm == [[0.1, 0.1, 0.8, 0.8]]
+    assert fallback_ctx.auto_plan is False
+
+
+def _recognized_image(summary: str, *, sheet_title: str = "План стен") -> Region:
+    return Region(
+        sheet_id=uuid.uuid4(),
+        external_block_id="synthetic-image",
+        block_type="image",
+        shape_type=RegionShape.RECTANGLE,
+        coords_norm=[0.13, 0.21, 0.67, 0.81],
+        raw_content_md=(
+            f"> **Stamp:** Наименование листа: {sheet_title} | Stage: Р\n\n"
+            f"**[IMAGE]** | Type: План\n\n**Summary:** {summary}\n\n"
+            "**Verification:** Сопоставить со схемой расположения колонн."
+        ),
+        legacy_metadata={"type": "план"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("summary", "title"),
+    [
+        ("Два сечения фундамента с выноской на план.", "План фундамента"),
+        ("Конструктивные узлы по плану перекрытия.", "План перекрытия"),
+        ("Таблица марок стен.", "План стен"),
+        ("Схема расположения стальных балок.", "Конструкции"),
+        ("План перекрытия в осях.", "Металлические конструкции"),
+        ("План раскладки мембран.", "Схема гидроизоляции"),
+        ("Схема гидроизоляции подземной стены.", "Конструкции"),
+    ],
+)
+def test_non_plan_subject_overrides_plan_label(summary: str, title: str) -> None:
+    image = _recognized_image(summary, sheet_title=title)
+    ctx = classify_sheet_regions(1, [image])
+    assert ctx.auto_plan is False
+    assert ctx.plan_regions_norm == []
+    assert ctx.exclude_regions_norm == [image.coords_norm]
+
+
+def test_select_plan_rois_on_mixed_sheet_and_preserve_manual_selection() -> None:
+    plan = _recognized_image("План плиты с указателями сечений.")
+    section = _recognized_image("Поперечный разрез по стене.")
+    section.coords_norm = [0.71, 0.15, 0.98, 0.42]
+    mixed = classify_sheet_regions(7, [section, plan])
+    assert mixed.plan_regions_norm == [plan.coords_norm]
+    assert mixed.exclude_regions_norm == [section.coords_norm]
+    assert mixed.auto_plan is True
+
+    missing = classify_sheet_regions(3, [])
+    rejected = classify_sheet_regions(1, [section])
+    contexts = {7: mixed, 1: rejected, 3: missing}
+    assert missing.plan_regions_norm == missing.exclude_regions_norm == []
+    assert select_monolith_plan_pages(contexts, None) == [3, 7]
+    assert select_monolith_plan_pages(contexts, [7, 1]) == [7, 1]
+    assert select_monolith_plan_pages(contexts, []) == []
+    assert select_monolith_plan_pages({1: rejected}, None) == []
+    assert select_monolith_plan_pages({3: missing}, None) is None
+    assert select_monolith_plan_pages({}, None) is None
+
+
+@pytest.mark.parametrize("subject", ["Геологический разрез грунта", "Узел гидроизоляции стены"])
+def test_legend_key_plan_is_not_a_structural_plan(subject: str) -> None:
+    main = _recognized_image(subject)
+    key = _recognized_image("Условные обозначения. Ниже дан план с линией разреза.")
+    key.coords_norm = [0.71, 0.19, 0.93, 0.42]
+    ctx = classify_sheet_regions(1, [key, main])
+    assert ctx.auto_plan is False
+    assert ctx.plan_regions_norm == []
+    assert key.coords_norm in ctx.exclude_regions_norm
+
+    # Даже меньший по площади самостоятельный план со своей легендой сохраняется.
+    plan = _recognized_image("План стен с условными обозначениями.")
+    plan.coords_norm = key.coords_norm
+    mixed = classify_sheet_regions(1, [main, plan])
+    assert mixed.plan_regions_norm == [plan.coords_norm]
+    assert mixed.auto_plan is True
+
+
+@pytest.mark.parametrize(
+    ("meta", "selected"),
+    [
+        ({"recognition": [{"view": {"type": "План"}}]}, True),
+        ({"recognition": {"title": "Схема расположения стен"}}, True),
+        ({"recognition": {"title": "Разрез", "type": "План"}}, False),
+        ({"crop_url": "https://example.invalid/план", "stamp": {"title": "План"}}, False),
+    ],
+)
+def test_missing_markdown_uses_only_legacy_view_fields(
+    meta: dict[str, object], selected: bool
+) -> None:
+    image = _recognized_image("")
+    image.raw_content_md = None
+    image.legacy_metadata = meta
+    image.coords_norm = [0.1, 0.1, 0.3, 0.4]
+    ctx = classify_sheet_regions(1, [image])
+    assert ctx.auto_plan is selected
+    assert ctx.plan_regions_norm == ([image.coords_norm] if selected else [])
 
 
 async def test_load_revision_region_contexts_classifies_regions_read_only(
