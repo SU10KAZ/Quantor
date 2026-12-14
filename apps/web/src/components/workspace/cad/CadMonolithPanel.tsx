@@ -5,6 +5,7 @@ import type { FC } from 'react';
 import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { MONOLITH_LAYERS, type MonolithLayerKey } from '@/lib/cad/monolith-painter';
 
+import { MaskReviewQueue } from './MaskReviewQueue';
 import type { IWorkspaceCadMonolith } from './types';
 
 const LAYER_ORDER: readonly MonolithLayerKey[] = [
@@ -58,6 +59,8 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
   masks,
   focusId,
   onFocusMask,
+  onRelatedMask,
+  onFitMask,
   onNote,
   masksLoading,
   masksError,
@@ -159,21 +162,14 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
 
       {snapshot && visible && masks && (
         <div className="grid gap-1 text-xs">
-          <select
-            aria-label="Выделить одну маску"
-            className="min-w-0 max-w-full rounded border border-border bg-surface p-1"
-            value={focusId}
-            onChange={(e) => onFocusMask?.(e.target.value)}
-          >
-            <option value="">Все включённые слои</option>
-            {masks.elements.map((el) => (
-              <option key={el.id} value={el.id}>
-                {el.id}
-                {typeof el.details?.mm === 'number' ? ` · ${el.details.mm} мм` : ''}
-                {el.details?.outside === true ? ' · вне плиты' : ''}
-              </option>
-            ))}
-          </select>
+          <MaskReviewQueue
+            key={`${sheet.id}:${latestJob.job_id}`}
+            masks={masks}
+            focusId={focusId}
+            onFocusMask={onFocusMask}
+            onRelatedMask={onRelatedMask}
+            onFitMask={onFitMask}
+          />
           <form
             key={`${sheet.id}:${sheet.updated_at}:${focusId}`}
             className="flex gap-1"
@@ -232,7 +228,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
           }
           onClick={() => onSetStatus('approved')}
         >
-          Принять маску
+          {snapshot ? 'Принять весь лист' : 'Принять маску'}
         </Button>
         <Button
           type="button"

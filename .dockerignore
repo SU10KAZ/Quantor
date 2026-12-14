@@ -20,6 +20,9 @@
 # Образ CAD-исполнителя: runner, экстрактор осей, pins и lock; API копирует только pins.
 !tools/cad_engine/quantor_cad_runner.py
 !tools/cad_engine/monolith_axis_scale.py
+!tools/cad_engine/plan_review.py
+!tools/cad_engine/slab_inputs.py
+!tools/cad_engine/mask_inputs.py
 !tools/cad_engine/pins.json
 !tools/cad_engine/requirements.linux-cp312.lock.txt
 !tools/cad_model/requirements.linux-cp312.lock.txt

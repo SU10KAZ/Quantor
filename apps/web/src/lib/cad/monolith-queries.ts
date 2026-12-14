@@ -74,9 +74,10 @@ export const useCadMonolithSheetMasks = (
   revisionId: string,
   pageIndex: number | null,
   enabled = true,
+  snapshotId?: string,
 ): UseQueryResult<CadMonolithSheetMasksRead> =>
   useQuery({
-    queryKey: cadMonolithSheetMasksKey(projectId, revisionId, pageIndex ?? 0),
+    queryKey: [...cadMonolithSheetMasksKey(projectId, revisionId, pageIndex ?? 0), snapshotId],
     enabled: enabled && pageIndex !== null,
     retry: false,
     staleTime: MASKS_STALE_MS,

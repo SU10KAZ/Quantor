@@ -66,6 +66,7 @@ def _snapshot(**changes: object) -> bytes:
             "axes": axes,
             "building_axes": grids,
             "line_confirmed_marks": ["1", "A"],
+            "marker_warnings": [] if view["axes_ok"] else ["Повтор марки"],
         }
         element = {
             "id": key,
@@ -78,6 +79,7 @@ def _snapshot(**changes: object) -> bytes:
                 "page": int(key.split(".")[0]),
                 "status": "ready",
                 "sheet": {"kind": "horizontal"},
+                "axes": {"coord_base": {"buildings": grids}},
                 "diagnostics": {"page_size_pt": [100, 100], "region_candidates": [region]},
                 "elements": [element],
                 "totals": {"slab": {"n": 1}},
@@ -121,6 +123,8 @@ async def test_slab_building(
         response = (await client.get(url)).json()
         sheets = response["sources"][0]["sheets"]
         assert len(sheets) == 6 and all(s["mask_status"] == "needs_review" for s in sheets)
+        assert [s["page_index"] for s in sheets if not s["has_axes"]] == [5]
+        assert sheets[2]["building_keys"] == ["1"]
         result = response["preview"]
         assert not result["accepted"]
         assert result["total_m3"] == pytest.approx(4.4)
@@ -135,8 +139,14 @@ async def test_slab_building(
             "expected_updated_at": sheets[0]["updated_at"],
             "qa_notes": ["3.1: проём"],
         }
-        assert (await client.patch(f"{base}/sheets/3", json=note)).status_code == 200
+        updated = await client.patch(f"{base}/sheets/3", json=note)
+        assert updated.status_code == 200 and updated.json()["has_axes"]
         assert (await client.patch(f"{base}/sheets/3", json=note)).status_code == 409
+        warning = await client.patch(
+            f"{base}/sheets/5",
+            json={"mask_status": "needs_review", "expected_updated_at": sheets[2]["updated_at"]},
+        )
+        assert warning.status_code == 200 and not warning.json()["has_axes"]
         new = DocumentRevision(
             document_id=revision.document_id,
             source_mime="application/pdf",

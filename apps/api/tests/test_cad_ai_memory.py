@@ -447,7 +447,6 @@ async def test_after_walls_impl_skips_corrector_when_page_in_style_memory_pages(
         cad_ai_loop=json.dumps(
             {
                 "project_id": str(project_id),
-                "model": "claude-sonnet-4-5",
                 "sources": {"pz": "/var/quantor/pz.md"},
             }
         )
@@ -637,7 +636,6 @@ async def test_after_convert_handles_object_not_found_and_falls_back_to_style(
         cad_ai_loop=json.dumps(
             {
                 "project_id": str(project_id),
-                "model": "claude-sonnet-4-5",
                 "sources": {"pz": "/var/quantor/pz.md"},
             }
         )

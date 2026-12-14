@@ -803,7 +803,7 @@ def _row_has_masks(row: CadMonolithSheet) -> bool:
 def sheet_to_read(
     row: CadMonolithSheet,
     *,
-    has_axes: bool = False,
+    has_axes: bool,
     scale_confirmed: bool = False,
     has_plan_region: bool = False,
     ai_reviewed: bool = False,
@@ -822,7 +822,7 @@ def sheet_to_read(
         counts=dict(row.counts),
         areas_m2=dict(row.areas_m2),
         has_masks=_row_has_masks(row),
-        has_axes=has_axes or bool(row.building_keys),
+        has_axes=has_axes,
         scale_confirmed=scale_confirmed,
         has_plan_region=has_plan_region,
         ai_reviewed=ai_reviewed,
@@ -943,13 +943,6 @@ async def list_revision_sheets(
     )
     rows = list((await session.scalars(stmt)).all())
 
-    region_contexts = await load_revision_region_contexts(session, revision_id=revision_id)
-    plan_region_pages = {p for p, ctx in region_contexts.items() if ctx.plan_regions_norm}
-
-    convert_scaled_pages = await _confirmed_convert_scale_pages(
-        session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
-    )
-
     jobs_stmt = (
         select(Job)
         .where(
@@ -966,8 +959,14 @@ async def list_revision_sheets(
     snapshot = latest is not None and latest.payload.get("stage_mode") == "mask_snapshot"
     if snapshot:
         plan_region_pages = {r.page_index for r in rows}
-        convert_scaled_pages = set()
+        convert_scaled_pages: set[int] = set()
         monolith_jobs = monolith_jobs[:1]
+    else:
+        region_contexts = await load_revision_region_contexts(session, revision_id=revision_id)
+        plan_region_pages = {p for p, ctx in region_contexts.items() if ctx.plan_regions_norm}
+        convert_scaled_pages = await _confirmed_convert_scale_pages(
+            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+        )
 
     running_modes: set[str] = set()
     axes_pages_set: set[int] = set()
@@ -1300,4 +1299,8 @@ async def update_sheet(
         sheet.qa_notes = list(body.qa_notes)
     sheet.updated_at = datetime.now(UTC)
     await session.flush()
-    return sheet_to_read(sheet)
+    # PATCH и реестр должны одинаково учитывать неподтверждённые сетки отдельных видов.
+    report = await list_revision_sheets(
+        session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+    )
+    return next(row for row in report.sheets if row.page_index == page_index)

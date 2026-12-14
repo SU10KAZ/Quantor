@@ -64,7 +64,8 @@ const SWATCH_BY_LAYER = new Map<MonolithLayerKey, string>(
 const swatchForClass = (elementClass: string): string =>
   SWATCH_BY_LAYER.get(classifyMonolithLayer(elementClass)) ?? '#059669';
 
-const labelForClass = (elementClass: string): string => CLASS_LABELS[elementClass] ?? elementClass;
+export const labelForClass = (elementClass: string): string =>
+  CLASS_LABELS[elementClass] ?? elementClass;
 
 const compareClasses = (a: string, b: string): number => {
   const indexA = CLASS_ORDER.indexOf(a);

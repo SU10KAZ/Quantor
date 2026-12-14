@@ -430,6 +430,21 @@ export const useWorkspaceCad = ({
     revisionId,
     pageIndex,
     load: loadOverlay,
+    onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
+    onFit: (rect) => {
+      if (!page) return;
+      if (!rect) return camera.fitPage(page, viewportSize());
+      camera.fitRect(
+        {
+          x: rect.x * page.width,
+          y: rect.y * page.height,
+          width: rect.width * page.width,
+          height: rect.height * page.height,
+        },
+        viewportSize(),
+        10,
+      );
+    },
   });
 
   const paintData = useMemo(() => {

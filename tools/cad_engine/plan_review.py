@@ -6,12 +6,16 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
 import pymupdf
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
+
+if __name__ == "__main__" and Path(__file__).parent == Path("/opt/cad-engine/runner"):
+    sys.path.insert(0, "/opt/cad-engine/generators/cad_monolith")
 
 from cad_monolith.params import load_params
 from cad_monolith.plan_evidence import (

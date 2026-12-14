@@ -29,6 +29,7 @@ import type { ICadRemarks, IRemarkDraft } from '@/components/cad/viewer/useCadRe
 import type { IConstructionIndex } from '@/lib/cad/constructions';
 import type { CadExtraCategory } from '@/lib/cad/layer-categories';
 import type { ICadLayerCounts } from '@/lib/cad/layer-counts';
+import type { MaskLink } from '@/lib/cad/mask-review';
 import type { MonolithLayerKey } from '@/lib/cad/monolith-painter';
 import type { BboxPt, IPageSizePt, IRemarkBinding } from '@/lib/cad/remarks';
 import type { RoomType } from '@/lib/cad/room-types';
@@ -496,6 +497,8 @@ export interface IWorkspaceCadMonolith {
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
   readonly focusId?: string;
   readonly onFocusMask?: (id: string) => void;
+  readonly onRelatedMask?: (target: MaskLink) => void;
+  readonly onFitMask?: (id: string) => void;
   readonly onNote?: (text: string) => void;
   /** Задание обработки монолита в очереди или выполняется. */
   readonly jobActive?: boolean;

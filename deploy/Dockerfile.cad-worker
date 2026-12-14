@@ -90,6 +90,7 @@ ENV CAD_ENGINE_HOME=/opt/cad-engine \
 
 # Runner и pins лежат рядом: runner читает pins.json из своего каталога.
 COPY tools/cad_engine/quantor_cad_runner.py tools/cad_engine/pins.json ${CAD_ENGINE_HOME}/runner/
+COPY tools/cad_engine/plan_review.py tools/cad_engine/slab_inputs.py tools/cad_engine/mask_inputs.py ${CAD_ENGINE_HOME}/runner/
 
 # Генераторы CAD из репозитория движка (закреплены в pins.json, раздел generators): `cad_mep` (трассы
 # и зоны, ADR-0036 п. 8) и `cad_walls` (конструкции кладки и монолита, ADR-0038; 3D DXF, ADR-0039).

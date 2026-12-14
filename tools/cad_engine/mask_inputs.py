@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TypeAlias
+from typing import NotRequired, TypeAlias, TypedDict
 
 import pymupdf as fitz
-from shapely import Polygon
+from shapely import Geometry, Point, Polygon, union_all
 
 Shape: TypeAlias = list[list[list[float]]]
 
@@ -28,6 +30,111 @@ def check(ok: bool, key: str) -> None:
 def rect(box: list[float]) -> Shape:
     x, y, u, v = box
     return [[[x, y], [u, y], [u, v], [x, v], [x, y]]]
+
+
+class Tag(TypedDict):
+    lines: list[list[list[float]]]
+    mm: int
+    tops: list[str]
+    zone: int | None
+
+
+class Label(TypedDict):
+    raw: list[float]
+    top_raw: list[float]
+    state: str
+    mm: int
+    tops: list[str]
+
+
+class Zone(TypedDict):
+    rings: Shape
+    tags: list[int]
+    state: str
+    mm: NotRequired[int | None]
+    parents: NotRequired[list[int]]
+
+
+def polygons(geometry: Geometry) -> Iterator[Polygon]:
+    if isinstance(geometry, Polygon) and geometry.area > 0:
+        yield geometry
+    elif hasattr(geometry, "geoms"):
+        for item in geometry.geoms:
+            yield from polygons(item)
+
+
+def make_zone(
+    g: Polygon, state: str, parents: list[int], ids: list[int], mm: int | None
+) -> Zone:
+    check(g.is_valid and g.area > 0, "zone")
+    rings = [[list(p) for p in r.coords] for r in [g.exterior, *g.interiors]]
+    return Zone(rings=rings, state=state, parents=parents, tags=ids, mm=mm)
+
+
+def label_inside(g: Polygon, tag: Tag, label: Label) -> bool:
+    check(tag["mm"] == label["mm"] and tag["tops"] == label["tops"], "zone label")
+    lines = tag["lines"]
+    if len(lines) > 1:
+        return False
+    points = (
+        [Point(lines[0][-1])]
+        if lines
+        else [
+            Point((x + u) / 2, (y + v) / 2)
+            for x, y, u, v in (label["raw"], label["top_raw"])
+        ]
+    )
+    return all(g.contains(p) and p.distance(g.boundary) > 0.5 for p in points)
+
+
+def partition(zones: list[Zone], tags: list[Tag], labels: list[Label]) -> list[Zone]:
+    """Keep intersections unassigned. Recheck label evidence on each remaining component."""
+    shapes = [Polygon(z["rings"][0], z["rings"][1:]) for z in zones]
+    check(all(g.is_valid and g.area > 0 for g in shapes), "invalid zone")
+    shared = union_all(
+        [a.intersection(b) for a, b in itertools.combinations(shapes, 2)]
+    )
+    if shared.area == 0:
+        return zones
+    observed = [label for label in labels if label["state"] != "legend"]
+    check(len(observed) == len(tags), "zone labels")
+    result: list[Zone] = []
+    for tag in tags:
+        tag["zone"] = None
+    for i, (z, shape) in enumerate(zip(zones, shapes, strict=True)):
+        for g in polygons(shape.difference(shared)):
+            ids = [
+                idx for idx in z["tags"] if label_inside(g, tags[idx], observed[idx])
+            ]
+            for idx in ids:
+                check(tags[idx]["zone"] is None, "duplicate zone label")
+                tags[idx]["zone"] = len(result)
+            candidate = (
+                z["state"] in ("candidate", "overlap")
+                and len({(tags[j]["mm"], tuple(tags[j]["tops"])) for j in ids}) == 1
+            )
+            result.append(
+                make_zone(
+                    g,
+                    "candidate" if candidate else "unmarked",
+                    [i],
+                    ids,
+                    tags[ids[0]]["mm"] if candidate else None,
+                )
+            )
+    for g in polygons(shared):
+        parents = [
+            i for i, shape in enumerate(shapes) if g.intersection(shape).area > 1e-10
+        ]
+        check(len(parents) >= 2, "unknown zone overlap")
+        result.append(make_zone(g, "ambiguous_intersection", parents, [], None))
+    restored = [Polygon(z["rings"][0], z["rings"][1:]) for z in result]
+    merged = union_all(restored)
+    check(merged.symmetric_difference(union_all(shapes)).area < 1e-6, "zone coverage")
+    check(
+        abs(sum(g.area for g in restored) - merged.area) < 1e-6, "double-counted zone"
+    )
+    return result
 
 
 class Sheet:
@@ -297,6 +404,9 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
             audit = data["edges"]["records"][page]
             vert = data["vertical"]["records"][page]
             zones = data["zones"]["records"][page]
+            regions = partition(
+                zones["zones"], zones["tags"], data["levels"]["records"][page]
+            )
             draft = marks.get("draft") or alt["draft"]
             s.origin = {"source": "linework", "snapshot": snapshot}
             s.add(
@@ -319,13 +429,24 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
                     s.add("shaft_review", [rect(m["bounds"])], index=i, diagnostics=m)
             for box in marks["stairs"]:
                 s.add("stairs", [rect(box)])
-            for z in zones["zones"]:
+            conflicts: dict[tuple[int, ...], list[Shape]] = {}
+            for z in regions:
+                if z["state"] == "ambiguous_intersection":
+                    check(z.get("mm") is None and not z["tags"], "assigned overlap")
+                    conflicts.setdefault(tuple(z["parents"]), []).append(z["rings"])
+            for z in regions:
+                parts = [z["rings"]]
+                if z["state"] == "ambiguous_intersection":
+                    parts = conflicts.pop(tuple(z["parents"]), [])
+                    if not parts:
+                        continue
                 s.add(
                     "zone" if z["state"] == "candidate" else "unresolved_zone",
-                    [z["rings"]],
+                    parts,
                     mm=z.get("mm"),
                     labels=z["tags"],
                     state=z["state"],
+                    **({"parent_zones": z["parents"]} if "parents" in z else {}),
                 )
             for tag in data["levels"]["records"][page]:
                 if tag["state"] != "legend":

@@ -4,6 +4,7 @@ import type { CadMonolithSheetRead } from '@quantor/api-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
+import { maskRect, resolveMaskLink, type MaskLink } from '@/lib/cad/mask-review';
 import {
   classifyMonolithLayer,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
@@ -27,6 +28,8 @@ interface IUseWorkspaceCadMonolithInput {
   readonly pageIndex: number | null;
   /** Флаг `cad.export` включён и ревизия открыта. */
   readonly load: boolean;
+  readonly onOpenPage: (target: number) => void;
+  readonly onFit: (rect: ReturnType<typeof maskRect>) => void;
 }
 
 export interface IWorkspaceCadMonolithState {
@@ -50,9 +53,14 @@ export const useWorkspaceCadMonolith = ({
   revisionId,
   pageIndex,
   load,
+  onOpenPage,
+  onFit,
 }: IUseWorkspaceCadMonolithInput): IWorkspaceCadMonolithState => {
   const [visible, setVisible] = useState(true);
-  const [focus, setFocus] = useState({ version: '', id: '' });
+  const [focus, setFocus] = useState<{ version: string; id: string; target?: MaskLink }>({
+    version: '',
+    id: '',
+  });
   const [layers, setLayers] = useState<Readonly<Record<MonolithLayerKey, boolean>>>(
     DEFAULT_MONOLITH_VISIBLE_LAYERS,
   );
@@ -60,6 +68,7 @@ export const useWorkspaceCadMonolith = ({
   const sheetsQuery = useCadMonolithSheets(projectId, revisionId, load);
   const monolithPageIndex = pageIndex !== null ? pageIndex + 1 : null;
   const latestJob = sheetsQuery.data?.latest_job ?? null;
+  const snapshotId = latestJob?.stage_mode === 'mask_snapshot' ? latestJob.job_id : undefined;
   const jobActive = latestJob?.status === 'queued' || latestJob?.status === 'running';
 
   const sheetsByPageIndex = useMemo<ReadonlyMap<number, CadMonolithSheetRead>>(() => {
@@ -87,6 +96,7 @@ export const useWorkspaceCadMonolith = ({
     revisionId ?? '',
     shouldLoadMasks ? monolithPageIndex : null,
     shouldLoadMasks,
+    snapshotId,
   );
 
   const updateMutation = useUpdateCadMonolithSheet(projectId, revisionId ?? '');
@@ -146,8 +156,11 @@ export const useWorkspaceCadMonolith = ({
     return counts;
   }, [masksQuery.data]);
 
-  const version = `${revisionId}:${pageIndex}:${currentSheet?.updated_at}`;
-  const focusId = focus.version === version ? focus.id : '';
+  const version = `${revisionId}:${pageIndex}:${snapshotId ?? currentSheet?.updated_at}`;
+  const target = focus.version === version ? focus.target : undefined;
+  const linked =
+    target && masksQuery.data ? resolveMaskLink(masksQuery.data.elements, target) : undefined;
+  const focusId = linked?.id ?? (focus.version === version ? focus.id : '');
   const paintData = useMemo<IMonolithPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
     const axesCount = layerCounts.axes;
@@ -187,6 +200,18 @@ export const useWorkspaceCadMonolith = ({
     },
     focusId,
     onFocusMask: (id) => setFocus({ version, id }),
+    onRelatedMask: (target) => {
+      const next = Number(target.view.split('.')[0]) - 1;
+      if (!snapshotId || !sheetsByPageIndex.has(next)) return;
+      setFocus({ version: `${revisionId}:${next}:${snapshotId}`, id: '', target });
+      if (next !== pageIndex) onOpenPage(next);
+    },
+    onFitMask: (id) => {
+      const data = masksQuery.data;
+      const el = data?.elements.find((item) => item.id === id);
+      if (data && el) onFit(maskRect(data, el));
+      else if (!id) onFit(null);
+    },
     onNote: (text) =>
       updateMutation.mutate({
         pageIndex: currentSheet.page_index,
@@ -199,7 +224,11 @@ export const useWorkspaceCadMonolith = ({
     layerCounts,
     masks: masksQuery.data ?? null,
     masksLoading: hasOverlayData && masksQuery.isPending,
-    masksError: masksQuery.isError ? cadErrorText(masksQuery.error) : null,
+    masksError: masksQuery.isError
+      ? cadErrorText(masksQuery.error)
+      : target && masksQuery.data && !linked
+        ? 'Не удалось однозначно определить связанный контур'
+        : null,
     updating: updateMutation.isPending,
     updateError: updateMutation.isError ? cadErrorText(updateMutation.error) : null,
     onSetStatus: (status) => {
