@@ -509,11 +509,23 @@ def check_plan_masks(
     warning = {
         "no_hatch_consensus": "Другие листы не подтвердили общий стиль штриховки",
         "weak_hatch": "Штриховка листа не соответствует другим планам",
+        "fragment_plan": "Фрагмент плана: проверьте границы, стыки, проёмы и соседние захватки",
         "unstable_perimeter": "Не найден устойчивый замкнутый периметр плиты",
         "contact_perimeter": "Проверьте периметр плиты по контакту линий и опирание вертикалей",
     }.get(page.diagnostics.line_warning or "")
     if warning:
         notes.append(warning)
+    if page.diagnostics.view_fallback:
+        reason = {
+            "overlapping_views": "пересекаются рамки планов",
+            "missing_axis_line": "не все оси подтверждены линиями",
+            "unconfirmed_scale": "недостаточно размеров для проверки масштаба",
+            "scale_conflict": "размеры противоречат масштабу",
+            "incompatible_scales": "разные масштабы общей конструкции",
+            "incomplete_layers": "неполные слои конструкций",
+            "no_view_masks": "нет масок по локальным сеткам",
+        }.get(page.diagnostics.view_fallback, "не подтверждены контуры отдельных видов")
+        notes.append(f"Использован разбор целого листа: {reason}")
     conflicts = [e.id for e in page.elements if e.details.get("vertical_overlap") is True]
     if conflicts:
         notes.append("Пересечение вертикалей со ступенями: " + ", ".join(conflicts[:10]))
@@ -522,9 +534,15 @@ def check_plan_masks(
         notes.append(f"Проверьте вертикали за краем плиты: {outside}")
     if not plans:
         notes.append("Обработка целого листа: проверьте границы плана")
-    if not page.scale or not page.scale.confirmed or not page.scale.mm_per_pt:
+    views = page.diagnostics.region_candidates
+    for view in views:
+        if not view.axes:
+            notes.append(f"Вид {page.page}.{view.roi}: нет сетки осей")
+    if len(views) > 1 or any(len(view.building_axes) > 1 for view in views):
+        notes.append("Несколько видов или сеток: проверьте масштаб каждой сетки отдельно")
+    elif not page.scale or not page.scale.confirmed or not page.scale.mm_per_pt:
         notes.append("Масштаб не подтверждён")
-    if not page.axes or not page.axes.x_pt or not page.axes.y_pt:
+    if not views and (not page.axes or not page.axes.x_pt or not page.axes.y_pt):
         notes.append("Нет полной сетки осей листа")
     if page.sheet.kind is None:
         notes.append("Тип плана не определён")
@@ -534,7 +552,8 @@ def check_plan_masks(
     skipped = 0
     for element in page.elements:
         element.details.pop("view", None)
-        if element.element_class not in _PLATES | _UPRIGHTS:
+        structural = element.element_class in _PLATES | _UPRIGHTS
+        if not structural and "roi" not in element.details:
             continue
         if (
             len(size) != 2
@@ -548,11 +567,11 @@ def check_plan_masks(
                 for ring in part
             )
         ):
-            skipped += 1
+            skipped += int(structural)
             continue
         bounds = _element_bbox_norm(element, size, rotation)
         if bounds is None or _box_area(bounds) <= 0:
-            skipped += 1
+            skipped += int(structural)
             continue
         left, top, right, bottom = bounds
         matches = [
@@ -560,12 +579,13 @@ def check_plan_masks(
             for i, (x0, y0, x1, y1) in enumerate(plans or [[0.0, 0.0, 1.0, 1.0]], 1)
             if x0 <= left and top >= y0 and right <= x1 and bottom <= y1
         ]
-        if len(matches) != 1:
-            skipped += 1
+        if len(matches) != 1 or element.details.get("roi", matches[0]) != matches[0]:
+            skipped += int(structural)
             continue
         (roi,) = matches
         element.details["view"] = f"{page.page}.{roi}"
-        classes[roi].add(element.element_class)
+        if structural:
+            classes[roi].add(element.element_class)
     if skipped:
         notes.append(f"Не удалось однозначно включить в 3D контуров: {skipped}. Проверьте PDF")
     for roi, found in classes.items():

@@ -1,0 +1,295 @@
+"""Локальные маски КР: запускается только интерпретатором CAD после проверки осей ROI."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from collections import Counter
+from dataclasses import asdict
+from itertools import combinations
+from pathlib import Path
+from typing import TYPE_CHECKING, NotRequired, TypedDict
+
+if TYPE_CHECKING:
+    import pymupdf
+    from cad_monolith.dimension_ticks import Control
+    from cad_monolith.params import Params
+    from cad_monolith.scale import ScaleInfo
+
+
+class Grid(TypedDict):
+    x_pt: dict[str, float]
+    y_pt: dict[str, float]
+    rotation_deg: int
+
+
+class View(TypedDict):
+    roi: int
+    bounds_norm: list[float]
+    building_axes: dict[str, Grid]
+    primary_building: NotRequired[str]
+    line_confirmed_marks: list[str]
+    axes: Grid | None
+
+
+def local_control(tick: Control, xs: list[float], ys: list[float]) -> bool:
+    along, cross = (ys, xs) if tick.vertical else (xs, ys)
+    if all(min(abs(v - p) for v in along) <= 0.25 for p in (tick.start, tick.end)):
+        return True
+    return min(along) - 0.25 <= tick.start < tick.end <= max(along) + 0.25 and min(
+        cross
+    ) <= tick.track <= max(cross)
+
+
+def fit(
+    digits: list[float],
+    letters: list[float],
+    rotation: int,
+    labels: list[tuple[float, float, int]],
+    printed: list[int],
+    dimensions: list[Control],
+) -> tuple[ScaleInfo, dict[str, object]]:
+    import monolith_axis_scale as engine
+    from cad_monolith.dimension_ticks import consensus
+    from cad_monolith.scale import ScaleInfo
+
+    xs, ys = (letters, digits) if rotation == 90 else (digits, letters)
+    result = engine.fit_axis_grid_scale(
+        digits_coords=digits,
+        letters_coords=letters,
+        numeric_labels=labels,
+        rotation_deg=rotation,
+        printed_denominators=printed,
+    )
+    selected = [c for c in dimensions if local_control(c, xs, ys)]
+    check = consensus(selected, engine.REL_AGREE_TOL)
+    source = "axis_grid"
+    evidence: dict[str, object] = {"axis_fit": result}
+    k = result.get("mm_per_pdf_point_fitted")
+    if check:
+        ratio, used = check
+        evidence["dimensions"] = [asdict(c) for c in used]
+        denom = ratio * engine.PT_PER_INCH / engine.MM_PER_INCH
+        match = engine._matches_printed(denom, printed)
+        if match is False or (
+            k is not None and abs(ratio / k - 1) > engine.REL_AGREE_TOL
+        ):
+            raise ValueError("scale_conflict")
+        if k is None and match is True:
+            source = "dimension_chains"
+            k = round(ratio, 6)
+    if k is None or not engine.MIN_K_MM_PER_PT <= k <= engine.MAX_K_MM_PER_PT:
+        raise ValueError("unconfirmed_scale")
+    scale = ScaleInfo("confirmed", k, source, "dimension_checks_passed", None)
+    return scale, {**evidence, **scale.out()}
+
+
+def window(
+    page: pymupdf.Page, bounds: list[float]
+) -> tuple[float, float, float, float]:
+    import pymupdf
+
+    x, y, u, v = bounds
+    if not (0 <= x < u <= 1 and 0 <= y < v <= 1):
+        raise ValueError("invalid_bounds")
+    w, h = page.rect.width, page.rect.height
+    rect = pymupdf.Rect(x * w, y * h, u * w, v * h) * page.derotation_matrix
+    return rect.x0, rect.y0, rect.x1, rect.y1
+
+
+def process(
+    pdf: pymupdf.Document,
+    page: pymupdf.Page,
+    params: Params,
+    views: list[View],
+    exclusions: list[list[float]],
+    kind: str,
+) -> dict[str, object]:
+    import monolith_axis_scale as engine
+    import pymupdf
+    from cad_monolith.dimension_ticks import controls
+    from cad_monolith.geom import poly_rings
+    from cad_monolith.plan_masks import MaskProfile, extract
+    from cad_monolith.scale import load_scale, printed_scale_check
+    from shapely import box, union_all
+    from shapely.geometry import Polygon
+
+    windows = [window(page, v["bounds_norm"]) for v in views]
+    # Область без сетки сохраняется в диагностике, но масок не порождает.
+    active = [
+        win
+        for view, win in zip(views, windows, strict=True)
+        if view["axes"] is not None
+    ]
+    if any(box(*a).intersection(box(*b)).area > 0 for a, b in combinations(active, 2)):
+        raise ValueError("overlapping_views")
+    exclude = [window(page, bounds) for bounds in exclusions]
+    words = engine._extract_numeric_labels(page)
+    raw_denoms = printed_scale_check(page, load_scale(None, params), params)[
+        "printed_denominators"
+    ]
+    printed = [int(d) for d in raw_denoms] if isinstance(raw_denoms, list) else []
+    items: list[dict[str, object]] = []
+    counts: Counter[str] = Counter()
+    evidence: dict[str, object] = {}
+    single_scale = None
+    sources: set[str] = set()
+    for view, win in zip(views, windows, strict=True):
+        axes = view["axes"]
+        if axes is None:
+            continue
+        # У одиночной сетки без суффиксов нет ключа корпуса.
+        grids = view["building_axes"] or {"": axes}
+        clip = pymupdf.Rect(win)
+        labels = [word for word in words if word[:2] in clip]
+        ticks = controls(page, win)
+        scales = []
+        boxes = []
+        for building in sorted(
+            grids, key=lambda key: key != view.get("primary_building")
+        ):
+            grid = grids[building]
+            marks = grid["x_pt"].keys() | grid["y_pt"].keys()
+            if not marks.issubset(view["line_confirmed_marks"]):
+                raise ValueError("missing_axis_line")
+            x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
+            scale, check = fit(x, y, grid["rotation_deg"], labels, printed, ticks)
+            key = f"{view['roi']}.{building}" if building else str(view["roi"])
+            evidence[key] = check
+            scales.append(scale)
+            if grid["rotation_deg"] == 90:
+                x, y = y, x
+            boxes.append((min(x), min(y), max(x), max(y)))
+        # Общую плиту над несколькими сетками обрабатываем ровно один раз.
+        layers = extract(
+            pdf, page, win, exclude, boxes, scales, kind, params, MaskProfile()
+        )
+        sources.add(layers.source)
+        if len(views) == 1 and len(grids) == 1:
+            single_scale = scales[0].out()
+        if layers.notes:
+            raise ValueError("incomplete_layers")
+        if (
+            union_all(layers.openings)
+            .intersection(union_all(layers.slab + layers.vertical))
+            .area
+            > 0.001
+        ):
+            raise ValueError("overlapping_openings")
+        groups: list[tuple[str, list[Polygon]]] = [
+            ("foundation" if kind == "foundation" else "slab", layers.slab),
+            ("vertical", layers.vertical),
+            ("slab_hole", layers.openings),
+            ("review", [f.shape for f in layers.review]),
+        ]
+        for key, shapes in groups:
+            if (
+                key != "review"
+                and sum(g.area for g in shapes) - union_all(shapes).area > 0.001
+            ):
+                raise ValueError("overlapping_masks")
+            for index, shape in enumerate(shapes):
+                if shape.is_empty or not shape.is_valid:
+                    raise ValueError("invalid_polygon")
+                details: dict[str, object] = {"index": index, "roi": view["roi"]}
+                if key == "review":
+                    f = layers.review[index]
+                    details.update(reason=f.reason, origin=f.origin)
+                items.append(
+                    {
+                        "id": f"{view['roi']}-{key}-{index}",
+                        "class": key,
+                        "polygons_pt": [poly_rings(shape)],
+                        "details": details,
+                    }
+                )
+                counts[key] += 1
+    if not items:
+        raise ValueError("no_view_masks")
+    return {
+        "status": "ok",
+        "elements": items,
+        "totals": {key: {"n": n} for key, n in counts.items()},
+        "scale": single_scale,
+        "axes": views[0]["axes"] if single_scale else None,
+        "diagnostics": {
+            "view_scales": evidence,
+            "region_candidates": views,
+            "rotation": page.rotation,
+            "page_size_pt": [round(page.rect.width, 2), round(page.rect.height, 2)],
+        },
+        "sources": sorted(sources),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    for name in ("pdf", "generators", "params", "masks", "axes", "exclusions", "out"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    args = parser.parse_args()
+    sys.path[:0] = [
+        str(Path(__file__).resolve().parent),
+        str(args.generators / "cad_monolith"),
+    ]
+    import pymupdf
+    from cad_monolith import line_plans
+    from cad_monolith.params import load_params
+    from shapely.errors import ShapelyError
+
+    params = load_params(args.params)
+    axes = json.loads(args.axes.read_bytes())
+    masks = json.loads(args.masks.read_bytes())
+    exclusions = json.loads(args.exclusions.read_bytes())
+    with args.pdf.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if axes["generator_version"] != masks["generator_version"] or any(
+        d["source"]["pdf_sha256"] != digest or d["params"]["sha256"] != params.sha256
+        for d in (axes, masks)
+    ):
+        raise ValueError("different_input")
+    pages = {p["page"]: p for p in masks["pages"]}
+    with pymupdf.open(args.pdf) as pdf:
+        for record in axes["pages"]:
+            n = record["page"]
+            page = pdf[n - 1]
+            diag = record["diagnostics"]
+            if diag["rotation"] != page.rotation or diag["page_size_pt"] != [
+                round(page.rect.width, 2),
+                round(page.rect.height, 2),
+            ]:
+                raise ValueError("different_page_geometry")
+            if line_plans.is_line_plan(page):
+                continue
+            try:
+                updated = process(
+                    pdf,
+                    page,
+                    params,
+                    diag["region_candidates"],
+                    exclusions[str(n)],
+                    record["sheet"]["kind"],
+                )
+            except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
+                pages[n]["diagnostics"]["view_fallback"] = str(error)[:100]
+            else:
+                mode = (
+                    "revit_raster_tiles"
+                    if updated["sources"] == ["tiles"]
+                    else "vector_fill"
+                )
+                pages[n] = {
+                    **updated,
+                    "page": n,
+                    "sheet": {**record["sheet"], "mode": mode},
+                }
+    masks["pages"] = list(pages.values())
+    args.out.write_text(
+        json.dumps(masks, ensure_ascii=False, allow_nan=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    main()

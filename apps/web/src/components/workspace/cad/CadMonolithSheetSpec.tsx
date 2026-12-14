@@ -342,13 +342,20 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
       {masks?.region_grids?.length ? (
         <section className="text-xs">
           <strong>Оси по видам</strong>
-          {masks.region_grids.map(({ roi, building, axes, warnings }) => (
+          {masks.region_grids.map(({ roi, building, axes, warnings, mm_per_pt, scale_source }) => (
             <div key={`${roi}:${building}`}>
               Вид {roi}
               {building ? ` · корпус ${building}` : ''} —{' '}
               {axes
                 ? `X: ${Object.keys(axes.x_pt ?? {}).length}, Y: ${Object.keys(axes.y_pt ?? {}).length}`
                 : 'нет сетки'}
+              {mm_per_pt != null && (
+                <span>
+                  {' · '}
+                  {formatNumber(mm_per_pt, 4)} мм/пт PDF
+                  {scale_source === 'dimension_chains' ? ' по размерным цепочкам' : ' по осям'}
+                </span>
+              )}
               {warnings.length > 0 && <p>{warnings.join('; ')}</p>}
             </div>
           ))}

@@ -74,6 +74,9 @@ _ACCEPTED_SCALE_SOURCES: Final = frozenset({"dimension_chains", "axis_grid"})
 _ACCEPTED_SCALE_STATUS: Final = "dimension_checks_passed"
 _SCALE_REL_TOLERANCE: Final = 1e-3
 _VOLUME_PROFILE_ARTIFACT: Final = "volume_profile.json"
+_VIEW_MASKS_SCRIPT: Final = (
+    Path(__file__).resolve().parents[4] / "tools/cad_engine/monolith_view_masks.py"
+)
 
 
 def _requested_pages(job: Job) -> list[int] | None:
@@ -732,7 +735,11 @@ def _has_nul(value: object) -> bool:
 
 
 def _verified_output(
-    out_dir: Path, pages: list[int] | None, generator_version: object
+    out_dir: Path,
+    pages: list[int] | None,
+    generator_version: object,
+    *,
+    expected_input: tuple[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], MonolithPagesFile]:
     """Проверка `<out_dir>/monolith_pages.json`: путь, размер, схема, версия, страницы."""
     path = out_dir / cad_monolith.MONOLITH_PAGES_JSON
@@ -747,6 +754,14 @@ def _verified_output(
     raw = _read_json_file(path)
     if raw.get("schema") != MONOLITH_PAGES_SCHEMA or _has_nul(raw):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "monolith_pages.json вне контракта")
+    if expected_input is not None:
+        source, params = raw.get("source"), raw.get("params")
+        if (
+            not isinstance(source, dict)
+            or not isinstance(params, dict)
+            or (source.get("pdf_sha256"), params.get("sha256")) != expected_input
+        ):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Другой PDF или параметры локальных масок")
     try:
         document = MonolithPagesFile.model_validate(raw)
     except ValidationError as error:
@@ -768,6 +783,59 @@ def _verified_output(
             ErrorCode.CAD_ENGINE_FAILED, "monolith_pages.json содержит страницы вне задания"
         )
     return [{"name": path.name, "sha256": _sha256(path), "size": path.stat().st_size}], document
+
+
+def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -> None:
+    scales = page.diagnostics.view_scales
+    views = page.diagnostics.region_candidates
+    if not scales and not views:
+        return
+    keys = {f"{v.roi}.{key}" for v in views for key in v.building_axes}
+    keys.update(str(v.roi) for v in views if v.axes and not v.building_axes)
+    if (
+        not local
+        or local.diagnostics.region_candidates != views
+        or not keys
+        or scales.keys() != keys
+        or page.diagnostics.view_fallback
+        or any(
+            not s.confirmed
+            or s.source not in _ACCEPTED_SCALE_SOURCES
+            or s.engine_status != _ACCEPTED_SCALE_STATUS
+            or s.mm_per_pt is None
+            or s.mm_per_pt <= 0
+            for s in scales.values()
+        )
+    ):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Масштабы не соответствуют сеткам видов")
+    single = len(views) == len(keys) == 1
+    if page.scale != (next(iter(scales.values())) if single else None):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверный общий масштаб листа КР")
+
+
+def _sync_auto_masks(out_dir: Path, document: MonolithPagesFile) -> dict[str, object]:
+    """Записать отфильтрованные маски и привязки, сохранив исходные доказательства CLI."""
+    path = out_dir / cad_monolith.MONOLITH_PAGES_JSON
+    raw = _read_json_file(path)
+    for row, page in zip(raw["pages"], document.pages, strict=True):
+        elements = {el["id"]: el for el in row.get("elements", [])}
+        if len(elements) != len(row.get("elements", [])):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Повтор идентификатора маски КР")
+        if len(page.elements) != len(elements):
+            row["totals"] = {key: t.model_dump() for key, t in page.totals.items()}
+        row["elements"] = [{**elements[e.id], "details": e.details} for e in page.elements]
+        if page.diagnostics.page_size_pt:
+            row.setdefault("diagnostics", {}).update(
+                page_size_pt=page.diagnostics.page_size_pt, rotation=page.diagnostics.rotation
+            )
+    try:
+        data = json.dumps(raw, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except ValueError as exc:
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверная диагностика контуров КР") from exc
+    if len(data) > cad_service.MAX_JSON_ARTIFACT_BYTES:
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Превышен размер файла масок КР")
+    path.write_bytes(data)
+    return {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 async def execute_cad_monolith(
@@ -1101,9 +1169,10 @@ async def execute_cad_monolith(
                     "size": profile_out_path.stat().st_size,
                 }
             )
-            document, extra_qa_notes = _apply_region_filters(
-                document, region_contexts, extra_qa_notes
-            )
+            if stage_mode != "auto_masks":
+                document, extra_qa_notes = _apply_region_filters(
+                    document, region_contexts, extra_qa_notes
+                )
             overrides_obj = final_profile.get("overrides")
             overridden_keys = (
                 sorted(str(k) for k in overrides_obj) if isinstance(overrides_obj, dict) else []
@@ -1344,9 +1413,7 @@ async def execute_cad_monolith(
             region_pages = {
                 p.page: region_contexts[p.page].plan_regions_norm
                 for p in document.pages
-                if p.page in region_contexts
-                and region_contexts[p.page].plan_regions_norm
-                and (stage_mode == "axes_only" or len(p.diagnostics.page_size_pt) == 2)
+                if p.page in region_contexts and region_contexts[p.page].plan_regions_norm
             }
             if region_pages:
                 # Отдельный проход: в CLI масштаб листа несовместим с локальными сетками.
@@ -1401,6 +1468,77 @@ async def execute_cad_monolith(
         if stage_mode == "auto_masks":
             if not document.pages:
                 raise CadError(ErrorCode.CAD_ENGINE_FAILED, "В PDF не найдены планы конструкций КР")
+            generators = cad_pins.generators_root(settings)
+            if region_pages and generators is not None:
+                # Входом служат только проверенные локальные сетки этой попытки.
+                # Новый файл заменяет результат целиком, не суммируется с ним.
+                view_dir = attempt_dir / "view_masks"
+                view_dir.mkdir(mode=0o700)
+                excluded = view_dir / "excluded.json"
+                excluded.write_text(
+                    json.dumps({n: region_contexts[n].exclude_regions_norm for n in region_pages}),
+                    encoding="utf-8",
+                )
+                target = view_dir / cad_monolith.MONOLITH_PAGES_JSON
+                original = out_dir / cad_monolith.MONOLITH_PAGES_JSON
+                outcome = await _run_while_owned(
+                    session,
+                    job,
+                    owner,
+                    attempt,
+                    [
+                        settings.cad_engine_python.strip(),
+                        "-I",
+                        str(_VIEW_MASKS_SCRIPT),
+                        "--pdf",
+                        str(pdf),
+                        "--params",
+                        str(params_file),
+                        "--generators",
+                        str(generators),
+                        "--masks",
+                        str(original),
+                        "--axes",
+                        str(out_dir / "monolith_region_axes.json"),
+                        "--exclusions",
+                        str(excluded),
+                        "--out",
+                        str(target),
+                    ],
+                    limit_seconds=float(settings.cad_total_timeout_seconds),
+                    poll_interval=settings.worker_heartbeat_interval_seconds,
+                    memory_limit_mb=settings.cad_max_memory_mb,
+                )
+                if outcome is None:
+                    return job
+                code, output = outcome
+                if code != 0:
+                    raise _generator_failure(code, output)
+                _, updated = _verified_output(
+                    view_dir,
+                    effective_pages,
+                    job.payload.get("generator_version"),
+                    expected_input=(revision.source_sha256, params.sha256),
+                )
+                if {p.page for p in updated.pages} != {p.page for p in document.pages}:
+                    raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Изменился список листов КР")
+                document = updated
+                target.replace(original)
+                if not await _still_owned(session, job, owner, attempt):
+                    return job
+            if roi_document is not None:
+                # При неудаче общего поиска сетки CLI может вернуть только причину
+                # отказа. Взять размер из прохода по областям того же PDF.
+                by_page = {p.page: p for p in roi_document.pages}
+                for item in document.pages:
+                    _check_view_scales(item, by_page.get(item.page))
+                    if item.page in by_page and not item.diagnostics.page_size_pt:
+                        local = by_page[item.page].diagnostics
+                        item.diagnostics.page_size_pt = local.page_size_pt
+                        item.diagnostics.rotation = local.rotation
+            document, extra_qa_notes = _apply_region_filters(
+                document, region_contexts, extra_qa_notes
+            )
             extra_qa_notes = extra_qa_notes or {}
             force_needs_review = {p.page for p in document.pages}
             for page in document.pages:
@@ -1416,6 +1554,7 @@ async def execute_cad_monolith(
                     ErrorCode.CAD_ENGINE_FAILED,
                     "Нет контуров для 3D. Проверьте сетки, масштаб и штриховку.",
                 )
+            files[0] = await asyncio.to_thread(_sync_auto_masks, out_dir, document)
 
         job.payload = cad_progress.phase_event(
             job.payload,
@@ -1482,11 +1621,12 @@ async def execute_cad_monolith(
     axes_pages = sorted(
         page.page
         for page in document.pages
-        if page.axes is not None and page.axes.x_pt and page.axes.y_pt
+        if (page.axes is not None and page.axes.x_pt and page.axes.y_pt)
+        or (stage_mode == "auto_masks" and page.page in supported_pages)
     )
     scaled_pages = sorted(
         {page.page for page in document.pages if page.scale is not None and page.scale.confirmed}
-        | set(scale_files)
+        | (set(scale_files) if stage_mode != "auto_masks" else set())
     )
     result: dict[str, Any] = {
         "result_status": cad_monolith.RESULT_READY,

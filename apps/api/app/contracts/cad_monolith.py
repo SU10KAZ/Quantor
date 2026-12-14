@@ -224,6 +224,8 @@ class MonolithDiagnosticsFile(BaseModel):
     page_size_pt: list[float] = Field(default_factory=list)
     rotation: int = 0
     line_warning: str | None = None
+    view_fallback: str | None = None
+    view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(
         default_factory=list, max_length=64
@@ -391,6 +393,8 @@ class CadMonolithRegionGridRead(BaseModel):
     building: str | None
     axes: CadMonolithAxesRead | None
     warnings: list[str]
+    mm_per_pt: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    scale_source: str | None = None
 
 
 class CadMonolithMaskElementRead(BaseModel):

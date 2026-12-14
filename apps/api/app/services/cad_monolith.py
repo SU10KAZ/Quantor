@@ -521,6 +521,12 @@ async def publish_pages(
                     ErrorCode.CAD_ENGINE_FAILED, "Разные рамки листа и локальных осей"
                 )
             grids = _region_grids(local)
+            for grid in grids:
+                key = f"{grid.roi}.{grid.building}" if grid.building else str(grid.roi)
+                scale = page_item.diagnostics.view_scales.get(key)
+                if scale is not None:
+                    grid.mm_per_pt = scale.mm_per_pt
+                    grid.scale_source = scale.source
         elif not axes_only and plan_regions_norm and page_index in initial_keys:
             prior = await _read_stored_payload_or_none(storage, initial_keys[page_index])
             if (

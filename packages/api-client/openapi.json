@@ -10443,9 +10443,32 @@
             ],
             "title": "Building"
           },
+          "mm_per_pt": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mm Per Pt"
+          },
           "roi": {
             "title": "Roi",
             "type": "integer"
+          },
+          "scale_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale Source"
           },
           "warnings": {
             "items": {

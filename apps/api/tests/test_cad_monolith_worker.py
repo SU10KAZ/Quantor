@@ -19,7 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cad_worker import HANDLERS, monolith_ai_calibrate
+from app.cad_worker import HANDLERS, monolith_ai_calibrate, monolith_handler
 from app.cad_worker.handler import CadError
 from app.cad_worker.monolith_handler import (
     _apply_region_filters,
@@ -1030,9 +1030,11 @@ def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
     assert notes is not None and any("отсечено" in n for n in notes[1])
 
 
-@pytest.mark.parametrize("with_region", [False, True])
+@pytest.mark.parametrize(
+    "mode", ["no_region", "local", "fallback", "wrong_grid", "wrong_pdf", "unnamed"]
+)
 async def test_auto_masks_volume_to_building(
-    with_region: bool,
+    mode: str,
     db_session: AsyncSession,
     build_api: Callable[..., AsyncClient],
     fake_storage: FakeObjectStorage,
@@ -1041,6 +1043,50 @@ async def test_auto_masks_volume_to_building(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = monolith_settings(monolith_tools, tmp_path)
+    with_region = mode != "no_region"
+    if with_region:
+        settings = settings.model_copy(update={"cad_generators_root": str(monolith_tools.parent)})
+        if mode == "unnamed":
+            (monolith_tools / "run_monolith.py").write_text(
+                STUB.replace('"building_axes": {"1": grid}', '"building_axes": {}'),
+                encoding="utf-8",
+            )
+        # Имитация изолированного CAD-процесса без PDF-библиотек в API.
+        script = tmp_path / "views.py"
+        script.write_text(
+            f"mode = {mode!r}\n"
+            + """
+import hashlib, json, pathlib, sys
+def path(flag):
+    return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
+assert sys.flags.isolated
+data = json.loads(path("--masks").read_bytes())
+data["source"] = {"pdf_sha256": hashlib.sha256(path("--pdf").read_bytes()).hexdigest()}
+params = json.loads(path("--params").read_bytes())
+canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",",":"))
+data["params"] = {"sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+if mode == "wrong_pdf":
+    data["source"]["pdf_sha256"] = "0"*64
+assert json.loads(path("--exclusions").read_bytes()) == {"1":[]}
+page, = data["pages"]
+local, = json.loads(path("--axes").read_bytes())["pages"]
+if mode == "fallback":
+    page["diagnostics"]["view_fallback"] = "scale_conflict"
+else:
+    page["diagnostics"] = local["diagnostics"]
+    page["scale"] = {"source":"axis_grid","status":"confirmed","mm_per_pt":35.28,
+                     "engine_status":"dimension_checks_passed"}
+    key = "1.2" if mode == "wrong_grid" else "1.1"
+    if mode == "unnamed":
+        key = "1"
+    page["diagnostics"]["view_scales"] = {key:dict(page["scale"], dimensions=[1,2])}
+    page["elements"][0]["id"] = "local-wall"
+    page["elements"][0]["details"]["roi"] = 1
+path("--out").write_text(json.dumps(data),encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(monolith_handler, "_VIEW_MASKS_SCRIPT", script)
     _write_pins(
         tmp_path,
         monolith_tools / "params" / "v1.json",
@@ -1083,6 +1129,10 @@ async def test_auto_masks_volume_to_building(
         assert response.status_code == 202, response.text
         assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
         job = await _run_worker(db_session, fake_storage, settings, response.json()["job_id"])
+        if mode in ("wrong_grid", "wrong_pdf"):
+            assert job.status is JobStatus.FAILED
+            assert not (await api.get(f"{base}/sheets")).json()["sheets"]
+            return
         assert job.status is JobStatus.SUCCEEDED, job.error_message
         result = cad_service.result_of(job)
         assert result["model_pages"] == [1]
@@ -1101,6 +1151,20 @@ async def test_auto_masks_volume_to_building(
         masks = (await api.get(f"{base}/sheets/1/masks")).json()
         assert masks["elements"][0]["details"]["view"] == "1.1"
         assert bool(masks["region_grids"]) == with_region
+        artifact = next(a for a in result["artifacts"] if a["name"] == "monolith_pages.json")
+        raw = fake_storage.objects[artifact["key"]]
+        assert hashlib.sha256(raw).hexdigest() == result["monolith_pages_sha256"]
+        row = json.loads(raw)["pages"][0]
+        assert row["elements"][0]["details"] == masks["elements"][0]["details"]
+        if mode in ("local", "unnamed"):
+            assert masks["elements"][0]["id"] == "local-wall"
+            assert masks["region_grids"][0]["mm_per_pt"] == 35.28
+            grid_key = "1.1" if mode == "local" else "1"
+            assert row["diagnostics"]["view_scales"][grid_key]["dimensions"] == [1, 2]
+        if mode == "fallback":
+            assert masks["elements"][0]["id"] == "p1_w1"
+            assert masks["region_grids"][0]["mm_per_pt"] is None
+            assert any("противоречат масштабу" in note for note in sheets[0]["qa_notes"])
         assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
 
 

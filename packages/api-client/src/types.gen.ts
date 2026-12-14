@@ -5061,9 +5061,17 @@ export type CadMonolithRegionGridRead = {
      */
     building: string | null;
     /**
+     * Mm Per Pt
+     */
+    mm_per_pt?: number | null;
+    /**
      * Roi
      */
     roi: number;
+    /**
+     * Scale Source
+     */
+    scale_source?: string | null;
     /**
      * Warnings
      */
