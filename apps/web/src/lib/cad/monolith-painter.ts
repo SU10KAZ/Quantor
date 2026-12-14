@@ -370,8 +370,13 @@ const prepareGrid = (
     let [u1, v1] = normalizeMonolithPoint(x1, y1, pageWidth, pageHeight, masks.rotation);
     if (roi) {
       const [left, top, right, bottom] = roi;
-      if (Math.max(u0, u1) < left || Math.min(u0, u1) > right ||
-          Math.max(v0, v1) < top || Math.min(v0, v1) > bottom) return;
+      if (
+        Math.max(u0, u1) < left ||
+        Math.min(u0, u1) > right ||
+        Math.max(v0, v1) < top ||
+        Math.min(v0, v1) > bottom
+      )
+        return;
       u0 = clamp(u0, left, right);
       u1 = clamp(u1, left, right);
       v0 = clamp(v0, top, bottom);
@@ -409,7 +414,9 @@ const prepareGrid = (
   return lines;
 };
 
-export const monolithAxisLines = (masks: CadMonolithSheetMasksRead): readonly IPreparedAxisLine[] => {
+export const monolithAxisLines = (
+  masks: CadMonolithSheetMasksRead,
+): readonly IPreparedAxisLine[] => {
   if (!masks.region_grids?.length) return prepareGrid(masks);
   return masks.region_grids.flatMap(({ roi, axes }) => {
     const bounds = masks.plan_regions_norm?.[roi - 1];

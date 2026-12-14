@@ -227,10 +227,18 @@ describe('monolithAxisLines', () => {
     const masks: CadMonolithSheetMasksRead = {
       ...sampleMasks(90),
       axes: { x_pt: { legacy: 250 } },
-      plan_regions_norm: [[0.1, 0.1, 0.5, 0.7], [0.6, 0.2, 0.9, 0.9]],
+      plan_regions_norm: [
+        [0.1, 0.1, 0.5, 0.7],
+        [0.6, 0.2, 0.9, 0.9],
+      ],
       region_grids: [
         { roi: 1, building: '1', axes: { x_pt: { A: 200 } }, warnings: [] },
-        { roi: 2, building: '2', axes: { x_pt: { A: 250, B: 100 }, rotation_deg: 90 }, warnings: [] },
+        {
+          roi: 2,
+          building: '2',
+          axes: { x_pt: { A: 250, B: 100 }, rotation_deg: 90 },
+          warnings: [],
+        },
         { roi: 2, building: null, axes: null, warnings: ['Нет ряда'] },
       ],
     };

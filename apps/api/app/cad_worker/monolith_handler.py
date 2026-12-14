@@ -660,8 +660,14 @@ def _argv(
     regions_file: Path | None = None,
 ) -> list[str]:
     if regions_file is not None and (
-        stage_mode != "axes_only" or not supports_axes_only or not pages or scale_files
-        or hints_file or render_overlay_dir or calibrate_dir or profile_file
+        stage_mode != "axes_only"
+        or not supports_axes_only
+        or not pages
+        or scale_files
+        or hints_file
+        or render_overlay_dir
+        or calibrate_dir
+        or profile_file
     ):
         raise CadError(ErrorCode.CAD_PARAMS_INVALID, "Несовместимый режим --plan-regions")
     python, runner = settings.cad_engine_python.strip(), cad_monolith.runner_path(settings)
@@ -811,7 +817,8 @@ async def execute_cad_monolith(
             params = cad_monolith.load_params(settings)
             pin = (
                 cad_pins.load_generator_pin(settings, "cad_monolith")
-                if stage_mode == "axes_only" else None
+                if stage_mode == "axes_only"
+                else None
             )
             supports_axes_only = pin is not None and pin.supports_axes_only
         except DomainError as error:
@@ -1302,10 +1309,18 @@ async def execute_cad_monolith(
                     )
                     roi_pages = sorted(region_pages)
                     outcome = await _run_while_owned(
-                        session, job, owner, attempt,
+                        session,
+                        job,
+                        owner,
+                        attempt,
                         _argv(
-                            settings, source=pdf, params=params_file, out_dir=roi_out,
-                            pages=roi_pages, stage_mode=stage_mode, supports_axes_only=True,
+                            settings,
+                            source=pdf,
+                            params=params_file,
+                            out_dir=roi_out,
+                            pages=roi_pages,
+                            stage_mode=stage_mode,
+                            supports_axes_only=True,
                             regions_file=roi_in,
                         ),
                         limit_seconds=float(settings.cad_total_timeout_seconds),
@@ -1322,7 +1337,8 @@ async def execute_cad_monolith(
                     )
                     supported_pages = _check_region_axes(roi_document, region_pages)
                     multi_grid_pages = [
-                        p.page for p in roi_document.pages
+                        p.page
+                        for p in roi_document.pages
                         if len(p.diagnostics.region_candidates) > 1
                         or any(len(v.building_axes) > 1 for v in p.diagnostics.region_candidates)
                     ]

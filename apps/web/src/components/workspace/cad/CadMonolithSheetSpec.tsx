@@ -335,8 +335,11 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
           <strong>Оси по видам</strong>
           {masks.region_grids.map(({ roi, building, axes, warnings }) => (
             <div key={`${roi}:${building}`}>
-              Вид {roi}{building ? ` · корпус ${building}` : ''} —{' '}
-              {axes ? `X: ${Object.keys(axes.x_pt ?? {}).length}, Y: ${Object.keys(axes.y_pt ?? {}).length}` : 'нет сетки'}
+              Вид {roi}
+              {building ? ` · корпус ${building}` : ''} —{' '}
+              {axes
+                ? `X: ${Object.keys(axes.x_pt ?? {}).length}, Y: ${Object.keys(axes.y_pt ?? {}).length}`
+                : 'нет сетки'}
               {warnings.length > 0 && <p>{warnings.join('; ')}</p>}
             </div>
           ))}

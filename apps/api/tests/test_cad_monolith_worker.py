@@ -246,7 +246,10 @@ def monolith_tools(tmp_path: Path) -> Path:
 
 
 def _write_pins(
-    tmp_path: Path, params: Path | None, *, supports_axes_only: object = None,
+    tmp_path: Path,
+    params: Path | None,
+    *,
+    supports_axes_only: object = None,
     supports_plan_regions: bool = False,
 ) -> str:
     generators: dict[str, Any] = {"path": "generators"}
@@ -1038,8 +1041,10 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
     settings = monolith_settings(monolith_tools, tmp_path)
     if native_regions:
         _write_pins(
-            tmp_path, monolith_tools / "params" / "v1.json",
-            supports_axes_only=True, supports_plan_regions=True,
+            tmp_path,
+            monolith_tools / "params" / "v1.json",
+            supports_axes_only=True,
+            supports_plan_regions=True,
         )
     ctx = make_context()
     async with build_api(ctx, settings=settings) as api:
@@ -1122,7 +1127,7 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
         assert masks_axes["scale_confirmed"] is True
         assert masks_axes["plan_regions_norm"] == [[0.0, 0.0, 0.70, 0.75]]
         if native_regions:
-            grid, = masks_axes["region_grids"]
+            (grid,) = masks_axes["region_grids"]
             assert (grid["roi"], grid["building"], grid["warnings"]) == (1, "1", [])
             assert grid["axes"]["x_pt"] == masks_axes["axes"]["x_pt"]
             assert not grid["axes"]["x_mm"]

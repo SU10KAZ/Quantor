@@ -508,13 +508,15 @@ async def publish_pages(
                     else None
                 )
                 if existing_payload is not None:
-                    if page_size_pt and existing_payload.page_size_pt and (
-                        page_size_pt != existing_payload.page_size_pt
-                        or rotation != existing_payload.rotation
-                    ):
-                        raise DomainError(
-                            ErrorCode.CAD_ENGINE_FAILED, "Разные рамки масок и осей"
+                    if (
+                        page_size_pt
+                        and existing_payload.page_size_pt
+                        and (
+                            page_size_pt != existing_payload.page_size_pt
+                            or rotation != existing_payload.rotation
                         )
+                    ):
+                        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Разные рамки масок и осей")
                     mask_elements = list(existing_payload.elements)
                     if not page_size_pt and existing_payload.page_size_pt:
                         page_size_pt = list(existing_payload.page_size_pt)
@@ -668,7 +670,8 @@ async def publish_pages(
                     except (ObjectNotFoundError, DomainError):
                         previous = None
                     same_approved = previous == item.mask_bytes and (
-                        axes_only or (
+                        axes_only
+                        or (
                             existing.counts == item.counts
                             and existing.areas_m2 == item.areas_m2
                             and existing.building_keys == item.building_keys
@@ -1022,8 +1025,11 @@ async def list_revision_sheets(
         len(ai_reviewed_pages_set & target_pages) if target_pages else len(ai_reviewed_pages_set)
     )
     reconciliation_unlocked = (
-        bool(rows) and not running_modes and stage1_both == total_target
-        and approved_count == total_target and masked_pages == total_target
+        bool(rows)
+        and not running_modes
+        and stage1_both == total_target
+        and approved_count == total_target
+        and masked_pages == total_target
     )
     reconciliation_frozen = not reconciliation_unlocked
 
