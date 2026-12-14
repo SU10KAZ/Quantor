@@ -85,6 +85,32 @@ class CadBaseSlabRead(BaseModel):
     volume_m3: float
 
 
+class CadFloorJointRead(BaseModel):
+    """Капители на своей плите и вертикали до следующей плиты того же корпуса."""
+
+    grid: str
+    floor: int
+    view: str
+    capital_count: int
+    recovered_count: int
+    capital_extra_m3: float | None
+    upper_view: str | None
+    gap_mm: int | None
+    vertical_count: int
+    gross_m3: float | None
+    overlap_m3: float | None
+    vertical_net_m3: float | None
+    upper_net_m3: float | None
+
+
+class CadJointScenarioRead(BaseModel):
+    floors: list[CadFloorJointRead]
+    capital_extra_m3: float | None
+    vertical_net_m3: float | None
+    overlap_m3: float | None
+    upper_net_m3: float | None
+
+
 class CadSlabEstimateRead(BaseModel):
     revision_id: UUID
     job_id: UUID
@@ -95,6 +121,8 @@ class CadSlabEstimateRead(BaseModel):
     rows: list[CadBaseSlabRead]
     excluded: dict[str, str]
     subtotal_m3: float | None
+    joints: CadJointScenarioRead | None = None
+    review_plans: list[CadBaseSlabRead] = Field(default_factory=list)
 
 
 class CadSlabExportRequest(BaseModel):

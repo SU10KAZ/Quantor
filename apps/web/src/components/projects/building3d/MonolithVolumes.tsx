@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadMonolithVolumeRead } from '@quantor/api-client';
+import type { CadJointScenarioRead, CadMonolithVolumeRead } from '@quantor/api-client';
 import { useState } from 'react';
 
 import { Button, SkeletonRows } from '@/components/ui';
@@ -19,6 +19,81 @@ interface Props {
 }
 
 const fmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const quantity = (n: number | null) => (n === null ? '—' : fmt.format(n));
+
+function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: number) => void }) {
+  const rows = data.floors;
+  const link = (view: string) => (
+    <Button compact onClick={() => open(Number(view.split('.')[0]))}>
+      {view}
+    </Button>
+  );
+  return (
+    <div className="space-y-2 border-l-2 border-border pl-3">
+      <p className="font-medium">
+        Капители сверх плит: {quantity(data.capital_extra_m3)} м³ · Вертикали по нижнему сечению:{' '}
+        {quantity(data.vertical_net_m3)} м³
+      </p>
+      <p>
+        Вычтены пересечения с капителями: {quantity(data.overlap_m3)} м³. Альтернатива по верхнему
+        сечению: {quantity(data.upper_net_m3)} м³. Варианты не складываются.
+      </p>
+      <details>
+        <summary className="cursor-pointer">
+          Примыкания · рассчитано интервалов:{' '}
+          {rows.filter((r) => r.vertical_net_m3 !== null).length}
+        </summary>
+        <p className="my-2 max-w-4xl text-muted">
+          Добавка вниз относится к плите текущего этажа. Вертикали идут от её верха до низа
+          следующей плиты за вычетом пересечения с её капителями. Проверьте высоты по разрезам и
+          изменение сечений. При пропуске этажа объём вертикалей не определён.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full whitespace-nowrap text-right tabular">
+            <thead className="text-muted">
+              <tr>
+                {[
+                  'Корпус / этаж',
+                  'Вид',
+                  'Капители / восстановлено',
+                  'Добавка, м³',
+                  'Следующий вид',
+                  'Просвет, мм',
+                  'Вычет, м³',
+                  'По низу, м³',
+                  'По верху, м³',
+                ].map((h) => (
+                  <th key={h} className="px-2 py-1">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={`${r.grid}/${r.floor}`} className="border-t border-border">
+                  <td>
+                    {r.grid} / {r.floor}
+                  </td>
+                  <td>{link(r.view)}</td>
+                  <td>
+                    {r.capital_count} / {r.recovered_count}
+                  </td>
+                  <td>{quantity(r.capital_extra_m3)}</td>
+                  <td>{r.upper_view ? link(r.upper_view) : '—'}</td>
+                  <td>{r.gap_mm ?? '—'}</td>
+                  <td>{quantity(r.overlap_m3)}</td>
+                  <td>{quantity(r.vertical_net_m3)}</td>
+                  <td>{quantity(r.upper_net_m3)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  );
+}
 
 function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVolumeRead }) {
   const query = useSlabEstimate(projectId, volume);
@@ -37,10 +112,29 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
   return (
     <div className="my-2 space-y-2">
       <p className="font-medium">
-        {data.subtotal_m3 === null ? 'Объём не определён' : `${fmt.format(data.subtotal_m3)} м³`}
+        {data.subtotal_m3 === null
+          ? 'Объём не определён'
+          : `Базовые плиты: ${fmt.format(data.subtotal_m3)} м³`}
         {' · '}
         {data.mode === 'floor_assembly' ? 'По этажам' : 'По отдельным планам'}
       </p>
+      {data.joints && <Joints data={data.joints} open={(n) => onOpen(volume.revision_id, n)} />}
+      {data.review_plans && data.review_plans.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-warning">
+            Маски вне суммы · проверьте край плиты, шахты и лестничные проёмы
+          </p>
+          {data.review_plans.map((r) => (
+            <p key={r.view}>
+              <Button compact onClick={() => onOpen(volume.revision_id, r.page)}>
+                {r.view}
+              </Button>{' '}
+              Верх {r.top_mm} мм · {fmt.format(r.area_m2)} м² × {r.thickness_mm} мм · условно{' '}
+              {fmt.format(r.volume_m3)} м³
+            </p>
+          ))}
+        </div>
+      )}
       {data.rows.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full whitespace-nowrap text-right tabular">
@@ -145,11 +239,12 @@ export function MonolithVolumes(props: Props) {
   const shown = volumes.filter((v) => all || v.suggested || !v.can_start || v.status || marked(v));
   return (
     <section className="min-h-0 flex-1 overflow-auto p-4 text-sm md:p-6">
-      <h1 className="text-lg font-semibold">Монолит · базовые плиты</h1>
+      <h1 className="text-lg font-semibold">Монолит · плиты и примыкания</h1>
       <p className="my-2 max-w-4xl text-muted">
         Предварительный расчёт. Для отдельных планов считаем один экземпляр с постоянной толщиной по
         марке. Отверстия вычитаются по внутренним кольцам. Проверьте стыки, повторы и границы зон.
-        Стены, колонны, фундаменты, балки, капители, лестницы и парапеты в объём не входят.
+        Для поэтажных сборок с масками отдельно показаны капители и вертикали. Фундаменты, балки,
+        лестницы и парапеты в расчёт не входят.
       </p>
       <div className="my-4 flex flex-wrap items-center gap-3">
         {canStart && (

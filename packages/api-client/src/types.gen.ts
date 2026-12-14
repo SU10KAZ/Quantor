@@ -4101,6 +4101,66 @@ export type CadFloor3dWindowRead = {
 };
 
 /**
+ * CadFloorJointRead
+ *
+ * Капители на своей плите и вертикали до следующей плиты того же корпуса.
+ */
+export type CadFloorJointRead = {
+    /**
+     * Capital Count
+     */
+    capital_count: number;
+    /**
+     * Capital Extra M3
+     */
+    capital_extra_m3: number | null;
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Gap Mm
+     */
+    gap_mm: number | null;
+    /**
+     * Grid
+     */
+    grid: string;
+    /**
+     * Gross M3
+     */
+    gross_m3: number | null;
+    /**
+     * Overlap M3
+     */
+    overlap_m3: number | null;
+    /**
+     * Recovered Count
+     */
+    recovered_count: number;
+    /**
+     * Upper Net M3
+     */
+    upper_net_m3: number | null;
+    /**
+     * Upper View
+     */
+    upper_view: string | null;
+    /**
+     * Vertical Count
+     */
+    vertical_count: number;
+    /**
+     * Vertical Net M3
+     */
+    vertical_net_m3: number | null;
+    /**
+     * View
+     */
+    view: string;
+};
+
+/**
  * CadFrameRead
  *
  * Кадр координат DXF (мм) -> PDF (pt от левого верхнего угла страницы).
@@ -4482,6 +4542,32 @@ export type CadJobSummaryRead = {
      * View
      */
     view: number | null;
+};
+
+/**
+ * CadJointScenarioRead
+ */
+export type CadJointScenarioRead = {
+    /**
+     * Capital Extra M3
+     */
+    capital_extra_m3: number | null;
+    /**
+     * Floors
+     */
+    floors: Array<CadFloorJointRead>;
+    /**
+     * Overlap M3
+     */
+    overlap_m3: number | null;
+    /**
+     * Upper Net M3
+     */
+    upper_net_m3: number | null;
+    /**
+     * Vertical Net M3
+     */
+    vertical_net_m3: number | null;
 };
 
 /**
@@ -7471,10 +7557,15 @@ export type CadSlabEstimateRead = {
      * Job Id
      */
     job_id: string;
+    joints?: CadJointScenarioRead | null;
     /**
      * Mode
      */
     mode: 'single_plan' | 'floor_assembly';
+    /**
+     * Review Plans
+     */
+    review_plans?: Array<CadBaseSlabRead>;
     /**
      * Revision Id
      */

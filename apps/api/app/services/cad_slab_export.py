@@ -37,8 +37,13 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
             "Задание",
             "SHA-256 PDF",
             "SHA-256 масок",
+            "Капители сверх плит, м³",
+            "Вычтено из вертикалей, м³",
+            "Вертикали по низу, м³",
+            "Альтернатива по верху, м³",
+            "Интервалов по низу",
         ],
-        [9, 54, 28, 24, 11, 15, 40, 40, 70, 70],
+        [9, 54, 28, 24, 11, 15, 40, 40, 70, 70, 28, 29, 26, 30, 23],
     )
     slabs = _sheet(
         book,
@@ -58,6 +63,33 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
         [9, 12, 12, 16, 10, 15, 17, 22, 18, 18],
     )
     exclusions = _sheet(book, "Исключения", ["Том", "Лист или вид", "Причина"], [9, 18, 92])
+    joints = _sheet(
+        book,
+        "Примыкания",
+        [
+            "Том",
+            "Корпус",
+            "Этаж",
+            "Вид",
+            "Капители",
+            "Из них восстановлено",
+            "Добавка вниз, м³",
+            "Следующий вид",
+            "Просвет, мм",
+            "Вертикальные маски",
+            "До вычета, м³",
+            "Вычет, м³",
+            "По низу, м³",
+            "Альтернатива по верху, м³",
+        ],
+        [9, 12, 10, 12, 14, 24, 21, 18, 16, 23, 17, 15, 17, 30],
+    )
+    checks = _sheet(
+        book,
+        "Маски вне суммы",
+        ["Том", "Вид", "Верх, мм", "Толщина, мм", "Кольца", "Маска, м²", "Условно, м³", "Проверка"],
+        [9, 12, 16, 16, 12, 18, 18, 92],
+    )
     for i, (filename, result) in enumerate(results, 1):
         summary.append(
             [
@@ -71,6 +103,13 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
                 str(result.job_id),
                 result.source_sha256,
                 result.inputs_sha256,
+                result.joints.capital_extra_m3 if result.joints else None,
+                result.joints.overlap_m3 if result.joints else None,
+                result.joints.vertical_net_m3 if result.joints else None,
+                result.joints.upper_net_m3 if result.joints else None,
+                sum(r.vertical_net_m3 is not None for r in result.joints.floors)
+                if result.joints
+                else None,
             ]
         )
         summary.cell(i + 1, 2).data_type = "s"
@@ -92,13 +131,53 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
             )
         for view, reason in result.excluded.items():
             exclusions.append([i, view, reason])
-    for sheet in (summary, slabs, exclusions):
+        if result.joints:
+            for floor in result.joints.floors:
+                joints.append(
+                    [
+                        i,
+                        floor.grid,
+                        floor.floor,
+                        floor.view,
+                        floor.capital_count,
+                        floor.recovered_count,
+                        floor.capital_extra_m3,
+                        floor.upper_view,
+                        floor.gap_mm,
+                        floor.vertical_count,
+                        floor.gross_m3,
+                        floor.overlap_m3,
+                        floor.vertical_net_m3,
+                        floor.upper_net_m3,
+                    ]
+                )
+        for r in result.review_plans:
+            checks.append(
+                [
+                    i,
+                    r.view,
+                    r.top_mm,
+                    r.thickness_mm,
+                    r.holes,
+                    r.area_m2,
+                    r.volume_m3,
+                    result.excluded[str(r.page)],
+                ]
+            )
+    for sheet in (summary, slabs, exclusions, joints, checks):
+        if sheet in (joints, checks) and sheet.max_row == 1:
+            book.remove(sheet)
+            continue
         sheet.auto_filter.ref = sheet.dimensions
     summary.append([])
     for text in (
         "Сценарий проверки, без инженерной приёмки. Не ВОР.",
-        "Только базовые плиты. Без вертикалей, фундаментов, балок, капителей, лестниц и парапетов.",
+        "Базовые плиты, капители и вертикали показаны отдельно. "
+        "Без фундаментов, балок, лестниц и парапетов.",
         "Для отдельных планов толщина по локальной марке условно распространена на весь контур.",
+        "Примыкания: добавка капителей своей плиты вниз. "
+        "В вертикалях вычтена добавка следующей плиты.",
+        "По низу и по верху — альтернативы, не складывать. Сверьте сечения и высоты по разрезам.",
         "Не суммируйте тома до проверки стыков и повторов. Пустая ячейка — нет расчёта.",
     ):
         summary.append([None, text])

@@ -22,11 +22,27 @@ from app.contracts.cad_slab_preview import (
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import CadMonolithSheet, Document, DocumentRevision, Job, Project
-from app.services import cad, cad_monolith, cad_slab_preview, sheet_passports
+from app.services import (
+    cad,
+    cad_floor_joints,
+    cad_mask_import,
+    cad_monolith,
+    cad_slab_preview,
+    sheet_passports,
+)
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 _KR = re.compile(r"(?<![а-яa-z])(?:кр|kr|кж|kzh)(?:\d+)?(?![а-яa-z])|конструктивные решения", re.I)
+_TEXT_VOLUME = re.compile(
+    r"(?<![а-яёa-z])(?:р?пз|рр)(?![а-яёa-z])|пояснительн\w*[\s_]+записк|узлы[\s_]+и[\s_]+детали",
+    re.I,
+)
 _PARTS = TypeAdapter(list[cad_slab_preview.Part])
+
+
+def _suggested(discipline: str | None, name: str, filename: str) -> bool:
+    title = f"{name} {filename}"
+    return bool(_KR.search((discipline or "").strip() or title) and not _TEXT_VOLUME.search(title))
 
 
 async def volumes(session: AsyncSession, project: Project) -> list[CadMonolithVolumeRead]:
@@ -77,11 +93,7 @@ async def volumes(session: AsyncSession, project: Project) -> list[CadMonolithVo
                 revision_id=rev.id,
                 filename=rev.source_filename,
                 source_sha256=rev.source_sha256,
-                suggested=bool(
-                    _KR.search(doc.discipline or "")
-                    if doc.discipline
-                    else _KR.search(f"{doc.display_name} {rev.source_filename}")
-                ),
+                suggested=_suggested(doc.discipline, doc.display_name, rev.source_filename),
                 can_start=not active and not count and not published,
                 status=job.status.value if job else None,
                 published_job_id=published.id if published else None,
@@ -131,10 +143,17 @@ def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
         return "Отметка марки не подтверждена заголовком"
     if "фрагмент" in (page.sheet.title or "").casefold():
         return "Требуется проверка стыков фрагментов"
+    return _measured(page, view, scale.mm_per_pt, frame.top_mm, frame.thickness_mm)
+
+
+def _measured(
+    page: MonolithPageFile, view: str, scale: float, top: int, thickness: int
+) -> CadBaseSlabRead | str:
+    slab = next(e for e in page.elements if e.element_class == "slab")
     try:
         (rings,) = _PARTS.validate_python(slab.polygons_pt)
         areas = [cad_slab_preview._area(ring) for ring in rings]
-        net = (areas[0] - math.fsum(areas[1:])) * scale.mm_per_pt**2 / 1e6
+        net = (areas[0] - math.fsum(areas[1:])) * scale**2 / 1e6
     except ValueError:
         return "Проверьте кольца плиты"
     if not math.isfinite(net) or net <= 0:
@@ -144,12 +163,79 @@ def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
         view=view,
         grid=None,
         floor=None,
-        top_mm=frame.top_mm,
-        thickness_mm=frame.thickness_mm,
+        top_mm=top,
+        thickness_mm=thickness,
         holes=len(rings) - 1,
         area_m2=net,
-        volume_m3=net * frame.thickness_mm / 1000,
+        volume_m3=net * thickness / 1000,
     )
+
+
+def _line_candidate(page: MonolithPageFile, snapshot: str) -> CadBaseSlabRead | str:
+    """Линейный срез: оценка одной маски только в исключениях, без суммы."""
+    if page.sheet.kind != "combined" or page.status != "ready" or page.diagnostics.view_fallback:
+        return "Нет проверенных толщин и отметок для сборки"
+    slabs = [e for e in page.elements if e.element_class == "slab"]
+    labels = [e for e in page.elements if e.element_class == "depth_label"]
+    if len(slabs) != 1 or len(labels) != 1 or len(slabs[0].polygons_pt) != 1:
+        return "Проверьте контуры и зоны толщины"
+    slab, label = slabs[0], labels[0]
+    data = label.details
+    title = page.sheet.title or ""
+    view = f"{page.page}.1"
+    if any(
+        e.details.get("source") != "linework"
+        or e.details.get("view") != view
+        or e.details.get("snapshot") != snapshot
+        for e in (slab, label)
+    ):
+        return "Нет однозначной связи марки и вида"
+    if (
+        slab.details.get("experimental") is not False
+        or set(page.totals)
+        - {"slab", "slab_hole", "stairs", "shaft_review", "depth_label", "vertical"}
+        or "фрагмент" in title.casefold()
+    ):
+        return "Проверьте границы и вырезы плиты"
+    scale = page.scale
+    grids = page.diagnostics.region_candidates
+    if (
+        not scale
+        or not scale.confirmed
+        or scale.source != "axis_grid"
+        or not scale.mm_per_pt
+        or not 0 < scale.mm_per_pt <= 100000
+        or len(grids) != 1
+        or len(grids[0].building_axes) != 1
+        or grids[0].marker_warnings
+    ):
+        return "Проверьте масштаб и сетку вида"
+    mm, tops = data.get("mm"), data.get("tops")
+    if not isinstance(tops, list) or len(tops) != 1:
+        return "Сверьте таблицу отметок и порядок типовых этажей"
+    if (
+        data.get("state") != "inside"
+        or not isinstance(mm, int)
+        or not 10 <= mm <= 9999
+        or slab.details.get("tags") != [{"lines": [], "mm": mm, "tops": tops, "zone": None}]
+    ):
+        return "Проверьте привязку марки к контуру"
+    levels = re.findall(r"[+−-]\d{1,3}[.,]\d{3}(?!\d)", title)
+    if levels != tops:
+        return "Отметка марки не подтверждена заголовком"
+    top = int(levels[0].translate(str.maketrans("−", "-", ".,")))
+    return _measured(page, view, scale.mm_per_pt, top, mm)
+
+
+def _snapshot(
+    raw: bytes, digest: str, revision: DocumentRevision, pages: list[int]
+) -> cad_mask_import.MaskSet:
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Повреждён комплект масок")
+    bundle = cad_mask_import.MaskSet.model_validate_json(raw)
+    if sorted(cad_mask_import._validate(bundle, revision)) != pages:
+        raise ValueError("Изменился состав листов")
+    return bundle
 
 
 def _plans(
@@ -208,7 +294,31 @@ async def estimate(
     if not isinstance(sha, str) or not re.fullmatch("[a-f0-9]{64}", sha):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
     rows: list[CadBaseSlabRead] = []
+    review_plans: list[CadBaseSlabRead] = []
+    joints = None
     excluded: dict[str, str] = {}
+    bundle = None
+    if not auto:
+        key = (
+            f"workspaces/{project.workspace_id}/projects/{project.id}/revisions/{revision.id}"
+            f"/cad_monolith/{job.id}/inputs.json"
+        )
+        if result.get("mask_inputs_key") != key:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
+        try:
+            raw = await cad_monolith._read_storage_bytes(storage, key)
+            bundle = await asyncio.to_thread(_snapshot, raw, sha, revision, pages)
+            digest = (
+                hashlib.sha256(bundle.slabs.model_dump_json().encode()).hexdigest()
+                if bundle.slabs
+                else None
+            )
+            if digest != result.get("slabs_sha256"):
+                raise ValueError("Изменился срез плит")
+        except (ValueError, ObjectNotFoundError) as exc:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
+        except StorageUnavailableError as exc:
+            raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     if auto:
         name = cad_monolith.MONOLITH_PAGES_JSON
         artifact = cad.find_artifact(job, name)
@@ -223,11 +333,15 @@ async def estimate(
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте комплект масок") from exc
         except StorageUnavailableError as exc:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-    elif result.get("slabs_sha256"):
+    elif bundle and bundle.slabs:
         digest = result["slabs_sha256"]
         if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
         preview = await cad_slab_preview.read(storage, project, revision, digest)
+        try:
+            joints = await cad_floor_joints.calculate(session, bundle, preview)
+        except ValueError as exc:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте примыкания плит") from exc
         rows = [
             CadBaseSlabRead(
                 page=int(f.view.split(".")[0]),
@@ -249,16 +363,33 @@ async def estimate(
         for page in pages:
             if page not in covered:
                 excluded[str(page)] = "Нет плиты в поэтажном расчёте"
-    else:
-        excluded = {str(n): "Нет проверенных толщин и отметок для сборки" for n in pages}
+    elif bundle:
+        models = {
+            s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks and s.has_axes
+        }
+        for plan in bundle.document.pages:
+            candidate = (
+                _line_candidate(plan, bundle.snapshot)
+                if plan.page in models
+                else "Проверьте модель и оси"
+            )
+            if isinstance(candidate, str):
+                excluded[str(plan.page)] = candidate
+            else:
+                review_plans.append(candidate)
+                excluded[str(plan.page)] = (
+                    "Оценка по маске вне суммы: проверьте край плиты, шахты и лестничные проёмы"
+                )
     return CadSlabEstimateRead(
         revision_id=revision.id,
         job_id=job_id,
         source_sha256=revision.source_sha256,
         inputs_sha256=sha,
-        mode="single_plan" if auto else "floor_assembly",
+        mode="floor_assembly" if bundle and bundle.slabs else "single_plan",
         accepted=False,
         rows=rows,
         excluded=excluded,
         subtotal_m3=math.fsum(r.volume_m3 for r in rows) if rows else None,
+        joints=joints,
+        review_plans=review_plans,
     )

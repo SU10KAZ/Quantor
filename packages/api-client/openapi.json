@@ -8333,6 +8333,129 @@
         "title": "CadFloor3dWindowRead",
         "type": "object"
       },
+      "CadFloorJointRead": {
+        "description": "Капители на своей плите и вертикали до следующей плиты того же корпуса.",
+        "properties": {
+          "capital_count": {
+            "title": "Capital Count",
+            "type": "integer"
+          },
+          "capital_extra_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Extra M3"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "gap_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Mm"
+          },
+          "grid": {
+            "title": "Grid",
+            "type": "string"
+          },
+          "gross_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross M3"
+          },
+          "overlap_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlap M3"
+          },
+          "recovered_count": {
+            "title": "Recovered Count",
+            "type": "integer"
+          },
+          "upper_net_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper Net M3"
+          },
+          "upper_view": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper View"
+          },
+          "vertical_count": {
+            "title": "Vertical Count",
+            "type": "integer"
+          },
+          "vertical_net_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Net M3"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grid",
+          "floor",
+          "view",
+          "capital_count",
+          "recovered_count",
+          "capital_extra_m3",
+          "upper_view",
+          "gap_mm",
+          "vertical_count",
+          "gross_m3",
+          "overlap_m3",
+          "vertical_net_m3",
+          "upper_net_m3"
+        ],
+        "title": "CadFloorJointRead",
+        "type": "object"
+      },
       "CadFrameRead": {
         "description": "Кадр координат DXF (мм) -> PDF (pt от левого верхнего угла страницы).\n\n`pt = origin_pt + (x_mm, -y_mm) / mm_per_pdf_point`. Подтверждён, только если масштаб\nпрошёл размерную проверку и движок указал начало координат DXF на странице.",
         "properties": {
@@ -9244,6 +9367,70 @@
           "error_code"
         ],
         "title": "CadJobSummaryRead",
+        "type": "object"
+      },
+      "CadJointScenarioRead": {
+        "properties": {
+          "capital_extra_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Extra M3"
+          },
+          "floors": {
+            "items": {
+              "$ref": "#/components/schemas/CadFloorJointRead"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "overlap_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlap M3"
+          },
+          "upper_net_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upper Net M3"
+          },
+          "vertical_net_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Net M3"
+          }
+        },
+        "required": [
+          "floors",
+          "capital_extra_m3",
+          "vertical_net_m3",
+          "overlap_m3",
+          "upper_net_m3"
+        ],
+        "title": "CadJointScenarioRead",
         "type": "object"
       },
       "CadLatestWallsJobRead": {
@@ -15062,6 +15249,16 @@
             "title": "Job Id",
             "type": "string"
           },
+          "joints": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadJointScenarioRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mode": {
             "enum": [
               "single_plan",
@@ -15069,6 +15266,13 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "review_plans": {
+            "items": {
+              "$ref": "#/components/schemas/CadBaseSlabRead"
+            },
+            "title": "Review Plans",
+            "type": "array"
           },
           "revision_id": {
             "format": "uuid",

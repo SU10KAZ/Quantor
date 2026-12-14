@@ -9,11 +9,14 @@ from io import BytesIO
 import pytest
 from httpx import AsyncClient
 from openpyxl import load_workbook
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad_monolith import MonolithScaleMeta
 from app.models import DocumentRevision, Sheet, Workspace
+from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
-from app.services.cad_monolith_estimates import _plans
+from app.services.cad_monolith_estimates import _line_candidate, _plans, _suggested
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -293,3 +296,76 @@ def test_ambiguous_or_corrupt_slabs_are_rejected() -> None:
     revision.source_sha256 = "f" * 64
     with pytest.raises(ValueError, match="другого PDF"):
         assemble(_data(), revision)
+
+
+def test_suggest_plans_without_reports_or_detail_books() -> None:
+    assert _suggested(None, "", "П-КР2.ГЧ.К1.pdf")
+    assert _suggested("КЖ", "", "Перекрытия.pdf")
+    assert not _suggested("АР", "", "КР2.pdf")
+    for name in ("КР2-Ф-РПЗ-1", "КР2.ПЗ", "КР3.РР", "КЖ1.2_Узлы_и_детали"):
+        assert not _suggested(None, "", name + ".pdf")
+
+
+def test_linework_needs_one_level_in_title_and_matching_tag() -> None:
+    bundle = MaskSet.model_validate_json(_snapshot())
+    page = bundle.document.pages[0]
+    page.sheet.kind = "combined"
+    page.sheet.title = "На отм. −3,200"
+    page.scale = MonolithScaleMeta(confirmed=True, source="axis_grid", mm_per_pt=100)
+    slab = page.elements[0]
+    proof = {"source": "linework", "snapshot": bundle.snapshot, "view": "3.1"}
+    mark = {"mm": 200, "tops": ["−3,200"]}
+    slab.details = {**proof, "experimental": False, "tags": [{**mark, "zone": None, "lines": []}]}
+    label = slab.model_copy(
+        update={"element_class": "depth_label", "details": {**proof, **mark, "state": "inside"}}
+    )
+    page.elements.append(label)
+    row = _line_candidate(page, bundle.snapshot)
+    assert not isinstance(row, str) and row.volume_m3 == pytest.approx(2.2) and row.top_mm == -3200
+    page.sheet.title = "На отм. +3,200"
+    assert isinstance(_line_candidate(page, bundle.snapshot), str)
+    label.details["tops"] = ["+3,200", "+6,400"]
+    assert isinstance(_line_candidate(page, bundle.snapshot), str)
+
+
+async def test_joint_union_upper_capital_and_gap(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    snapshot = json.loads(
+        _snapshot(floors=[{"floor": n, "top_mm": n * 3200, "checked": True} for n in (3, 4, 6)])
+    )
+    page = snapshot["document"]["pages"][0]
+    slab = page["elements"][0]
+    for kind, width in [("wall", 5), ("column", 3), ("capital", 10)]:
+        page["elements"].append(
+            {
+                "id": kind,
+                "class": kind,
+                "details": {
+                    **slab["details"],
+                    "mm": 500,
+                    "evidence": {"mm": 500, "status": "capital"},
+                },
+                "polygons_pt": [[[[0, 0], [width, 0], [width, 10], [0, 10], [0, 0]]]],
+            }
+        )
+    bundle = MaskSet.model_validate_json(json.dumps(snapshot))
+    assert bundle.slabs
+    revision = DocumentRevision(
+        id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        source_filename="p.pdf",
+        source_mime="application/pdf",
+        source_sha256=bundle.pdf,
+    )
+    preview = assemble(bundle.slabs.model_dump_json().encode(), revision)
+    joints = await cad_floor_joints.calculate(db_session, bundle, preview)
+    assert joints and joints.capital_extra_m3 == pytest.approx(0.9)
+    assert joints.floors[0].gross_m3 == pytest.approx(1.5)
+    assert joints.overlap_m3 == pytest.approx(0.15)
+    assert joints.vertical_net_m3 == pytest.approx(1.35)
+    assert [r.gap_mm for r in joints.floors] == [3000, None, None]
+    assert joints.floors[1].vertical_net_m3 is None
+    elements = bundle.document.pages[0].elements
+    elements.append(elements[-1].model_copy(update={"id": "extra"}))
+    with pytest.raises(ValueError, match="пересечения"):
+        await cad_floor_joints.calculate(db_session, bundle, preview)
