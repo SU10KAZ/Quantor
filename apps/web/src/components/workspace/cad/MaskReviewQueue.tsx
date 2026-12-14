@@ -79,6 +79,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
             {el.id}
             {typeof el.details?.mm === 'number' ? ` · ${el.details.mm} мм` : ''}
             {el.details?.outside === true ? ' · вне плиты' : ''}
+            {el.details?.vertical_overlap === true ? ' · пересечение с вертикалью' : ''}
           </option>
         ))}
       </select>

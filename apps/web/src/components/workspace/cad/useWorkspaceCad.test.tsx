@@ -568,23 +568,26 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
     ]);
   });
 
-  it('срез КР без задания DXF: «План / 3D» работает и не открывает старый просмотрщик', () => {
-    mocks.maskSheets.current = {
-      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1' },
-      sheets: [{ id: 'm', page_index: 1, has_masks: true }],
-    };
-    const { result, rerender } = mount({ modeParam: '3d' });
-    expect(result.current.bar?.floor3d?.mode).toBe('3d');
-    expect(result.current.mask3d?.sheet.id).toBe('m');
-    expect(result.current.floor3d).toBeNull();
-    expect(result.current.floor3dPending).toBeNull();
-    act(() => result.current.bar?.floor3d?.onModeChange('plan'));
-    expect(result.current.mask3d).toBeNull();
-    act(() => result.current.bar?.floor3d?.onModeChange('3d'));
-    rerender(inputs({ sheet: { id: 's1', page_index: 1, page_label: '2' } }));
-    expect(result.current.mask3d).toBeNull();
-    expect(result.current.bar).toBeNull();
-  });
+  it.each(['mask_snapshot', 'auto_masks'])(
+    '%s без DXF: «План / 3D» открывает схему масок',
+    (stage) => {
+      mocks.maskSheets.current = {
+        latest_job: { stage_mode: stage, job_id: 'm1' },
+        sheets: [{ id: 'm', page_index: 1, has_masks: true, has_mask_3d: stage === 'auto_masks' }],
+      };
+      const { result, rerender } = mount({ modeParam: '3d' });
+      expect(result.current.bar?.floor3d?.mode).toBe('3d');
+      expect(result.current.mask3d?.sheet.id).toBe('m');
+      expect(result.current.floor3d).toBeNull();
+      expect(result.current.floor3dPending).toBeNull();
+      act(() => result.current.bar?.floor3d?.onModeChange('plan'));
+      expect(result.current.mask3d).toBeNull();
+      act(() => result.current.bar?.floor3d?.onModeChange('3d'));
+      rerender(inputs({ sheet: { id: 's1', page_index: 1, page_label: '2' } }));
+      expect(result.current.mask3d).toBeNull();
+      expect(result.current.bar).toBeNull();
+    },
+  );
 
   it('из «Листов» можно перейти прямо в 3D масок даже без задания DXF', () => {
     mocks.maskSheets.current = {

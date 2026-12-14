@@ -192,6 +192,8 @@ pages = [
         "diagnostics": {"page_size_pt": [1190.55, 841.89], "rotation": 90, "window_pt": None},
     },
 ]
+if mode == "closed":
+    pages[0]["elements"][0]["polygons_pt"][0][0].append([10.0, 10.0])
 if args.pages:
     wanted = {int(p) for p in args.pages}
     pages = [p for p in pages if p["page"] in wanted]
@@ -1026,6 +1028,80 @@ def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
     assert len(filtered_doc.pages[0].elements) == 1
     assert filtered_doc.pages[0].elements[0].id == "in_plan"
     assert notes is not None and any("отсечено" in n for n in notes[1])
+
+
+@pytest.mark.parametrize("with_region", [False, True])
+async def test_auto_masks_volume_to_building(
+    with_region: bool,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = monolith_settings(monolith_tools, tmp_path)
+    _write_pins(
+        tmp_path,
+        monolith_tools / "params" / "v1.json",
+        supports_axes_only=True,
+        supports_plan_regions=True,
+    )
+    monkeypatch.setattr(monolith_ai_calibrate, "run_monolith_ai_calibrate", None)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id = await _upload(api, BROKEN_PDF)
+        base = _base_url(project_id, revision_id)
+        if with_region:
+            sheet = Sheet(revision_id=uuid.UUID(revision_id), page_index=0)
+            db_session.add(sheet)
+            await db_session.flush()
+            db_session.add(
+                Region(
+                    sheet_id=sheet.id,
+                    external_block_id="plan",
+                    ordinal=1,
+                    block_type="image",
+                    shape_type=RegionShape.RECTANGLE,
+                    coords_norm=[0.0, 0.0, 0.8, 0.8],
+                    raw_content_md="План стен",
+                    legacy_metadata={"type": "план"},
+                )
+            )
+            await db_session.commit()
+        request = {"stage_mode": "auto_masks"}
+        invalid = await api.post(f"{base}/jobs", json={**request, "page_indexes": [1]})
+        assert invalid.status_code == 422
+        if not with_region:
+            # Незамкнутый периметр не даёт 3D. Не публиковать пустой комплект
+            # и не блокировать повторную попытку с корректным результатом.
+            failed = await api.post(f"{base}/jobs", json=request)
+            job = await _run_worker(db_session, fake_storage, settings, failed.json()["job_id"])
+            assert job.status is JobStatus.FAILED
+            assert not (await api.get(f"{base}/sheets")).json()["sheets"]
+        _set_mode(monolith_tools, "closed")
+        response = await api.post(f"{base}/jobs", json=request)
+        assert response.status_code == 202, response.text
+        assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
+        job = await _run_worker(db_session, fake_storage, settings, response.json()["job_id"])
+        assert job.status is JobStatus.SUCCEEDED, job.error_message
+        result = cad_service.result_of(job)
+        assert result["model_pages"] == [1]
+        assert result["profile"]["source"] == "auto_probe"
+        assert result["processed_pages"] == ([1] if with_region else [1, 2])
+        building = await api.get(f"/api/v1/projects/{project_id}/cad/building3d/masks")
+        assert building.status_code == 200, building.text
+        assert building.json()["preview"] is None
+        (source,) = building.json()["sources"]
+        assert source["job_id"] == str(job.id)
+        sheets = source["sheets"]
+        assert sheets[0]["has_mask_3d"] and sheets[0]["mask_status"] == "needs_review"
+        if not with_region:
+            assert not sheets[1]["has_mask_3d"] and not sheets[1]["has_masks"]
+            assert any("нет конструкций" in note for note in sheets[1]["qa_notes"])
+        masks = (await api.get(f"{base}/sheets/1/masks")).json()
+        assert masks["elements"][0]["details"]["view"] == "1.1"
+        assert bool(masks["region_grids"]) == with_region
+        assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
 
 
 @pytest.mark.parametrize("native_regions", [False, True])

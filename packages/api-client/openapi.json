@@ -10145,6 +10145,7 @@
               {
                 "enum": [
                   "full",
+                  "auto_masks",
                   "axes_only",
                   "calibrate_profile",
                   "apply_profile",
@@ -10764,6 +10765,11 @@
           "has_axes": {
             "default": false,
             "title": "Has Axes",
+            "type": "boolean"
+          },
+          "has_mask_3d": {
+            "default": false,
+            "title": "Has Mask 3D",
             "type": "boolean"
           },
           "has_masks": {

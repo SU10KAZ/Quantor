@@ -214,7 +214,9 @@ def compute_scales_for_pdf(
         sys.path.insert(0, str(monolith_root))
 
     import pymupdf
+    from cad_monolith import line_plans
     from cad_monolith.axes import PlanNotFoundError, locate_plan
+    from cad_monolith.dimension_ticks import consensus, controls
     from cad_monolith.params import load_params
     from cad_monolith.scale import ScaleInfo, printed_scale_check
 
@@ -238,7 +240,15 @@ def compute_scales_for_pdf(
                 continue
             page = doc[pno - 1]
             try:
-                ax, _win, _info = locate_plan(page, params)
+                linear = line_plans.is_line_plan(page)
+                if linear:
+                    plan = line_plans.locate(page, params)
+                    if plan is None:
+                        unconfirmed[str(pno)] = "ambiguous_prefix_grid"
+                        continue
+                    ax = plan.axes
+                else:
+                    ax, _win, _info = locate_plan(page, params)
             except PlanNotFoundError as exc:
                 unconfirmed[str(pno)] = f"no_axes:{exc}"
                 continue
@@ -254,6 +264,9 @@ def compute_scales_for_pdf(
                 else []
             )
             labels = _extract_numeric_labels(page)
+            if linear:
+                clip = pymupdf.Rect(plan.clip)
+                labels = [v for v in labels if v[:2] in clip]
             res = fit_axis_grid_scale(
                 digits_coords=list(ax.x_by_num.values()),
                 letters_coords=list(ax.y_by_let.values()),
@@ -265,6 +278,19 @@ def compute_scales_for_pdf(
                 unconfirmed[str(pno)] = str(res.get("reason") or "unconfirmed")
                 continue
 
+            if linear:
+                xs, ys = list(ax.x_by_num.values()), list(ax.y_by_let.values())
+                if ax.rotation_deg == 90:
+                    xs, ys = ys, xs
+                chosen = []
+                for tick in controls(page, plan.clip, bold_ticks=True):
+                    along = ys if tick.vertical else xs
+                    if all(min(abs(x-v) for x in along) <= .25 for v in (tick.start, tick.end)):
+                        chosen.append(tick)
+                check = consensus(chosen, REL_AGREE_TOL)
+                if not check or abs(check[0]/res["mm_per_pdf_point_fitted"]-1) > REL_AGREE_TOL:
+                    unconfirmed[str(pno)] = "unverified_prefix_dimensions"
+                    continue
             payload = {
                 "schema": SCHEMA_NAME,
                 "source": "axis_grid",

@@ -681,7 +681,8 @@ export const useWorkspaceCad = ({
   // У опубликованного среза может не быть ни задания DXF, ни диагностики вида.
   const maskSheet =
     enabled &&
-    monolithState.side?.latestJob?.stage_mode === 'mask_snapshot' &&
+    (monolithState.side?.latestJob?.stage_mode === 'mask_snapshot' ||
+      monolithState.side?.sheet.has_mask_3d) &&
     monolithState.side.sheet.has_masks &&
     !sectionSheet
       ? monolithState.side

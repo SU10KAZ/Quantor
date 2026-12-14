@@ -490,3 +490,91 @@ def filter_page_elements_by_regions(
         }
     )
     return updated, removed
+
+
+_PLATES = frozenset({"slab", "foundation"})
+_UPRIGHTS = frozenset({"column", "pillar", "core", "wall", "vertical", "core_candidate"})
+
+
+def check_plan_masks(
+    page: MonolithPageFile, ctx: SheetRegionContext | None
+) -> tuple[bool, list[str]]:
+    """Пометить однозначные виды для схемы листа. Не менять геометрию PDF и Region."""
+    notes: list[str] = []
+    plans = ctx.plan_regions_norm if ctx else []
+    if page.status == "error":
+        notes.append("Ошибка разбора листа. Проверьте исходную страницу PDF")
+    elif page.status == "no_plan":
+        notes.append("Не удалось выделить однозначный план по осям")
+    warning = {
+        "no_hatch_consensus": "Другие листы не подтвердили общий стиль штриховки",
+        "weak_hatch": "Штриховка листа не соответствует другим планам",
+        "unstable_perimeter": "Не найден устойчивый замкнутый периметр плиты",
+        "contact_perimeter": "Проверьте периметр плиты по контакту линий и опирание вертикалей",
+    }.get(page.diagnostics.line_warning or "")
+    if warning:
+        notes.append(warning)
+    conflicts = [e.id for e in page.elements if e.details.get("vertical_overlap") is True]
+    if conflicts:
+        notes.append("Пересечение вертикалей со ступенями: " + ", ".join(conflicts[:10]))
+    outside = sum(e.details.get("outside") is True for e in page.elements)
+    if outside:
+        notes.append(f"Проверьте вертикали за краем плиты: {outside}")
+    if not plans:
+        notes.append("Обработка целого листа: проверьте границы плана")
+    if not page.scale or not page.scale.confirmed or not page.scale.mm_per_pt:
+        notes.append("Масштаб не подтверждён")
+    if not page.axes or not page.axes.x_pt or not page.axes.y_pt:
+        notes.append("Нет полной сетки осей листа")
+    if page.sheet.kind is None:
+        notes.append("Тип плана не определён")
+    size = page.diagnostics.page_size_pt
+    rotation = page.diagnostics.rotation
+    classes: dict[int, set[str]] = {i: set() for i in range(1, max(1, len(plans)) + 1)}
+    skipped = 0
+    for element in page.elements:
+        element.details.pop("view", None)
+        if element.element_class not in _PLATES | _UPRIGHTS:
+            continue
+        if (
+            len(size) != 2
+            or min(size) <= 0
+            or rotation not in (0, 90, 180, 270)
+            or not element.polygons_pt
+            or any(not part for part in element.polygons_pt)
+            or any(
+                len(ring) < 4 or ring[0] != ring[-1] or any(len(pt) != 2 for pt in ring)
+                for part in element.polygons_pt
+                for ring in part
+            )
+        ):
+            skipped += 1
+            continue
+        bounds = _element_bbox_norm(element, size, rotation)
+        if bounds is None or _box_area(bounds) <= 0:
+            skipped += 1
+            continue
+        left, top, right, bottom = bounds
+        matches = [
+            i
+            for i, (x0, y0, x1, y1) in enumerate(plans or [[0.0, 0.0, 1.0, 1.0]], 1)
+            if x0 <= left and top >= y0 and right <= x1 and bottom <= y1
+        ]
+        if len(matches) != 1:
+            skipped += 1
+            continue
+        (roi,) = matches
+        element.details["view"] = f"{page.page}.{roi}"
+        classes[roi].add(element.element_class)
+    if skipped:
+        notes.append(f"Не удалось однозначно включить в 3D контуров: {skipped}. Проверьте PDF")
+    for roi, found in classes.items():
+        label = f"Вид {page.page}.{roi}"
+        if not found:
+            notes.append(f"{label}: нет конструкций для 3D")
+            continue
+        if page.sheet.kind in ("combined", "horizontal", "foundation") and not found & _PLATES:
+            notes.append(f"{label}: не найдена плита")
+        if page.sheet.kind in ("combined", "vertical") and not found & _UPRIGHTS:
+            notes.append(f"{label}: не найдены вертикали")
+    return any(classes.values()), notes

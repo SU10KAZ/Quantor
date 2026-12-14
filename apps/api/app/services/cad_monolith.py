@@ -226,8 +226,41 @@ async def schedule(
     current = await latest_job(
         session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
     )
-    if current and current.payload.get("stage_mode") == "mask_snapshot":
+    if current and (
+        current.payload.get("stage_mode") == "mask_snapshot"
+        or (
+            current.status == JobStatus.SUCCEEDED
+            and current.payload.get("stage_mode") == "auto_masks"
+        )
+    ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите срез КР целиком в «Здании»")
+    auto_transition = stage_mode == "auto_masks" or (
+        current and current.payload.get("stage_mode") == "auto_masks"
+    )
+    if auto_transition and await session.scalar(
+        select(Job.id).where(
+            Job.job_type == JobType.CAD_MONOLITH,
+            Job.project_id == project.id,
+            Job.payload["revision_id"].astext == str(revision.id),
+            Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]),
+        )
+    ):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Уже идёт обработка тома КР")
+    if stage_mode == "auto_masks":
+        newest = await session.scalar(
+            select(DocumentRevision.id)
+            .where(DocumentRevision.document_id == revision.document_id)
+            .order_by(DocumentRevision.created_at.desc(), DocumentRevision.id.desc())
+            .limit(1)
+        )
+        if newest != revision.id:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте актуальную ревизию PDF")
+        if await session.scalar(
+            select(CadMonolithSheet.id).where(CadMonolithSheet.revision_id == revision.id)
+        ):
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY, "Авторазбор доступен для нового тома КР"
+            )
     pages = normalized_pages(page_indexes)
     effective_mode: MonolithStageMode = (
         stage_mode if stage_mode is not None else ("ai_review" if run_ai_review else "full")
@@ -804,6 +837,7 @@ def sheet_to_read(
     row: CadMonolithSheet,
     *,
     has_axes: bool,
+    has_mask_3d: bool = False,
     scale_confirmed: bool = False,
     has_plan_region: bool = False,
     ai_reviewed: bool = False,
@@ -822,6 +856,7 @@ def sheet_to_read(
         counts=dict(row.counts),
         areas_m2=dict(row.areas_m2),
         has_masks=_row_has_masks(row),
+        has_mask_3d=has_mask_3d and _row_has_masks(row),
         has_axes=has_axes,
         scale_confirmed=scale_confirmed,
         has_plan_region=has_plan_region,
@@ -957,8 +992,13 @@ async def list_revision_sheets(
     monolith_jobs = list((await session.scalars(jobs_stmt)).all())
     latest = monolith_jobs[0] if monolith_jobs else None
     snapshot = latest is not None and latest.payload.get("stage_mode") == "mask_snapshot"
-    if snapshot:
-        plan_region_pages = {r.page_index for r in rows}
+    auto = latest is not None and latest.payload.get("stage_mode") == "auto_masks"
+    if snapshot or (auto and latest is not None and latest.status == JobStatus.SUCCEEDED):
+        plan_region_pages = (
+            {r.page_index for r in rows}
+            if snapshot
+            else _int_pages(cad_service.current_result(monolith_jobs[0]).get("region_axis_pages"))
+        )
         convert_scaled_pages: set[int] = set()
         monolith_jobs = monolith_jobs[:1]
     else:
@@ -977,6 +1017,7 @@ async def list_revision_sheets(
     seen_regions: set[int] = set()
     unverified_regions: set[int] = set()
     multi_grid_pages: set[int] = set()
+    model_pages: set[int] = set()
 
     for mjob in monolith_jobs:
         raw_mode = mjob.payload.get("stage_mode")
@@ -998,6 +1039,8 @@ async def list_revision_sheets(
         if not processed:
             processed = _int_pages(result.get("page_indexes")) or (axes | scales | reviewed)
         current = processed - seen_results
+        if mode_str == "auto_masks":
+            model_pages |= _int_pages(result.get("model_pages")) & current
         axes_pages_set |= axes & current
         monolith_scaled_pages |= scales & current
         ai_reviewed_pages_set |= reviewed & current
@@ -1037,6 +1080,7 @@ async def list_revision_sheets(
     reconciliation_unlocked = (
         bool(rows)
         and not snapshot
+        and not auto
         and not running_modes
         and stage1_both == total_target
         and approved_count == total_target
@@ -1047,7 +1091,7 @@ async def list_revision_sheets(
     # Этап 1: Масштаб и оси (координатная база)
     stage1_done = stage1_both
     stage1_status: _StageStatus
-    if "axes_only" in running_modes:
+    if running_modes & {"axes_only", "auto_masks"}:
         stage1_status = "running"
     elif total_target > 0 and stage1_both == total_target:
         stage1_status = "ready"
@@ -1058,7 +1102,7 @@ async def list_revision_sheets(
 
     # Этап 2: Шаблон монолита (ИИ) и прогон
     stage2_status: _StageStatus
-    if running_modes & {"calibrate_profile", "apply_profile", "full"}:
+    if running_modes & {"calibrate_profile", "apply_profile", "full", "auto_masks"}:
         stage2_status = "running"
     elif (
         masked_pages > 0
@@ -1115,7 +1159,7 @@ async def list_revision_sheets(
             CadMonolithStageStatusRead(
                 stage=2,
                 key="template_run",
-                title="Маски по видам" if snapshot else "Шаблон монолита (ИИ) и прогон",
+                title="Маски по видам" if snapshot or auto else "Шаблон монолита (ИИ) и прогон",
                 status="ready" if snapshot and masked_pages == total_target else stage2_status,
                 done=masked_pages,
                 total=total_target,
@@ -1124,12 +1168,12 @@ async def list_revision_sheets(
             CadMonolithStageStatusRead(
                 stage=3,
                 key="ai_refine",
-                title="Проверка по PDF" if snapshot else "ИИ-проверка и доработка монолита",
+                title="Проверка по PDF" if snapshot or auto else "ИИ-проверка и доработка монолита",
                 status=stage3_status,
                 done=approved_count,
                 total=total_target,
                 detail=f"Принято: {approved_count}/{total_target}"
-                if snapshot
+                if snapshot or auto
                 else (
                     f"Проверено ИИ: {ai_reviewed_count}, "
                     f"принято инженером: {approved_count}/{total_target}"
@@ -1143,7 +1187,7 @@ async def list_revision_sheets(
                 done=approved_count,
                 total=total_target,
                 detail="Предварительная сборка не участвует в сверке"
-                if snapshot
+                if snapshot or auto
                 else (
                     "Сверка разделов разблокирована после приёмки всех масок монолита"
                     if reconciliation_unlocked
@@ -1164,6 +1208,7 @@ async def list_revision_sheets(
             sheet_to_read(
                 row,
                 has_axes=row.page_index in all_axes_pages,
+                has_mask_3d=snapshot or row.page_index in model_pages,
                 scale_confirmed=row.page_index in scaled_pages_set,
                 has_plan_region=row.page_index in plan_region_pages,
                 ai_reviewed=row.page_index in ai_reviewed_pages_set,
@@ -1287,7 +1332,7 @@ async def update_sheet(
         current = await latest_job(
             session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
         )
-        if current and current.payload.get("stage_mode") == "mask_snapshot":
+        if current and current.payload.get("stage_mode") in ("mask_snapshot", "auto_masks"):
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите лист перед проверкой")
     if body.mask_status == "approved" and not _row_has_masks(sheet):
         raise DomainError(

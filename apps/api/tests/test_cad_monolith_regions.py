@@ -21,6 +21,7 @@ from app.domain import DocumentKind, RegionShape
 from app.models import Document, DocumentRevision, Project, Region, Sheet
 from app.services.cad_monolith_regions import (
     SheetRegionContext,
+    check_plan_masks,
     classify_sheet_regions,
     filter_page_elements_by_regions,
     load_revision_region_contexts,
@@ -60,6 +61,25 @@ def _make_page(
             rotation=rotation,
         ),
     )
+
+
+def test_auto_views_exclude_ambiguous_and_open_masks_after_rotation() -> None:
+    def wall(name: str, y: float) -> MonolithElementFile:
+        shape = _rect_poly(50, y, 100, y + 20)
+        if name != "open":
+            shape[0][0].append([50, y])
+        return MonolithElementFile(
+            id=name, element_class="wall", polygons_pt=shape, details={"view": "old"}
+        )
+
+    page = _make_page(
+        elements=[wall("right", 80), wall("both", 480), wall("open", 700)], rotation=90
+    )
+    ctx = SheetRegionContext(1, [[0.0, 0.0, 0.6, 1.0], [0.4, 0.0, 1.0, 1.0]], [], [])
+    model, notes = check_plan_masks(page, ctx)
+    assert model and [e.details.get("view") for e in page.elements] == ["1.2", None, None]
+    assert any("1.1: нет конструкций" in n for n in notes)
+    assert any("контуров: 2" in n for n in notes)
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])

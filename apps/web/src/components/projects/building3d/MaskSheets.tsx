@@ -21,6 +21,8 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
     if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
     if (filter === 'notes') return sheet.qa_notes.length > 0;
     if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
+    if (filter === 'missing') return !sheet.has_masks;
+    if (filter === 'no3d') return !sheet.has_mask_3d;
     return !filter || (sheet.counts[filter] ?? 0) > 0;
   });
   return (
@@ -55,11 +57,14 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
           <option value="">Все листы</option>
           <option value="review">Не приняты</option>
           <option value="notes">С замечаниями</option>
+          <option value="missing">Без масок</option>
+          <option value="no3d">Без 3D</option>
           <option value="axes">Проверить оси и масштаб</option>
           <option value="fragments">Фрагменты</option>
           <option value="unresolved_zone">Спорные зоны</option>
           <option value="capital">Капители</option>
           <option value="shaft_review">Возможные проёмы</option>
+          <option value="stairs">Лестницы</option>
         </select>
         <span>
           Показано: {visible.length} из {rows.length} · Принято:{' '}
@@ -87,7 +92,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
               </h2>
               <div className="text-xs text-muted">
                 {sheet.mask_status === 'approved' ? 'Принят' : 'На проверке'} ·{' '}
-                {sheet.has_axes ? 'Оси проверены' : 'Проверить оси'} ·{' '}
+                {sheet.has_axes ? 'Оси найдены' : 'Проверить оси'} ·{' '}
                 {sheet.scale_confirmed ? 'Единый масштаб' : 'Проверить масштаб по видам'}
                 {floors.length > 0 && ` · 3D: этажи ${floors.map((f) => f.floor).join(', ')}`}
               </div>
@@ -104,6 +109,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
                   'vertical',
                   'column',
                   'wall',
+                  'core',
                   'core_candidate',
                   'pillar',
                   'perimeter_review',
@@ -121,7 +127,11 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
                 )}
               </p>
             </div>
-            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, '3d')}>
+            <Button
+              compact
+              disabled={!sheet.has_mask_3d}
+              onClick={() => onOpen(source.revision_id, sheet.page_index, '3d')}
+            >
               3D листа · {sheet.page_index}
             </Button>
             <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, 'plan')}>

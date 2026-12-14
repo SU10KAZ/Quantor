@@ -367,7 +367,9 @@ describe('секция конструктива КР (CadMonolithSection)', () =
       <CadMonolithSection projectId="p-1" revisionId="rev-1" />,
     );
     expect(await screen.findByText('Выполняется')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Запустить монолит КР' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Распознать планы КР и построить 3D' }),
+    ).toBeDisabled();
     runningRender.unmount();
 
     // Ошибка latest_job показывает текст error_message и позволяет повторный запуск.
@@ -382,14 +384,14 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     });
     renderWithQuery(<CadMonolithSection projectId="p-1" revisionId="rev-1" />);
     expect(await screen.findByText('Не удалось прочитать PDF ревизии')).toBeInTheDocument();
-    const startBtn = screen.getByRole('button', { name: 'Запустить монолит КР' });
+    const startBtn = screen.getByRole('button', { name: 'Распознать планы КР и построить 3D' });
     expect(startBtn).toBeEnabled();
     await user.click(startBtn);
     await waitFor(() => expect(mocks.createJob).toHaveBeenCalledTimes(1));
     expect(mocks.createJob).toHaveBeenCalledWith({
       throwOnError: true,
       path: { project_id: 'p-1', revision_id: 'rev-1' },
-      body: { force: false },
+      body: { stage_mode: 'auto_masks' },
     });
   });
 

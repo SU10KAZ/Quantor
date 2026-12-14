@@ -91,23 +91,26 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
   const aiReviewedPages =
     stages?.ai_reviewed_pages ?? sortedSheets.filter((sheet) => sheet.ai_reviewed).length;
   const approvedPages = stages?.approved_pages ?? data.approved_count;
-  if (data.latest_job?.stage_mode === 'mask_snapshot') {
+  const automatic =
+    data.latest_job?.stage_mode === 'auto_masks' && data.latest_job.status === 'succeeded';
+  if (data.latest_job?.stage_mode === 'mask_snapshot' || automatic) {
     return (
       <section className={cx('grid gap-2 rounded border border-border p-3 text-xs', className)}>
         <strong>Монолит КР · {totalSheets} листов</strong>
         <p>
-          Оси проверены: {axesPages} · Единый масштаб: {scaledPages} · Маски: {maskedPages} ·
-          Принято: {approvedPages}
+          Оси: {axesPages} · Единый масштаб: {scaledPages} · Маски: {maskedPages} · 3D:{' '}
+          {sortedSheets.filter((s) => s.has_mask_3d).length} · Принято: {approvedPages}
         </p>
         <p>
-          Проверьте контуры на PDF. После исправлений весь том публикуется заново. Предварительные
-          объёмы не входят в сверку.
+          {automatic
+            ? `Без масок: ${totalSheets - maskedPages}. Проверьте замечания и сопоставьте конструкции с PDF. Для поэтажной сборки нужны отметки и толщины.`
+            : 'Проверьте контуры на PDF. После исправлений весь том публикуется заново. Предварительные объёмы не входят в сверку.'}
         </p>
         <Link
           className="text-accent underline"
           href={`/projects/${projectId}/building3d?source=masks&list=1&revision=${revisionId}`}
         >
-          Открыть листы и замечания
+          Открыть листы, 3D и замечания
         </Link>
       </section>
     );

@@ -591,7 +591,11 @@ export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
 }) => {
   const createJobMutation = useCreateCadMonolithJob(projectId, revisionId);
   const active = isMonolithJobActive(latestJob?.status);
-  if (latestJob?.stage_mode === 'mask_snapshot') return null;
+  if (
+    latestJob?.stage_mode === 'mask_snapshot' ||
+    (latestJob?.stage_mode === 'auto_masks' && latestJob.status === 'succeeded')
+  )
+    return null;
   const statusBadge = latestJob ? monolithJobStatusBadge(latestJob.status) : null;
   const failedMessage =
     latestJob?.status === 'failed' && latestJob.error_message ? latestJob.error_message : null;
@@ -608,11 +612,19 @@ export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
           variant={hasSheets ? 'default' : 'primary'}
           compact
           disabled={active || createJobMutation.isPending}
-          onClick={() => createJobMutation.mutate(hasSheets ? { force: true } : { force: false })}
+          onClick={() =>
+            createJobMutation.mutate(hasSheets ? { force: true } : { stage_mode: 'auto_masks' })
+          }
         >
-          {hasSheets ? 'Перезапустить монолит КР' : 'Запустить монолит КР'}
+          {hasSheets ? 'Перезапустить монолит КР' : 'Распознать планы КР и построить 3D'}
         </Button>
       </div>
+      {!hasSheets && (
+        <p className="text-xs text-muted">
+          По исходному PDF: поиск планов, масштаба и осей, настройка шаблона, маски и 3D листов.
+          Высоты на схеме условные. Проверьте результат перед расчётом.
+        </p>
+      )}
       {failedMessage && (
         <p role="alert" className="m-0 text-xs text-danger [overflow-wrap:anywhere]">
           {failedMessage}
@@ -655,6 +667,8 @@ export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, re
   );
 
   const latestJob = sheetsQuery.data?.latest_job ?? null;
+  const openOnPdf =
+    latestJob?.stage_mode === 'mask_snapshot' || latestJob?.stage_mode === 'auto_masks';
 
   if (
     sheetsQuery.isPending ||
@@ -797,9 +811,9 @@ export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, re
                         type="button"
                         variant={isSelected ? 'default' : 'ghost'}
                         compact
-                        disabled={!sheet.has_masks}
+                        disabled={!sheet.has_masks && !openOnPdf}
                         onClick={async () => {
-                          if (latestJob?.stage_mode === 'mask_snapshot') {
+                          if (openOnPdf) {
                             const position = await resolveSheetPosition(
                               queryClient,
                               revisionId,
@@ -816,11 +830,7 @@ export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, re
                           } else setSelectedPageIndex(isSelected ? null : sheet.page_index);
                         }}
                       >
-                        {latestJob?.stage_mode === 'mask_snapshot'
-                          ? 'Проверить на PDF'
-                          : isSelected
-                            ? 'Скрыть'
-                            : 'Предпросмотр'}
+                        {openOnPdf ? 'Проверить на PDF' : isSelected ? 'Скрыть' : 'Предпросмотр'}
                       </Button>
                     </td>
                   </tr>

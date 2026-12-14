@@ -208,7 +208,10 @@ async def publish(
     active = cad.current_result(latest) if latest is not None else {}
     if active.get("mask_inputs_sha256") == digest:
         return active
-    if active.get("mask_inputs_sha256") != previous:
+    active_sha = active.get("mask_inputs_sha256")
+    if active.get("stage_mode") == "auto_masks":
+        active_sha = active.get("monolith_pages_sha256")
+    if active_sha != previous:
         raise ValueError("Изменился активный срез: укажите его SHA-256 в --previous")
     if await session.scalar(
         select(Job.id).where(
@@ -339,7 +342,7 @@ async def building(
             Job.project_id == project.id,
             Job.job_type == JobType.CAD_MONOLITH,
             Job.status == JobStatus.SUCCEEDED,
-            Job.payload["stage_mode"].astext == "mask_snapshot",
+            Job.payload["stage_mode"].astext.in_(["mask_snapshot", "auto_masks"]),
         )
         .order_by(Job.created_at.desc(), Job.id.desc())
     )
@@ -362,6 +365,7 @@ async def building(
             project_id=project.id,
             revision_id=revision_id,
         )
+        auto = job.payload.get("stage_mode") == "auto_masks"
         if (
             not sheets.latest_job
             or sheets.latest_job.job_id != job.id
@@ -374,11 +378,11 @@ async def building(
                 job_id=job.id,
                 revision_id=revision_id,
                 filename=revision.source_filename,
-                sha256=result["mask_inputs_sha256"],
+                sha256=result["monolith_pages_sha256" if auto else "mask_inputs_sha256"],
                 sheets=sheets.sheets,
             )
         )
-        sha = result.get("slabs_sha256")
+        sha = None if auto else result.get("slabs_sha256")
         if preview is None and isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha):
             preview = await cad_slab_preview.read(storage, project, revision, sha)
             try:

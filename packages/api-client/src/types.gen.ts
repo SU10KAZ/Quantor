@@ -4892,7 +4892,7 @@ export type CadMonolithJobCreate = {
     /**
      * Stage Mode
      */
-    stage_mode?: 'full' | 'axes_only' | 'calibrate_profile' | 'apply_profile' | 'ai_review' | null;
+    stage_mode?: 'full' | 'auto_masks' | 'axes_only' | 'calibrate_profile' | 'apply_profile' | 'ai_review' | null;
 };
 
 /**
@@ -5232,6 +5232,10 @@ export type CadMonolithSheetRead = {
      * Has Axes
      */
     has_axes?: boolean;
+    /**
+     * Has Mask 3D
+     */
+    has_mask_3d?: boolean;
     /**
      * Has Masks
      */

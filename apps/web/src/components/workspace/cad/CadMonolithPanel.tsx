@@ -75,7 +75,8 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
   onRecomputeSheet,
 }) => {
   const badge = statusBadgeOf(sheet.mask_status);
-  const snapshot = latestJob?.stage_mode === 'mask_snapshot';
+  const snapshot =
+    latestJob?.stage_mode === 'mask_snapshot' || latestJob?.stage_mode === 'auto_masks';
   const canShowOverlay =
     sheet.has_masks || Boolean(sheet.has_axes) || Boolean(sheet.has_plan_region);
   const shownLayerKeys = LAYER_ORDER.filter((key) => {

@@ -68,7 +68,10 @@ export const useWorkspaceCadMonolith = ({
   const sheetsQuery = useCadMonolithSheets(projectId, revisionId, load);
   const monolithPageIndex = pageIndex !== null ? pageIndex + 1 : null;
   const latestJob = sheetsQuery.data?.latest_job ?? null;
-  const snapshotId = latestJob?.stage_mode === 'mask_snapshot' ? latestJob.job_id : undefined;
+  const snapshotId =
+    latestJob?.stage_mode === 'mask_snapshot' || latestJob?.stage_mode === 'auto_masks'
+      ? latestJob.job_id
+      : undefined;
   const jobActive = latestJob?.status === 'queued' || latestJob?.status === 'running';
 
   const sheetsByPageIndex = useMemo<ReadonlyMap<number, CadMonolithSheetRead>>(() => {

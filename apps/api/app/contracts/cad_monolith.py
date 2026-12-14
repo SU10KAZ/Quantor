@@ -15,6 +15,7 @@ MAX_HINT_BBOXES = 64
 
 MonolithStageMode = Literal[
     "full",
+    "auto_masks",
     "axes_only",
     "calibrate_profile",
     "apply_profile",
@@ -222,6 +223,7 @@ class MonolithDiagnosticsFile(BaseModel):
 
     page_size_pt: list[float] = Field(default_factory=list)
     rotation: int = 0
+    line_warning: str | None = None
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(
         default_factory=list, max_length=64
@@ -268,6 +270,10 @@ class CadMonolithJobCreate(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ai_review_single_page(self) -> CadMonolithJobCreate:
+        if self.stage_mode == "auto_masks" and (
+            self.page_indexes is not None or self.hints is not None or self.run_ai_review
+        ):
+            raise ValueError("Автоматический разбор КР выполняется по всему тому без подсказок")
         if self.stage_mode == "ai_review":
             self.run_ai_review = True
         if self.run_ai_review and (self.page_indexes is None or len(self.page_indexes) != 1):
@@ -305,6 +311,7 @@ class CadMonolithSheetRead(BaseModel):
     counts: dict[str, int]
     areas_m2: dict[str, float]
     has_masks: bool
+    has_mask_3d: bool = False
     has_axes: bool = False
     scale_confirmed: bool = False
     has_plan_region: bool = False
