@@ -76,6 +76,7 @@ class CadMonolithVolumeRead(BaseModel):
 class CadBaseSlabRead(BaseModel):
     page: int
     view: str
+    mask_id: str | None = None
     grid: str | None
     floor: int | None
     top_mm: int

@@ -3389,6 +3389,17 @@
             "title": "Holes",
             "type": "integer"
           },
+          "mask_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Id"
+          },
           "page": {
             "title": "Page",
             "type": "integer"

@@ -87,8 +87,20 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
     checks = _sheet(
         book,
         "Маски вне суммы",
-        ["Том", "Вид", "Верх, мм", "Толщина, мм", "Кольца", "Маска, м²", "Условно, м³", "Проверка"],
-        [9, 12, 16, 16, 12, 18, 18, 92],
+        [
+            "Том",
+            "Вид",
+            "Верх, мм",
+            "Толщина, мм",
+            "Кольца",
+            "Маска, м²",
+            "Условно, м³",
+            "Проверка",
+            "Маска",
+            "Корпус",
+            "Этаж",
+        ],
+        [9, 12, 16, 16, 12, 18, 18, 92, 26, 12, 10],
     )
     for i, (filename, result) in enumerate(results, 1):
         summary.append(
@@ -161,9 +173,14 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
                     r.holes,
                     r.area_m2,
                     r.volume_m3,
-                    result.excluded[str(r.page)],
+                    result.excluded[r.view if r.view in result.excluded else str(r.page)],
+                    r.mask_id,
+                    r.grid,
+                    r.floor,
                 ]
             )
+            if r.mask_id is not None:
+                checks.cell(checks.max_row, 9).data_type = "s"
     for sheet in (summary, slabs, exclusions, joints, checks):
         if sheet in (joints, checks) and sheet.max_row == 1:
             book.remove(sheet)

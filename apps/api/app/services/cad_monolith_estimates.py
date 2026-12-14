@@ -13,7 +13,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
+from app.contracts.cad_monolith import MonolithElementFile, MonolithPageFile, MonolithPagesFile
 from app.contracts.cad_slab_preview import (
     CadBaseSlabRead,
     CadMonolithVolumeRead,
@@ -103,6 +103,21 @@ async def volumes(session: AsyncSession, project: Project) -> list[CadMonolithVo
     return result
 
 
+def _view_scale(page: MonolithPageFile) -> float | None:
+    diag = page.diagnostics
+    scale = diag.view_scales.get(str(diag.directed_roi))
+    if (
+        diag.directed_roi
+        and scale
+        and scale.confirmed
+        and scale.source == "dimension_chains"
+        and scale.mm_per_pt
+        and 0 < scale.mm_per_pt <= 100000
+    ):
+        return scale.mm_per_pt
+    return None
+
+
 def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
     """Один план, одна плита, одна однозначная пара. Никаких повторов по этажам."""
     diag = page.diagnostics
@@ -127,14 +142,8 @@ def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
     view = f"{page.page}.{roi}"
     if not roi or slab.details.get("roi") != roi or slab.details.get("view") != view:
         return "Нет однозначной привязки плиты к виду"
-    scale = diag.view_scales.get(str(roi))
-    if (
-        not scale
-        or not scale.confirmed
-        or scale.source != "dimension_chains"
-        or not scale.mm_per_pt
-        or not 0 < scale.mm_per_pt <= 100000
-    ):
+    scale = _view_scale(page)
+    if scale is None:
         return "Нет проверенного масштаба вида"
     if marks.unmatched or len(marks.frames) != 1 or marks.frames[0].element_id != slab.id:
         return "Проверьте привязку всех марок и зоны толщины"
@@ -143,13 +152,17 @@ def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
         return "Отметка марки не подтверждена заголовком"
     if "фрагмент" in (page.sheet.title or "").casefold():
         return "Требуется проверка стыков фрагментов"
-    return _measured(page, view, scale.mm_per_pt, frame.top_mm, frame.thickness_mm)
+    return _measured(page, slab, view, scale, frame.top_mm, frame.thickness_mm)
 
 
 def _measured(
-    page: MonolithPageFile, view: str, scale: float, top: int, thickness: int
+    page: MonolithPageFile,
+    slab: MonolithElementFile,
+    view: str,
+    scale: float,
+    top: int,
+    thickness: int,
 ) -> CadBaseSlabRead | str:
-    slab = next(e for e in page.elements if e.element_class == "slab")
     try:
         (rings,) = _PARTS.validate_python(slab.polygons_pt)
         areas = [cad_slab_preview._area(ring) for ring in rings]
@@ -161,6 +174,7 @@ def _measured(
     return CadBaseSlabRead(
         page=page.page,
         view=view,
+        mask_id=slab.id,
         grid=None,
         floor=None,
         top_mm=top,
@@ -224,7 +238,95 @@ def _line_candidate(page: MonolithPageFile, snapshot: str) -> CadBaseSlabRead | 
     if levels != tops:
         return "Отметка марки не подтверждена заголовком"
     top = int(levels[0].translate(str.maketrans("−", "-", ".,")))
-    return _measured(page, view, scale.mm_per_pt, top, mm)
+    return _measured(page, slab, view, scale.mm_per_pt, top, mm)
+
+
+def _marked_zones(page: MonolithPageFile) -> list[CadBaseSlabRead]:
+    """Соседние тона: показываем только контуры с маркой своей отметки, без сложения."""
+    diag = page.diagnostics
+    marks = diag.slab_frames
+    scale = _view_scale(page)
+    if (
+        page.status != "ok"
+        or page.sheet.kind != "horizontal"
+        or diag.view_fallback
+        or scale is None
+        or not marks
+        or marks.unmatched
+        or not marks.title_levels_mm
+        or "фрагмент" in (page.sheet.title or "").casefold()
+        or not any(e.details.get("reason") == "adjacent_fill" for e in page.elements)
+    ):
+        return []
+    view = f"{page.page}.{diag.directed_roi}"
+    shapes = {e.id: e for e in page.elements}
+    if len(shapes) != len(page.elements):
+        return []
+    selected: dict[str, CadBaseSlabRead] = {}
+    for frame in marks.frames:
+        if frame.top_mm not in marks.title_levels_mm:
+            continue
+        target = shapes.get(frame.element_id or "")
+        if (
+            not target
+            or target.details.get("roi") != diag.directed_roi
+            or target.details.get("view") != view
+            or not (
+                target.element_class == "slab"
+                or (
+                    target.element_class == "review"
+                    and target.details.get("origin") == "slab"
+                    and target.details.get("reason") == "adjacent_fill"
+                )
+            )
+        ):
+            return []
+        if any(
+            f.element_id == target.id
+            and (f.top_mm, f.thickness_mm) != (frame.top_mm, frame.thickness_mm)
+            for f in marks.frames
+        ):
+            return []
+        if target.id not in selected:
+            row = _measured(page, target, view, scale, frame.top_mm, frame.thickness_mm)
+            if isinstance(row, str):
+                return []
+            selected[target.id] = row
+    if {r.top_mm for r in selected.values()} != set(marks.title_levels_mm):
+        return []
+    return list(selected.values())
+
+
+def _isolated_slabs(bundle: cad_mask_import.MaskSet) -> list[CadBaseSlabRead]:
+    """Перенос не меняет площадь: при замечаниях к осям доступна оценка без сборки."""
+    if not bundle.slabs:
+        return []
+    rows = []
+    for page in bundle.document.pages:
+        for el in page.elements:
+            if el.element_class != "slab":
+                continue
+            key = str(el.details.get("view"))
+            view = bundle.slabs.views[key]
+            if (
+                view.axes_ok
+                or view.grid_count != 1
+                or not view.scale_ok
+                or not view.section
+                or len(view.thickness_mm) != 1
+                or len(view.floors) != 1
+            ):
+                continue
+            level = view.floors[0]
+            if not level.checked or level.top_mm is None:
+                continue
+            row = _measured(page, el, key, view.mm_per_pt, level.top_mm, view.thickness_mm[0])
+            if isinstance(row, str) or abs(row.area_m2 - view.control_m2) > 1e-5:
+                continue
+            row.grid = view.grid
+            row.floor = level.floor
+            rows.append(row)
+    return rows
 
 
 def _snapshot(
@@ -240,7 +342,7 @@ def _snapshot(
 
 def _plans(
     raw: bytes, sha: str, pages: list[int], models: set[int]
-) -> tuple[list[CadBaseSlabRead], dict[str, str]]:
+) -> tuple[list[CadBaseSlabRead], dict[str, str], list[CadBaseSlabRead]]:
     if hashlib.sha256(raw).hexdigest() != sha:
         raise ValueError("Повреждён комплект масок")
     data = MonolithPagesFile.model_validate_json(raw)
@@ -248,10 +350,13 @@ def _plans(
         raise ValueError("Изменился состав листов")
     rows = []
     excluded = {}
+    review = []
     for page in data.pages:
         row = _single(page) if page.page in models else "Нет модели листа"
         if isinstance(row, str):
             excluded[str(page.page)] = row
+            if page.page in models:
+                review.extend(_marked_zones(page))
         else:
             rows.append(row)
     # Совпадение отметки и площади — повод проверить повтор, а не выбрать один лист.
@@ -260,7 +365,7 @@ def _plans(
     for r, key in zip(rows, keys, strict=True):
         if counts[key] > 1:
             excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
-    return [r for r in rows if str(r.page) not in excluded], excluded
+    return [r for r in rows if str(r.page) not in excluded], excluded, review
 
 
 async def estimate(
@@ -328,7 +433,7 @@ async def estimate(
         try:
             raw = await cad_monolith._read_storage_bytes(storage, key)
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
-            rows, excluded = await asyncio.to_thread(_plans, raw, sha, pages, models)
+            rows, excluded, review_plans = await asyncio.to_thread(_plans, raw, sha, pages, models)
         except (ValueError, ObjectNotFoundError) as exc:
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте комплект масок") from exc
         except StorageUnavailableError as exc:
@@ -357,6 +462,7 @@ async def estimate(
             for f in preview.floors
         ]
         excluded = {view: "; ".join(reasons) for view, reasons in preview.excluded.items()}
+        review_plans = _isolated_slabs(bundle)
         covered = {r.page for r in rows} | {int(v.split(".")[0]) for v in excluded}
         if not covered.issubset(pages):
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)

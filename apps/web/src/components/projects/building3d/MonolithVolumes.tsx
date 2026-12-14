@@ -121,16 +121,15 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
       {data.joints && <Joints data={data.joints} open={(n) => onOpen(volume.revision_id, n)} />}
       {data.review_plans && data.review_plans.length > 0 && (
         <div className="space-y-1">
-          <p className="text-warning">
-            Маски вне суммы · проверьте край плиты, шахты и лестничные проёмы
-          </p>
+          <p className="text-warning">Маски вне суммы · условно по каждому контуру</p>
           {data.review_plans.map((r) => (
-            <p key={r.view}>
+            <p key={`${r.view}/${r.mask_id}`}>
               <Button compact onClick={() => onOpen(volume.revision_id, r.page)}>
                 {r.view}
               </Button>{' '}
-              Верх {r.top_mm} мм · {fmt.format(r.area_m2)} м² × {r.thickness_mm} мм · условно{' '}
-              {fmt.format(r.volume_m3)} м³
+              {r.mask_id} · Верх {r.top_mm} мм · {fmt.format(r.area_m2)} м² × {r.thickness_mm} мм ·{' '}
+              {fmt.format(r.volume_m3)} м³ ·{' '}
+              {data.excluded[r.view] ?? data.excluded[String(r.page)]}
             </p>
           ))}
         </div>

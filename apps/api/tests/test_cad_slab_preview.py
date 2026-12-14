@@ -16,7 +16,7 @@ from app.contracts.cad_monolith import MonolithScaleMeta
 from app.models import DocumentRevision, Sheet, Workspace
 from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
-from app.services.cad_monolith_estimates import _line_candidate, _plans, _suggested
+from app.services.cad_monolith_estimates import _isolated_slabs, _line_candidate, _plans, _suggested
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -228,7 +228,7 @@ def test_directed_estimate_uses_local_scale_holes_and_excludes_conflicts() -> No
     def run(*pages: dict[str, object]) -> tuple[list[float], dict[str, str]]:
         raw = json.dumps({"generator_version": "test", "pages": pages}).encode()
         numbers = list(range(1, len(pages) + 1))
-        rows, excluded = _plans(raw, hashlib.sha256(raw).hexdigest(), numbers, set(numbers))
+        rows, excluded, _ = _plans(raw, hashlib.sha256(raw).hexdigest(), numbers, set(numbers))
         return [r.volume_m3 for r in rows], excluded
 
     amounts, excluded = run(page(1), page(2, title=100), page(3, owner=None))
@@ -236,6 +236,41 @@ def test_directed_estimate_uses_local_scale_holes_and_excludes_conflicts() -> No
     assert set(excluded) == {"2", "3"}
     amounts, excluded = run(page(1), page(2))
     assert not amounts and set(excluded) == {"1", "2"}
+
+    zones = json.loads(json.dumps(page(1, owner="other")))
+    zones["elements"].append(
+        {
+            "id": "other",
+            "class": "review",
+            "details": {"view": "1.2", "roi": 2, "reason": "adjacent_fill", "origin": "slab"},
+            "polygons_pt": [[[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]],
+        }
+    )
+    zones["elements"][0]["polygons_pt"] = [[[[10, 0], [30, 0], [30, 10], [10, 10], [10, 0]]]]
+    marks = zones["diagnostics"]["slab_frames"]
+    marks["frames"].append(marks["frames"][0].copy())
+    raw = json.dumps({"generator_version": "test", "pages": [zones]}).encode()
+    included, reasons, review = _plans(raw, hashlib.sha256(raw).hexdigest(), [1], {1})
+    assert not included and "1" in reasons
+    assert [(r.mask_id, r.volume_m3) for r in review] == [("other", 0.2)]
+    marks["frames"][1]["thickness_mm"] = 350
+    raw = json.dumps({"generator_version": "test", "pages": [zones]}).encode()
+    assert not _plans(raw, hashlib.sha256(raw).hexdigest(), [1], {1})[2]
+
+
+def test_isolated_view_with_unverified_axes_needs_independent_area_and_scale() -> None:
+    bundle = MaskSet.model_validate_json(_snapshot())
+    assert bundle.slabs
+    assert not _isolated_slabs(bundle)
+    bundle.slabs.views["5.1"].floors.pop()
+    (row,) = _isolated_slabs(bundle)
+    assert row.view == "5.1" and row.volume_m3 == pytest.approx(2.2)
+    view = bundle.slabs.views[row.view]
+    view.control_m2 = 12
+    assert not _isolated_slabs(bundle)
+    view.control_m2 = 11
+    view.scale_ok = False
+    assert not _isolated_slabs(bundle)
 
 
 def test_verticals_match_rotated_slab_and_stop_at_missing_level() -> None:

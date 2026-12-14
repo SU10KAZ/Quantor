@@ -1765,6 +1765,10 @@ export type CadBaseSlabRead = {
      */
     holes: number;
     /**
+     * Mask Id
+     */
+    mask_id?: string | null;
+    /**
      * Page
      */
     page: number;
