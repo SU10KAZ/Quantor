@@ -70,7 +70,7 @@ export const useWorkspaceCadMonolith = ({
   const latestJob = sheetsQuery.data?.latest_job ?? null;
   const snapshotId =
     latestJob?.stage_mode === 'mask_snapshot' || latestJob?.stage_mode === 'auto_masks'
-      ? latestJob.job_id
+      ? (sheetsQuery.data?.published_job_id ?? latestJob.job_id)
       : undefined;
   const jobActive = latestJob?.status === 'queued' || latestJob?.status === 'running';
 

@@ -593,7 +593,7 @@ export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
   const active = isMonolithJobActive(latestJob?.status);
   if (
     latestJob?.stage_mode === 'mask_snapshot' ||
-    (latestJob?.stage_mode === 'auto_masks' && latestJob.status === 'succeeded')
+    (latestJob?.stage_mode === 'auto_masks' && (hasSheets || latestJob.status === 'succeeded'))
   )
     return null;
   const statusBadge = latestJob ? monolithJobStatusBadge(latestJob.status) : null;

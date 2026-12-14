@@ -4886,6 +4886,10 @@ export type CadMonolithJobCreate = {
      */
     page_indexes?: Array<number> | null;
     /**
+     * Previous Job Id
+     */
+    previous_job_id?: string | null;
+    /**
      * Run Ai Review
      */
     run_ai_review?: boolean;
@@ -5095,6 +5099,10 @@ export type CadMonolithRevisionRead = {
     failed_count: number;
     latest_job?: CadMonolithJobRead | null;
     pipeline_stages?: CadMonolithPipelineStagesRead | null;
+    /**
+     * Published Job Id
+     */
+    published_job_id?: string | null;
     /**
      * Ready Count
      */

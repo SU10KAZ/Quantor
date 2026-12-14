@@ -1586,6 +1586,12 @@ async def execute_cad_monolith(
             log.warning("cad_lease_lost_before_publish", job_id=str(job.id))
             return job
         try:
+            protected_masks = None
+            if stage_mode == "auto_masks":
+                extra_qa_notes = extra_qa_notes or {}
+                protected_masks = await cad_monolith.check_auto_publication(
+                    session, job, revision, document, model_pages, extra_qa_notes
+                )
             published_pages, polygons_sha256 = await cad_monolith.publish_pages(
                 session,
                 storage,
@@ -1600,6 +1606,7 @@ async def execute_cad_monolith(
                 axes_only=(stage_mode == "axes_only"),
                 region_contexts=region_contexts,
                 region_document=roi_document,
+                protected_masks=protected_masks,
             )
         except DomainError as error:
             await _discard(storage, artifacts)

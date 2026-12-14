@@ -107,21 +107,29 @@ def directed_view(
     win: tuple[float, float, float, float],
     exclude: list[tuple[float, float, float, float]],
     kind: str,
+    neighbor: tuple[float, float, float, float] | None = None,
 ) -> tuple[Layers, ScaleInfo, dict[str, object]] | None:
     """Резерв для пустого листа. Не проецировать косые оси на X/Y."""
     import monolith_axis_scale as engine
     import pymupdf
     from cad_monolith.directed_dimensions import fit_dimensions, inspect_view
-    from cad_monolith.plan_masks import MaskProfile, directed_layers
+    from cad_monolith.plan_masks import MaskProfile, control_window, directed_layers
     from cad_monolith.scale import ScaleInfo
 
-    markers, dimensions = inspect_view(page, win)
+    controls = control_window(win, neighbor) if neighbor else win
+    markers, dimensions = inspect_view(page, controls)
     if len({m.label for m in markers}) < 3:
         return None
     k = fit_dimensions(dimensions, engine.REL_AGREE_TOL)
+    extended = k is None
+    if extended:
+        markers, additional = inspect_view(page, controls, overrun=True)
+        # Уточнение не должно убирать противоречащие размеры первого прохода.
+        dimensions = sorted(set(dimensions).union(additional))
+        k = fit_dimensions(dimensions, engine.REL_AGREE_TOL)
     if k is None or not engine.MIN_K_MM_PER_PT <= k <= engine.MAX_K_MM_PER_PT:
         raise ValueError("unconfirmed_scale")
-    text = page.get_text("text", clip=pymupdf.Rect(win))
+    text = page.get_text("text", clip=pymupdf.Rect(controls))
     printed = {
         int(m.group(1)) for m in re.finditer(params.text("printed_scale_regex"), text)
     }
@@ -139,7 +147,7 @@ def directed_view(
         "confirmed", round(k, 6), "dimension_chains", "dimension_checks_passed", None
     )
     layers, shades = directed_layers(
-        page, win, exclude, support, scale, kind, MaskProfile()
+        page, win, exclude, support, scale, kind, MaskProfile(), neighbor=neighbor
     )
     return (
         layers,
@@ -149,6 +157,9 @@ def directed_view(
             "markers": [asdict(m) for m in markers],
             "dimensions": [asdict(c) for c in dimensions],
             "fill_grays": shades,
+            "extended_ticks": extended,
+            "control_window": controls,
+            "parapet_window": neighbor,
             "printed_denominators": sorted(printed),
         },
     )
@@ -168,7 +179,7 @@ def process(
     import pymupdf
     from cad_monolith.dimension_ticks import controls
     from cad_monolith.geom import poly_rings
-    from cad_monolith.plan_masks import MaskProfile, extract
+    from cad_monolith.plan_masks import MaskProfile, extract, roof_pair
     from cad_monolith.scale import load_scale, printed_scale_check
     from shapely import box, union_all
     from shapely.geometry import Polygon
@@ -194,6 +205,11 @@ def process(
     single_scale = None
     sources: set[str] = set()
     directed_roi = None
+    roof = (
+        roof_pair(page, windows)
+        if not active and empty_sheet and kind == "horizontal"
+        else None
+    )
     for view, win in zip(views, windows, strict=True):
         axes = view["axes"]
         if axes is None:
@@ -203,7 +219,11 @@ def process(
                 or kind not in {"foundation", "horizontal", "vertical"}
             ):
                 continue
-            directed = directed_view(page, params, win, exclude, kind)
+            if roof and win != roof[0]:
+                continue
+            directed = directed_view(
+                page, params, win, exclude, kind, roof[1] if roof else None
+            )
             if directed is None:
                 continue
             if directed_roi is not None:
@@ -268,6 +288,8 @@ def process(
                 if shape.is_empty or not shape.is_valid:
                     raise ValueError("invalid_polygon")
                 details: dict[str, object] = {"index": index, "roi": view["roi"]}
+                if roof:
+                    details["roof_without_parapets"] = True
                 if key == "review":
                     f = layers.review[index]
                     details.update(reason=f.reason, origin=f.origin)

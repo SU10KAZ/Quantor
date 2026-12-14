@@ -91,8 +91,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
   const aiReviewedPages =
     stages?.ai_reviewed_pages ?? sortedSheets.filter((sheet) => sheet.ai_reviewed).length;
   const approvedPages = stages?.approved_pages ?? data.approved_count;
-  const automatic =
-    data.latest_job?.stage_mode === 'auto_masks' && data.latest_job.status === 'succeeded';
+  const automatic = data.latest_job?.stage_mode === 'auto_masks';
   if (data.latest_job?.stage_mode === 'mask_snapshot' || automatic) {
     return (
       <section className={cx('grid gap-2 rounded border border-border p-3 text-xs', className)}>
@@ -112,6 +111,41 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
         >
           Открыть листы, 3D и замечания
         </Link>
+        {automatic && data.published_job_id && (
+          <>
+            <p>
+              {approvedPages > 0
+                ? 'В томе есть принятые листы. Повторный разбор заблокирован.'
+                : 'Quantor проверит том заново. Если изменятся готовые 3D или возникнет ошибка, останется прежний комплект.'}
+            </p>
+            <Button
+              type="button"
+              compact
+              disabled={busy || approvedPages > 0}
+              onClick={() =>
+                createJobMutation.mutate({
+                  stage_mode: 'auto_masks',
+                  previous_job_id: data.published_job_id,
+                })
+              }
+            >
+              {busy ? 'Идёт повторный разбор…' : 'Повторить поиск пропущенных планов'}
+            </Button>
+            {data.latest_job?.status === 'failed' && (
+              <p role="alert" className="text-danger">
+                Сохранён предыдущий результат. {data.latest_job.error_message}
+              </p>
+            )}
+            {createJobMutation.isError && (
+              <p role="alert" className="text-danger">
+                {errorMessage(
+                  extractCode(createJobMutation.error),
+                  extractMessage(createJobMutation.error),
+                )}
+              </p>
+            )}
+          </>
+        )}
       </section>
     );
   }

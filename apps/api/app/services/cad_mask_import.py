@@ -205,7 +205,8 @@ async def publish(
     latest = await cad_monolith.latest_job(
         session, workspace_id=project.workspace_id, project_id=project_id, revision_id=revision_id
     )
-    active = cad.current_result(latest) if latest is not None else {}
+    published = await cad_monolith.published_masks(session, latest)
+    active = cad.current_result(published or latest) if latest is not None else {}
     if active.get("mask_inputs_sha256") == digest:
         return active
     active_sha = active.get("mask_inputs_sha256")
@@ -367,8 +368,7 @@ async def building(
         )
         auto = job.payload.get("stage_mode") == "auto_masks"
         if (
-            not sheets.latest_job
-            or sheets.latest_job.job_id != job.id
+            sheets.published_job_id != job.id
             or result.get("input_sha256") != revision.source_sha256
             or [s.page_index for s in sheets.sheets] != result.get("processed_pages")
         ):

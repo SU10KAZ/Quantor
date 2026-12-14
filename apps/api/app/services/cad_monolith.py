@@ -206,6 +206,56 @@ def normalized_pages(page_indexes: list[int] | None) -> list[int] | None:
     return sorted(page_indexes)
 
 
+async def published_masks(session: AsyncSession, latest: Job | None) -> Job | None:
+    """Во время повторного прохода и после ошибки открывается прежняя публикация."""
+    if latest is None or latest.payload.get("stage_mode") not in ("auto_masks", "mask_snapshot"):
+        return None
+    if latest.status == JobStatus.SUCCEEDED:
+        return latest
+    previous = latest.payload.get("previous_job_id")
+    if not previous:
+        return None
+    result = await session.scalars(
+        select(Job).where(
+            Job.id == uuid.UUID(previous),
+            Job.job_type == JobType.CAD_MONOLITH,
+            Job.status == JobStatus.SUCCEEDED,
+            Job.workspace_id == latest.workspace_id,
+            Job.project_id == latest.project_id,
+            Job.payload["revision_id"].astext == latest.payload["revision_id"],
+            Job.payload["stage_mode"].astext == "auto_masks",
+        )
+    )
+    return result.one_or_none()
+
+
+async def _check_current_revision(session: AsyncSession, revision: DocumentRevision) -> None:
+    newest = await session.scalar(
+        select(DocumentRevision.id)
+        .where(DocumentRevision.document_id == revision.document_id)
+        .order_by(DocumentRevision.created_at.desc(), DocumentRevision.id.desc())
+        .limit(1)
+    )
+    if newest != revision.id:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте актуальную ревизию PDF")
+
+
+async def _auto_rows(session: AsyncSession, revision_id: uuid.UUID) -> list[CadMonolithSheet]:
+    return list(
+        await session.scalars(
+            select(CadMonolithSheet)
+            .where(CadMonolithSheet.revision_id == revision_id)
+            .order_by(CadMonolithSheet.page_index)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        )
+    )
+
+
+def _row_versions(rows: list[CadMonolithSheet]) -> dict[str, str]:
+    return {str(row.page_index): row.updated_at.isoformat() for row in rows}
+
+
 async def schedule(
     session: AsyncSession,
     *,
@@ -218,6 +268,7 @@ async def schedule(
     run_ai_review: bool = False,
     max_iterations: int = 3,
     stage_mode: MonolithStageMode | None = None,
+    previous_job_id: uuid.UUID | None = None,
 ) -> Job:
     """Поставить задание `cad_monolith` по исходному PDF ревизии."""
     if not cad_service.is_pdf(revision):
@@ -226,14 +277,13 @@ async def schedule(
     current = await latest_job(
         session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
     )
-    if current and (
-        current.payload.get("stage_mode") == "mask_snapshot"
-        or (
-            current.status == JobStatus.SUCCEEDED
-            and current.payload.get("stage_mode") == "auto_masks"
-        )
+    published = await published_masks(session, current)
+    if (current and current.payload.get("stage_mode") == "mask_snapshot") or (
+        published and (stage_mode != "auto_masks" or previous_job_id != published.id)
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите срез КР целиком в «Здании»")
+    if previous_job_id and (not published or previous_job_id != published.id):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Срез КР изменился. Обновите страницу")
     auto_transition = stage_mode == "auto_masks" or (
         current and current.payload.get("stage_mode") == "auto_masks"
     )
@@ -246,18 +296,25 @@ async def schedule(
         )
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Уже идёт обработка тома КР")
+    refresh: dict[str, object] = {}
     if stage_mode == "auto_masks":
-        newest = await session.scalar(
-            select(DocumentRevision.id)
-            .where(DocumentRevision.document_id == revision.document_id)
-            .order_by(DocumentRevision.created_at.desc(), DocumentRevision.id.desc())
-            .limit(1)
-        )
-        if newest != revision.id:
-            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте актуальную ревизию PDF")
-        if await session.scalar(
-            select(CadMonolithSheet.id).where(CadMonolithSheet.revision_id == revision.id)
-        ):
+        await _check_current_revision(session, revision)
+        rows = await _auto_rows(session, revision.id)
+        if published:
+            if not rows or any(row.mask_status == "approved" for row in rows):
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте принятые листы КР")
+            edited = _int_pages(published.payload.get("edited_pages"))
+            edited.update(
+                row.page_index
+                for row in rows
+                if published.finished_at and row.updated_at > published.finished_at
+            )
+            refresh = {
+                "previous_job_id": str(published.id),
+                "row_versions": _row_versions(rows),
+                "edited_pages": sorted(edited),
+            }
+        elif rows:
             raise DomainError(
                 ErrorCode.CAD_RESULT_NOT_READY, "Авторазбор доступен для нового тома КР"
             )
@@ -288,6 +345,7 @@ async def schedule(
         project_id=project.id,
         idempotency_key=key,
         payload={
+            **refresh,
             "revision_id": str(revision.id),
             "page_indexes": pages,
             "params_sha256": params.sha256,
@@ -317,7 +375,7 @@ async def latest_job(
             Job.project_id == project_id,
             Job.payload["revision_id"].astext == str(revision_id),
         )
-        .order_by(Job.created_at.desc(), Job.id)
+        .order_by(Job.created_at.desc(), Job.id.desc())
         .limit(1)
         .execution_options(populate_existing=True)
     )
@@ -457,6 +515,58 @@ async def _read_stored_payload_or_none(
         return None
 
 
+async def check_auto_publication(
+    session: AsyncSession,
+    job: Job,
+    revision: DocumentRevision,
+    document: MonolithPagesFile,
+    model_pages: list[int],
+    notes: dict[int, list[str]],
+) -> dict[int, str]:
+    """Под блокировкой ревизии сверить базу перезапуска, вернуть защищённые SHA масок."""
+    await session.get(DocumentRevision, revision.id, with_for_update=True)
+    await _check_current_revision(session, revision)
+    if job.workspace_id is None or job.project_id is None:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
+    current = await latest_job(
+        session, workspace_id=job.workspace_id, project_id=job.project_id, revision_id=revision.id
+    )
+    rows = await _auto_rows(session, revision.id)
+    if (
+        not current
+        or current.id != job.id
+        or _row_versions(rows) != job.payload.get("row_versions", {})
+        or any(row.mask_status == "approved" for row in rows)
+    ):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Листы изменились во время авторазбора")
+    if not rows and not job.payload.get("previous_job_id"):
+        return {}
+    previous = await published_masks(session, job)
+    if not previous or not previous.finished_at:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Нет предыдущего авторазбора")
+    result = cad_service.current_result(previous)
+    protected = _int_pages(result.get("model_pages"))
+    hashes = result.get("polygons_sha256")
+    if (
+        result.get("input_sha256") != revision.source_sha256
+        or result.get("processed_pages") != [row.page_index for row in rows]
+        or not {row.page_index for row in rows} <= {p.page for p in document.pages}
+        or not protected
+        or not protected.issubset(model_pages)
+        or not isinstance(hashes, dict)
+        or any(str(n) not in hashes for n in protected)
+    ):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Новый разбор не покрывает прежние листы")
+    edited = _int_pages(job.payload.get("edited_pages"))
+    for row in rows:
+        n = row.page_index
+        if n in protected or n in edited:
+            notes[n] = list(dict.fromkeys([*row.qa_notes, *notes.get(n, [])]))
+        elif n not in notes:
+            notes[n] = []
+    return {n: hashes[str(n)] for n in protected}
+
+
 async def publish_pages(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -472,6 +582,7 @@ async def publish_pages(
     axes_only: bool = False,
     region_contexts: Mapping[int, SheetRegionContext] | None = None,
     region_document: MonolithPagesFile | None = None,
+    protected_masks: dict[int, str] | None = None,
 ) -> tuple[int, dict[int, str]]:
     """Сохранить маски листов в MinIO и атомарно сделать upsert строк `cad_monolith_sheets`.
 
@@ -612,6 +723,19 @@ async def publish_pages(
                 workspace_id, project_id, revision_id, job_id, attempt, page_index
             )
             mask_bytes = raw_json
+
+        if (
+            protected_masks
+            and page_index in protected_masks
+            and (
+                mask_bytes is None
+                or hashlib.sha256(mask_bytes).hexdigest() != protected_masks[page_index]
+            )
+        ):
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY,
+                f"Изменились маски или привязка листа {page_index}. Сохранён прежний комплект",
+            )
 
         sheet_kind = normalize_sheet_kind(page_item.sheet.kind)
         extraction_mode = normalize_extraction_mode(page_item.sheet.mode, sheet_kind)
@@ -999,14 +1123,17 @@ async def list_revision_sheets(
     latest = monolith_jobs[0] if monolith_jobs else None
     snapshot = latest is not None and latest.payload.get("stage_mode") == "mask_snapshot"
     auto = latest is not None and latest.payload.get("stage_mode") == "auto_masks"
-    if snapshot or (auto and latest is not None and latest.status == JobStatus.SUCCEEDED):
+    published = await published_masks(session, latest)
+    if published is not None:
         plan_region_pages = (
             {r.page_index for r in rows}
             if snapshot
-            else _int_pages(cad_service.current_result(monolith_jobs[0]).get("region_axis_pages"))
+            else _int_pages(cad_service.current_result(published).get("region_axis_pages"))
         )
         convert_scaled_pages: set[int] = set()
-        monolith_jobs = monolith_jobs[:1]
+        monolith_jobs = [published]
+        if latest and latest.id != published.id:
+            monolith_jobs.insert(0, latest)
     else:
         region_contexts = await load_revision_region_contexts(session, revision_id=revision_id)
         plan_region_pages = {p for p, ctx in region_contexts.items() if ctx.plan_regions_norm}
@@ -1222,6 +1349,7 @@ async def list_revision_sheets(
             for row in rows
         ],
         latest_job=None if latest is None else job_to_read(latest),
+        published_job_id=published.id if published else None,
         active_profile=active_profile,
         pipeline_stages=pipeline_stages,
     )

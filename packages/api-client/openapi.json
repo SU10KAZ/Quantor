@@ -10135,6 +10135,18 @@
             ],
             "title": "Page Indexes"
           },
+          "previous_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Job Id"
+          },
           "run_ai_review": {
             "default": false,
             "title": "Run Ai Review",
@@ -10527,6 +10539,18 @@
                 "type": "null"
               }
             ]
+          },
+          "published_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Job Id"
           },
           "ready_count": {
             "title": "Ready Count",

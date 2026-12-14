@@ -395,6 +395,29 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     });
   });
 
+  it('повторяет поиск по опубликованному срезу, а не по последней ошибке', async () => {
+    const user = userEvent.setup();
+    mocks.readSheets.mockResolvedValue({
+      data: makeRevision([makeSheet()], {
+        published_job_id: 'published',
+        latest_job: makeJob({ job_id: 'failed', stage_mode: 'auto_masks', status: 'failed' }),
+      }),
+    });
+    mocks.createJob.mockResolvedValue({ data: makeJob({ status: 'queued' }) });
+    renderWithQuery(<CadMonolithSection projectId="p-1" revisionId="rev-1" />);
+    const retry = await screen.findByRole('button', { name: 'Повторить поиск пропущенных планов' });
+    expect(screen.getByText(/Сохранён предыдущий результат/)).toBeInTheDocument();
+    expect(screen.queryByText('Перезапустить монолит КР')).not.toBeInTheDocument();
+    await user.click(retry);
+    await waitFor(() =>
+      expect(mocks.createJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { stage_mode: 'auto_masks', previous_job_id: 'published' },
+        }),
+      ),
+    );
+  });
+
   it('отображает 4-этапную панель CadMonolithStagesBar, маркеры Оси/ROI и запускает этапы', async () => {
     const user = userEvent.setup();
     mocks.readSheets.mockResolvedValue({

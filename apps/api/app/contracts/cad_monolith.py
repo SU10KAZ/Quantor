@@ -270,9 +270,12 @@ class CadMonolithJobCreate(BaseModel):
     run_ai_review: bool = False
     max_iterations: int = Field(default=3, ge=1, le=5)
     stage_mode: MonolithStageMode | None = None
+    previous_job_id: UUID | None = None
 
     @model_validator(mode="after")
     def _validate_ai_review_single_page(self) -> CadMonolithJobCreate:
+        if self.previous_job_id is not None and self.stage_mode != "auto_masks":
+            raise ValueError("Повтор по опубликованному заданию доступен только для авторазбора")
         if self.stage_mode == "auto_masks" and (
             self.page_indexes is not None or self.hints is not None or self.run_ai_review
         ):
@@ -371,6 +374,7 @@ class CadMonolithRevisionRead(BaseModel):
     failed_count: int
     sheets: list[CadMonolithSheetRead]
     latest_job: CadMonolithJobRead | None = None
+    published_job_id: UUID | None = None
     active_profile: CadMonolithProfileSummaryRead | None = None
     pipeline_stages: CadMonolithPipelineStagesRead | None = None
 

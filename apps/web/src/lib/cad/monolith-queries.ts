@@ -48,14 +48,14 @@ export const useCadMonolithSheets = (
   revisionId: string | null,
   enabled = true,
 ): UseQueryResult<CadMonolithRevisionRead> =>
-  useQuery({
+  useQuery<CadMonolithRevisionRead>({
     queryKey: cadMonolithSheetsKey(projectId, revisionId ?? ''),
     enabled: enabled && revisionId !== null,
     retry: false,
     staleTime: SETTLED_STALE_MS,
     refetchInterval: (query) =>
       isMonolithJobActive(query.state.data?.latest_job?.status) ? MONOLITH_POLL_MS : false,
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
       const result = unwrap(
         await readCadMonolithSheets({
           throwOnError: true,
@@ -64,6 +64,10 @@ export const useCadMonolithSheets = (
       );
       if (result.revision_id !== revisionId) {
         throw new Error('Ответ не относится к выбранной ревизии');
+      }
+      const previous = client.getQueryData<CadMonolithRevisionRead>(queryKey);
+      if (result.published_job_id && previous?.published_job_id !== result.published_job_id) {
+        void client.invalidateQueries({ queryKey: ['cad-building3d', projectId, 'masks'] });
       }
       return result;
     },

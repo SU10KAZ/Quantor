@@ -192,8 +192,14 @@ pages = [
         "diagnostics": {"page_size_pt": [1190.55, 841.89], "rotation": 90, "window_pt": None},
     },
 ]
-if mode == "closed":
+if mode in ("closed", "changed_closed", "extended"):
     pages[0]["elements"][0]["polygons_pt"][0][0].append([10.0, 10.0])
+if mode == "changed_closed":
+    pages[0]["elements"][0]["polygons_pt"][0][0][1][0] = 90
+if mode == "extended":
+    pages[1]["status"] = "ok"
+    pages[1]["elements"] = [dict(pages[0]["elements"][0], id="p2_s", **{"class": "slab"})]
+    pages[1]["totals"] = {"slab": {"n": 1}}
 if args.pages:
     wanted = {int(p) for p in args.pages}
     pages = [p for p in pages if p["page"] in wanted]
@@ -1196,6 +1202,45 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
             assert masks["region_grids"][0]["mm_per_pt"] is None
             assert any("противоречат масштабу" in note for note in sheets[0]["qa_notes"])
         assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
+        if with_region:
+            return
+
+        url = f"/api/v1/projects/{project_id}/cad/building3d/masks"
+        refresh = {**request, "previous_job_id": str(job.id)}
+        assert (await api.post(f"{base}/jobs", json=request)).status_code == 409
+        _set_mode(monolith_tools, "changed_closed")
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        assert queued.status_code == 202
+        assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409
+        assert (await api.get(url)).json()["sources"] == [source]
+        changed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert changed.status is JobStatus.FAILED
+        assert "маски или привязка" in (changed.error_message or "")
+        assert (await api.get(url)).json()["sources"] == [source]
+        assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
+
+        _set_mode(monolith_tools, "extended")
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        edit = await api.patch(
+            f"{base}/sheets/1",
+            json={
+                "mask_status": "needs_review",
+                "expected_updated_at": sheets[0]["updated_at"],
+                "qa_notes": ["Проверить узел"],
+            },
+        )
+        assert edit.status_code == 200
+        conflict = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert conflict.status is JobStatus.FAILED
+        assert (await api.get(f"{base}/sheets")).json()["published_job_id"] == str(job.id)
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        updated = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert updated.status is JobStatus.SUCCEEDED, updated.error_message
+        (new_source,) = (await api.get(url)).json()["sources"]
+        assert new_source["job_id"] == str(updated.id)
+        assert all(row["has_mask_3d"] for row in new_source["sheets"])
+        assert "Проверить узел" in new_source["sheets"][0]["qa_notes"]
+        assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409
 
 
 @pytest.mark.parametrize("native_regions", [False, True])

@@ -91,7 +91,7 @@ export function MaskSheet3d({
         {views.length > 1 && (
           <select
             aria-label="Вид плана"
-            className="rounded border border-border bg-surface p-2"
+            className="rounded border border-border bg-surface p-2 text-text"
             value={view}
             onChange={(e) => {
               setChosen(e.target.value);
@@ -108,7 +108,7 @@ export function MaskSheet3d({
         {row && (
           <select
             aria-label="Этаж на листе"
-            className="rounded border border-border bg-surface p-2"
+            className="rounded border border-border bg-surface p-2 text-text"
             value={row.floor}
             onChange={(e) => setLevel(e.target.value)}
           >

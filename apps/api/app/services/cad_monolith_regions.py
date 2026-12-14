@@ -552,6 +552,7 @@ def check_plan_masks(
             "incomplete_layers": "неполные слои конструкций",
             "no_view_masks": "нет масок по локальным сеткам",
             "ambiguous_legend": "неоднозначные образцы заливки в легенде",
+            "ambiguous_roof": "не разделены план покрытия и схема парапетов",
             "missing_legend": "нет образца заливки вертикальных конструкций",
             "multiple_directed_views": "несколько видов без прямоугольной сетки",
             "unsupported_graphics": "не удалось проверить векторные заливки",
@@ -564,6 +565,8 @@ def check_plan_masks(
         )
     if any(e.details.get("reason") == "adjacent_fill" for e in page.elements):
         notes.append("Смежная заливка другого тона: проверьте границы плиты и перепад отметок")
+    if any(e.details.get("roof_without_parapets") is True for e in page.elements):
+        notes.append("Только плита покрытия. Схема парапетов исключена, парапеты не построены")
     conflicts = [e.id for e in page.elements if e.details.get("vertical_overlap") is True]
     if conflicts:
         notes.append("Пересечение вертикалей со ступенями: " + ", ".join(conflicts[:10]))

@@ -37,7 +37,7 @@ export const MaskLayerSelect = ({
 }) => (
   <select
     aria-label="Конструкции по маскам"
-    className="rounded border border-border bg-surface p-2 text-sm"
+    className="rounded border border-border bg-surface p-2 text-sm text-text"
     value={layer}
     onChange={(e) => {
       const value = e.target.value;
@@ -167,7 +167,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
           <div className="flex flex-wrap items-center gap-2 p-3">
             <select
               aria-label="Корпус"
-              className="rounded border border-border bg-surface p-2 text-sm"
+              className="rounded border border-border bg-surface p-2 text-sm text-text"
               value={current}
               onChange={(e) => {
                 setMode('all');
@@ -182,7 +182,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
             </select>
             <select
               aria-label="Этаж"
-              className="rounded border border-border bg-surface p-2 text-sm"
+              className="rounded border border-border bg-surface p-2 text-sm text-text"
               value={active?.floor ?? ''}
               onChange={(e) => {
                 const value = e.target.value;

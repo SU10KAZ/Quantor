@@ -37,7 +37,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
       <div className="my-4 flex flex-wrap items-center gap-3 text-sm">
         <select
           aria-label="Том КР"
-          className="max-w-full rounded border border-border bg-surface p-2"
+          className="max-w-full rounded border border-border bg-surface p-2 text-text"
           value={volume}
           onChange={(e) => setVolume(e.target.value)}
         >
@@ -50,7 +50,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
         </select>
         <select
           aria-label="Очередь проверки"
-          className="max-w-full rounded border border-border bg-surface p-2"
+          className="max-w-full rounded border border-border bg-surface p-2 text-text"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         >
