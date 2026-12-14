@@ -94,6 +94,13 @@ export interface IViewerPlan {
   readonly labels: readonly IViewerGroupLabel[];
 }
 
+// Сцене нужны отметки и геометрия, но не задание cad_walls: у масок КР его нет.
+export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
+  readonly floor: Pick<CadBuilding3dFloorRead, 'base_z_mm'> &
+    Partial<Pick<CadBuilding3dFloorRead, 'floor_height_mm'>>;
+};
+export type ScenePlan = Omit<IViewerPlan, 'floors'> & { readonly floors: readonly SceneFloor[] };
+
 /** Диапазон треугольников слитой геометрии, принадлежащий одной конструкции: `[start, end)`. */
 export interface IWallRange {
   readonly id: string;
@@ -128,8 +135,12 @@ const MIN_AREA_M2 = 1e-6;
 const FALLBACK_FLOOR_HEIGHT_M = 3;
 
 /** Высота стен этажа, мм. */
-export const wallHeightMm = (floor: Pick<CadBuilding3dFloorRead, 'floor_height_mm' | 'slab_thickness_mm'>): number => {
-  const height = floor.floor_height_mm - (Number.isFinite(floor.slab_thickness_mm) ? floor.slab_thickness_mm : 0);
+export const wallHeightMm = (
+  floor: Pick<CadBuilding3dFloorRead, 'floor_height_mm' | 'slab_thickness_mm'>,
+): number => {
+  const height =
+    floor.floor_height_mm -
+    (Number.isFinite(floor.slab_thickness_mm) ? floor.slab_thickness_mm : 0);
   return Number.isFinite(height) ? Math.max(MIN_WALL_HEIGHT_MM, height) : MIN_WALL_HEIGHT_MM;
 };
 
@@ -139,11 +150,15 @@ export const wallHeightMm = (floor: Pick<CadBuilding3dFloorRead, 'floor_height_m
  */
 export const wallMaterialOf = (kind: CadBuilding3dWallRead['kind']): ViewerWallMaterial | null => {
   if (kind === 'floor_slab') return null;
-  return kind === 'monolith_wall' || kind === 'monolith_pylon' || kind === 'monolith_column' ? 'monolith' : 'masonry';
+  return kind === 'monolith_wall' || kind === 'monolith_pylon' || kind === 'monolith_column'
+    ? 'monolith'
+    : 'masonry';
 };
 
 /** Число конструкций этажа по видам; `null` - контуров конструкций в ответе нет. */
-export const countWalls = (walls: readonly CadBuilding3dWallRead[] | null | undefined): IWallCounts | null => {
+export const countWalls = (
+  walls: readonly CadBuilding3dWallRead[] | null | undefined,
+): IWallCounts | null => {
   if (!walls) return null;
   let monolith = 0;
   let masonry = 0;
@@ -185,7 +200,9 @@ export const buildViewerPlan = (floors: readonly CadBuilding3dFloorRead[]): IVie
       if (polygonAreaM2(shell) < MIN_AREA_M2) continue;
       const top = wall.top_mm;
       walls.push(
-        top === null || top === undefined ? { id: wall.id, material, shell } : { id: wall.id, material, shell, top: height(top) },
+        top === null || top === undefined
+          ? { id: wall.id, material, shell }
+          : { id: wall.id, material, shell, top: height(top) },
       );
     }
     const windows: IViewerWindow[] = [];
@@ -214,24 +231,33 @@ export const buildViewerPlan = (floors: readonly CadBuilding3dFloorRead[]): IVie
         .map((ring) => ring.map(toPlan));
       levels.push({ shell: outline.map(toPlan), holes, top: height(zone.top_mm) });
     }
-    return { ...spec, walls, windows, levels, wallTop: spec.slabTop + wallHeightMm(spec.floor) / MM_IN_M };
+    return {
+      ...spec,
+      walls,
+      windows,
+      levels,
+      wallTop: spec.slabTop + wallHeightMm(spec.floor) / MM_IN_M,
+    };
   });
   return { floors: specs, size: base.size, zCenterMm: base.center.z, labels: [] };
 };
 
 /** Номер уровня каждого этажа снизу вверх: этажи на одной отметке (мм) делят уровень. */
-const levelRanks = (plan: IViewerPlan): { ranks: ReadonlyMap<string, number>; levels: number } => {
-  const marks = [...new Set(plan.floors.map((spec) => Math.round(spec.floor.base_z_mm)))].sort((a, b) => a - b);
+const levelRanks = (plan: ScenePlan): { ranks: ReadonlyMap<string, number>; levels: number } => {
+  const marks = [...new Set(plan.floors.map((spec) => Math.round(spec.floor.base_z_mm)))].sort(
+    (a, b) => a - b,
+  );
   const index = new Map(marks.map((mark, position) => [mark, position]));
   const ranks = new Map<string, number>();
-  for (const spec of plan.floors) ranks.set(spec.key, index.get(Math.round(spec.floor.base_z_mm)) ?? 0);
+  for (const spec of plan.floors)
+    ranks.set(spec.key, index.get(Math.round(spec.floor.base_z_mm)) ?? 0);
   return { ranks, levels: marks.length };
 };
 
 /** Типовая (медианная) высота этажа плана, м. */
-const typicalFloorHeightM = (plan: IViewerPlan): number => {
+const typicalFloorHeightM = (plan: ScenePlan): number => {
   const heights = plan.floors
-    .map((spec) => spec.floor.floor_height_mm / MM_IN_M)
+    .map((spec) => (spec.floor.floor_height_mm ?? 0) / MM_IN_M)
     .filter((value) => Number.isFinite(value) && value > 0)
     .sort((a, b) => a - b);
   return heights[Math.floor(heights.length / 2)] ?? FALLBACK_FLOOR_HEIGHT_M;
@@ -241,14 +267,14 @@ const typicalFloorHeightM = (plan: IViewerPlan): number => {
  * Сдвиг каждого этажа по вертикали при «разнесении», м: уровень снизу вверх × зазор
  * (`EXPLODE_GAP_FACTOR` типовых высот этажа). Нижний уровень остаётся на месте.
  */
-export const explodeOffsets = (plan: IViewerPlan): ReadonlyMap<string, number> => {
+export const explodeOffsets = (plan: ScenePlan): ReadonlyMap<string, number> => {
   const gap = EXPLODE_GAP_FACTOR * typicalFloorHeightM(plan);
   const { ranks } = levelRanks(plan);
   return new Map([...ranks].map(([key, rank]) => [key, rank * gap]));
 };
 
 /** Описанная сфера здания в координатах сцены; с `exploded` - с учётом раздвинутых этажей. */
-export const viewerBounds = (plan: IViewerPlan, exploded: boolean): IViewerBounds => {
+export const viewerBounds = (plan: ScenePlan, exploded: boolean): IViewerBounds => {
   const offsets = exploded ? explodeOffsets(plan) : null;
   let minY = Infinity;
   let maxY = -Infinity;
@@ -269,7 +295,12 @@ export const viewerBounds = (plan: IViewerPlan, exploded: boolean): IViewerBound
  * Расстояние от камеры до центра, при котором сфера радиуса `radius` целиком в кадре
  * (по меньшему из вертикального и горизонтального углов обзора), с запасом `margin`.
  */
-export const fitDistance = (radius: number, fovDeg: number, aspect: number, margin = 1.08): number => {
+export const fitDistance = (
+  radius: number,
+  fovDeg: number,
+  aspect: number,
+  margin = 1.08,
+): number => {
   const vertical = THREE.MathUtils.degToRad(fovDeg) / 2;
   const horizontal = Math.atan(Math.tan(vertical) * Math.max(0.1, aspect));
   return (Math.max(radius, 0.1) / Math.sin(Math.min(vertical, horizontal))) * margin;
@@ -292,7 +323,8 @@ interface IPrism {
 }
 
 /** Удвоенная ориентированная площадь треугольника плана: > 0 - против часовой стрелки. */
-const cross2 = (a: Point2, b: Point2, c: Point2): number => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+const cross2 = (a: Point2, b: Point2, c: Point2): number =>
+  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
 /** Подготовка призмы: обход против часовой стрелки и триангуляция крышки; нечего строить - `null`. */
 const preparePrism = (shell: readonly Point2[]): IPrism | null => {
@@ -332,7 +364,8 @@ const preparePrism = (shell: readonly Point2[]): IPrism | null => {
 };
 
 /** Треугольников в призме: две крышки и по два на каждую боковую грань. */
-const prismTriangles = (prism: IPrism): number => (prism.caps.length / 3) * 2 + prism.points.length * 2;
+const prismTriangles = (prism: IPrism): number =>
+  (prism.caps.length / 3) * 2 + prism.points.length * 2;
 
 /**
  * Запись призмы в общие буферы с позиции `offset` (в вершинах). Сцена: `X = u`, `Y` - высота, `Z = -v`.
@@ -396,8 +429,11 @@ const geometryOf = (positions: Float32Array, normals: Float32Array): THREE.Buffe
 };
 
 /** Призма из контура от `yBottom` до `yTop`, м; нельзя построить (вырожденный или самопересекающийся контур) - `null`. */
-export const extrudeShell = (shell: readonly Point2[], yBottom: number, yTop: number): THREE.BufferGeometry | null =>
-  mergeWalls([{ id: '', shell }], yBottom, yTop)?.geometry ?? null;
+export const extrudeShell = (
+  shell: readonly Point2[],
+  yBottom: number,
+  yTop: number,
+): THREE.BufferGeometry | null => mergeWalls([{ id: '', shell }], yBottom, yTop)?.geometry ?? null;
 
 /**
  * Конструкции одним мешем: все призмы пишутся сразу в один буфер (без промежуточных геометрий и
@@ -434,7 +470,8 @@ export const mergeWalls = (
   const positions = new Float32Array(triangles * 9);
   const normals = new Float32Array(triangles * 9);
   let offset = 0;
-  for (const { prism, top, bottom } of prisms) offset = writePrism(prism, bottom, top, positions, normals, offset);
+  for (const { prism, top, bottom } of prisms)
+    offset = writePrism(prism, bottom, top, positions, normals, offset);
   return { geometry: geometryOf(positions, normals), ranges };
 };
 
@@ -443,12 +480,16 @@ export const mergeWalls = (
  * Сцена та же: `X = u`, `Y` - высота, `Z = -v` (форма в плоскости XY выдавливается по Z и
  * поворачивается на -90° вокруг X). Нечего строить - `null`.
  */
-export const extrudeLevels = (levels: readonly IViewerLevel[], thickness: number): THREE.BufferGeometry | null => {
+export const extrudeLevels = (
+  levels: readonly IViewerLevel[],
+  thickness: number,
+): THREE.BufferGeometry | null => {
   if (!(thickness > 0)) return null;
   const parts: THREE.BufferGeometry[] = [];
   for (const level of levels) {
     const shape = new THREE.Shape(level.shell.map(([u, v]) => new THREE.Vector2(u, v)));
-    for (const hole of level.holes) shape.holes.push(new THREE.Path(hole.map(([u, v]) => new THREE.Vector2(u, v))));
+    for (const hole of level.holes)
+      shape.holes.push(new THREE.Path(hole.map(([u, v]) => new THREE.Vector2(u, v))));
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, level.top - thickness, 0);
@@ -475,8 +516,17 @@ export const mergeShells = (
   )?.geometry ?? null;
 
 /** Конструкция, которой принадлежит треугольник слитой геометрии; номера нет в диапазонах - `null`. */
-export const wallIdAtFace = (ranges: readonly IWallRange[], faceIndex: number | null | undefined): string | null => {
-  if (faceIndex === undefined || faceIndex === null || !Number.isInteger(faceIndex) || faceIndex < 0) return null;
+export const wallIdAtFace = (
+  ranges: readonly IWallRange[],
+  faceIndex: number | null | undefined,
+): string | null => {
+  if (
+    faceIndex === undefined ||
+    faceIndex === null ||
+    !Number.isInteger(faceIndex) ||
+    faceIndex < 0
+  )
+    return null;
   let low = 0;
   let high = ranges.length - 1;
   while (low <= high) {

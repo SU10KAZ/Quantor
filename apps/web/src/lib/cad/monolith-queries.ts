@@ -119,6 +119,7 @@ export const useUpdateCadMonolithSheet = (
       ),
     onSuccess: async (_updated, variables) => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['cad-building3d', projectId, 'masks'] }),
         queryClient.invalidateQueries({ queryKey: cadMonolithSheetsKey(projectId, revisionId) }),
         queryClient.invalidateQueries({
           queryKey: cadMonolithSheetMasksKey(projectId, revisionId, variables.pageIndex),

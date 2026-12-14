@@ -419,4 +419,5 @@ class CadMonolithSheetUpdate(BaseModel):
     """Обновление статуса проверки и замечаний по листу монолита."""
 
     mask_status: Literal["ready", "needs_review", "approved"]
+    expected_updated_at: datetime | None = None
     qa_notes: list[str] | None = None

@@ -6,6 +6,7 @@ import type {
   CadMonolithStageStatusRead,
 } from '@quantor/api-client';
 import { useMemo, type FC } from 'react';
+import Link from 'next/link';
 
 import { Button, cx, StatusBadge, type BadgeTone } from '@/components/ui';
 import { isMonolithJobActive, useCreateCadMonolithJob } from '@/lib/cad/monolith-queries';
@@ -90,6 +91,27 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
   const aiReviewedPages =
     stages?.ai_reviewed_pages ?? sortedSheets.filter((sheet) => sheet.ai_reviewed).length;
   const approvedPages = stages?.approved_pages ?? data.approved_count;
+  if (data.latest_job?.stage_mode === 'mask_snapshot') {
+    return (
+      <section className={cx('grid gap-2 rounded border border-border p-3 text-xs', className)}>
+        <strong>Монолит КР · {totalSheets} листов</strong>
+        <p>
+          Оси проверены: {axesPages} · Единый масштаб: {scaledPages} · Маски: {maskedPages} ·
+          Принято: {approvedPages}
+        </p>
+        <p>
+          Проверьте контуры на PDF. После исправлений весь том публикуется заново. Предварительные
+          объёмы не входят в сверку.
+        </p>
+        <Link
+          className="text-accent underline"
+          href={`/projects/${projectId}/building3d?source=masks&list=1&revision=${revisionId}`}
+        >
+          Открыть листы и замечания
+        </Link>
+      </section>
+    );
+  }
   const recognitionPlanPages = stages?.recognition_plan_pages ?? 0;
   const reconciliationFrozen = stages?.reconciliation_frozen !== false;
 

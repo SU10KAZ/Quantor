@@ -5,9 +5,12 @@ import type {
   CadMonolithSheetMasksRead,
   CadMonolithSheetRead,
 } from '@quantor/api-client';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 import { Button, cx, Skeleton, StatusBadge, type BadgeTone } from '@/components/ui';
+import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
+import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import {
   isMonolithJobActive,
   useCadMonolithSheetMasks,
@@ -462,7 +465,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
             onClick={() =>
               updateMutation.mutate({
                 pageIndex: sheet.page_index,
-                body: { mask_status: 'approved' },
+                body: { mask_status: 'approved', expected_updated_at: sheet.updated_at },
               })
             }
           >
@@ -476,7 +479,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
             onClick={() =>
               updateMutation.mutate({
                 pageIndex: sheet.page_index,
-                body: { mask_status: 'needs_review' },
+                body: { mask_status: 'needs_review', expected_updated_at: sheet.updated_at },
               })
             }
           >
@@ -588,6 +591,7 @@ export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
 }) => {
   const createJobMutation = useCreateCadMonolithJob(projectId, revisionId);
   const active = isMonolithJobActive(latestJob?.status);
+  if (latestJob?.stage_mode === 'mask_snapshot') return null;
   const statusBadge = latestJob ? monolithJobStatusBadge(latestJob.status) : null;
   const failedMessage =
     latestJob?.status === 'failed' && latestJob.error_message ? latestJob.error_message : null;
@@ -635,6 +639,7 @@ export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
 export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, revisionId }) => {
   const sheetsQuery = useCadMonolithSheets(projectId, revisionId, true);
   const [selectedPageIndex, setSelectedPageIndex] = useState<number | null>(null);
+  const queryClient = useQueryClient();
 
   const sheets = useMemo(
     () => [...(sheetsQuery.data?.sheets ?? [])].sort((a, b) => a.page_index - b.page_index),
@@ -793,9 +798,29 @@ export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, re
                         variant={isSelected ? 'default' : 'ghost'}
                         compact
                         disabled={!sheet.has_masks}
-                        onClick={() => setSelectedPageIndex(isSelected ? null : sheet.page_index)}
+                        onClick={async () => {
+                          if (latestJob?.stage_mode === 'mask_snapshot') {
+                            const position = await resolveSheetPosition(
+                              queryClient,
+                              revisionId,
+                              sheet.page_index - 1,
+                            );
+                            window.location.assign(
+                              workspaceCadHref(projectId, {
+                                revision: revisionId,
+                                position,
+                                job: null,
+                                view: null,
+                              }),
+                            );
+                          } else setSelectedPageIndex(isSelected ? null : sheet.page_index);
+                        }}
                       >
-                        {isSelected ? 'Скрыть' : 'Предпросмотр'}
+                        {latestJob?.stage_mode === 'mask_snapshot'
+                          ? 'Проверить на PDF'
+                          : isSelected
+                            ? 'Скрыть'
+                            : 'Предпросмотр'}
                       </Button>
                     </td>
                   </tr>

@@ -4129,6 +4129,39 @@
         "title": "CadBuilding3dWindowRead",
         "type": "object"
       },
+      "CadBuildingMasksRead": {
+        "properties": {
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSlabPreviewRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CadMaskSourceRead"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_id",
+          "sources",
+          "preview"
+        ],
+        "title": "CadBuildingMasksRead",
+        "type": "object"
+      },
       "CadChecksRead": {
         "properties": {
           "all_source_fills_valid": {
@@ -9295,6 +9328,38 @@
         "title": "CadLevelsDocAnswerRead",
         "type": "object"
       },
+      "CadMaskSourceRead": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/CadMonolithSheetRead"
+            },
+            "title": "Sheets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision_id",
+          "filename",
+          "sha256",
+          "sheets"
+        ],
+        "title": "CadMaskSourceRead",
+        "type": "object"
+      },
       "CadMepAttemptRead": {
         "description": "Попытка route-задания: что запросил человек и что получилось (история расчётов).",
         "properties": {
@@ -10735,6 +10800,18 @@
       "CadMonolithSheetUpdate": {
         "description": "Обновление статуса проверки и замечаний по листу монолита.",
         "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
           "mask_status": {
             "enum": [
               "ready",
@@ -14727,6 +14804,170 @@
           "view"
         ],
         "title": "CadSiteSheetRef",
+        "type": "object"
+      },
+      "CadSlabFloorRead": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "grid": {
+            "title": "Grid",
+            "type": "string"
+          },
+          "holes": {
+            "title": "Holes",
+            "type": "integer"
+          },
+          "section_page": {
+            "title": "Section Page",
+            "type": "integer"
+          },
+          "thickness_mm": {
+            "title": "Thickness Mm",
+            "type": "integer"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volume_m3": {
+            "title": "Volume M3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "grid",
+          "floor",
+          "view",
+          "section_page",
+          "top_mm",
+          "thickness_mm",
+          "area_m2",
+          "volume_m3",
+          "holes"
+        ],
+        "title": "CadSlabFloorRead",
+        "type": "object"
+      },
+      "CadSlabPreviewRead": {
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "by_grid_m3": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "By Grid M3",
+            "type": "object"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Excluded",
+            "type": "object"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "floors": {
+            "items": {
+              "$ref": "#/components/schemas/CadSlabFloorRead"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "inputs_sha256": {
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "mode": {
+            "const": "assumed_masks_only",
+            "title": "Mode",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "shapes_m": {
+            "additionalProperties": {
+              "items": {
+                "items": {
+                  "items": {
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Shapes M",
+            "type": "object"
+          },
+          "snapshot_sha256": {
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "total_m3": {
+            "title": "Total M3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "revision_id",
+          "document_id",
+          "filename",
+          "source_sha256",
+          "snapshot_sha256",
+          "inputs_sha256",
+          "mode",
+          "accepted",
+          "floors",
+          "shapes_m",
+          "excluded",
+          "by_grid_m3",
+          "total_m3"
+        ],
+        "title": "CadSlabPreviewRead",
         "type": "object"
       },
       "CadStageRead": {
@@ -51750,6 +51991,49 @@
           }
         },
         "summary": "Запустить ИИ-координацию осей вида с эталоном «Здания» (пилот)",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks": {
+      "get": {
+        "operationId": "read_cad_building_masks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadBuildingMasksRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Собрать поэтажный сценарий базовых плит из проверенного среза масок КР",
         "tags": [
           "cad-building3d"
         ]

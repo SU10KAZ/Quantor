@@ -14,6 +14,12 @@ const LAYER_ORDER: readonly MonolithLayerKey[] = [
   'slab_hole',
   'column',
   'wall',
+  'vertical',
+  'zone',
+  'capital',
+  'review',
+  'unresolved_zone',
+  'depth_label',
   'other',
 ];
 
@@ -49,6 +55,10 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
   layers,
   onToggleLayer,
   layerCounts,
+  masks,
+  focusId,
+  onFocusMask,
+  onNote,
   masksLoading,
   masksError,
   updating,
@@ -62,9 +72,15 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
   onRecomputeSheet,
 }) => {
   const badge = statusBadgeOf(sheet.mask_status);
+  const snapshot = latestJob?.stage_mode === 'mask_snapshot';
   const canShowOverlay =
     sheet.has_masks || Boolean(sheet.has_axes) || Boolean(sheet.has_plan_region);
   const shownLayerKeys = LAYER_ORDER.filter((key) => {
+    if (
+      snapshot ||
+      ['zone', 'vertical', 'capital', 'review', 'unresolved_zone', 'depth_label'].includes(key)
+    )
+      return layerCounts[key] > 0;
     if (key === 'other') return layerCounts.other > 0;
     if (key === 'axes') return layerCounts.axes > 0;
     if (key === 'plan_roi') return layerCounts.plan_roi > 0;
@@ -141,6 +157,45 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
         </div>
       )}
 
+      {snapshot && visible && masks && (
+        <div className="grid gap-1 text-xs">
+          <select
+            aria-label="Выделить одну маску"
+            className="min-w-0 max-w-full rounded border border-border bg-surface p-1"
+            value={focusId}
+            onChange={(e) => onFocusMask?.(e.target.value)}
+          >
+            <option value="">Все включённые слои</option>
+            {masks.elements.map((el) => (
+              <option key={el.id} value={el.id}>
+                {el.id}
+                {typeof el.details?.mm === 'number' ? ` · ${el.details.mm} мм` : ''}
+                {el.details?.outside === true ? ' · вне плиты' : ''}
+              </option>
+            ))}
+          </select>
+          <form
+            key={`${sheet.id}:${sheet.updated_at}:${focusId}`}
+            className="flex gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const text = new FormData(event.currentTarget).get('note')?.toString().trim();
+              if (text) onNote?.(text);
+            }}
+          >
+            <input
+              name="note"
+              className="min-w-0 flex-1 rounded border border-border px-1"
+              required
+              maxLength={400}
+              placeholder={focusId ? 'Замечание к маске' : 'Замечание к листу'}
+            />
+            <Button compact type="submit" disabled={updating}>
+              На доработку
+            </Button>
+          </form>
+        </div>
+      )}
       {masksLoading && (
         <p className="m-0 text-micro text-muted" role="status">
           Загрузка маски…
@@ -195,7 +250,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith> = ({
         </Button>
       </div>
 
-      {(onRefineWithAi || onRecomputeSheet) && (
+      {!snapshot && (onRefineWithAi || onRecomputeSheet) && (
         <div className="flex flex-wrap items-center gap-[var(--s-2)]">
           {onRefineWithAi && (
             <Button

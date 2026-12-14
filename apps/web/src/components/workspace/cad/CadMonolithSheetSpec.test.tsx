@@ -77,7 +77,9 @@ describe('CadMonolithSheetSpec', () => {
     expect(screen.getByText('Принят (монолит КР)')).toBeInTheDocument();
     expect(screen.getByText('План перекрытия на отм. +6.600')).toBeInTheDocument();
     expect(
-      screen.getByText('Перекрытия · отм. +6.600 · К1, К2 · масштаб: оси · режим: вектор'),
+      screen.getByText(
+        'Перекрытия · отм. +6.600 · К1, К2 · масштаб листа не подтверждён · режим: вектор',
+      ),
     ).toBeInTheDocument();
 
     const table = screen.getByRole('table', { name: 'Спецификация обводок' });
@@ -130,7 +132,9 @@ describe('CadMonolithSheetSpec', () => {
 
     expect(screen.getByText('На проверке (монолит КР)')).toBeInTheDocument();
     expect(
-      screen.getByText('Перекрытия · отм. -3.300 · масштаб: оси · режим: растр-тайлы'),
+      screen.getByText(
+        'Перекрытия · отм. -3.300 · масштаб листа не подтверждён · режим: растр-тайлы',
+      ),
     ).toBeInTheDocument();
 
     const table = screen.getByRole('table', { name: 'Спецификация обводок' });
@@ -159,9 +163,7 @@ describe('CadMonolithSheetSpec', () => {
   });
 
   it('отображает раскрываемую поэлементную расшифровку с параметрами details и статусами загрузки', () => {
-    const { rerender } = render(
-      <CadMonolithSheetSpec sheet={makeSheet()} masks={makeMasks()} />,
-    );
+    const { rerender } = render(<CadMonolithSheetSpec sheet={makeSheet()} masks={makeMasks()} />);
 
     const summary = screen.getByText('Поэлементно (3)');
     const details = summary.closest('details');

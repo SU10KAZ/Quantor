@@ -44,20 +44,25 @@ const CLASS_LABELS: Readonly<Record<string, string>> = {
   core: 'Ядра',
   column: 'Колонны',
   pillar: 'Пилоны',
+  vertical: 'Вертикали без классификации',
+  core_candidate: 'Стены у проёмов',
+  perimeter_review: 'Сложный периметр',
+  review: 'Фрагменты на проверку',
+  zone: 'Зоны толщины',
+  unresolved_zone: 'Неоднозначные зоны',
+  capital: 'Кандидаты капителей',
+  frame: 'Рамки без подтверждения',
+  stairs: 'Полосы ступеней',
+  shaft_review: 'Возможные проёмы',
+  depth_label: 'Марки толщины',
 };
 
-const SWATCH_BY_LAYER: Readonly<Record<MonolithLayerKey, string>> = {
-  axes: MONOLITH_LAYERS.find((layer) => layer.key === 'axes')?.swatch ?? '#0284c7',
-  plan_roi: MONOLITH_LAYERS.find((layer) => layer.key === 'plan_roi')?.swatch ?? '#0d9488',
-  slab: MONOLITH_LAYERS.find((layer) => layer.key === 'slab')?.swatch ?? '#2563eb',
-  slab_hole: MONOLITH_LAYERS.find((layer) => layer.key === 'slab_hole')?.swatch ?? '#ea580c',
-  wall: MONOLITH_LAYERS.find((layer) => layer.key === 'wall')?.swatch ?? '#7c3aed',
-  column: MONOLITH_LAYERS.find((layer) => layer.key === 'column')?.swatch ?? '#dc2626',
-  other: MONOLITH_LAYERS.find((layer) => layer.key === 'other')?.swatch ?? '#059669',
-};
+const SWATCH_BY_LAYER = new Map<MonolithLayerKey, string>(
+  MONOLITH_LAYERS.map((layer) => [layer.key, layer.swatch]),
+);
 
 const swatchForClass = (elementClass: string): string =>
-  SWATCH_BY_LAYER[classifyMonolithLayer(elementClass)];
+  SWATCH_BY_LAYER.get(classifyMonolithLayer(elementClass)) ?? '#059669';
 
 const labelForClass = (elementClass: string): string => CLASS_LABELS[elementClass] ?? elementClass;
 
@@ -186,7 +191,10 @@ const formatElementParams = (details: Readonly<Record<string, unknown>> | undefi
   if (!details) return '';
   const parts: string[] = [];
 
-  const thickness = readScalar(details, 'thickness_mm');
+  const thickness = readScalar(details, 'thickness_mm') ?? readScalar(details, 'mm');
+  if (details.experimental) parts.push('Спорный периметр');
+  if (details.outside) parts.push('За краем плиты');
+  if (Array.isArray(details.tops)) parts.push(details.tops.join(' / '));
   if (thickness !== null) parts.push(`t = ${formatScalar(thickness)} мм`);
 
   const width = readScalar(details, 'width_mm');
@@ -265,7 +273,7 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
   if (sheet.building_keys.length > 0) {
     metaParts.push(sheet.building_keys.join(', '));
   }
-  metaParts.push('масштаб: оси');
+  metaParts.push(sheet.scale_confirmed ? 'масштаб проверен' : 'масштаб листа не подтверждён');
   metaParts.push(`режим: ${monolithModeLabel(sheet.extraction_mode)}`);
 
   const elementGroups = masks && masks.elements.length > 0 ? groupElements(masks.elements) : [];

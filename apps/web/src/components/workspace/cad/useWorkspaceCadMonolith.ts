@@ -52,6 +52,7 @@ export const useWorkspaceCadMonolith = ({
   load,
 }: IUseWorkspaceCadMonolithInput): IWorkspaceCadMonolithState => {
   const [visible, setVisible] = useState(true);
+  const [focus, setFocus] = useState({ version: '', id: '' });
   const [layers, setLayers] = useState<Readonly<Record<MonolithLayerKey, boolean>>>(
     DEFAULT_MONOLITH_VISIBLE_LAYERS,
   );
@@ -129,6 +130,12 @@ export const useWorkspaceCadMonolith = ({
       slab_hole: 0,
       wall: 0,
       column: 0,
+      vertical: 0,
+      zone: 0,
+      capital: 0,
+      review: 0,
+      unresolved_zone: 0,
+      depth_label: 0,
       other: 0,
     };
     if (masksQuery.data) counts.axes = monolithAxisLines(masksQuery.data).length;
@@ -139,6 +146,8 @@ export const useWorkspaceCadMonolith = ({
     return counts;
   }, [masksQuery.data]);
 
+  const version = `${revisionId}:${pageIndex}:${currentSheet?.updated_at}`;
+  const focusId = focus.version === version ? focus.id : '';
   const paintData = useMemo<IMonolithPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
     const axesCount = layerCounts.axes;
@@ -146,11 +155,22 @@ export const useWorkspaceCadMonolith = ({
     if (masksQuery.data.elements.length === 0 && axesCount === 0 && planRegionsCount === 0) {
       return null;
     }
+    const target = focusId ? masksQuery.data.elements.find((el) => el.id === focusId) : null;
+    if (target)
+      return {
+        masks: { ...masksQuery.data, elements: [target] },
+        visibleLayers: {
+          ...layers,
+          axes: false,
+          plan_roi: false,
+          [classifyMonolithLayer(target.element_class)]: true,
+        },
+      };
     return {
       masks: masksQuery.data,
       visibleLayers: layers,
     };
-  }, [visible, currentSheet, masksQuery.data, layers, layerCounts.axes]);
+  }, [visible, currentSheet, masksQuery.data, layers, layerCounts.axes, focusId]);
 
   if (currentSheet === null) {
     return { paintData: null, side: null, sheetsByPageIndex };
@@ -162,8 +182,20 @@ export const useWorkspaceCadMonolith = ({
     onVisibleChange: setVisible,
     layers,
     onToggleLayer: (key) => {
+      setFocus({ version, id: '' });
       setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
     },
+    focusId,
+    onFocusMask: (id) => setFocus({ version, id }),
+    onNote: (text) =>
+      updateMutation.mutate({
+        pageIndex: currentSheet.page_index,
+        body: {
+          mask_status: 'needs_review',
+          expected_updated_at: currentSheet.updated_at,
+          qa_notes: [...currentSheet.qa_notes, `${focusId || 'Лист'}: ${text}`],
+        },
+      }),
     layerCounts,
     masks: masksQuery.data ?? null,
     masksLoading: hasOverlayData && masksQuery.isPending,
@@ -173,7 +205,7 @@ export const useWorkspaceCadMonolith = ({
     onSetStatus: (status) => {
       updateMutation.mutate({
         pageIndex: currentSheet.page_index,
-        body: { mask_status: status },
+        body: { mask_status: status, expected_updated_at: currentSheet.updated_at },
       });
     },
     jobActive,

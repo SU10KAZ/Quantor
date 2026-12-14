@@ -38,7 +38,7 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.db.session import dispose_engine, get_session_factory
 from app.errors import DomainError
-from app.services import cad_ops, local_auth
+from app.services import cad_mask_import, cad_ops, local_auth
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 from app.storage.s3 import S3ObjectStorage
 
@@ -137,7 +137,33 @@ async def _cad_bundle(job_id: uuid.UUID, attempt: int | None, include_pdf: bool,
         )
 
 
+async def _publish_masks(args: argparse.Namespace, data: bytes) -> None:
+    settings = get_settings()
+    try:
+        async with get_session_factory()() as session:
+            result = await cad_mask_import.publish(
+                session,
+                S3ObjectStorage(settings),
+                settings,
+                args.project,
+                args.revision,
+                data,
+                args.previous,
+                dry_run=args.dry_run,
+            )
+            if not args.dry_run:
+                await session.commit()
+            _print_json({k: result[k] for k in ("mask_inputs_sha256", "counts", "slabs_sha256")})
+    finally:
+        await dispose_engine()
+
+
 def _add_ops_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    slabs = commands.add_parser("cad-mask-inputs", help="Срез масок «Здания» из stdin")
+    slabs.add_argument("--dry-run", action="store_true", help="Проверить без фиксации в базе")
+    slabs.add_argument("project", type=uuid.UUID)
+    slabs.add_argument("revision", type=uuid.UUID)
+    slabs.add_argument("--previous", help="SHA-256 сменяемого среза")
     remarks = commands.add_parser("cad-remarks", help="Замечания к результатам CAD (JSON)")
     remarks.add_argument(
         "--status",
@@ -196,6 +222,13 @@ def main(argv: list[str] | None = None) -> int:
     _add_ops_commands(commands)
 
     args = parser.parse_args(argv)
+    if args.command == "cad-mask-inputs":
+        try:
+            asyncio.run(_publish_masks(args, sys.stdin.buffer.read(cad_mask_import.MAX_BYTES + 1)))
+        except (ValueError, DomainError, ObjectNotFoundError, StorageUnavailableError) as error:
+            print(f"Отказ: {error}", file=sys.stderr)
+            return 1
+        return 0
     if args.command in ("cad-remarks", "cad-bundle", "cad-remark-status"):
         return _run_ops(args)
     if args.command == "create-admin":

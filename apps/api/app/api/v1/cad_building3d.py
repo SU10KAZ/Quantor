@@ -24,8 +24,14 @@ from app.auth.resolver import require_authenticated
 from app.contracts.cad_ai_coordination import AiCoordinationStart, AiCoordinationStarted
 from app.contracts.cad_building3d import CadBuilding3dRead
 from app.contracts.cad_project_context import CadProjectContextRead
+from app.contracts.cad_slab_preview import CadBuildingMasksRead
 from app.errors import DomainError, ErrorCode, not_found
-from app.services import cad_axis_coordination_jobs, cad_building3d_assembly, cad_project_context
+from app.services import (
+    cad_axis_coordination_jobs,
+    cad_building3d_assembly,
+    cad_mask_import,
+    cad_project_context,
+)
 from app.services import projects as projects_service
 
 router = APIRouter(tags=["cad-building3d"], dependencies=[require_feature("cad.export")])
@@ -55,6 +61,27 @@ async def read_cad_building3d(
     return await cad_building3d_assembly.build_building3d(
         session, storage, workspace_id=context.tenant, project_id=project_id, include_walls=walls
     )
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/masks",
+    response_model=CadBuildingMasksRead,
+    operation_id="read_cad_building_masks",
+    summary="Собрать поэтажный сценарий базовых плит из проверенного среза масок КР",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_building_masks(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> CadBuildingMasksRead:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    return await cad_mask_import.building(session, storage, project)
 
 
 @router.post(

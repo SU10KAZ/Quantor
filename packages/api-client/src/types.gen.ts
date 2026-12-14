@@ -2153,6 +2153,21 @@ export type CadBuilding3dWindowRead = {
 };
 
 /**
+ * CadBuildingMasksRead
+ */
+export type CadBuildingMasksRead = {
+    preview: CadSlabPreviewRead | null;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Sources
+     */
+    sources: Array<CadMaskSourceRead>;
+};
+
+/**
  * CadChecksRead
  */
 export type CadChecksRead = {
@@ -4501,6 +4516,28 @@ export type CadLevelsDocAnswerRead = {
 };
 
 /**
+ * CadMaskSourceRead
+ */
+export type CadMaskSourceRead = {
+    /**
+     * Filename
+     */
+    filename: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Sheets
+     */
+    sheets: Array<CadMonolithSheetRead>;
+};
+
+/**
  * CadMepAttemptRead
  *
  * Попытка route-задания: что запросил человек и что получилось (история расчётов).
@@ -5222,6 +5259,10 @@ export type CadMonolithSheetRead = {
  * Обновление статуса проверки и замечаний по листу монолита.
  */
 export type CadMonolithSheetUpdate = {
+    /**
+     * Expected Updated At
+     */
+    expected_updated_at?: string | null;
     /**
      * Mask Status
      */
@@ -7279,6 +7320,115 @@ export type CadSiteSheetRef = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadSlabFloorRead
+ */
+export type CadSlabFloorRead = {
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Grid
+     */
+    grid: string;
+    /**
+     * Holes
+     */
+    holes: number;
+    /**
+     * Section Page
+     */
+    section_page: number;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * View
+     */
+    view: string;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+};
+
+/**
+ * CadSlabPreviewRead
+ */
+export type CadSlabPreviewRead = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * By Grid M3
+     */
+    by_grid_m3: {
+        [key: string]: number;
+    };
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Excluded
+     */
+    excluded: {
+        [key: string]: Array<string>;
+    };
+    /**
+     * Filename
+     */
+    filename: string;
+    /**
+     * Floors
+     */
+    floors: Array<CadSlabFloorRead>;
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Mode
+     */
+    mode: 'assumed_masks_only';
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Shapes M
+     */
+    shapes_m: {
+        [key: string]: Array<Array<Array<[
+            number,
+            number
+        ]>>>;
+    };
+    /**
+     * Snapshot Sha256
+     */
+    snapshot_sha256: string;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
+    /**
+     * Total M3
+     */
+    total_m3: number;
 };
 
 /**
@@ -27283,6 +27433,36 @@ export type StartAxisCoordinationResponses = {
 };
 
 export type StartAxisCoordinationResponse = StartAxisCoordinationResponses[keyof StartAxisCoordinationResponses];
+
+export type ReadCadBuildingMasksData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks';
+};
+
+export type ReadCadBuildingMasksErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadBuildingMasksError = ReadCadBuildingMasksErrors[keyof ReadCadBuildingMasksErrors];
+
+export type ReadCadBuildingMasksResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadBuildingMasksRead;
+};
+
+export type ReadCadBuildingMasksResponse = ReadCadBuildingMasksResponses[keyof ReadCadBuildingMasksResponses];
 
 export type ListSitePinsData = {
     body?: never;

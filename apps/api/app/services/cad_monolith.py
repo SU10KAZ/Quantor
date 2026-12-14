@@ -222,6 +222,12 @@ async def schedule(
     """Поставить задание `cad_monolith` по исходному PDF ревизии."""
     if not cad_service.is_pdf(revision):
         raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+    await session.get(DocumentRevision, revision.id, with_for_update=True)
+    current = await latest_job(
+        session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
+    )
+    if current and current.payload.get("stage_mode") == "mask_snapshot":
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите срез КР целиком в «Здании»")
     pages = normalized_pages(page_indexes)
     effective_mode: MonolithStageMode = (
         stage_mode if stage_mode is not None else ("ai_review" if run_ai_review else "full")
@@ -957,6 +963,11 @@ async def list_revision_sheets(
     )
     monolith_jobs = list((await session.scalars(jobs_stmt)).all())
     latest = monolith_jobs[0] if monolith_jobs else None
+    snapshot = latest is not None and latest.payload.get("stage_mode") == "mask_snapshot"
+    if snapshot:
+        plan_region_pages = {r.page_index for r in rows}
+        convert_scaled_pages = set()
+        monolith_jobs = monolith_jobs[:1]
 
     running_modes: set[str] = set()
     axes_pages_set: set[int] = set()
@@ -1026,6 +1037,7 @@ async def list_revision_sheets(
     )
     reconciliation_unlocked = (
         bool(rows)
+        and not snapshot
         and not running_modes
         and stage1_both == total_target
         and approved_count == total_target
@@ -1104,20 +1116,22 @@ async def list_revision_sheets(
             CadMonolithStageStatusRead(
                 stage=2,
                 key="template_run",
-                title="Шаблон монолита (ИИ) и прогон",
-                status=stage2_status,
+                title="Маски по видам" if snapshot else "Шаблон монолита (ИИ) и прогон",
+                status="ready" if snapshot and masked_pages == total_target else stage2_status,
                 done=masked_pages,
                 total=total_target,
-                detail=stage2_detail,
+                detail=f"Листов с масками: {masked_pages}" if snapshot else stage2_detail,
             ),
             CadMonolithStageStatusRead(
                 stage=3,
                 key="ai_refine",
-                title="ИИ-проверка и доработка монолита",
+                title="Проверка по PDF" if snapshot else "ИИ-проверка и доработка монолита",
                 status=stage3_status,
                 done=approved_count,
                 total=total_target,
-                detail=(
+                detail=f"Принято: {approved_count}/{total_target}"
+                if snapshot
+                else (
                     f"Проверено ИИ: {ai_reviewed_count}, "
                     f"принято инженером: {approved_count}/{total_target}"
                 ),
@@ -1129,7 +1143,9 @@ async def list_revision_sheets(
                 status="ready" if reconciliation_unlocked else "frozen",
                 done=approved_count,
                 total=total_target,
-                detail=(
+                detail="Предварительная сборка не участвует в сверке"
+                if snapshot
+                else (
                     "Сверка разделов разблокирована после приёмки всех масок монолита"
                     if reconciliation_unlocked
                     else "Заморожено до доведения и приёмки масок монолита"
@@ -1255,6 +1271,7 @@ async def update_sheet(
     body: CadMonolithSheetUpdate,
 ) -> CadMonolithSheetRead:
     """Обновить статус проверки и замечания по листу монолита."""
+    await session.get(DocumentRevision, revision_id, with_for_update=True)
     sheet = await get_sheet(
         session,
         workspace_id=workspace_id,
@@ -1264,6 +1281,15 @@ async def update_sheet(
     )
     if sheet is None:
         raise not_found("Лист монолита")
+    await session.refresh(sheet, with_for_update=True)
+    if body.expected_updated_at is not None and body.expected_updated_at != sheet.updated_at:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Маска изменилась. Обновите лист")
+    if body.expected_updated_at is None:
+        current = await latest_job(
+            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+        )
+        if current and current.payload.get("stage_mode") == "mask_snapshot":
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите лист перед проверкой")
     if body.mask_status == "approved" and not _row_has_masks(sheet):
         raise DomainError(
             ErrorCode.VALIDATION_FAILED,

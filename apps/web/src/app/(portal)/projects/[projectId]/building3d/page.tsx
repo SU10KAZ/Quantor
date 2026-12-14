@@ -1,19 +1,26 @@
 'use client';
 
-import type { CadBuilding3dFloorRead } from '@quantor/api-client';
-import { useQueryClient } from '@tanstack/react-query';
+import { readCadBuildingMasks, type CadBuilding3dFloorRead } from '@quantor/api-client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use } from 'react';
 
 import { ProjectNextStep } from '@/components/projects/ProjectSteps';
 import { TopBar } from '@/components/shell/TopBar';
-import { EmptyState, SkeletonRows } from '@/components/ui';
+import { Button, EmptyState, SkeletonRows } from '@/components/ui';
 import type { IBuildingViewerSelection } from '@/components/projects/building3d/BuildingViewer';
 import { BuildingViewerLazy } from '@/components/projects/building3d/BuildingViewerLazy';
+import { MaskSheets } from '@/components/projects/building3d/MaskSheets';
 import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition, useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
-import { useFeatures, useMeta, useProject } from '@/lib/queries';
+import { unwrap, useFeatures, useMeta, useProject } from '@/lib/queries';
+
+const SlabPreview = dynamic(
+  () => import('@/components/projects/building3d/SlabPreview').then((m) => m.SlabPreview),
+  { ssr: false, loading: () => <SkeletonRows rows={6} /> },
+);
 
 /**
  * «3D: общий вид объекта» — просмотрщик здания из стен всех этажей. Закрыта флагом `cad.export`
@@ -37,8 +44,26 @@ const Building3dPage = ({ params }: IPageProps) => {
   const meta = useMeta();
   const access = cadAccess(meta.isSuccess, useFeatures());
   const project = useProject(projectId);
-  // Данные здания грузятся параллельно с чанком просмотрщика: тот же ключ, просмотрщик берёт их из кэша.
-  useCadBuilding3dWalls(projectId, access === 'open');
+  const masks = useQuery({
+    queryKey: ['cad-building3d', projectId, 'masks'],
+    enabled: access === 'open',
+    retry: false,
+    queryFn: async () => {
+      const result = unwrap(
+        await readCadBuildingMasks({ throwOnError: true, path: { project_id: projectId } }),
+      );
+      if (result.project_id !== projectId) throw new Error('Срез другого проекта');
+      return result;
+    },
+  });
+  const source = searchParams.get('source');
+  const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
+  const preview = masks.data?.preview;
+  const hasSources = Boolean(masks.data?.sources.length);
+  const showMasks = source === 'masks' || (source !== 'sheets' && !sheetLink && hasSources);
+  const showList = searchParams.get('list') === '1' || !preview;
+  const choosing = masks.isPending && source !== 'sheets' && !sheetLink;
+  useCadBuilding3dWalls(projectId, access === 'open' && !showMasks && !choosing);
 
   const selection: IBuildingViewerSelection = {
     group: searchParams.get('group'),
@@ -72,6 +97,12 @@ const Building3dPage = ({ params }: IPageProps) => {
     );
   };
 
+  const openMaskPage = async (page: number, revision = preview?.revision_id) => {
+    if (!revision) return;
+    const position = await resolveSheetPosition(queryClient, revision, page - 1);
+    router.push(workspaceCadHref(projectId, { revision, position, job: null, view: null }));
+  };
+
   if (access === 'hidden') {
     return (
       <main className={SHELL}>
@@ -86,7 +117,7 @@ const Building3dPage = ({ params }: IPageProps) => {
         crumbs={[
           { label: 'Проекты', href: '/projects' },
           { label: project.data?.name ?? '…', href: `/projects/${projectId}` },
-          { label: 'Здание — 3D по листам' },
+          { label: 'Здание' },
         ]}
         actions={<ProjectNextStep projectId={projectId} current="building" />}
       />
@@ -96,12 +127,89 @@ const Building3dPage = ({ params }: IPageProps) => {
         </main>
       ) : (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg">
-          <BuildingViewerLazy
-            projectId={projectId}
-            selection={selection}
-            onSelectionChange={changeSelection}
-            onOpenSheet={(floor) => void openFloor(floor)}
-          />
+          {(hasSources || showMasks || masks.isError) && (
+            <nav
+              aria-label="Источник здания"
+              className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2"
+            >
+              <Button
+                compact
+                variant={showMasks && !showList ? 'primary' : 'default'}
+                aria-pressed={showMasks && !showList}
+                disabled={!preview}
+                onClick={() => router.replace(`${pathname}?source=masks`, { scroll: false })}
+              >
+                3D по маскам
+              </Button>
+              <Button
+                compact
+                variant={showMasks && showList ? 'primary' : 'default'}
+                aria-pressed={showMasks && showList}
+                onClick={() => router.replace(`${pathname}?source=masks&list=1`, { scroll: false })}
+              >
+                Маски КР · листы
+              </Button>
+              <Button
+                compact
+                variant={!showMasks ? 'primary' : 'default'}
+                aria-pressed={!showMasks}
+                onClick={() => router.replace(`${pathname}?source=sheets`, { scroll: false })}
+              >
+                Конструкции по листам
+              </Button>
+              <Button
+                compact
+                className="ml-auto"
+                disabled={masks.isFetching}
+                onClick={() => void masks.refetch()}
+              >
+                {masks.isFetching
+                  ? 'Обновление…'
+                  : preview
+                    ? 'Пересчитать по маскам'
+                    : 'Обновить маски'}
+              </Button>
+            </nav>
+          )}
+          {masks.isError && (
+            <p role="alert" className="p-3 text-sm text-danger">
+              Не удалось проверить срез масок КР. Проверьте ревизию PDF или повторите расчёт.
+            </p>
+          )}
+          {choosing || (showMasks && masks.isPending) ? (
+            <SkeletonRows rows={6} />
+          ) : showMasks ? (
+            masks.isError ? null : showList && masks.data && hasSources ? (
+              <MaskSheets
+                sources={masks.data.sources}
+                revision={searchParams.get('revision')}
+                preview={preview ?? null}
+                onOpen={(revision, page) => void openMaskPage(page, revision)}
+              />
+            ) : preview ? (
+              <SlabPreview
+                key={preview.inputs_sha256}
+                data={preview}
+                grid={searchParams.get('grid')}
+                floor={searchParams.get('level')}
+                onChange={(grid, floor) => {
+                  const params = new URLSearchParams({ source: 'masks', grid });
+                  if (floor !== null) params.set('level', floor);
+                  router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+                }}
+                onOpen={(page) => void openMaskPage(page)}
+              />
+            ) : (
+              <EmptyState title="Для проекта нет проверенного среза масок КР" />
+            )
+          ) : (
+            <BuildingViewerLazy
+              projectId={projectId}
+              selection={selection}
+              onSelectionChange={changeSelection}
+              onOpenSheet={(floor) => void openFloor(floor)}
+            />
+          )}
         </main>
       )}
     </>

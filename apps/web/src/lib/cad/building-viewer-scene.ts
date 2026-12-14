@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-import { explodeOffsets, fitDistance, viewerBounds, type IViewerPlan } from './building-viewer-geometry';
+import {
+  explodeOffsets,
+  fitDistance,
+  viewerBounds,
+  type ScenePlan,
+} from './building-viewer-geometry';
 import { buildFloor, type IFloorEntry } from './building-viewer-floor';
 import { readBuildingViewerColors, type IBuildingViewerColors } from './building-viewer-colors';
 import { createGroupLabels } from './building-viewer-labels';
@@ -33,7 +38,7 @@ export interface IBuildingViewerOptions {
 
 export interface IBuildingViewer {
   /** Показать модель; прежняя освобождается. Камера вписывается, когда набор этажей сменился. */
-  setPlan: (plan: IViewerPlan | null, colors: IBuildingViewerColors) => void;
+  setPlan: (plan: ScenePlan | null, colors: IBuildingViewerColors) => void;
   /** Новые цвета темы без пересборки модели и без сдвига камеры. */
   setColors: (colors: IBuildingViewerColors) => void;
   /** Выбранный этаж (акцент) и наведённый (подсветка); остальные этажи при выборе приглушаются. */
@@ -80,7 +85,10 @@ interface IExplodeAnim {
   readonly toDistance: number;
 }
 
-export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewerOptions): IBuildingViewer => {
+export const createBuildingViewer = (
+  host: HTMLElement,
+  options: IBuildingViewerOptions,
+): IBuildingViewer => {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x000000, 0);
@@ -103,7 +111,7 @@ export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewer
   controls.screenSpacePanning = true;
   controls.maxPolarAngle = MAX_POLAR;
 
-  let plan: IViewerPlan | null = null;
+  let plan: ScenePlan | null = null;
   let entries: IFloorEntry[] = [];
   let pickTargets: THREE.Object3D[] = [];
   let colors: IBuildingViewerColors = readBuildingViewerColors();
@@ -165,7 +173,9 @@ export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewer
   });
 
   /** Расстояние камеры и цель для здания в заданном состоянии разнесения. */
-  const framing = (isExploded: boolean): { target: THREE.Vector3; distance: number; radius: number } | null => {
+  const framing = (
+    isExploded: boolean,
+  ): { target: THREE.Vector3; distance: number; radius: number } | null => {
     if (plan === null) return null;
     const bounds = viewerBounds(plan, isExploded);
     const aspect = Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight);
@@ -236,17 +246,28 @@ export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewer
       const hovered = !selected && entry.key === hoverKey;
       const dimmed = dimOthers && !selected;
       for (const [part, mesh] of entry.meshes) {
-        const base = part === 'volume' ? colors.muted : part === 'sill' ? colors.masonry : colors[part === 'glassCandidate' ? 'glass' : part];
+        const base =
+          part === 'volume'
+            ? colors.muted
+            : part === 'sill'
+              ? colors.masonry
+              : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         if (selected) scratch.copy(accentColor);
         else if (hovered) scratch.lerp(accentColor, 0.55);
         mesh.material.color.copy(scratch);
-        let opacity = part === 'glass' ? GLASS_OPACITY : part === 'glassCandidate' ? GLASS_CANDIDATE_OPACITY : 1;
+        let opacity =
+          part === 'glass'
+            ? GLASS_OPACITY
+            : part === 'glassCandidate'
+              ? GLASS_CANDIDATE_OPACITY
+              : 1;
         if (part === 'volume') opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
         else if (dimmed) opacity = Math.min(opacity, 0.3);
         // Здание не поставлено на объект: его место условное, поэтому оно полупрозрачное.
-        if (entry.ghost && !selected && part !== 'volume') opacity = Math.min(opacity, hovered ? 0.6 : GHOST_OPACITY);
+        if (entry.ghost && !selected && part !== 'volume')
+          opacity = Math.min(opacity, hovered ? 0.6 : GHOST_OPACITY);
         mesh.material.opacity = opacity;
         // Смена прозрачности меняет вариант шейдера (OPAQUE): без `needsUpdate` он не перекомпилируется.
         if (mesh.material.transparent !== opacity < 1) {
@@ -265,7 +286,10 @@ export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewer
   const rayHit = (clientX: number, clientY: number): THREE.Intersection | null => {
     const rect = dom.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0 || pickTargets.length === 0) return null;
-    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
     root.updateMatrixWorld(true);
     raycaster.setFromCamera(ndc, camera);
     return raycaster.intersectObjects(pickTargets, false)[0] ?? null;
@@ -302,7 +326,8 @@ export const createBuildingViewer = (host: HTMLElement, options: IBuildingViewer
   };
   const onMove = (event: PointerEvent): void => {
     if (down !== null) {
-      if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) down.moved = true;
+      if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX)
+        down.moved = true;
       return;
     }
     if (event.pointerType === 'touch' || event.buttons !== 0) return;

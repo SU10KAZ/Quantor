@@ -1,0 +1,323 @@
+"""Публикация масок из доверенной CAD-среды в штатную очередь проверки и «Здание»."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import Counter
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.contracts.cad_monolith import MonolithPagesFile
+from app.contracts.cad_slab_preview import CadBuildingMasksRead, CadMaskSourceRead
+from app.core.config import Settings
+from app.domain import JobStatus, JobType
+from app.errors import DomainError, ErrorCode
+from app.models import CadMonolithSheet, DocumentRevision, Job, Project, Sheet
+from app.services import cad, cad_monolith, cad_slab_preview, feature_flags, jobs
+from app.services.cad_monolith_regions import SheetRegionContext
+from app.storage.base import ObjectStorage
+
+MAX_BYTES = cad.MAX_JSON_ARTIFACT_BYTES
+
+
+class MaskSet(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    pdf: cad_slab_preview.Digest
+    snapshot: cad_slab_preview.Digest
+    document: MonolithPagesFile
+    slabs: cad_slab_preview.SlabInputs | None
+
+
+def _visual(x: float, y: float, width: float, height: float, rotation: int) -> tuple[float, float]:
+    if rotation == 90:
+        return width - y, x
+    if rotation == 180:
+        return width - x, height - y
+    if rotation == 270:
+        return y, height - x
+    return x, y
+
+
+def _validate(bundle: MaskSet, revision: DocumentRevision) -> dict[int, SheetRegionContext]:
+    if bundle.pdf != revision.source_sha256 or not cad.is_pdf(revision):
+        raise ValueError("Другой PDF")
+    contexts: dict[int, SheetRegionContext] = {}
+    seen: set[str] = set()
+    slabs = bundle.slabs
+    if slabs and (slabs.snapshot != bundle.snapshot or slabs.pdf != bundle.pdf):
+        raise ValueError("Неверная связь со срезом плит")
+    for page in bundle.document.pages:
+        diag = page.diagnostics
+        width, height = diag.page_size_pt
+        if min(width, height) <= 0 or diag.rotation not in (0, 90, 180, 270):
+            raise ValueError("Рамка листа")
+        n = page.page
+        if n in contexts or not page.elements or not diag.region_candidates:
+            raise ValueError("Повтор или неполный лист")
+        boxes = []
+        for i, region in enumerate(diag.region_candidates, 1):
+            x, y, u, v = region.bounds_norm
+            if region.roi != i or not (0 <= x < u <= 1 and 0 <= y < v <= 1):
+                raise ValueError("Рамка вида")
+            boxes.append(region.bounds_norm)
+        contexts[n] = SheetRegionContext(n, boxes, [], [])
+        ids: set[str] = set()
+        counts = Counter(e.element_class for e in page.elements)
+        if counts != {k: t.n for k, t in page.totals.items()}:
+            raise ValueError("Счётчики масок")
+        for el in page.elements:
+            if el.id in ids or not el.polygons_pt:
+                raise ValueError("Повтор или пустой элемент")
+            ids.add(el.id)
+            for polygon in el.polygons_pt:
+                if not polygon:
+                    raise ValueError("Нет контура")
+                for ring in polygon:
+                    if len(ring) < 4 or ring[0] != ring[-1]:
+                        raise ValueError("Разомкнутая маска")
+                    for x, y in ring:
+                        x, y = _visual(x, y, width, height, diag.rotation)
+                        if not (0 <= x <= width and 0 <= y <= height):
+                            raise ValueError(f"Маска за листом {n}")
+            if slabs and el.element_class in ("slab", "foundation"):
+                key = str(el.details.get("view"))
+                if key not in slabs.views or not key.startswith(f"{n}.") or key in seen:
+                    raise ValueError("Нет связи плиты с видом")
+                view = slabs.views[key]
+                roi = int(key.split(".")[1])
+                if roi > len(diag.region_candidates):
+                    raise ValueError("Нет вида плиты")
+                region = diag.region_candidates[roi - 1]
+                if (
+                    view.grid not in region.building_axes
+                    or len(region.building_axes) != view.grid_count
+                    or el.details.get("mask_sha256") != view.mask_sha256
+                ):
+                    raise ValueError("Другая маска или сетка")
+                for part, expected in zip(el.polygons_pt, view.rings_pt, strict=True):
+                    for actual, control in zip(part, expected, strict=True):
+                        for (x, y), (a, b) in zip(actual, control, strict=True):
+                            x, y = _visual(x, y, width, height, diag.rotation)
+                            if abs(x - a) + abs(y - b) > 1e-7:
+                                raise ValueError("Плита не совпадает с маской")
+                seen.add(key)
+    if not contexts or (slabs and seen != slabs.views.keys()):
+        raise ValueError("Неполный срез")
+    return contexts
+
+
+async def publish(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    settings: Settings,
+    project_id: UUID,
+    revision_id: UUID,
+    data: bytes,
+    previous: str | None,
+    *,
+    dry_run: bool = False,
+) -> dict[str, object]:
+    if len(data) > MAX_BYTES:
+        raise ValueError("Срез превышает допустимый размер")
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise ValueError("Проект недоступен")
+    flags = await feature_flags.evaluate_all(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    if not flags["cad.export"].value:
+        raise ValueError("CAD выключен")
+    await session.get(DocumentRevision, revision_id, with_for_update=True)
+    revision = await cad_slab_preview.current_revision(session, project, revision_id)
+    bundle = MaskSet.model_validate_json(data)
+    contexts = _validate(bundle, revision)
+    available = set(
+        await session.scalars(select(Sheet.page_index).where(Sheet.revision_id == revision_id))
+    )
+    if any(n - 1 not in available for n in contexts):
+        raise ValueError("Нет страницы PDF для масок")
+    digest = hashlib.sha256(data).hexdigest()
+    latest = await cad_monolith.latest_job(
+        session, workspace_id=project.workspace_id, project_id=project_id, revision_id=revision_id
+    )
+    active = cad.current_result(latest) if latest is not None else {}
+    if active.get("mask_inputs_sha256") == digest:
+        return active
+    if active.get("mask_inputs_sha256") != previous:
+        raise ValueError("Изменился активный срез: укажите его SHA-256 в --previous")
+    if await session.scalar(
+        select(Job.id).where(
+            Job.job_type == JobType.CAD_MONOLITH,
+            Job.project_id == project_id,
+            Job.payload["revision_id"].astext == str(revision_id),
+            Job.status.in_([JobStatus.QUEUED, JobStatus.RUNNING]),
+        )
+    ):
+        raise ValueError("Обработка ревизии уже идёт")
+    rows = (
+        await session.scalars(
+            select(CadMonolithSheet)
+            .where(CadMonolithSheet.revision_id == revision_id)
+            .with_for_update()
+        )
+    ).all()
+    if any(r.mask_status == "approved" or r.page_index not in contexts for r in rows):
+        raise ValueError("Срез не покрывает все листы или есть принятые маски")
+    pages = sorted(contexts)
+    if dry_run:
+        preview = (
+            cad_slab_preview.assemble(bundle.slabs.model_dump_json().encode(), revision)
+            if bundle.slabs
+            else None
+        )
+        return {
+            "mask_inputs_sha256": digest,
+            "counts": {"pages": len(pages)},
+            "slabs_sha256": preview.inputs_sha256 if preview else None,
+        }
+    job = await jobs.enqueue(
+        session,
+        job_type=JobType.CAD_MONOLITH,
+        workspace_id=project.workspace_id,
+        project_id=project_id,
+        payload={
+            "revision_id": str(revision_id),
+            "stage_mode": "mask_snapshot",
+            "page_indexes": pages,
+        },
+    )
+    await jobs.start(session, job=job, stage="mask_snapshot")
+    prefix = f"workspaces/{project.workspace_id}/projects/{project.id}/revisions/{revision_id}"
+    key = f"{prefix}/cad_monolith/{job.id}/inputs.json"
+    await storage.put_bytes(key, data, content_type="application/json")
+    if await cad_monolith._read_storage_bytes(storage, key) != data:
+        raise ValueError("Ошибка записи среза")
+    preview = None
+    if bundle.slabs is not None:
+        preview = await cad_slab_preview.publish(
+            storage, project, revision, bundle.slabs.model_dump_json().encode()
+        )
+    supported: list[int] = []
+    multi: list[int] = []
+    scaled: list[int] = []
+    notes = {r.page_index: list(r.qa_notes) for r in rows}
+    for page in bundle.document.pages:
+        grids = cad_monolith._region_grids(page)
+        if all(g.axes and not g.warnings for g in grids):
+            supported.append(page.page)
+        if len(grids) > 1:
+            multi.append(page.page)
+        elif (
+            page.scale
+            and page.scale.confirmed
+            and page.scale.mm_per_pt
+            and page.scale.mm_per_pt > 0
+        ):
+            scaled.append(page.page)
+        if page.page not in supported:
+            note = "Проверьте сетку осей вида"
+            if note not in notes.setdefault(page.page, []):
+                notes[page.page].append(note)
+    count, hashes = await cad_monolith.publish_pages(
+        session,
+        storage,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        revision_id=revision_id,
+        job_id=job.id,
+        attempt=job.attempt,
+        document=bundle.document,
+        region_contexts=contexts,
+        region_document=bundle.document,
+        force_needs_review=set(pages),
+        extra_qa_notes=notes,
+    )
+    for n, sha in hashes.items():
+        path = cad_monolith.masks_storage_key(
+            project.workspace_id, project_id, revision.id, job.id, job.attempt, n
+        )
+        if hashlib.sha256(await cad_monolith._read_storage_bytes(storage, path)).hexdigest() != sha:
+            raise ValueError("Ошибка проверки масок")
+    result: dict[str, object] = {
+        "result_status": cad_monolith.RESULT_READY,
+        "attempt": job.attempt,
+        "stage_mode": "mask_snapshot",
+        "input_sha256": bundle.pdf,
+        "mask_inputs_sha256": digest,
+        "mask_inputs_key": key,
+        "slabs_sha256": preview.inputs_sha256 if preview else None,
+        "processed_pages": pages,
+        "page_indexes": pages,
+        "axes_pages": supported,
+        "scaled_pages": scaled,
+        "region_axis_pages": pages,
+        "region_supported_pages": supported,
+        "region_multi_grid_pages": multi,
+        "polygons_sha256": {str(n): sha for n, sha in hashes.items()},
+        "counts": {
+            "pages": count,
+            "with_masks": len(hashes),
+            "elements": sum(len(p.elements) for p in bundle.document.pages),
+        },
+    }
+    await jobs.succeed(session, job=job, payload={"cad_result": result})
+    return result
+
+
+async def building(
+    session: AsyncSession, storage: ObjectStorage, project: Project
+) -> CadBuildingMasksRead:
+    snapshots = await session.scalars(
+        select(Job)
+        .where(
+            Job.workspace_id == project.workspace_id,
+            Job.project_id == project.id,
+            Job.job_type == JobType.CAD_MONOLITH,
+            Job.status == JobStatus.SUCCEEDED,
+            Job.payload["stage_mode"].astext == "mask_snapshot",
+        )
+        .order_by(Job.created_at.desc(), Job.id.desc())
+    )
+    sources: list[CadMaskSourceRead] = []
+    seen: set[UUID] = set()
+    preview = None
+    for job in snapshots:
+        revision_id = UUID(job.payload["revision_id"])
+        if revision_id in seen:
+            continue
+        seen.add(revision_id)
+        try:
+            revision = await cad_slab_preview.current_revision(session, project, revision_id)
+        except ValueError:
+            continue
+        result = cad.current_result(job)
+        sheets = await cad_monolith.list_revision_sheets(
+            session,
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            revision_id=revision_id,
+        )
+        if (
+            not sheets.latest_job
+            or sheets.latest_job.job_id != job.id
+            or result.get("input_sha256") != revision.source_sha256
+            or [s.page_index for s in sheets.sheets] != result.get("processed_pages")
+        ):
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
+        sources.append(
+            CadMaskSourceRead(
+                revision_id=revision_id,
+                filename=revision.source_filename,
+                sha256=result["mask_inputs_sha256"],
+                sheets=sheets.sheets,
+            )
+        )
+        sha = result.get("slabs_sha256")
+        if preview is None and isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha):
+            preview = await cad_slab_preview.read(storage, project, revision, sha)
+    return CadBuildingMasksRead(project_id=project.id, sources=sources, preview=preview)

@@ -1,0 +1,174 @@
+"""Сценарий здания: площадь с вырезом, типовые этажи, доступ и версия PDF."""
+
+import json
+import uuid
+from collections.abc import Callable
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import DocumentRevision, Sheet, Workspace
+from app.services.cad_mask_import import publish
+from app.services.cad_slab_preview import assemble
+from tests.conftest import FakeObjectStorage, make_context
+from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
+
+
+def _data(**changes: object) -> bytes:
+    view = {
+        "grid": "1",
+        "grid_count": 1,
+        "mask_sha256": "b" * 64,
+        "axes_ok": True,
+        "scale_ok": True,
+        "mm_per_pt": 100,
+        "offset_mm": [250, 300],
+        "control_m2": 11,
+        "section": 9,
+        "thickness_mm": [200],
+        "floors": [{"floor": i, "top_mm": i * 3200, "checked": True} for i in [3, 4]],
+        "rings_pt": [
+            [
+                [[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]],
+                [[10, 10], [20, 10], [20, 20], [10, 20], [10, 10]],
+            ]
+        ],
+    }
+    return json.dumps(
+        {
+            "version": "slab_inputs.v1",
+            "pdf": "a" * 64,
+            "snapshot": "c" * 64,
+            "evidence": "d" * 64,
+            "alignment": "e" * 64,
+            "views": {
+                "3.1": {**view, **changes},
+                "4.1": {**view, "grid_count": 2},
+                "5.1": {**view, "axes_ok": False},
+                "6.1": {**view, "scale_ok": False},
+                "7.1": {**view, "section": None},
+                "8.1": {**view, "thickness_mm": [200, 300]},
+            },
+        }
+    ).encode()
+
+
+def _snapshot(**changes: object) -> bytes:
+    slabs = json.loads(_data(**changes))
+    pages = []
+    for key, view in slabs["views"].items():
+        axes = {"x_pt": {"1": 10}, "y_pt": {"A": 10}}
+        grids = {str(i + 1): axes for i in range(view["grid_count"])}
+        region = {
+            "roi": 1,
+            "bounds_norm": [0, 0, 1, 1],
+            "axes": axes,
+            "building_axes": grids,
+            "line_confirmed_marks": ["1", "A"],
+        }
+        element = {
+            "id": key,
+            "element_class": "slab",
+            "polygons_pt": view["rings_pt"],
+            "details": {"view": key, "mask_sha256": view["mask_sha256"]},
+        }
+        pages.append(
+            {
+                "page": int(key.split(".")[0]),
+                "status": "ready",
+                "sheet": {"kind": "horizontal"},
+                "diagnostics": {"page_size_pt": [100, 100], "region_candidates": [region]},
+                "elements": [element],
+                "totals": {"slab": {"n": 1}},
+            }
+        )
+    return json.dumps(
+        {
+            "pdf": slabs["pdf"],
+            "snapshot": slabs["snapshot"],
+            "slabs": slabs,
+            "document": {"generator_version": "1", "pages": pages},
+        }
+    ).encode()
+
+
+async def test_slab_building(
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    build_api: Callable[..., AsyncClient],
+    second_workspace: Workspace,
+) -> None:
+    project, revision = await _seed_revision(db_session)
+    db_session.add_all([Sheet(revision_id=revision.id, page_index=i) for i in range(9)])
+    await db_session.flush()
+    url = f"/api/v1/projects/{project.id}/cad/building3d/masks"
+    async with build_api(make_context(), settings=FLAG_OFF) as client:
+        assert (await client.get(url)).status_code == 403
+    async with build_api(make_context(), settings=FLAG_ON) as client:
+        assert (await client.get(url)).json()["preview"] is None
+        args = (db_session, fake_storage, FLAG_ON, project.id, revision.id)
+        bad = json.loads(_snapshot())
+        bad["document"]["pages"][0]["elements"][0]["polygons_pt"][0][0][1][0] += 1
+        with pytest.raises(ValueError, match="не совпадает"):
+            await publish(*args, json.dumps(bad).encode(), None)
+        await publish(*args, _snapshot(), None, dry_run=True)
+        assert (await client.get(url)).json()["sources"] == []
+        first = await publish(*args, _snapshot(), None)
+        assert await publish(*args, _snapshot(), None) == first
+        with pytest.raises(ValueError, match="активный"):
+            await publish(*args, _snapshot(section=10), None)
+        response = (await client.get(url)).json()
+        sheets = response["sources"][0]["sheets"]
+        assert len(sheets) == 6 and all(s["mask_status"] == "needs_review" for s in sheets)
+        result = response["preview"]
+        assert not result["accepted"]
+        assert result["total_m3"] == pytest.approx(4.4)
+        assert [f["floor"] for f in result["floors"]] == [3, 4]
+        assert result["floors"][0]["holes"] == 1
+        assert result["shapes_m"]["3.1"][0][0][2] == [4.25, -2.7]
+        assert set(result["excluded"]) == {"4.1", "5.1", "6.1", "7.1", "8.1"}
+        base = f"/api/v1/projects/{project.id}/revisions/{revision.id}/cad/monolith"
+        assert (await client.post(f"{base}/jobs", json={"force": True})).status_code == 409
+        note = {
+            "mask_status": "needs_review",
+            "expected_updated_at": sheets[0]["updated_at"],
+            "qa_notes": ["3.1: проём"],
+        }
+        assert (await client.patch(f"{base}/sheets/3", json=note)).status_code == 200
+        assert (await client.patch(f"{base}/sheets/3", json=note)).status_code == 409
+        new = DocumentRevision(
+            document_id=revision.document_id,
+            source_mime="application/pdf",
+            source_filename="new.pdf",
+            storage_key=str(uuid.uuid4()),
+            source_size=5,
+            source_sha256="b" * 64,
+        )
+        db_session.add(new)
+        await db_session.commit()
+        assert (await client.get(url)).json()["sources"] == []
+    foreign = make_context(platform_admin=False, workspace_id=second_workspace.id)
+    async with build_api(foreign, settings=FLAG_ON) as client:
+        assert (await client.get(url)).status_code == 404
+
+
+def test_ambiguous_or_corrupt_slabs_are_rejected() -> None:
+    revision = DocumentRevision(source_mime="application/pdf", source_sha256="a" * 64)
+    for data in [
+        _data(control_m2=12),
+        _data(accepted=True),
+        _data(floors=[{"floor": 2, "top_mm": 5000, "checked": True}] * 2),
+        _data(
+            floors=[
+                {"floor": 2, "top_mm": 5000, "checked": True},
+                {"floor": 3, "top_mm": 5150, "checked": True},
+            ]
+        ),
+        _data(floors=[{"floor": 2, "top_mm": 5000, "checked": False}]),
+    ]:
+        with pytest.raises(ValueError):
+            assemble(data, revision)
+    revision.source_sha256 = "f" * 64
+    with pytest.raises(ValueError, match="другого PDF"):
+        assemble(_data(), revision)

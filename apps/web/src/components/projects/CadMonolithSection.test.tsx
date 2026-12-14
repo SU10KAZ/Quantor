@@ -292,7 +292,7 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     expect(mocks.updateSheet).toHaveBeenCalledWith({
       throwOnError: true,
       path: { project_id: 'p-1', revision_id: 'rev-1', page_index: 1 },
-      body: { mask_status: 'approved' },
+      body: { mask_status: 'approved', expected_updated_at: '2026-12-01T10:00:00Z' },
     });
 
     // Нажимаем «На проверку».
@@ -301,7 +301,7 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     expect(mocks.updateSheet).toHaveBeenLastCalledWith({
       throwOnError: true,
       path: { project_id: 'p-1', revision_id: 'rev-1', page_index: 1 },
-      body: { mask_status: 'needs_review' },
+      body: { mask_status: 'needs_review', expected_updated_at: '2026-12-01T10:00:00Z' },
     });
   });
 

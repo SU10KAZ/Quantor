@@ -1,0 +1,303 @@
+'use client';
+
+import type { CadSlabPreviewRead } from '@quantor/api-client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { Button, StatusBadge } from '@/components/ui';
+import { formatElevation } from '@/lib/cad/building3d-geometry';
+import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
+import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
+import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
+import { slabCsv, slabPlan } from '@/lib/cad/slab-preview';
+import { useTheme } from '@/lib/theme';
+
+const fmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const download = (data: CadSlabPreviewRead) => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([slabCsv(data)], { type: 'text/csv;charset=utf-8' }));
+  link.download = `slabs-preview-${data.inputs_sha256.slice(0, 12)}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
+interface ISlabPreviewProps {
+  data: CadSlabPreviewRead;
+  grid: string | null;
+  floor: string | null;
+  onChange: (grid: string, floor: string | null) => void;
+  onOpen: (page: number) => void;
+}
+
+const Plan = ({ plan }: { plan: ScenePlan }) => {
+  const { width, depth } = plan.size;
+  const pad = Math.max(width, depth) * 0.05;
+  return (
+    <svg
+      className="h-full w-full text-accent"
+      role="img"
+      aria-label="План плиты с вырезами"
+      viewBox={`${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`}
+    >
+      {plan.floors[0]?.levels.map((level, i) => (
+        <path
+          key={i}
+          fillRule="evenodd"
+          fill="currentColor"
+          fillOpacity={0.28}
+          stroke="currentColor"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+          d={[level.shell, ...level.holes]
+            .map((ring) => `M${ring.map(([x, y]) => `${x} ${-y}`).join('L')}Z`)
+            .join(' ')}
+        />
+      ))}
+    </svg>
+  );
+};
+
+export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPreviewProps) => {
+  const groups = Object.keys(data.by_grid_m3);
+  const current = grid && groups.includes(grid) ? grid : (groups[0] ?? '');
+  const rows = useMemo(() => data.floors.filter((row) => row.grid === current), [data, current]);
+  const selected = rows.find((row) => String(row.floor) === floor);
+  const [mode, setMode] = useState<'all' | 'solo' | 'plan'>('all');
+  const [failed, setFailed] = useState(false);
+  const [exploded, setExploded] = useState(false);
+  const viewer = useRef<IBuildingViewer | null>(null);
+  const selectedKey = useRef<string | null>(null);
+  const theme = useTheme();
+  const focus = selected ?? rows.at(-1);
+  const single = mode !== 'all' || failed;
+  const flat = mode === 'plan' || failed;
+  const isolated = single ? focus : undefined;
+  const plan = useMemo(() => slabPlan(data, isolated ? [isolated] : rows), [data, rows, isolated]);
+  const change = useRef(onChange);
+  useEffect(() => {
+    change.current = onChange;
+  }, [onChange]);
+  const host = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      try {
+        viewer.current = createBuildingViewer(element, {
+          reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          onHover: (key) => viewer.current?.setStyle(selectedKey.current, key),
+          onSelect: (key) => {
+            if (key === null) setMode('all');
+            change.current(current, key);
+          },
+          onOpenDetail: (key) => {
+            change.current(current, key);
+            setMode('solo');
+          },
+        });
+      } catch {
+        setFailed(true);
+      }
+      return () => {
+        viewer.current?.dispose();
+        viewer.current = null;
+      };
+    },
+    [current],
+  );
+  useEffect(() => {
+    viewer.current?.setPlan(plan, readBuildingViewerColors());
+  }, [plan, flat, current]);
+  useEffect(() => {
+    viewer.current?.setColors(readBuildingViewerColors());
+  }, [theme]);
+  useEffect(() => {
+    selectedKey.current = selected ? String(selected.floor) : null;
+    viewer.current?.setStyle(selectedKey.current, null);
+    viewer.current?.setExploded(exploded && !single);
+  }, [selected, exploded, single, plan, flat]);
+
+  const chooseMode = (next: typeof mode) => {
+    if (next !== 'all' && focus) onChange(current, String(focus.floor));
+    setMode(next);
+  };
+  const active = single ? focus : selected;
+  const excluded = Object.entries(data.excluded);
+  return (
+    <section
+      aria-label="Базовые плиты по маскам КР"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden"
+    >
+      <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2 text-sm">
+        <StatusBadge tone="warning">Сценарий · маски не приняты</StatusBadge>
+        <strong>Базовые плиты · {fmt.format(data.total_m3)} м³</strong>
+        <span className="text-xs text-muted">Без утолщений, балок и вертикалей</span>
+        <Button compact className="ml-auto" onClick={() => download(data)}>
+          Скачать CSV · все корпуса
+        </Button>
+      </header>
+      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center gap-2 p-3">
+            <select
+              aria-label="Корпус"
+              className="rounded border border-border bg-surface p-2 text-sm"
+              value={current}
+              onChange={(e) => {
+                setMode('all');
+                onChange(e.target.value, null);
+              }}
+            >
+              {groups.map((g) => (
+                <option key={g} value={g}>
+                  Корпус {g}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Этаж"
+              className="rounded border border-border bg-surface p-2 text-sm"
+              value={active?.floor ?? ''}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (!value) setMode('all');
+                onChange(current, value || null);
+              }}
+            >
+              {!failed && <option value="">Все этажи</option>}
+              {rows.map((r) => (
+                <option key={r.floor} value={r.floor}>
+                  Этаж {r.floor}
+                </option>
+              ))}
+            </select>
+            {!failed && (
+              <>
+                <Button compact aria-pressed={!single} onClick={() => chooseMode('all')}>
+                  Корпус в 3D
+                </Button>
+                <Button compact aria-pressed={mode === 'solo'} onClick={() => chooseMode('solo')}>
+                  Один этаж
+                </Button>
+                <Button compact aria-pressed={flat} onClick={() => chooseMode('plan')}>
+                  План
+                </Button>
+                {!single && (
+                  <Button compact aria-pressed={exploded} onClick={() => setExploded(!exploded)}>
+                    Разнести этажи
+                  </Button>
+                )}
+                {!flat && (
+                  <Button compact onClick={() => viewer.current?.fit()}>
+                    Вписать
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          <div className="relative h-[52dvh] min-h-64 lg:h-auto lg:min-h-0 lg:flex-1">
+            {flat ? (
+              <Plan plan={plan} />
+            ) : (
+              <div
+                ref={host}
+                role="img"
+                aria-label="Плиты корпуса в 3D"
+                className="absolute inset-0 cursor-grab active:cursor-grabbing"
+              />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 text-xs">
+            {failed && <span>WebGL недоступен. Показан план.</span>}
+            {active ? (
+              <>
+                <strong>
+                  Этаж {active.floor} · {formatElevation(active.top_mm)} м
+                </strong>
+                <span>
+                  {active.thickness_mm} мм · {active.holes} внутр. колец ·{' '}
+                  {fmt.format(active.volume_m3)} м³
+                </span>
+                <Button compact onClick={() => onOpen(Number(active.view.split('.')[0]))}>
+                  Вид {active.view}
+                </Button>
+                <Button compact onClick={() => onOpen(active.section_page)}>
+                  Разрез · стр. {active.section_page}
+                </Button>
+                {!single && (
+                  <Button compact onClick={() => onChange(current, null)}>
+                    Снять выбор
+                  </Button>
+                )}
+              </>
+            ) : (
+              <span>
+                Вращение — перетаскиванием, масштаб — колесом. Выберите плиту на модели или в
+                таблице.
+              </span>
+            )}
+          </div>
+        </div>
+        <aside className="shrink-0 border-l border-border bg-surface p-4 text-sm lg:w-[360px] lg:overflow-y-auto">
+          <h2 className="font-semibold">
+            Корпус {current} · {fmt.format(data.by_grid_m3[current] ?? 0)} м³
+          </h2>
+          <p className="my-2 text-xs text-muted">
+            {data.filename} · {rows.length} эт.
+          </p>
+          <table className="w-full text-right text-xs tabular-nums">
+            <thead className="text-muted">
+              <tr>
+                <th className="text-left">Этаж</th>
+                <th>мм</th>
+                <th>Нетто, м²</th>
+                <th>Объём, м³</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr
+                  key={r.floor}
+                  className={r === active ? 'bg-accent-soft text-accent' : 'border-t border-border'}
+                >
+                  <td className="text-left">
+                    <button
+                      className="w-full cursor-pointer py-2 text-left underline"
+                      aria-pressed={r === active}
+                      onClick={() => onChange(current, String(r.floor))}
+                    >
+                      {r.floor}
+                    </button>
+                  </td>
+                  <td>{r.thickness_mm}</td>
+                  <td>{fmt.format(r.area_m2)}</td>
+                  <td>{fmt.format(r.volume_m3)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <details className="mt-4 border-t border-border pt-3 text-xs">
+            <summary className="cursor-pointer font-medium">
+              Исключённые виды по документу ({excluded.length})
+            </summary>
+            {excluded.map(([key, reasons]) => (
+              <p key={key} className="my-2">
+                <button
+                  className="cursor-pointer text-accent underline"
+                  onClick={() => onOpen(Number(key.split('.')[0]))}
+                >
+                  {key}
+                </button>{' '}
+                · {reasons.join(', ')}
+              </p>
+            ))}
+          </details>
+          <p className="mt-4 text-xs text-muted">
+            Включены виды с одной сеткой, проверенным масштабом, одной толщиной и отметками по
+            разрезу. Вырезы учтены в площади нетто.
+          </p>
+          <p className="mt-2 text-xs text-muted" title={data.inputs_sha256}>
+            Срез масок {data.snapshot_sha256.slice(0, 12)} · PDF {data.source_sha256.slice(0, 12)}
+          </p>
+        </aside>
+      </div>
+    </section>
+  );
+};

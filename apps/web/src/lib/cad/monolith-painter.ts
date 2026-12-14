@@ -21,7 +21,19 @@ import type { LayerPainter } from '@/lib/viewer/viewport-layer';
 import { beginOverPaint } from './remarks-painter';
 
 export type MonolithLayerKey =
-  'axes' | 'plan_roi' | 'slab' | 'slab_hole' | 'wall' | 'column' | 'other';
+  | 'axes'
+  | 'plan_roi'
+  | 'slab'
+  | 'slab_hole'
+  | 'wall'
+  | 'column'
+  | 'other'
+  | 'zone'
+  | 'capital'
+  | 'review'
+  | 'unresolved_zone'
+  | 'depth_label'
+  | 'vertical';
 
 export interface IMonolithLayerStyle {
   readonly key: MonolithLayerKey;
@@ -78,6 +90,48 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
     swatch: '#dc2626',
   },
   {
+    key: 'zone',
+    label: 'Зоны толщины',
+    fill: 'rgba(8,145,178,0.28)',
+    stroke: '#0891b2',
+    swatch: '#0891b2',
+  },
+  {
+    key: 'capital',
+    label: 'Капители',
+    fill: 'rgba(219,39,119,0.25)',
+    stroke: '#db2777',
+    swatch: '#db2777',
+  },
+  {
+    key: 'vertical',
+    label: 'Вертикали',
+    fill: 'rgba(126,34,206,0.45)',
+    stroke: '#7e22ce',
+    swatch: '#7e22ce',
+  },
+  {
+    key: 'review',
+    label: 'Спорные фрагменты',
+    fill: 'rgba(245,158,11,0.36)',
+    stroke: '#b45309',
+    swatch: '#b45309',
+  },
+  {
+    key: 'unresolved_zone',
+    label: 'Зоны на проверку',
+    fill: 'rgba(244,63,94,0.25)',
+    stroke: '#e11d48',
+    swatch: '#e11d48',
+  },
+  {
+    key: 'depth_label',
+    label: 'Марки толщины',
+    fill: 'rgba(6,182,212,0.12)',
+    stroke: '#0e7490',
+    swatch: '#0e7490',
+  },
+  {
     key: 'other',
     label: 'Прочие',
     fill: 'rgba(16, 185, 129, 0.40)',
@@ -93,6 +147,12 @@ export const DEFAULT_MONOLITH_VISIBLE_LAYERS: Readonly<Record<MonolithLayerKey, 
   slab_hole: true,
   wall: true,
   column: true,
+  vertical: true,
+  zone: false,
+  capital: true,
+  review: false,
+  unresolved_zone: false,
+  depth_label: false,
   other: true,
 };
 
@@ -113,6 +173,22 @@ const AXIS_LABEL_MIN_WIDTH = 200;
 
 export const classifyMonolithLayer = (elementClass: string): MonolithLayerKey => {
   const normalized = elementClass.trim().toLowerCase();
+  switch (normalized) {
+    case 'vertical':
+    case 'zone':
+    case 'unresolved_zone':
+    case 'capital':
+    case 'depth_label':
+      return normalized;
+    case 'core_candidate':
+      return 'wall';
+    case 'frame':
+    case 'stairs':
+    case 'shaft_review':
+    case 'perimeter_review':
+    case 'review':
+      return 'review';
+  }
   if (normalized === 'slab_hole' || normalized.includes('hole') || normalized.includes('opening')) {
     return 'slab_hole';
   }
@@ -193,6 +269,12 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     slab_hole: [],
     wall: [],
     column: [],
+    vertical: [],
+    zone: [],
+    capital: [],
+    review: [],
+    unresolved_zone: [],
+    depth_label: [],
     other: [],
   };
 

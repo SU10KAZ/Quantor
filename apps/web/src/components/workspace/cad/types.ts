@@ -494,6 +494,9 @@ export interface IWorkspaceCadMonolith {
   /** Ошибка сохранения статуса проверки; `null` - нет. */
   readonly updateError: string | null;
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
+  readonly focusId?: string;
+  readonly onFocusMask?: (id: string) => void;
+  readonly onNote?: (text: string) => void;
   /** Задание обработки монолита в очереди или выполняется. */
   readonly jobActive?: boolean;
   /** Последнее задание монолита ревизии; `null` — не запускалось. */

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 
-import { extrudeLevels, mergeShells, mergeWalls, type IViewerFloorSpec } from './building-viewer-geometry';
+import {
+  extrudeLevels,
+  mergeShells,
+  mergeWalls,
+  type SceneFloor,
+} from './building-viewer-geometry';
 
 /** Меши одного этажа просмотрщика объекта: плита, слитые стены по материалам, окна, объём. */
 
@@ -30,7 +35,7 @@ const makeMesh = (geometry: THREE.BufferGeometry, key: string): FloorMesh => {
  * стены) - один меш цветом кладки; стекло принятых высот и кандидатов - два меша (разная прозрачность).
  * Каждый слит в один буфер, как стены.
  */
-const addWindows = (meshes: Map<Part, FloorMesh>, spec: IViewerFloorSpec): void => {
+const addWindows = (meshes: Map<Part, FloorMesh>, spec: SceneFloor): void => {
   const solid = spec.windows.flatMap((window) => [
     { id: window.id, shell: window.shell, bottom: window.sillBottom, top: window.glassBottom },
     { id: window.id, shell: window.shell, bottom: window.glassTop, top: window.lintelTop },
@@ -44,7 +49,12 @@ const addWindows = (meshes: Map<Part, FloorMesh>, spec: IViewerFloorSpec): void 
     const glass = mergeWalls(
       spec.windows
         .filter((window) => window.accepted === accepted)
-        .map((window) => ({ id: window.id, shell: window.shell, bottom: window.glassBottom, top: window.glassTop })),
+        .map((window) => ({
+          id: window.id,
+          shell: window.shell,
+          bottom: window.glassBottom,
+          top: window.glassTop,
+        })),
       spec.slabTop,
       spec.wallTop,
     );
@@ -53,7 +63,7 @@ const addWindows = (meshes: Map<Part, FloorMesh>, spec: IViewerFloorSpec): void 
 };
 
 /** Меши этажа: плита, стены двух материалов (слиянием), а без стен - прозрачный объём этажа. */
-export const buildFloor = (spec: IViewerFloorSpec, offset: number): IFloorEntry | null => {
+export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null => {
   const meshes = new Map<Part, FloorMesh>();
   // Участки уровней (кровля, ступенчатый этаж) - плита по ним, иначе одна плита по контуру.
   const slab =
@@ -72,7 +82,11 @@ export const buildFloor = (spec: IViewerFloorSpec, offset: number): IFloorEntry 
   }
   addWindows(meshes, spec);
   if (!meshes.has('monolith') && !meshes.has('masonry')) {
-    const volume = mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabTop, spec.volumeTop);
+    const volume = mergeShells(
+      [spec.shell, ...(spec.extraShells ?? [])],
+      spec.slabTop,
+      spec.volumeTop,
+    );
     if (volume !== null) {
       const mesh = makeMesh(volume, spec.key);
       mesh.material.depthWrite = false;

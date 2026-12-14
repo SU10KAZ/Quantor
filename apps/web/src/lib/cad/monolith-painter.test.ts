@@ -278,7 +278,7 @@ describe('createMonolithPainter', () => {
       {
         masks: sampleMasks(0),
         visibleLayers: {
-          axes: true,
+          ...DEFAULT_MONOLITH_VISIBLE_LAYERS,
           plan_roi: true,
           slab: false,
           slab_hole: false,
