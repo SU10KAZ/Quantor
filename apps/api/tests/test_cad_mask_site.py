@@ -85,6 +85,12 @@ def test_reference_grid_is_not_a_local_origin() -> None:
     result = assemble(layout, doc, rid, jid)
     assert not result.accepted and len(result.levels) == 3 and len(result.views) == 2
     assert result.views["2.1"].slabs_m[0][0][0] == (6.5, -1)
+    scale = doc.pages[1].diagnostics.view_scales["1.2"]
+    scale.source = "dimension_chains"
+    with pytest.raises(ValueError, match="Масштаб сетки"):
+        assemble(layout, doc, rid, jid)
+    scale.engine_status = "dimension_checks_passed"
+    assert assemble(layout, doc, rid, jid).views == result.views
     region = doc.pages[1].diagnostics.region_candidates[0]
     region.building_axes["2"].x_pt["1/2"] += 1
     with pytest.raises(ValueError, match="Не согласованы"):

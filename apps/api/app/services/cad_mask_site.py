@@ -104,7 +104,11 @@ def _view(
     for grid in sorted(region.building_axes):
         local = diag.view_scales.get(f"{roi}.{grid}")
         if local is not None:
-            if not local.confirmed or local.source != "axis_grid":
+            chains_ok = (
+                local.source == "dimension_chains"
+                and local.engine_status == "dimension_checks_passed"
+            )
+            if not local.confirmed or not (local.source == "axis_grid" or chains_ok):
                 raise ValueError("Масштаб сетки не подтверждён")
             value = local.mm_per_pt
         else:
