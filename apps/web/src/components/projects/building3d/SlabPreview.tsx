@@ -8,7 +8,7 @@ import { formatElevation } from '@/lib/cad/building3d-geometry';
 import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
-import { slabCsv, slabPlan } from '@/lib/cad/slab-preview';
+import { slabCsv, slabPlan, type MaskLayer } from '@/lib/cad/slab-preview';
 import { useTheme } from '@/lib/theme';
 
 const fmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -28,22 +28,47 @@ interface ISlabPreviewProps {
   onOpen: (page: number) => void;
 }
 
-const Plan = ({ plan }: { plan: ScenePlan }) => {
+export const MaskLayerSelect = ({
+  layer,
+  onChange,
+}: {
+  layer: MaskLayer;
+  onChange: (value: MaskLayer) => void;
+}) => (
+  <select
+    aria-label="Конструкции по маскам"
+    className="rounded border border-border bg-surface p-2 text-sm"
+    value={layer}
+    onChange={(e) => {
+      const value = e.target.value;
+      if (value === 'both' || value === 'verticals' || value === 'slabs') onChange(value);
+    }}
+  >
+    <option value="both">Плиты и вертикали</option>
+    <option value="verticals">Только вертикали</option>
+    <option value="slabs">Только плиты</option>
+  </select>
+);
+
+export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
   const { width, depth } = plan.size;
   const pad = Math.max(width, depth) * 0.05;
+  const floor = plan.floors[0];
+  const levels = floor?.hideSlab ? [] : (floor?.levels ?? []);
   return (
     <svg
       className="h-full w-full text-accent"
       role="img"
-      aria-label="План плиты с вырезами"
+      aria-label="План конструкций по маскам"
       viewBox={`${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`}
     >
-      {plan.floors[0]?.levels.map((level, i) => (
+      {[...levels, ...(floor?.maskVerticals ?? [])].map((level, i) => (
         <path
           key={i}
+          className={i < levels.length ? 'text-accent' : 'text-text'}
           fillRule="evenodd"
           fill="currentColor"
-          fillOpacity={0.28}
+          fillOpacity={i < levels.length ? 0.28 : 0.85}
           stroke="currentColor"
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
@@ -64,6 +89,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
   const [mode, setMode] = useState<'all' | 'solo' | 'plan'>('all');
   const [failed, setFailed] = useState(false);
   const [exploded, setExploded] = useState(false);
+  const [layer, setLayer] = useState<MaskLayer>('both');
   const viewer = useRef<IBuildingViewer | null>(null);
   const selectedKey = useRef<string | null>(null);
   const theme = useTheme();
@@ -71,7 +97,10 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
   const single = mode !== 'all' || failed;
   const flat = mode === 'plan' || failed;
   const isolated = single ? focus : undefined;
-  const plan = useMemo(() => slabPlan(data, isolated ? [isolated] : rows), [data, rows, isolated]);
+  const plan = useMemo(
+    () => slabPlan(data, isolated ? [isolated] : rows, layer),
+    [data, rows, isolated, layer],
+  );
   const change = useRef(onChange);
   useEffect(() => {
     change.current = onChange;
@@ -109,7 +138,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
     viewer.current?.setColors(readBuildingViewerColors());
   }, [theme]);
   useEffect(() => {
-    selectedKey.current = selected ? String(selected.floor) : null;
+    selectedKey.current = selected && !single ? String(selected.floor) : null;
     viewer.current?.setStyle(selectedKey.current, null);
     viewer.current?.setExploded(exploded && !single);
   }, [selected, exploded, single, plan, flat]);
@@ -128,7 +157,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2 text-sm">
         <StatusBadge tone="warning">Сценарий · маски не приняты</StatusBadge>
         <strong>Базовые плиты · {fmt.format(data.total_m3)} м³</strong>
-        <span className="text-xs text-muted">Без утолщений, балок и вертикалей</span>
+        <span className="text-xs text-muted">В объёме нет вертикалей, утолщений и балок</span>
         <Button compact className="ml-auto" onClick={() => download(data)}>
           Скачать CSV · все корпуса
         </Button>
@@ -168,6 +197,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
                 </option>
               ))}
             </select>
+            <MaskLayerSelect layer={layer} onChange={setLayer} />
             {!failed && (
               <>
                 <Button compact aria-pressed={!single} onClick={() => chooseMode('all')}>
@@ -194,12 +224,12 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
           </div>
           <div className="relative h-[52dvh] min-h-64 lg:h-auto lg:min-h-0 lg:flex-1">
             {flat ? (
-              <Plan plan={plan} />
+              <MaskPlan plan={plan} />
             ) : (
               <div
                 ref={host}
                 role="img"
-                aria-label="Плиты корпуса в 3D"
+                aria-label="Конструкции корпуса в 3D"
                 className="absolute inset-0 cursor-grab active:cursor-grabbing"
               />
             )}
@@ -214,6 +244,10 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
                 <span>
                   {active.thickness_mm} мм · {active.holes} внутр. колец ·{' '}
                   {fmt.format(active.volume_m3)} м³
+                </span>
+                <span>
+                  Вертикали: {data.verticals_m[active.view]?.length ?? 0}
+                  {active.vertical_top_mm === null && ' · только контуры'}
                 </span>
                 <Button compact onClick={() => onOpen(Number(active.view.split('.')[0]))}>
                   Вид {active.view}
@@ -240,7 +274,11 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
             Корпус {current} · {fmt.format(data.by_grid_m3[current] ?? 0)} м³
           </h2>
           <p className="my-2 text-xs text-muted">
-            {data.filename} · {rows.length} эт.
+            {data.filename} · {rows.length} эт. · Вертикали:{' '}
+            {rows.reduce((n, r) => n + (data.verticals_m[r.view]?.length ?? 0), 0)}
+          </p>
+          <p className="mb-3 text-xs text-muted">
+            Вертикали показаны условно до низа следующей плиты. Без неё видны только контуры.
           </p>
           <table className="w-full text-right text-xs tabular-nums">
             <thead className="text-muted">

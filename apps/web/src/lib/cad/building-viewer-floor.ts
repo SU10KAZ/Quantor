@@ -66,11 +66,28 @@ const addWindows = (meshes: Map<Part, FloorMesh>, spec: SceneFloor): void => {
 export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null => {
   const meshes = new Map<Part, FloorMesh>();
   // Участки уровней (кровля, ступенчатый этаж) - плита по ним, иначе одна плита по контуру.
-  const slab =
-    spec.levels.length > 0
-      ? extrudeLevels(spec.levels, spec.slabTop - spec.slabBottom)
-      : mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabBottom, spec.slabTop);
-  if (slab !== null) meshes.set('slab', makeMesh(slab, spec.key));
+  if (!spec.hideSlab) {
+    const slab =
+      spec.levels.length > 0
+        ? extrudeLevels(spec.levels, spec.slabTop - spec.slabBottom)
+        : mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabBottom, spec.slabTop);
+    if (slab !== null) meshes.set('slab', makeMesh(slab, spec.key));
+  }
+  if (spec.maskVerticals?.length) {
+    const height = spec.wallTop - spec.slabTop;
+    const geometry = extrudeLevels(spec.maskVerticals, height > 0 ? height : null);
+    if (geometry) {
+      const mesh = makeMesh(geometry, spec.key);
+      if (height === 0) {
+        // След лежит точно на плите: разводим буфер глубины, не меняя отметку.
+        mesh.material.polygonOffset = true;
+        mesh.material.polygonOffsetFactor = -1;
+        mesh.material.polygonOffsetUnits = -1;
+        mesh.material.side = THREE.DoubleSide;
+      }
+      meshes.set('monolith', mesh);
+    }
+  }
   for (const material of ['monolith', 'masonry'] as const) {
     const merged = mergeWalls(
       spec.walls.filter((wall) => wall.material === material),
@@ -81,7 +98,7 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
     meshes.set(material, makeMesh(merged.geometry, spec.key));
   }
   addWindows(meshes, spec);
-  if (!meshes.has('monolith') && !meshes.has('masonry')) {
+  if (!spec.maskVerticals && !meshes.has('monolith') && !meshes.has('masonry')) {
     const volume = mergeShells(
       [spec.shell, ...(spec.extraShells ?? [])],
       spec.slabTop,

@@ -9334,6 +9334,11 @@
             "title": "Filename",
             "type": "string"
           },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
           "revision_id": {
             "format": "uuid",
             "title": "Revision Id",
@@ -9352,12 +9357,55 @@
           }
         },
         "required": [
+          "job_id",
           "revision_id",
           "filename",
           "sha256",
           "sheets"
         ],
         "title": "CadMaskSourceRead",
+        "type": "object"
+      },
+      "CadMaskVerticalRead": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "polygons_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Polygons M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "polygons_m"
+        ],
+        "title": "CadMaskVerticalRead",
         "type": "object"
       },
       "CadMepAttemptRead": {
@@ -14836,6 +14884,17 @@
             "title": "Top Mm",
             "type": "integer"
           },
+          "vertical_top_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Top Mm"
+          },
           "view": {
             "title": "View",
             "type": "string"
@@ -14854,7 +14913,8 @@
           "thickness_mm",
           "area_m2",
           "volume_m3",
-          "holes"
+          "holes",
+          "vertical_top_mm"
         ],
         "title": "CadSlabFloorRead",
         "type": "object"
@@ -14950,6 +15010,16 @@
           "total_m3": {
             "title": "Total M3",
             "type": "number"
+          },
+          "verticals_m": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/CadMaskVerticalRead"
+              },
+              "type": "array"
+            },
+            "title": "Verticals M",
+            "type": "object"
           }
         },
         "required": [
@@ -14963,6 +15033,7 @@
           "accepted",
           "floors",
           "shapes_m",
+          "verticals_m",
           "excluded",
           "by_grid_m3",
           "total_m3"

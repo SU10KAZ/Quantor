@@ -4524,6 +4524,10 @@ export type CadMaskSourceRead = {
      */
     filename: string;
     /**
+     * Job Id
+     */
+    job_id: string;
+    /**
      * Revision Id
      */
     revision_id: string;
@@ -4535,6 +4539,27 @@ export type CadMaskSourceRead = {
      * Sheets
      */
     sheets: Array<CadMonolithSheetRead>;
+};
+
+/**
+ * CadMaskVerticalRead
+ */
+export type CadMaskVerticalRead = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Polygons M
+     */
+    polygons_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
 };
 
 /**
@@ -7355,6 +7380,10 @@ export type CadSlabFloorRead = {
      */
     top_mm: number;
     /**
+     * Vertical Top Mm
+     */
+    vertical_top_mm: number | null;
+    /**
      * View
      */
     view: string;
@@ -7429,6 +7458,12 @@ export type CadSlabPreviewRead = {
      * Total M3
      */
     total_m3: number;
+    /**
+     * Verticals M
+     */
+    verticals_m: {
+        [key: string]: Array<CadMaskVerticalRead>;
+    };
 };
 
 /**

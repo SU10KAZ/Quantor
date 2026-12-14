@@ -98,6 +98,9 @@ export interface IViewerPlan {
 export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
   readonly floor: Pick<CadBuilding3dFloorRead, 'base_z_mm'> &
     Partial<Pick<CadBuilding3dFloorRead, 'floor_height_mm'>>;
+  /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
+  readonly maskVerticals?: readonly IViewerLevel[];
+  readonly hideSlab?: boolean;
 };
 export type ScenePlan = Omit<IViewerPlan, 'floors'> & { readonly floors: readonly SceneFloor[] };
 
@@ -478,24 +481,32 @@ export const mergeWalls = (
 /**
  * Плита из участков уровней: каждый участок с отверстиями - призма толщиной `thickness` под своим верхом.
  * Сцена та же: `X = u`, `Y` - высота, `Z = -v` (форма в плоскости XY выдавливается по Z и
- * поворачивается на -90° вокруг X). Нечего строить - `null`.
+ * поворачивается на -90° вокруг X). Для следа вертикали без высоты (`null`) — плоская
+ * поверхность без экструзии. Нечего строить - `null`.
  */
 export const extrudeLevels = (
   levels: readonly IViewerLevel[],
-  thickness: number,
+  thickness: number | null,
 ): THREE.BufferGeometry | null => {
-  if (!(thickness > 0)) return null;
+  if (thickness !== null && !(thickness > 0)) return null;
   const parts: THREE.BufferGeometry[] = [];
   for (const level of levels) {
     const shape = new THREE.Shape(level.shell.map(([u, v]) => new THREE.Vector2(u, v)));
     for (const hole of level.holes)
       shape.holes.push(new THREE.Path(hole.map(([u, v]) => new THREE.Vector2(u, v))));
-    const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+    const geometry =
+      thickness === null
+        ? new THREE.ShapeGeometry(shape)
+        : new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
     geometry.rotateX(-Math.PI / 2);
-    geometry.translate(0, level.top - thickness, 0);
+    geometry.translate(0, level.top - (thickness ?? 0), 0);
     // Атрибуты как у слитых призм (позиция и нормали): без UV слияние не спотыкается о разный состав.
     geometry.deleteAttribute('uv');
-    parts.push(geometry.index === null ? geometry : geometry.toNonIndexed());
+    if (geometry.index === null) parts.push(geometry);
+    else {
+      parts.push(geometry.toNonIndexed());
+      geometry.dispose();
+    }
   }
   if (parts.length === 0) return null;
   const merged = mergeGeometries(parts, false);

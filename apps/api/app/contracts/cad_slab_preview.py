@@ -1,4 +1,4 @@
-"""Диагностический режим «Здания»: базовые плиты по маскам КР."""
+"""Диагностический режим «Здания»: базовые плиты и вертикали по маскам КР."""
 
 from typing import Literal
 from uuid import UUID
@@ -18,6 +18,14 @@ class CadSlabFloorRead(BaseModel):
     area_m2: float
     volume_m3: float
     holes: int
+    # Только для показа: низ следующей плиты того же корпуса, без пропуска этажа.
+    vertical_top_mm: int | None
+
+
+class CadMaskVerticalRead(BaseModel):
+    id: str
+    kind: str
+    polygons_m: list[list[list[tuple[float, float]]]]
 
 
 class CadSlabPreviewRead(BaseModel):
@@ -32,12 +40,14 @@ class CadSlabPreviewRead(BaseModel):
     floors: list[CadSlabFloorRead]
     # Вид → части плиты → внешнее кольцо и отверстия → точки в метрах от осей корпуса.
     shapes_m: dict[str, list[list[list[tuple[float, float]]]]]
+    verticals_m: dict[str, list[CadMaskVerticalRead]]
     excluded: dict[str, list[str]]
     by_grid_m3: dict[str, float]
     total_m3: float
 
 
 class CadMaskSourceRead(BaseModel):
+    job_id: UUID
     revision_id: UUID
     filename: str
     sha256: str

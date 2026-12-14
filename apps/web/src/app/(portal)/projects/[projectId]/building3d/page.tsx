@@ -1,7 +1,7 @@
 'use client';
 
-import { readCadBuildingMasks, type CadBuilding3dFloorRead } from '@quantor/api-client';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { CadBuilding3dFloorRead } from '@quantor/api-client';
+import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use } from 'react';
@@ -15,7 +15,8 @@ import { MaskSheets } from '@/components/projects/building3d/MaskSheets';
 import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition, useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
-import { unwrap, useFeatures, useMeta, useProject } from '@/lib/queries';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { useFeatures, useMeta, useProject } from '@/lib/queries';
 
 const SlabPreview = dynamic(
   () => import('@/components/projects/building3d/SlabPreview').then((m) => m.SlabPreview),
@@ -44,18 +45,7 @@ const Building3dPage = ({ params }: IPageProps) => {
   const meta = useMeta();
   const access = cadAccess(meta.isSuccess, useFeatures());
   const project = useProject(projectId);
-  const masks = useQuery({
-    queryKey: ['cad-building3d', projectId, 'masks'],
-    enabled: access === 'open',
-    retry: false,
-    queryFn: async () => {
-      const result = unwrap(
-        await readCadBuildingMasks({ throwOnError: true, path: { project_id: projectId } }),
-      );
-      if (result.project_id !== projectId) throw new Error('Срез другого проекта');
-      return result;
-    },
-  });
+  const masks = useBuildingMasks(projectId, access === 'open');
   const source = searchParams.get('source');
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
@@ -97,10 +87,14 @@ const Building3dPage = ({ params }: IPageProps) => {
     );
   };
 
-  const openMaskPage = async (page: number, revision = preview?.revision_id) => {
+  const openMaskPage = async (
+    page: number,
+    revision = preview?.revision_id,
+    mode: 'plan' | '3d' = 'plan',
+  ) => {
     if (!revision) return;
     const position = await resolveSheetPosition(queryClient, revision, page - 1);
-    router.push(workspaceCadHref(projectId, { revision, position, job: null, view: null }));
+    router.push(workspaceCadHref(projectId, { revision, position, job: null, view: null, mode }));
   };
 
   if (access === 'hidden') {
@@ -184,7 +178,7 @@ const Building3dPage = ({ params }: IPageProps) => {
                 sources={masks.data.sources}
                 revision={searchParams.get('revision')}
                 preview={preview ?? null}
-                onOpen={(revision, page) => void openMaskPage(page, revision)}
+                onOpen={(revision, page, mode) => void openMaskPage(page, revision, mode)}
               />
             ) : preview ? (
               <SlabPreview

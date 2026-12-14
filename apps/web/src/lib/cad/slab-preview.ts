@@ -3,16 +3,26 @@ import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
 import type { Point2 } from './building3d-geometry';
 import type { ScenePlan } from './building-viewer-geometry';
 
-export const slabPlan = (data: CadSlabPreviewRead, rows: CadSlabFloorRead[]): ScenePlan => {
+export type MaskLayer = 'both' | 'verticals' | 'slabs';
+
+export const slabPlan = (
+  data: CadSlabPreviewRead,
+  rows: CadSlabFloorRead[],
+  layer: MaskLayer = 'both',
+): ScenePlan => {
   let left = Infinity,
     bottom = Infinity,
     right = -Infinity,
     top = -Infinity;
   const low = Math.min(...rows.map((row) => row.top_mm - row.thickness_mm));
-  const high = Math.max(...rows.map((row) => row.top_mm));
+  const high = Math.max(...rows.map((row) => row.vertical_top_mm ?? row.top_mm));
   const zCenterMm = (low + high) / 2;
   for (const key of new Set(rows.map((row) => row.view))) {
-    for (const [shell] of data.shapes_m[key] ?? []) {
+    const contours = [
+      ...(data.shapes_m[key] ?? []),
+      ...(data.verticals_m[key] ?? []).flatMap((element) => element.polygons_m),
+    ];
+    for (const [shell] of contours) {
       for (const [x, y] of shell ?? []) {
         left = Math.min(left, x);
         right = Math.max(right, x);
@@ -30,6 +40,17 @@ export const slabPlan = (data: CadSlabPreviewRead, rows: CadSlabFloorRead[]): Sc
     size: { width: right - left, depth: top - bottom, height: (high - low) / 1000 },
     floors: rows.map((row) => {
       const slabTop = (row.top_mm - zCenterMm) / 1000;
+      const wallTop = ((row.vertical_top_mm ?? row.top_mm) - zCenterMm) / 1000;
+      const maskVerticals =
+        layer === 'slabs'
+          ? []
+          : (data.verticals_m[row.view] ?? []).flatMap((element) =>
+              element.polygons_m.map(([shell, ...holes]) => ({
+                shell: ring(shell ?? []),
+                holes: holes.map(ring),
+                top: wallTop,
+              })),
+            );
       const levels = (data.shapes_m[row.view] ?? []).map(([shell, ...holes]) => ({
         shell: ring(shell ?? []),
         holes: holes.map(ring),
@@ -40,8 +61,10 @@ export const slabPlan = (data: CadSlabPreviewRead, rows: CadSlabFloorRead[]): Sc
         floor: { base_z_mm: row.top_mm },
         slabTop,
         slabBottom: slabTop - row.thickness_mm / 1000,
-        volumeTop: slabTop,
-        wallTop: slabTop,
+        volumeTop: wallTop,
+        wallTop,
+        maskVerticals,
+        hideSlab: layer === 'verticals',
         walls: [],
         windows: [],
         levels,

@@ -260,7 +260,7 @@ export interface IWorkspaceCadLeftProps {
 
 /** Строка над холстом: заголовок вида, переключатель видов, «Вписать» для камеры рабочей области. */
 export interface IWorkspaceCadBarProps {
-  readonly diagnostics: CadViewDiagnosticsRead;
+  readonly diagnostics: CadViewDiagnosticsRead | null;
   readonly views: readonly number[];
   readonly view: number | null;
   readonly onViewChange: (view: number) => void;
@@ -272,6 +272,8 @@ export interface IWorkspaceCadBarProps {
   readonly floor3d?: {
     readonly mode: 'plan' | '3d';
     readonly onModeChange: (mode: 'plan' | '3d') => void;
+    readonly source?: 'masks' | 'dxf';
+    readonly onSourceChange?: (source: 'masks' | 'dxf') => void;
   } | null;
 }
 

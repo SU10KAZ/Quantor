@@ -25,6 +25,7 @@ import { resolveLeftTab, resolveMode } from '@/components/workspace/cad/left-tab
 import { CadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
 import { CadConstructionPicker } from '@/components/workspace/cad/CadConstructionPicker';
 import { CadFloor3dOverlay } from '@/components/workspace/cad/floor3d/CadFloor3dOverlay';
+import { MaskSheet3dLazy } from '@/components/workspace/cad/floor3d/MaskSheet3dLazy';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
@@ -742,6 +743,16 @@ const WorkspacePage = ({ params }: IPageProps) => {
 
               <ToolDivider />
 
+              {mode === 'sheets' && cad.openMask3d && (
+                <ToolButton
+                  wide
+                  label="3D листа"
+                  hint="Открыть маски КР в 3D"
+                  onClick={cad.openMask3d}
+                >
+                  3D листа
+                </ToolButton>
+              )}
               <ToolButton
                 label="Предыдущий лист"
                 disabled={pageIndex === 0}
@@ -1035,6 +1046,13 @@ const WorkspacePage = ({ params }: IPageProps) => {
               )}
               {cad.tenderPicker && (
                 <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
+              )}
+              {mode === 'cad' && cad.mask3d && (
+                <MaskSheet3dLazy
+                  key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
+                  projectId={projectId}
+                  state={cad.mask3d}
+                />
               )}
               {mode === 'cad' && (cad.floor3d || cad.floor3dPending) && (
                 <CadFloor3dOverlay

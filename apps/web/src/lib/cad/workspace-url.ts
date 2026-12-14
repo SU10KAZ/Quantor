@@ -28,6 +28,7 @@ export interface IWorkspaceCadTarget {
    * лежит в «Трассах», ручная разметка - в «Зонах». Нет - панель выберет сама.
    */
   readonly side?: string | null;
+  readonly mode?: 'plan' | '3d';
 }
 
 /** Ссылка в рабочую область на вкладку CAD. Без ревизии - только вкладка. */
@@ -43,6 +44,7 @@ export const workspaceCadHref = (projectId: string, target: IWorkspaceCadTarget)
     if (target.view !== null) params.set('view', String(target.view));
   }
   if (target.side) params.set('side', target.side);
+  if (target.mode) params.set('mode', target.mode);
   return `/projects/${projectId}/workspace?${params.toString()}`;
 };
 

@@ -1,5 +1,6 @@
 """Сценарий здания: площадь с вырезом, типовые этажи, доступ и версия PDF."""
 
+import hashlib
 import json
 import uuid
 from collections.abc import Callable
@@ -9,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DocumentRevision, Sheet, Workspace
-from app.services.cad_mask_import import publish
+from app.services.cad_mask_import import MaskSet, _verticals, publish
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -161,6 +162,45 @@ async def test_slab_building(
     foreign = make_context(platform_admin=False, workspace_id=second_workspace.id)
     async with build_api(foreign, settings=FLAG_ON) as client:
         assert (await client.get(url)).status_code == 404
+
+
+def test_verticals_match_rotated_slab_and_stop_at_missing_level() -> None:
+    snapshot = json.loads(
+        _snapshot(floors=[{"floor": i, "top_mm": i * 3200, "checked": True} for i in [3, 4, 6]])
+    )
+    page = snapshot["document"]["pages"][0]
+    page["diagnostics"]["rotation"] = 90
+    slab = page["elements"][0]
+    for ring in slab["polygons_pt"][0]:
+        for point in ring:
+            point[:] = [point[1], 100 - point[0]]
+    for kind in ("wall", "review"):
+        page["elements"].append({**slab, "id": kind, "element_class": kind})
+        page["totals"][kind] = {"n": 1}
+    raw = json.dumps(snapshot).encode()
+    bundle = MaskSet.model_validate_json(raw)
+    assert bundle.slabs
+    revision = DocumentRevision(
+        id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        source_filename="plans.pdf",
+        source_mime="application/pdf",
+        source_sha256="a" * 64,
+    )
+    preview = assemble(bundle.slabs.model_dump_json().encode(), revision)
+    digest = hashlib.sha256(raw).hexdigest()
+    walls = _verticals(raw, digest, preview)
+    assert list(walls) == ["3.1"]
+    assert len(walls["3.1"]) == 1
+    assert walls["3.1"][0].polygons_m == preview.shapes_m["3.1"]
+    assert [f.vertical_top_mm for f in preview.floors] == [12600, None, None]
+    assert preview.total_m3 == pytest.approx(6.6)
+    with pytest.raises(ValueError, match="Повреждён"):
+        _verticals(raw + b" ", digest, preview)
+    page["elements"][1]["details"] = {"view": "3.1", "mask_sha256": "f" * 64}
+    raw = json.dumps(snapshot).encode()
+    with pytest.raises(ValueError, match="другого вида"):
+        _verticals(raw, hashlib.sha256(raw).hexdigest(), preview)
 
 
 def test_ambiguous_or_corrupt_slabs_are_rejected() -> None:

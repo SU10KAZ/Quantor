@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import Counter
@@ -12,16 +13,22 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import MonolithPagesFile
-from app.contracts.cad_slab_preview import CadBuildingMasksRead, CadMaskSourceRead
+from app.contracts.cad_slab_preview import (
+    CadBuildingMasksRead,
+    CadMaskSourceRead,
+    CadMaskVerticalRead,
+    CadSlabPreviewRead,
+)
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import CadMonolithSheet, DocumentRevision, Job, Project, Sheet
 from app.services import cad, cad_monolith, cad_slab_preview, feature_flags, jobs
 from app.services.cad_monolith_regions import SheetRegionContext
-from app.storage.base import ObjectStorage
+from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 MAX_BYTES = cad.MAX_JSON_ARTIFACT_BYTES
+VERTICAL_CLASSES = frozenset({"column", "pillar", "wall", "core_candidate", "vertical"})
 
 
 class MaskSet(BaseModel):
@@ -41,6 +48,52 @@ def _visual(x: float, y: float, width: float, height: float, rotation: int) -> t
     if rotation == 270:
         return y, height - x
     return x, y
+
+
+def _verticals(
+    raw: bytes, digest: str, preview: CadSlabPreviewRead
+) -> dict[str, list[CadMaskVerticalRead]]:
+    """Геометрия из того же неизменяемого комплекта, что и плиты; без повторов этажей."""
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Повреждён комплект масок")
+    bundle = MaskSet.model_validate_json(raw)
+    slabs = bundle.slabs
+    if (
+        slabs is None
+        or bundle.pdf != preview.source_sha256
+        or bundle.snapshot != preview.snapshot_sha256
+        or hashlib.sha256(slabs.model_dump_json().encode()).hexdigest() != preview.inputs_sha256
+    ):
+        raise ValueError("Маски от другого среза плит")
+    result: dict[str, list[CadMaskVerticalRead]] = {}
+    for page in bundle.document.pages:
+        width, height = page.diagnostics.page_size_pt
+        rotation = page.diagnostics.rotation
+        for el in page.elements:
+            key = el.details.get("view")
+            if (
+                el.element_class not in VERTICAL_CLASSES
+                or not isinstance(key, str)
+                or key not in preview.shapes_m
+            ):
+                continue
+            view = slabs.views[key]
+            if (
+                not key.startswith(f"{page.page}.")
+                or el.details.get("mask_sha256") != view.mask_sha256
+            ):
+                raise ValueError("Вертикаль от другого вида")
+            polygons = [
+                [
+                    [view.point_m(*_visual(x, y, width, height, rotation)) for x, y in ring]
+                    for ring in poly
+                ]
+                for poly in el.polygons_pt
+            ]
+            result.setdefault(key, []).append(
+                CadMaskVerticalRead(id=el.id, kind=el.element_class, polygons_m=polygons)
+            )
+    return result
 
 
 def _validate(bundle: MaskSet, revision: DocumentRevision) -> dict[int, SheetRegionContext]:
@@ -84,6 +137,13 @@ def _validate(bundle: MaskSet, revision: DocumentRevision) -> dict[int, SheetReg
                         x, y = _visual(x, y, width, height, diag.rotation)
                         if not (0 <= x <= width and 0 <= y <= height):
                             raise ValueError(f"Маска за листом {n}")
+            if slabs and el.element_class in VERTICAL_CLASSES:
+                key = str(el.details.get("view"))
+                if key in slabs.views and (
+                    not key.startswith(f"{n}.")
+                    or el.details.get("mask_sha256") != slabs.views[key].mask_sha256
+                ):
+                    raise ValueError("Вертикаль от другого вида")
             if slabs and el.element_class in ("slab", "foundation"):
                 key = str(el.details.get("view"))
                 if key not in slabs.views or not key.startswith(f"{n}.") or key in seen:
@@ -311,6 +371,7 @@ async def building(
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
         sources.append(
             CadMaskSourceRead(
+                job_id=job.id,
                 revision_id=revision_id,
                 filename=revision.source_filename,
                 sha256=result["mask_inputs_sha256"],
@@ -320,4 +381,13 @@ async def building(
         sha = result.get("slabs_sha256")
         if preview is None and isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha):
             preview = await cad_slab_preview.read(storage, project, revision, sha)
+            try:
+                raw = await cad_monolith._read_storage_bytes(storage, result["mask_inputs_key"])
+                preview.verticals_m = await asyncio.to_thread(
+                    _verticals, raw, sources[-1].sha256, preview
+                )
+            except (ValueError, ObjectNotFoundError) as exc:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
+            except StorageUnavailableError as exc:
+                raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     return CadBuildingMasksRead(project_id=project.id, sources=sources, preview=preview)

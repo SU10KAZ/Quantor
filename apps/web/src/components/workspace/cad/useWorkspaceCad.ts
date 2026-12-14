@@ -51,6 +51,7 @@ import type {
   IWorkspaceCadConstructionPicker,
   IWorkspaceCadLayers,
   IWorkspaceCadLeftProps,
+  IWorkspaceCadMonolith,
   IWorkspaceCadSideProps,
   WorkspaceCadState,
 } from './types';
@@ -129,6 +130,8 @@ export interface IWorkspaceCad {
   constructionPicker: IWorkspaceCadConstructionPicker | null;
   /** Вид «3D» открыт поверх холста (ADR-0039): параметры листа и вида; `null` - режим «План». */
   floor3d: { readonly params: ICadViewParams; readonly link: ICadFloor3dLink } | null;
+  mask3d: IWorkspaceCadMonolith | null;
+  openMask3d: (() => void) | null;
   /** Выбор объекта расчёта TENDER щелчком по плану и его плашка; `null` - слоя на виде нет. */
   tenderPicker: ICadTenderPicker | null;
   /** Режим «3D» включён, но лист или вид ещё грузится: оверлей держится, план не мелькает. */
@@ -176,6 +179,7 @@ export const useWorkspaceCad = ({
   const setLeftTab = useWorkspaceStore((state) => state.setLeftTab);
   const [sliderOpacity, setSliderOpacity] = useStoredNumber(PDF_OPACITY_KEY, DEFAULT_PDF_OPACITY);
   const [view3d, setView3d] = useStoredBoolean(FLOOR3D_MODE_KEY, false);
+  const [source3d, setSource3d] = useState<'masks' | 'dxf' | null>(null);
 
   // `?mode=3d|plan` (ссылка со страницы «Расчёты») приоритетнее сохранённого выбора; один раз на значение адреса.
   useEffect(() => {
@@ -674,8 +678,19 @@ export const useWorkspaceCad = ({
     });
   }
 
+  // У опубликованного среза может не быть ни задания DXF, ни диагностики вида.
+  const maskSheet =
+    enabled &&
+    monolithState.side?.latestJob?.stage_mode === 'mask_snapshot' &&
+    monolithState.side.sheet.has_masks &&
+    !sectionSheet
+      ? monolithState.side
+      : null;
+  const bothSources = Boolean(maskSheet && diagnostics && params);
+  const source = bothSources ? (source3d ?? (jobParam ? 'dxf' : 'masks')) : undefined;
+  const mask3d = active && view3d && source !== 'dxf' ? maskSheet : null;
   const bar: IWorkspaceCadBarProps | null =
-    active && diagnostics
+    active && (diagnostics || maskSheet)
       ? {
           diagnostics,
           views: data.views,
@@ -683,12 +698,16 @@ export const useWorkspaceCad = ({
           onViewChange: (next) => navigate({ job: data.jobId, view: String(next) }),
           onFit: () => page && camera.fitPage(page, viewportSize()),
           notices,
-          loading: diagnostics.preview_available && preview === null && data.previewPending,
+          loading: Boolean(
+            diagnostics?.preview_available && preview === null && data.previewPending,
+          ),
           floor3d: sectionSheet
             ? null
             : {
                 mode: view3d ? '3d' : 'plan',
                 onModeChange: (next) => setView3d(next === '3d'),
+                source,
+                onSourceChange: setSource3d,
               },
         }
       : null;
@@ -830,7 +849,7 @@ export const useWorkspaceCad = ({
     routeJobId: shownRoute?.job_id ?? null,
   };
   const floor3d =
-    bar !== null && view3d && !sectionSheet && params !== null ? { params, link } : null;
+    bar !== null && view3d && !mask3d && !sectionSheet && params !== null ? { params, link } : null;
 
   return {
     opened,
@@ -848,10 +867,19 @@ export const useWorkspaceCad = ({
     constructionPicker: constructionsState.picker,
     tenderPicker: tender.picker,
     floor3d,
+    mask3d,
+    openMask3d: maskSheet
+      ? () => {
+          setSource3d('masks');
+          setView3d(true);
+          setLeftTab('cad');
+        }
+      : null,
     floor3dPending:
       active &&
       view3d &&
       !sectionSheet &&
+      !mask3d &&
       floor3d === null &&
       (state === 'loading' || state === 'ready')
         ? { onExit: () => setView3d(false) }

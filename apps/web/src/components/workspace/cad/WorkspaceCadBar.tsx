@@ -29,8 +29,12 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--s-5)] gap-y-[var(--s-3)]">
         <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--s-4)] gap-y-[var(--s-2)]">
-          <CadViewTitle diagnostics={diagnostics} />
-          {views.length > 1 && view !== null && (
+          {diagnostics ? (
+            <CadViewTitle diagnostics={diagnostics} />
+          ) : (
+            <strong className="text-sm">Маски КР</strong>
+          )}
+          {diagnostics && views.length > 1 && view !== null && (
             <SegmentedControl
               label="Вид листа"
               value={view}
@@ -54,7 +58,9 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
               aria-hidden="true"
               className={cx(
                 'relative h-[22px] w-[42px] flex-none rounded-full border transition-colors duration-200',
-                floor3d.mode === '3d' ? 'border-accent bg-accent' : 'border-border-control bg-surface-sunken',
+                floor3d.mode === '3d'
+                  ? 'border-accent bg-accent'
+                  : 'border-border-control bg-surface-sunken',
               )}
             >
               <span
@@ -66,6 +72,17 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
             </span>
             <span className={floor3d.mode === '3d' ? 'text-text' : 'text-muted'}>3D</span>
           </button>
+        )}
+        {floor3d?.mode === '3d' && floor3d.source && floor3d.onSourceChange && (
+          <SegmentedControl
+            label="Источник 3D"
+            value={floor3d.source}
+            options={[
+              { value: 'masks', label: 'Маски КР' },
+              { value: 'dxf', label: 'DXF' },
+            ]}
+            onChange={floor3d.onSourceChange}
+          />
         )}
         {floor3d?.mode !== '3d' && (
           <ToolButton wide label="Вписать" hint="весь лист в экран" onClick={onFit}>

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   jobData: { current: undefined as unknown },
   diagnosticsPatch: { current: {} as Parameters<typeof diagnostics>[0] },
   sectionsData: { current: undefined as unknown },
+  maskSheets: { current: undefined as unknown },
 }));
 
 vi.mock('@/lib/cad/queries', () => ({
@@ -86,7 +87,12 @@ vi.mock('@/lib/cad/facades-queries', () => ({
   }),
 }));
 vi.mock('@/lib/cad/monolith-queries', () => ({
-  useCadMonolithSheets: () => ({ data: undefined, isPending: false, isError: false, error: null }),
+  useCadMonolithSheets: () => ({
+    data: mocks.maskSheets.current,
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useCadMonolithSheetMasks: () => ({
     data: undefined,
     isPending: false,
@@ -266,6 +272,7 @@ beforeEach(() => {
   mocks.jobsData.current = { items: [], server_time: '' };
   mocks.jobData.current = undefined;
   mocks.diagnosticsPatch.current = {};
+  mocks.maskSheets.current = undefined;
   useWorkspaceStore.setState({ leftTab: 'documents', mode: 'sheets', tool: 'pointer' });
 });
 
@@ -559,6 +566,53 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       'view',
       'views',
     ]);
+  });
+
+  it('срез КР без задания DXF: «План / 3D» работает и не открывает старый просмотрщик', () => {
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1' },
+      sheets: [{ id: 'm', page_index: 1, has_masks: true }],
+    };
+    const { result, rerender } = mount({ modeParam: '3d' });
+    expect(result.current.bar?.floor3d?.mode).toBe('3d');
+    expect(result.current.mask3d?.sheet.id).toBe('m');
+    expect(result.current.floor3d).toBeNull();
+    expect(result.current.floor3dPending).toBeNull();
+    act(() => result.current.bar?.floor3d?.onModeChange('plan'));
+    expect(result.current.mask3d).toBeNull();
+    act(() => result.current.bar?.floor3d?.onModeChange('3d'));
+    rerender(inputs({ sheet: { id: 's1', page_index: 1, page_label: '2' } }));
+    expect(result.current.mask3d).toBeNull();
+    expect(result.current.bar).toBeNull();
+  });
+
+  it('из «Листов» можно перейти прямо в 3D масок даже без задания DXF', () => {
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1' },
+      sheets: [{ id: 'm', page_index: 1, has_masks: true }],
+    };
+    const { result, rerender } = mount({ active: false });
+    expect(result.current.mask3d).toBeNull();
+    act(() => result.current.openMask3d?.());
+    expect(useWorkspaceStore.getState().mode).toBe('cad');
+    rerender(inputs());
+    expect(result.current.mask3d?.sheet.id).toBe('m');
+    rerender(inputs({ enabled: false }));
+    expect(result.current.openMask3d).toBeNull();
+    expect(result.current.mask3d).toBeNull();
+  });
+
+  it('если на листе есть и DXF, и маски КР, источник можно переключить', () => {
+    recognized();
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1' },
+      sheets: [{ id: 'm', page_index: 1, has_masks: true }],
+    };
+    const { result } = mount({ modeParam: '3d' });
+    expect(result.current.mask3d?.sheet.id).toBe('m');
+    act(() => result.current.bar?.floor3d?.onSourceChange?.('dxf'));
+    expect(result.current.mask3d).toBeNull();
+    expect(result.current.floor3d?.params.jobId).toBe(JOB_ID);
   });
 
   it('«3D»: режим запоминается, вид открывается с параметрами листа; «План» его закрывает', () => {

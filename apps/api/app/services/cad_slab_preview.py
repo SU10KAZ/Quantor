@@ -51,6 +51,10 @@ class _View(_Input):
     thickness_mm: list[Annotated[int, Field(gt=0, le=100000)]]
     floors: list[_Level] = Field(max_length=1000)
 
+    def point_m(self, x: float, y: float) -> tuple[float, float]:
+        dx, dy = self.offset_mm
+        return (x * self.mm_per_pt + dx) / 1000, (dy - y * self.mm_per_pt) / 1000
+
     def reasons(self) -> list[str]:
         reasons = []
         if self.grid_count != 1:
@@ -101,11 +105,8 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
         if reasons := view.reasons():
             excluded[key] = reasons
             continue
-        dx, dy = view.offset_mm
-        k = view.mm_per_pt
         parts = [
-            [[((x * k + dx) / 1000, (dy - y * k) / 1000) for x, y in ring] for ring in polygon]
-            for polygon in view.rings_pt
+            [[view.point_m(x, y) for x, y in ring] for ring in polygon] for polygon in view.rings_pt
         ]
         areas = [_area(p[0]) - math.fsum(_area(h) for h in p[1:]) for p in parts]
         net = math.fsum(areas)
@@ -127,6 +128,7 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
                     area_m2=net,
                     volume_m3=net * thickness / 1000,
                     holes=sum(len(p) - 1 for p in parts),
+                    vertical_top_mm=None,
                 )
             )
     if not levels or len(levels) > 2000:
@@ -137,6 +139,8 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
             lo.floor == hi.floor or lo.top_mm >= hi.top_mm - hi.thickness_mm
         ):
             raise ValueError("Повтор этажа или конфликт отметок")
+        if lo.grid == hi.grid and hi.floor == lo.floor + 1:
+            lo.vertical_top_mm = hi.top_mm - hi.thickness_mm
     return CadSlabPreviewRead(
         revision_id=revision.id,
         document_id=revision.document_id,
@@ -148,6 +152,7 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
         accepted=False,
         floors=levels,
         shapes_m=shapes,
+        verticals_m={},
         excluded=excluded,
         total_m3=math.fsum(item.volume_m3 for item in levels),
         by_grid_m3={

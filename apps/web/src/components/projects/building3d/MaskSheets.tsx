@@ -7,7 +7,7 @@ import { Button } from '@/components/ui';
 
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   revision: string | null;
-  onOpen: (revision: string, page: number) => void;
+  onOpen: (revision: string, page: number, mode: 'plan' | '3d') => void;
 }
 
 export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
@@ -29,8 +29,8 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
       <p className="my-2 text-sm text-muted">
         Откройте лист, чтобы сверить слои с PDF и оставить замечание к контуру.{' '}
         {preview
-          ? 'В 3D включены только плиты с проверенными отметками и одной толщиной.'
-          : 'Сборка по этажам пока недоступна: требуется проверка отметок и толщин.'}
+          ? '3D листа доступен и для планов вне поэтажной сборки.'
+          : 'Доступен 3D-вид отдельных листов. Для сборки здания требуется проверка отметок и толщин.'}
       </p>
       <div className="my-4 flex flex-wrap items-center gap-3 text-sm">
         <select
@@ -121,7 +121,10 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
                 )}
               </p>
             </div>
-            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index)}>
+            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, '3d')}>
+              3D листа · {sheet.page_index}
+            </Button>
+            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, 'plan')}>
               Открыть PDF · {sheet.page_index}
             </Button>
           </article>
