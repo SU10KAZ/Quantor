@@ -225,6 +225,7 @@ class MonolithDiagnosticsFile(BaseModel):
     rotation: int = 0
     line_warning: str | None = None
     view_fallback: str | None = None
+    directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(

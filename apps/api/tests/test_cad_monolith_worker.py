@@ -1031,7 +1031,17 @@ def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode", ["no_region", "local", "fallback", "wrong_grid", "wrong_pdf", "unnamed"]
+    "mode",
+    [
+        "no_region",
+        "local",
+        "fallback",
+        "wrong_grid",
+        "wrong_pdf",
+        "unnamed",
+        "directed",
+        "wrong_roi",
+    ],
 )
 async def test_auto_masks_volume_to_building(
     mode: str,
@@ -1049,6 +1059,14 @@ async def test_auto_masks_volume_to_building(
         if mode == "unnamed":
             (monolith_tools / "run_monolith.py").write_text(
                 STUB.replace('"building_axes": {"1": grid}', '"building_axes": {}'),
+                encoding="utf-8",
+            )
+        if mode in ("directed", "wrong_roi"):
+            (monolith_tools / "run_monolith.py").write_text(
+                STUB.replace(
+                    '"axes": grid, "building_axes": {"1": grid}',
+                    '"axes": None, "building_axes": {}, "reason": "no_grid"',
+                ),
                 encoding="utf-8",
             )
         # Имитация изолированного CAD-процесса без PDF-библиотек в API.
@@ -1078,6 +1096,12 @@ else:
                      "engine_status":"dimension_checks_passed"}
     key = "1.2" if mode == "wrong_grid" else "1.1"
     if mode == "unnamed":
+        key = "1"
+    if mode in ("directed", "wrong_roi"):
+        page["axes"] = None
+        page["elements"] = [e for e in page["elements"] if e["polygons_pt"]]
+        page["diagnostics"]["directed_roi"] = 1 if mode == "directed" else 2
+        page["scale"]["source"] = "dimension_chains"
         key = "1"
     page["diagnostics"]["view_scales"] = {key:dict(page["scale"], dimensions=[1,2])}
     page["elements"][0]["id"] = "local-wall"
@@ -1129,7 +1153,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert response.status_code == 202, response.text
         assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
         job = await _run_worker(db_session, fake_storage, settings, response.json()["job_id"])
-        if mode in ("wrong_grid", "wrong_pdf"):
+        if mode in ("wrong_grid", "wrong_pdf", "wrong_roi"):
             assert job.status is JobStatus.FAILED
             assert not (await api.get(f"{base}/sheets")).json()["sheets"]
             return
@@ -1156,7 +1180,13 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert hashlib.sha256(raw).hexdigest() == result["monolith_pages_sha256"]
         row = json.loads(raw)["pages"][0]
         assert row["elements"][0]["details"] == masks["elements"][0]["details"]
-        if mode in ("local", "unnamed"):
+        if mode == "directed":
+            assert not result["axes_pages"] and result["scaled_pages"] == [1]
+            assert not sheets[0]["has_axes"]
+            assert masks["region_grids"][0]["axes"] is None
+            assert masks["region_grids"][0]["scale_source"] == "dimension_chains"
+            assert any("в двух направлениях" in note for note in sheets[0]["qa_notes"])
+        if mode in ("local", "unnamed", "directed"):
             assert masks["elements"][0]["id"] == "local-wall"
             assert masks["region_grids"][0]["mm_per_pt"] == 35.28
             grid_key = "1.1" if mode == "local" else "1"

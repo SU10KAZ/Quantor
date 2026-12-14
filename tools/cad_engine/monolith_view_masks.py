@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from dataclasses import asdict
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     import pymupdf
     from cad_monolith.dimension_ticks import Control
     from cad_monolith.params import Params
+    from cad_monolith.plan_masks import Layers
     from cad_monolith.scale import ScaleInfo
 
 
@@ -99,6 +101,59 @@ def window(
     return rect.x0, rect.y0, rect.x1, rect.y1
 
 
+def directed_view(
+    page: pymupdf.Page,
+    params: Params,
+    win: tuple[float, float, float, float],
+    exclude: list[tuple[float, float, float, float]],
+    kind: str,
+) -> tuple[Layers, ScaleInfo, dict[str, object]] | None:
+    """Резерв для пустого листа. Не проецировать косые оси на X/Y."""
+    import monolith_axis_scale as engine
+    import pymupdf
+    from cad_monolith.directed_dimensions import fit_dimensions, inspect_view
+    from cad_monolith.plan_masks import MaskProfile, directed_layers
+    from cad_monolith.scale import ScaleInfo
+
+    markers, dimensions = inspect_view(page, win)
+    if len({m.label for m in markers}) < 3:
+        return None
+    k = fit_dimensions(dimensions, engine.REL_AGREE_TOL)
+    if k is None or not engine.MIN_K_MM_PER_PT <= k <= engine.MAX_K_MM_PER_PT:
+        raise ValueError("unconfirmed_scale")
+    text = page.get_text("text", clip=pymupdf.Rect(win))
+    printed = {
+        int(m.group(1)) for m in re.finditer(params.text("printed_scale_regex"), text)
+    }
+    denom = k * engine.PT_PER_INCH / engine.MM_PER_INCH
+    if any(
+        not d or abs(denom / d - 1) > params.num("printed_scale_tolerance")
+        for d in printed
+    ):
+        raise ValueError("scale_conflict")
+    points = [p for m in markers for p in (m.center, m.line)]
+    points.extend(p for c in dimensions for p in (c.start, c.end))
+    xs, ys = zip(*points, strict=True)
+    support = (min(xs), min(ys), max(xs), max(ys))
+    scale = ScaleInfo(
+        "confirmed", round(k, 6), "dimension_chains", "dimension_checks_passed", None
+    )
+    layers, shades = directed_layers(
+        page, win, exclude, support, scale, kind, MaskProfile()
+    )
+    return (
+        layers,
+        scale,
+        {
+            **scale.out(),
+            "markers": [asdict(m) for m in markers],
+            "dimensions": [asdict(c) for c in dimensions],
+            "fill_grays": shades,
+            "printed_denominators": sorted(printed),
+        },
+    )
+
+
 def process(
     pdf: pymupdf.Document,
     page: pymupdf.Page,
@@ -106,6 +161,8 @@ def process(
     views: list[View],
     exclusions: list[list[float]],
     kind: str,
+    *,
+    empty_sheet: bool,
 ) -> dict[str, object]:
     import monolith_axis_scale as engine
     import pymupdf
@@ -136,39 +193,56 @@ def process(
     evidence: dict[str, object] = {}
     single_scale = None
     sources: set[str] = set()
+    directed_roi = None
     for view, win in zip(views, windows, strict=True):
         axes = view["axes"]
         if axes is None:
-            continue
-        # У одиночной сетки без суффиксов нет ключа корпуса.
-        grids = view["building_axes"] or {"": axes}
-        clip = pymupdf.Rect(win)
-        labels = [word for word in words if word[:2] in clip]
-        ticks = controls(page, win)
-        scales = []
-        boxes = []
-        for building in sorted(
-            grids, key=lambda key: key != view.get("primary_building")
-        ):
-            grid = grids[building]
-            marks = grid["x_pt"].keys() | grid["y_pt"].keys()
-            if not marks.issubset(view.get("line_confirmed_marks", [])):
-                raise ValueError("missing_axis_line")
-            x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
-            scale, check = fit(x, y, grid["rotation_deg"], labels, printed, ticks)
-            key = f"{view['roi']}.{building}" if building else str(view["roi"])
-            evidence[key] = check
-            scales.append(scale)
-            if grid["rotation_deg"] == 90:
-                x, y = y, x
-            boxes.append((min(x), min(y), max(x), max(y)))
-        # Общую плиту над несколькими сетками обрабатываем ровно один раз.
-        layers = extract(
-            pdf, page, win, exclude, boxes, scales, kind, params, MaskProfile()
-        )
+            if (
+                active
+                or not empty_sheet
+                or kind not in {"foundation", "horizontal", "vertical"}
+            ):
+                continue
+            directed = directed_view(page, params, win, exclude, kind)
+            if directed is None:
+                continue
+            if directed_roi is not None:
+                raise ValueError("multiple_directed_views")
+            layers, scale, check = directed
+            directed_roi = view["roi"]
+            evidence[str(directed_roi)] = check
+            if len(views) == 1:
+                single_scale = scale.out()
+        else:
+            # У одиночной сетки без суффиксов нет ключа корпуса.
+            grids = view["building_axes"] or {"": axes}
+            clip = pymupdf.Rect(win)
+            labels = [word for word in words if word[:2] in clip]
+            ticks = controls(page, win)
+            scales = []
+            boxes = []
+            for building in sorted(
+                grids, key=lambda key: key != view.get("primary_building")
+            ):
+                grid = grids[building]
+                marks = grid["x_pt"].keys() | grid["y_pt"].keys()
+                if not marks.issubset(view.get("line_confirmed_marks", [])):
+                    raise ValueError("missing_axis_line")
+                x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
+                scale, check = fit(x, y, grid["rotation_deg"], labels, printed, ticks)
+                key = f"{view['roi']}.{building}" if building else str(view["roi"])
+                evidence[key] = check
+                scales.append(scale)
+                if grid["rotation_deg"] == 90:
+                    x, y = y, x
+                boxes.append((min(x), min(y), max(x), max(y)))
+            # Общую плиту над несколькими сетками обрабатываем ровно один раз.
+            layers = extract(
+                pdf, page, win, exclude, boxes, scales, kind, params, MaskProfile()
+            )
+            if len(views) == 1 and len(grids) == 1:
+                single_scale = scales[0].out()
         sources.add(layers.source)
-        if len(views) == 1 and len(grids) == 1:
-            single_scale = scales[0].out()
         if layers.notes:
             raise ValueError("incomplete_layers")
         if (
@@ -215,6 +289,7 @@ def process(
         "scale": single_scale,
         "axes": views[0]["axes"] if single_scale else None,
         "diagnostics": {
+            **({"directed_roi": directed_roi} if directed_roi is not None else {}),
             "view_scales": evidence,
             "region_candidates": views,
             "rotation": page.rotation,
@@ -270,6 +345,8 @@ def main() -> None:
                     diag["region_candidates"],
                     exclusions[str(n)],
                     record["sheet"]["kind"],
+                    empty_sheet=not pages[n]["elements"]
+                    and pages[n]["status"] in ("no_plan", "scale_unconfirmed"),
                 )
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
                 pages[n]["diagnostics"]["view_fallback"] = str(error)[:100]

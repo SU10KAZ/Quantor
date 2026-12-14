@@ -788,10 +788,24 @@ def _verified_output(
 def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -> None:
     scales = page.diagnostics.view_scales
     views = page.diagnostics.region_candidates
-    if not scales and not views:
+    directed = page.diagnostics.directed_roi
+    if not scales and not views and directed is None:
         return
     keys = {f"{v.roi}.{key}" for v in views for key in v.building_axes}
     keys.update(str(v.roi) for v in views if v.axes and not v.building_axes)
+    if directed is not None:
+        # Наклонные цепочки дают только локальный масштаб. Не разрешать
+        # подмену штатной сетки или перенос коэффициента на соседний план.
+        if (
+            keys
+            or page.axes is not None
+            or directed not in {v.roi for v in views}
+            or any(s.source != "dimension_chains" for s in scales.values())
+            or not page.elements
+            or any(e.details.get("roi") != directed for e in page.elements)
+        ):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверная привязка размерных цепочек")
+        keys.add(str(directed))
     if (
         not local
         or local.diagnostics.region_candidates != views

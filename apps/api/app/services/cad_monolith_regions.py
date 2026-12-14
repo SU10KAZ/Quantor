@@ -551,8 +551,19 @@ def check_plan_masks(
             "incompatible_scales": "разные масштабы общей конструкции",
             "incomplete_layers": "неполные слои конструкций",
             "no_view_masks": "нет масок по локальным сеткам",
+            "ambiguous_legend": "неоднозначные образцы заливки в легенде",
+            "missing_legend": "нет образца заливки вертикальных конструкций",
+            "multiple_directed_views": "несколько видов без прямоугольной сетки",
+            "unsupported_graphics": "не удалось проверить векторные заливки",
         }.get(page.diagnostics.view_fallback, "не подтверждены контуры отдельных видов")
         notes.append(f"Использован разбор целого листа: {reason}")
+    if page.diagnostics.directed_roi is not None:
+        notes.append(
+            "Масштаб по размерам в двух направлениях. Проверьте границы фрагмента, "
+            "стыки и проёмы до совмещения планов"
+        )
+    if any(e.details.get("reason") == "adjacent_fill" for e in page.elements):
+        notes.append("Смежная заливка другого тона: проверьте границы плиты и перепад отметок")
     conflicts = [e.id for e in page.elements if e.details.get("vertical_overlap") is True]
     if conflicts:
         notes.append("Пересечение вертикалей со ступенями: " + ", ".join(conflicts[:10]))
