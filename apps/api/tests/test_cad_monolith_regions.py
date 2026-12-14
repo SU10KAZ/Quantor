@@ -14,6 +14,7 @@ from app.contracts.cad_monolith import (
     MonolithElementFile,
     MonolithPageFile,
     MonolithSheetMeta,
+    MonolithSlabFrames,
     MonolithTotalFile,
 )
 from app.core.workspace import DEV_WORKSPACE_ID
@@ -61,6 +62,44 @@ def _make_page(
             rotation=rotation,
         ),
     )
+
+
+def test_slab_frames_report_conflict_and_unmodeled_fill_without_changing_geometry() -> None:
+    poly = _rect_poly(20, 20, 300, 240)
+    poly[0][0].append([20, 20])
+    page = _make_page(
+        elements=[
+            MonolithElementFile(
+                id="adjacent",
+                element_class="review",
+                polygons_pt=poly,
+                details={"roi": 1, "reason": "adjacent_fill"},
+            )
+        ]
+    )
+    page.sheet.kind = "horizontal"
+    page.diagnostics.directed_roi = 1
+    page.diagnostics.slab_frames = MonolithSlabFrames.model_validate(
+        {
+            "title_levels_mm": [4200],
+            "frames": [
+                {
+                    "element_id": name,
+                    "bounds_pt": [40, 40, 60, 60],
+                    "top_mm": top,
+                    "thickness_mm": 250,
+                }
+                for name, top in [("adjacent", 4100), ("filtered", 3000)]
+            ],
+            "unmatched": 1,
+        }
+    )
+    model, notes = check_plan_masks(page, None)
+    assert not model and page.elements[0].polygons_pt == poly
+    assert any("+4,200 м, в марках +4,100 м" in note for note in notes)
+    assert any("спорной заливке" in note for note in notes)
+    assert any("привязать марок толщины: 2" in note for note in notes)
+    assert not any("+3,000" in note for note in notes)
 
 
 def test_auto_views_exclude_ambiguous_and_open_masks_after_rotation() -> None:

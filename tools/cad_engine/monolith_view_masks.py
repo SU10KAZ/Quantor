@@ -160,6 +160,12 @@ def directed_view(
             "extended_ticks": extended,
             "control_window": controls,
             "parapet_window": neighbor,
+            **({"key_corner": asdict(layers.key_corner)} if layers.key_corner else {}),
+            **(
+                {"hatch_match": asdict(layers.hatch_match)}
+                if layers.hatch_match
+                else {}
+            ),
             "printed_denominators": sorted(printed),
         },
     )
@@ -181,6 +187,7 @@ def process(
     from cad_monolith.geom import poly_rings
     from cad_monolith.plan_masks import MaskProfile, extract, roof_pair
     from cad_monolith.scale import load_scale, printed_scale_check
+    from cad_monolith.slab_frames import slab_frames
     from shapely import box, union_all
     from shapely.geometry import Polygon
 
@@ -205,6 +212,7 @@ def process(
     single_scale = None
     sources: set[str] = set()
     directed_roi = None
+    frames = None
     roof = (
         roof_pair(page, windows)
         if not active and empty_sheet and kind == "horizontal"
@@ -278,6 +286,18 @@ def process(
             ("slab_hole", layers.openings),
             ("review", [f.shape for f in layers.review]),
         ]
+        if directed_roi is not None and kind == "horizontal":
+            from cad_monolith.plan_masks import control_window
+
+            frame_win = control_window(win, roof[1]) if roof else win
+            shapes_by_id = {
+                f"{view['roi']}-{key}-{index}": shape
+                for key, shapes in groups
+                for index, shape in enumerate(shapes)
+                if key == "slab"
+                or (key == "review" and layers.review[index].reason == "adjacent_fill")
+            }
+            frames = slab_frames(page, frame_win, exclude, shapes_by_id)
         for key, shapes in groups:
             if (
                 key != "review"
@@ -290,6 +310,14 @@ def process(
                 details: dict[str, object] = {"index": index, "roi": view["roi"]}
                 if roof:
                     details["roof_without_parapets"] = True
+                if key == "slab" and layers.key_corner:
+                    details["key_corner_cells"] = layers.key_corner.cells
+                if key == "vertical" and layers.hatch_match:
+                    details["verified_hatch"] = True
+                    details["legend_conflict"] = (
+                        layers.hatch_match.sample_gray
+                        != layers.hatch_match.color_sample_gray
+                    )
                 if key == "review":
                     f = layers.review[index]
                     details.update(reason=f.reason, origin=f.origin)
@@ -312,6 +340,7 @@ def process(
         "axes": views[0]["axes"] if single_scale else None,
         "diagnostics": {
             **({"directed_roi": directed_roi} if directed_roi is not None else {}),
+            **({"slab_frames": asdict(frames)} if frames is not None else {}),
             "view_scales": evidence,
             "region_candidates": views,
             "rotation": page.rotation,

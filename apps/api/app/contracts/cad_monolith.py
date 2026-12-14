@@ -216,6 +216,23 @@ class MonolithRegionCandidateFile(BaseModel):
     marker_warnings: list[str] = Field(default_factory=list)
 
 
+class MonolithSlabFrame(BaseModel):
+    """Локальное свидетельство из PDF, без назначения толщины элементу."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    top_mm: int = Field(strict=True, ge=-999999, le=999999)
+    thickness_mm: int = Field(strict=True, ge=10, le=9999)
+    bounds_pt: tuple[float, float, float, float]
+    element_id: str | None
+
+
+class MonolithSlabFrames(BaseModel):
+    title_levels_mm: list[int]
+    frames: list[MonolithSlabFrame] = Field(max_length=256)
+    unmatched: int = Field(ge=0)
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -226,6 +243,7 @@ class MonolithDiagnosticsFile(BaseModel):
     line_warning: str | None = None
     view_fallback: str | None = None
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
+    slab_frames: MonolithSlabFrames | None = None
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(

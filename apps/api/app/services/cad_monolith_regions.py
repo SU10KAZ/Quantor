@@ -523,6 +523,46 @@ _PLATES = frozenset({"slab", "foundation"})
 _UPRIGHTS = frozenset({"column", "pillar", "core", "wall", "vertical", "core_candidate"})
 
 
+def _slab_frame_notes(page: MonolithPageFile) -> list[str]:
+    evidence = page.diagnostics.slab_frames
+    roi = page.diagnostics.directed_roi
+    if not evidence or not roi or page.sheet.kind != "horizontal":
+        return []
+    view = f"{page.page}.{roi}"
+    owners = {
+        e.id: e.element_class
+        for e in page.elements
+        if e.details.get("view") == view
+        and (e.element_class == "slab" or e.details.get("reason") == "adjacent_fill")
+    }
+    bound = [f for f in evidence.frames if f.element_id in owners]
+    notes = []
+    missing = evidence.unmatched + len(evidence.frames) - len(bound)
+    if missing:
+        notes.append(f"Вид {view}: не удалось привязать марок толщины: {missing}")
+    if not bound:
+        return notes
+
+    def levels(values: set[int]) -> str:
+        return "; ".join(f"{z / 1000:+.3f}".replace(".", ",") for z in sorted(values)[:8])
+
+    tops = {f.top_mm for f in bound}
+    title = set(evidence.title_levels_mm)
+    thicknesses = {f.thickness_mm for f in bound}
+    pairs = sorted({(f.top_mm, f.thickness_mm) for f in bound})
+    sizes = "; ".join(f"{levels({z})} м / {t} мм" for z, t in pairs[:8])
+    notes.append(f"Вид {view}: марки на плане (верх / толщина) — {sizes}")
+    if not title:
+        notes.append("Не найдена отметка верха плиты в заголовке вида")
+    elif title != tops:
+        notes.append(f"Проверьте отметки: в заголовке {levels(title)} м, в марках {levels(tops)} м")
+    if len(thicknesses) > 1 or len(tops) > 1:
+        notes.append("Несколько отметок или толщин: проверьте границы зон и капителей")
+    if any(f.element_id and owners[f.element_id] == "review" for f in bound):
+        notes.append("Марки плиты на спорной заливке: эта часть не включена в 3D")
+    return notes
+
+
 def check_plan_masks(
     page: MonolithPageFile, ctx: SheetRegionContext | None
 ) -> tuple[bool, list[str]]:
@@ -556,6 +596,7 @@ def check_plan_masks(
             "missing_legend": "нет образца заливки вертикальных конструкций",
             "multiple_directed_views": "несколько видов без прямоугольной сетки",
             "unsupported_graphics": "не удалось проверить векторные заливки",
+            "weak_hatch": "штриховка вертикалей не подтверждена образцом легенды",
         }.get(page.diagnostics.view_fallback, "не подтверждены контуры отдельных видов")
         notes.append(f"Использован разбор целого листа: {reason}")
     if page.diagnostics.directed_roi is not None:
@@ -567,6 +608,14 @@ def check_plan_masks(
         notes.append("Смежная заливка другого тона: проверьте границы плиты и перепад отметок")
     if any(e.details.get("roof_without_parapets") is True for e in page.elements):
         notes.append("Только плита покрытия. Схема парапетов исключена, парапеты не построены")
+    if any("key_corner_cells" in e.details for e in page.elements):
+        notes.append("Проверьте край плиты в углу рамки схемы захваток: он совпал с линией PDF")
+    if any(e.details.get("verified_hatch") is True for e in page.elements):
+        notes.append("Повреждён светлый фон. Вертикали проверены по штриховке; проверьте перепады")
+    if any(e.details.get("legend_conflict") is True for e in page.elements):
+        notes.append(
+            "Цвет и штриховка указывают на разные образцы. Характеристики бетона не заданы"
+        )
     conflicts = [e.id for e in page.elements if e.details.get("vertical_overlap") is True]
     if conflicts:
         notes.append("Пересечение вертикалей со ступенями: " + ", ".join(conflicts[:10]))
@@ -638,4 +687,5 @@ def check_plan_masks(
             notes.append(f"{label}: не найдена плита")
         if page.sheet.kind in ("combined", "vertical") and not found & _UPRIGHTS:
             notes.append(f"{label}: не найдены вертикали")
+    notes.extend(_slab_frame_notes(page))
     return any(classes.values()), notes
