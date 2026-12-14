@@ -30,7 +30,7 @@ class View(TypedDict):
     bounds_norm: list[float]
     building_axes: dict[str, Grid]
     primary_building: NotRequired[str]
-    line_confirmed_marks: list[str]
+    line_confirmed_marks: NotRequired[list[str]]
     axes: Grid | None
 
 
@@ -152,7 +152,7 @@ def process(
         ):
             grid = grids[building]
             marks = grid["x_pt"].keys() | grid["y_pt"].keys()
-            if not marks.issubset(view["line_confirmed_marks"]):
+            if not marks.issubset(view.get("line_confirmed_marks", [])):
                 raise ValueError("missing_axis_line")
             x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
             scale, check = fit(x, y, grid["rotation_deg"], labels, printed, ticks)
