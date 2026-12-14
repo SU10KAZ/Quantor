@@ -12,6 +12,7 @@ import { Button, EmptyState, SkeletonRows } from '@/components/ui';
 import type { IBuildingViewerSelection } from '@/components/projects/building3d/BuildingViewer';
 import { BuildingViewerLazy } from '@/components/projects/building3d/BuildingViewerLazy';
 import { MaskSheets } from '@/components/projects/building3d/MaskSheets';
+import { MonolithVolumes } from '@/components/projects/building3d/MonolithVolumes';
 import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition, useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
@@ -45,15 +46,17 @@ const Building3dPage = ({ params }: IPageProps) => {
   const meta = useMeta();
   const access = cadAccess(meta.isSuccess, useFeatures());
   const project = useProject(projectId);
-  const masks = useBuildingMasks(projectId, access === 'open');
   const source = searchParams.get('source');
+  const quantities = source === 'monolith';
+  const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
   const hasSources = Boolean(masks.data?.sources.length);
-  const showMasks = source === 'masks' || (source !== 'sheets' && !sheetLink && hasSources);
+  const showMasks =
+    source === 'masks' || (!quantities && source !== 'sheets' && !sheetLink && hasSources);
   const showList = searchParams.get('list') === '1' || !preview;
   const choosing = masks.isPending && source !== 'sheets' && !sheetLink;
-  useCadBuilding3dWalls(projectId, access === 'open' && !showMasks && !choosing);
+  useCadBuilding3dWalls(projectId, access === 'open' && !quantities && !showMasks && !choosing);
 
   const selection: IBuildingViewerSelection = {
     group: searchParams.get('group'),
@@ -121,36 +124,44 @@ const Building3dPage = ({ params }: IPageProps) => {
         </main>
       ) : (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg">
-          {(hasSources || showMasks || masks.isError) && (
-            <nav
-              aria-label="Источник здания"
-              className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2"
+          <nav
+            aria-label="Источник здания"
+            className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2"
+          >
+            <Button
+              compact
+              variant={quantities ? 'primary' : 'default'}
+              aria-pressed={quantities}
+              onClick={() => router.replace(`${pathname}?source=monolith`, { scroll: false })}
             >
-              <Button
-                compact
-                variant={showMasks && !showList ? 'primary' : 'default'}
-                aria-pressed={showMasks && !showList}
-                disabled={!preview}
-                onClick={() => router.replace(`${pathname}?source=masks`, { scroll: false })}
-              >
-                3D по маскам
-              </Button>
-              <Button
-                compact
-                variant={showMasks && showList ? 'primary' : 'default'}
-                aria-pressed={showMasks && showList}
-                onClick={() => router.replace(`${pathname}?source=masks&list=1`, { scroll: false })}
-              >
-                Маски КР · листы
-              </Button>
-              <Button
-                compact
-                variant={!showMasks ? 'primary' : 'default'}
-                aria-pressed={!showMasks}
-                onClick={() => router.replace(`${pathname}?source=sheets`, { scroll: false })}
-              >
-                Конструкции по листам
-              </Button>
+              Объёмы монолита
+            </Button>
+            <Button
+              compact
+              variant={showMasks && !showList ? 'primary' : 'default'}
+              aria-pressed={showMasks && !showList}
+              disabled={!preview && !quantities}
+              onClick={() => router.replace(`${pathname}?source=masks`, { scroll: false })}
+            >
+              3D по маскам
+            </Button>
+            <Button
+              compact
+              variant={showMasks && showList ? 'primary' : 'default'}
+              aria-pressed={showMasks && showList}
+              onClick={() => router.replace(`${pathname}?source=masks&list=1`, { scroll: false })}
+            >
+              Маски КР · листы
+            </Button>
+            <Button
+              compact
+              variant={!showMasks && !quantities ? 'primary' : 'default'}
+              aria-pressed={!showMasks && !quantities}
+              onClick={() => router.replace(`${pathname}?source=sheets`, { scroll: false })}
+            >
+              Конструкции по листам
+            </Button>
+            {!quantities && (
               <Button
                 compact
                 className="ml-auto"
@@ -163,14 +174,20 @@ const Building3dPage = ({ params }: IPageProps) => {
                     ? 'Пересчитать по маскам'
                     : 'Обновить маски'}
               </Button>
-            </nav>
-          )}
-          {masks.isError && (
+            )}
+          </nav>
+          {!quantities && masks.isError && (
             <p role="alert" className="p-3 text-sm text-danger">
               Не удалось проверить срез масок КР. Проверьте ревизию PDF или повторите расчёт.
             </p>
           )}
-          {choosing || (showMasks && masks.isPending) ? (
+          {quantities ? (
+            <MonolithVolumes
+              key={projectId}
+              projectId={projectId}
+              onOpen={(revision, page) => void openMaskPage(page, revision)}
+            />
+          ) : choosing || (showMasks && masks.isPending) ? (
             <SkeletonRows rows={6} />
           ) : showMasks ? (
             masks.isError ? null : showList && masks.data && hasSources ? (

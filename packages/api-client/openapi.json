@@ -3357,6 +3357,73 @@
         "title": "CadAttemptRead",
         "type": "object"
       },
+      "CadBaseSlabRead": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "grid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid"
+          },
+          "holes": {
+            "title": "Holes",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "thickness_mm": {
+            "title": "Thickness Mm",
+            "type": "integer"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volume_m3": {
+            "title": "Volume M3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "page",
+          "view",
+          "grid",
+          "floor",
+          "top_mm",
+          "thickness_mm",
+          "holes",
+          "area_m2",
+          "volume_m3"
+        ],
+        "title": "CadBaseSlabRead",
+        "type": "object"
+      },
       "CadBuilding3dFloorRead": {
         "description": "Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.",
         "properties": {
@@ -11000,6 +11067,71 @@
         "title": "CadMonolithStageStatusRead",
         "type": "object"
       },
+      "CadMonolithVolumeRead": {
+        "description": "Актуальный PDF. Признак КР — подсказка для выбора томов.",
+        "properties": {
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "published_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Job Id"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sheet_count": {
+            "title": "Sheet Count",
+            "type": "integer"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "suggested": {
+            "title": "Suggested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision_id",
+          "filename",
+          "source_sha256",
+          "suggested",
+          "can_start",
+          "status",
+          "published_job_id",
+          "sheet_count"
+        ],
+        "title": "CadMonolithVolumeRead",
+        "type": "object"
+      },
       "CadOpeningRead": {
         "properties": {
           "adjacent_ids": {
@@ -14905,6 +15037,102 @@
           "view"
         ],
         "title": "CadSiteSheetRef",
+        "type": "object"
+      },
+      "CadSlabEstimateRead": {
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "excluded": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Excluded",
+            "type": "object"
+          },
+          "inputs_sha256": {
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "single_plan",
+              "floor_assembly"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CadBaseSlabRead"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          },
+          "subtotal_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtotal M3"
+          }
+        },
+        "required": [
+          "revision_id",
+          "job_id",
+          "source_sha256",
+          "inputs_sha256",
+          "mode",
+          "accepted",
+          "rows",
+          "excluded",
+          "subtotal_m3"
+        ],
+        "title": "CadSlabEstimateRead",
+        "type": "object"
+      },
+      "CadSlabExportRequest": {
+        "description": "Ревизия → опубликованное задание. Количества клиент не передаёт.",
+        "properties": {
+          "publications": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxProperties": 32,
+            "minProperties": 1,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Publications",
+            "type": "object"
+          }
+        },
+        "required": [
+          "publications"
+        ],
+        "title": "CadSlabExportRequest",
         "type": "object"
       },
       "CadSlabFloorRead": {
@@ -52163,6 +52391,107 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/building3d/monolith": {
+      "get": {
+        "operationId": "list_cad_monolith_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadMonolithVolumeRead"
+                  },
+                  "title": "Response List Cad Monolith Volumes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Текущие PDF проекта и состояние разбора монолита",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/monolith.xlsx": {
+      "post": {
+        "operationId": "export_cad_slab_estimates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadSlabExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Excel для проверки сценариев базовых плит и исключений по томам",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/building3d/site-pins": {
       "get": {
         "operationId": "list_site_pins",
@@ -58157,6 +58486,69 @@
           }
         },
         "summary": "Полигоны масок монолита КР для одного листа ревизии",
+        "tags": [
+          "cad-monolith"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith/slab-estimate": {
+      "get": {
+        "operationId": "read_cad_slab_estimate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadSlabEstimateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Предварительные объёмы базовых плит по действующей публикации тома",
         "tags": [
           "cad-monolith"
         ]

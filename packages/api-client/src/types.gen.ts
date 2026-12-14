@@ -1745,6 +1745,48 @@ export type CadAttemptRead = {
 };
 
 /**
+ * CadBaseSlabRead
+ */
+export type CadBaseSlabRead = {
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * Floor
+     */
+    floor: number | null;
+    /**
+     * Grid
+     */
+    grid: string | null;
+    /**
+     * Holes
+     */
+    holes: number;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * View
+     */
+    view: string;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+};
+
+/**
  * CadBuilding3dFloorRead
  *
  * Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.
@@ -5355,6 +5397,46 @@ export type CadMonolithStageStatusRead = {
 };
 
 /**
+ * CadMonolithVolumeRead
+ *
+ * Актуальный PDF. Признак КР — подсказка для выбора томов.
+ */
+export type CadMonolithVolumeRead = {
+    /**
+     * Can Start
+     */
+    can_start: boolean;
+    /**
+     * Filename
+     */
+    filename: string;
+    /**
+     * Published Job Id
+     */
+    published_job_id: string | null;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Sheet Count
+     */
+    sheet_count: number;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
+    /**
+     * Status
+     */
+    status: string | null;
+    /**
+     * Suggested
+     */
+    suggested: boolean;
+};
+
+/**
  * CadOpeningRead
  */
 export type CadOpeningRead = {
@@ -7365,6 +7447,64 @@ export type CadSiteSheetRef = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadSlabEstimateRead
+ */
+export type CadSlabEstimateRead = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * Excluded
+     */
+    excluded: {
+        [key: string]: string;
+    };
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Mode
+     */
+    mode: 'single_plan' | 'floor_assembly';
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Rows
+     */
+    rows: Array<CadBaseSlabRead>;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string;
+    /**
+     * Subtotal M3
+     */
+    subtotal_m3: number | null;
+};
+
+/**
+ * CadSlabExportRequest
+ *
+ * Ревизия → опубликованное задание. Количества клиент не передаёт.
+ */
+export type CadSlabExportRequest = {
+    /**
+     * Publications
+     */
+    publications: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -27519,6 +27659,68 @@ export type ReadCadBuildingMasksResponses = {
 
 export type ReadCadBuildingMasksResponse = ReadCadBuildingMasksResponses[keyof ReadCadBuildingMasksResponses];
 
+export type ListCadMonolithVolumesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/monolith';
+};
+
+export type ListCadMonolithVolumesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadMonolithVolumesError = ListCadMonolithVolumesErrors[keyof ListCadMonolithVolumesErrors];
+
+export type ListCadMonolithVolumesResponses = {
+    /**
+     * Response List Cad Monolith Volumes
+     *
+     * Successful Response
+     */
+    200: Array<CadMonolithVolumeRead>;
+};
+
+export type ListCadMonolithVolumesResponse = ListCadMonolithVolumesResponses[keyof ListCadMonolithVolumesResponses];
+
+export type ExportCadSlabEstimatesData = {
+    body: CadSlabExportRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/monolith.xlsx';
+};
+
+export type ExportCadSlabEstimatesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ExportCadSlabEstimatesError = ExportCadSlabEstimatesErrors[keyof ExportCadSlabEstimatesErrors];
+
+export type ExportCadSlabEstimatesResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type ExportCadSlabEstimatesResponse = ExportCadSlabEstimatesResponses[keyof ExportCadSlabEstimatesResponses];
+
 export type ListSitePinsData = {
     body?: never;
     path: {
@@ -31050,6 +31252,45 @@ export type ReadCadMonolithSheetMasksResponses = {
 };
 
 export type ReadCadMonolithSheetMasksResponse = ReadCadMonolithSheetMasksResponses[keyof ReadCadMonolithSheetMasksResponses];
+
+export type ReadCadSlabEstimateData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+    };
+    query: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    url: '/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith/slab-estimate';
+};
+
+export type ReadCadSlabEstimateErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadSlabEstimateError = ReadCadSlabEstimateErrors[keyof ReadCadSlabEstimateErrors];
+
+export type ReadCadSlabEstimateResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadSlabEstimateRead;
+};
+
+export type ReadCadSlabEstimateResponse = ReadCadSlabEstimateResponses[keyof ReadCadSlabEstimateResponses];
 
 export type ReadCadPipelineData = {
     body?: never;

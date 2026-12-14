@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.contracts.cad_monolith import CadMonolithSheetRead
 
@@ -58,3 +58,46 @@ class CadBuildingMasksRead(BaseModel):
     project_id: UUID
     sources: list[CadMaskSourceRead]
     preview: CadSlabPreviewRead | None
+
+
+class CadMonolithVolumeRead(BaseModel):
+    """Актуальный PDF. Признак КР — подсказка для выбора томов."""
+
+    revision_id: UUID
+    filename: str
+    source_sha256: str
+    suggested: bool
+    can_start: bool
+    status: str | None
+    published_job_id: UUID | None
+    sheet_count: int
+
+
+class CadBaseSlabRead(BaseModel):
+    page: int
+    view: str
+    grid: str | None
+    floor: int | None
+    top_mm: int
+    thickness_mm: int
+    holes: int
+    area_m2: float
+    volume_m3: float
+
+
+class CadSlabEstimateRead(BaseModel):
+    revision_id: UUID
+    job_id: UUID
+    source_sha256: str
+    inputs_sha256: str
+    mode: Literal["single_plan", "floor_assembly"]
+    accepted: Literal[False]
+    rows: list[CadBaseSlabRead]
+    excluded: dict[str, str]
+    subtotal_m3: float | None
+
+
+class CadSlabExportRequest(BaseModel):
+    """Ревизия → опубликованное задание. Количества клиент не передаёт."""
+
+    publications: dict[UUID, UUID] = Field(min_length=1, max_length=32)

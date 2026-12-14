@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.api.v1.deps import (
     AuthDep,
@@ -24,13 +25,20 @@ from app.auth.resolver import require_authenticated
 from app.contracts.cad_ai_coordination import AiCoordinationStart, AiCoordinationStarted
 from app.contracts.cad_building3d import CadBuilding3dRead
 from app.contracts.cad_project_context import CadProjectContextRead
-from app.contracts.cad_slab_preview import CadBuildingMasksRead
+from app.contracts.cad_slab_preview import (
+    CadBuildingMasksRead,
+    CadMonolithVolumeRead,
+    CadSlabExportRequest,
+)
 from app.errors import DomainError, ErrorCode, not_found
 from app.services import (
+    cad,
     cad_axis_coordination_jobs,
     cad_building3d_assembly,
     cad_mask_import,
+    cad_monolith_estimates,
     cad_project_context,
+    cad_slab_export,
 )
 from app.services import projects as projects_service
 
@@ -82,6 +90,64 @@ async def read_cad_building_masks(
     if project is None:
         raise not_found("Проект")
     return await cad_mask_import.building(session, storage, project)
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/monolith",
+    operation_id="list_cad_monolith_volumes",
+    summary="Текущие PDF проекта и состояние разбора монолита",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def list_cad_monolith_volumes(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep
+) -> list[CadMonolithVolumeRead]:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    return await cad_monolith_estimates.volumes(session, project)
+
+
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.post(
+    "/projects/{project_id}/cad/building3d/monolith.xlsx",
+    operation_id="export_cad_slab_estimates",
+    summary="Excel для проверки сценариев базовых плит и исключений по томам",
+    response_class=Response,
+    responses={200: {"content": {_XLSX: {"schema": {"type": "string", "format": "binary"}}}}},
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def export_cad_slab_estimates(
+    project_id: uuid.UUID,
+    body: CadSlabExportRequest,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> Response:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    results = []
+    for revision_id, job_id in body.publications.items():
+        revision = await cad.revision_in_project(session, project=project, revision_id=revision_id)
+        if revision is None:
+            raise not_found("Ревизия")
+        result = await cad_monolith_estimates.estimate(session, storage, project, revision, job_id)
+        results.append((revision.source_filename, result))
+    data = await asyncio.to_thread(cad_slab_export.workbook, results)
+    return Response(
+        data,
+        media_type=_XLSX,
+        headers={
+            "Content-Disposition": 'attachment; filename="slabs-preview.xlsx"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post(

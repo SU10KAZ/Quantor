@@ -4,13 +4,16 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
+from io import BytesIO
 
 import pytest
 from httpx import AsyncClient
+from openpyxl import load_workbook
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DocumentRevision, Sheet, Workspace
 from app.services.cad_mask_import import MaskSet, _verticals, publish
+from app.services.cad_monolith_estimates import _plans
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -106,9 +109,13 @@ async def test_slab_building(
     db_session.add_all([Sheet(revision_id=revision.id, page_index=i) for i in range(9)])
     await db_session.flush()
     url = f"/api/v1/projects/{project.id}/cad/building3d/masks"
+    volumes = f"/api/v1/projects/{project.id}/cad/building3d/monolith"
     async with build_api(make_context(), settings=FLAG_OFF) as client:
         assert (await client.get(url)).status_code == 403
+        assert (await client.get(volumes)).status_code == 403
     async with build_api(make_context(), settings=FLAG_ON) as client:
+        (candidate,) = (await client.get(volumes)).json()
+        assert candidate["suggested"] and candidate["can_start"]
         assert (await client.get(url)).json()["preview"] is None
         args = (db_session, fake_storage, FLAG_ON, project.id, revision.id)
         bad = json.loads(_snapshot())
@@ -134,6 +141,19 @@ async def test_slab_building(
         assert result["shapes_m"]["3.1"][0][0][2] == [4.25, -2.7]
         assert set(result["excluded"]) == {"4.1", "5.1", "6.1", "7.1", "8.1"}
         base = f"/api/v1/projects/{project.id}/revisions/{revision.id}/cad/monolith"
+        (current,) = (await client.get(volumes)).json()
+        assert not current["can_start"] and current["sheet_count"] == 6
+        job_id = current["published_job_id"]
+        report = await client.get(f"{base}/slab-estimate?job_id={job_id}")
+        assert report.json()["subtotal_m3"] == pytest.approx(4.4)
+        assert len(report.json()["excluded"]) == 5
+        export = {"publications": {str(revision.id): job_id}}
+        book = await client.post(f"{volumes}.xlsx", json=export)
+        assert book.status_code == 200
+        workbook = load_workbook(BytesIO(book.content))
+        assert workbook["Предварительно"]["D2"].value == pytest.approx(4.4)
+        assert workbook["Плиты"]["J3"].value == pytest.approx(2.2)
+        assert workbook["Исключения"].max_row == 6
         assert (await client.post(f"{base}/jobs", json={"force": True})).status_code == 409
         note = {
             "mask_status": "needs_review",
@@ -159,9 +179,60 @@ async def test_slab_building(
         db_session.add(new)
         await db_session.commit()
         assert (await client.get(url)).json()["sources"] == []
+        assert (await client.post(f"{volumes}.xlsx", json=export)).status_code == 409
+        (current,) = (await client.get(volumes)).json()
+        assert current["revision_id"] == str(new.id) and current["can_start"]
     foreign = make_context(platform_admin=False, workspace_id=second_workspace.id)
     async with build_api(foreign, settings=FLAG_ON) as client:
         assert (await client.get(url)).status_code == 404
+        assert (await client.get(volumes)).status_code == 404
+        assert (await client.post(f"{volumes}.xlsx", json=export)).status_code == 404
+
+
+def test_directed_estimate_uses_local_scale_holes_and_excludes_conflicts() -> None:
+    def page(n: int, title: int = 0, owner: str | None = "s") -> dict[str, object]:
+        scale = {"status": "confirmed", "source": "dimension_chains", "mm_per_pt": 100}
+        return {
+            "page": n,
+            "status": "ok",
+            "sheet": {"kind": "horizontal"},
+            "diagnostics": {
+                "directed_roi": 2,
+                "view_scales": {"1": {**scale, "mm_per_pt": 10}, "2": scale},
+                "slab_frames": {
+                    "title_levels_mm": [title],
+                    "unmatched": 0,
+                    "frames": [
+                        {
+                            "element_id": owner,
+                            "bounds_pt": [3, 3, 7, 7],
+                            "top_mm": 0,
+                            "thickness_mm": 200,
+                        }
+                    ],
+                },
+            },
+            "elements": [
+                {
+                    "class": "slab",
+                    "id": "s",
+                    "details": {"roi": 2, "view": f"{n}.2"},
+                    "polygons_pt": json.loads(_data())["views"]["3.1"]["rings_pt"],
+                }
+            ],
+        }
+
+    def run(*pages: dict[str, object]) -> tuple[list[float], dict[str, str]]:
+        raw = json.dumps({"generator_version": "test", "pages": pages}).encode()
+        numbers = list(range(1, len(pages) + 1))
+        rows, excluded = _plans(raw, hashlib.sha256(raw).hexdigest(), numbers, set(numbers))
+        return [r.volume_m3 for r in rows], excluded
+
+    amounts, excluded = run(page(1), page(2, title=100), page(3, owner=None))
+    assert amounts == pytest.approx([2.2])
+    assert set(excluded) == {"2", "3"}
+    amounts, excluded = run(page(1), page(2))
+    assert not amounts and set(excluded) == {"1", "2"}
 
 
 def test_verticals_match_rotated_slab_and_stop_at_missing_level() -> None:

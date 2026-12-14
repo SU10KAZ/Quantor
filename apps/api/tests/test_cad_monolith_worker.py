@@ -1186,6 +1186,15 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert hashlib.sha256(raw).hexdigest() == result["monolith_pages_sha256"]
         row = json.loads(raw)["pages"][0]
         assert row["elements"][0]["details"] == masks["elements"][0]["details"]
+        estimate_url = f"{base}/slab-estimate?job_id={job.id}"
+        estimate = await api.get(estimate_url)
+        assert estimate.status_code == 200, estimate.text
+        assert estimate.json()["subtotal_m3"] is None
+        assert "1" in estimate.json()["excluded"]
+        if mode == "directed":
+            fake_storage.objects[artifact["key"]] = raw + b" "
+            assert (await api.get(estimate_url)).status_code == 409
+            fake_storage.objects[artifact["key"]] = raw
         if mode == "directed":
             assert not result["axes_pages"] and result["scaled_pages"] == [1]
             assert not sheets[0]["has_axes"]
@@ -1213,6 +1222,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert queued.status_code == 202
         assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409
         assert (await api.get(url)).json()["sources"] == [source]
+        assert (await api.get(estimate_url)).json() == estimate.json()
         changed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert changed.status is JobStatus.FAILED
         assert "маски или привязка" in (changed.error_message or "")
@@ -1238,6 +1248,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert updated.status is JobStatus.SUCCEEDED, updated.error_message
         (new_source,) = (await api.get(url)).json()["sources"]
         assert new_source["job_id"] == str(updated.id)
+        assert (await api.get(estimate_url)).status_code == 409
         assert all(row["has_mask_3d"] for row in new_source["sheets"])
         assert "Проверить узел" in new_source["sheets"][0]["qa_notes"]
         assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409

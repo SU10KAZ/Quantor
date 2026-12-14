@@ -1,0 +1,102 @@
+import type * as Api from '@quantor/api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { MonolithVolumes } from './MonolithVolumes';
+
+const api = vi.hoisted(() => ({
+  listCadMonolithVolumes: vi.fn(),
+  createCadMonolithJob: vi.fn(),
+  readCadSlabEstimate: vi.fn(),
+  exportCadSlabEstimates: vi.fn(),
+}));
+vi.mock('@quantor/api-client', async (original) => ({ ...(await original<typeof Api>()), ...api }));
+vi.mock('@/lib/session', () => ({ useHasPermission: () => true }));
+
+afterEach(() => vi.resetAllMocks());
+
+function volume(
+  id: string,
+  changes: Partial<Api.CadMonolithVolumeRead> = {},
+): Api.CadMonolithVolumeRead {
+  return {
+    revision_id: id,
+    filename: `${id}.pdf`,
+    source_sha256: id,
+    status: null,
+    suggested: true,
+    can_start: true,
+    published_job_id: null,
+    sheet_count: 0,
+    ...changes,
+  };
+}
+
+it('запускает только новые выбранные PDF без дублей и продолжает после отказа одного тома', async () => {
+  const user = userEvent.setup();
+  api.listCadMonolithVolumes.mockResolvedValue({
+    data: [
+      volume('КР1'),
+      volume('повтор', { source_sha256: 'КР1' }),
+      volume('КР2'),
+      volume('АР', { suggested: false }),
+      volume('занят', { can_start: false, status: 'running' }),
+    ],
+  });
+  api.createCadMonolithJob.mockRejectedValueOnce(new Error('conflict')).mockResolvedValue({});
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonolithVolumes projectId="p" onOpen={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText('Разобрать новые тома · 2'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('КР1.pdf');
+  expect(api.createCadMonolithJob.mock.calls.map(([r]) => r.path.revision_id)).toEqual([
+    'КР1',
+    'КР2',
+  ]);
+  await user.click(screen.getByText(/Все PDF/));
+  expect(screen.getByLabelText('АР.pdf')).not.toBeChecked();
+});
+
+it('открывает причины по исходному листу, в Excel передаёт только выбранную публикацию', async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  api.listCadMonolithVolumes.mockResolvedValue({
+    data: [
+      volume('КР1', { can_start: false, published_job_id: 'j1' }),
+      volume('КР2', { can_start: false, published_job_id: 'j2' }),
+    ],
+  });
+  api.readCadSlabEstimate.mockImplementation(({ path, query }) =>
+    Promise.resolve({
+      data: {
+        revision_id: path.revision_id,
+        job_id: query.job_id,
+        source_sha256: path.revision_id,
+        rows: [],
+        excluded: { '7.1': 'Нет отметки' },
+        subtotal_m3: null,
+        mode: 'single_plan',
+      },
+    }),
+  );
+  api.exportCadSlabEstimates.mockRejectedValue(new Error('stale'));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonolithVolumes projectId="p" onOpen={onOpen} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getAllByText(/Объём не определён/)).toHaveLength(2));
+  await user.click(screen.getAllByText(/Вне расчёта/)[1]!);
+  await user.click(screen.getAllByText('7.1')[1]!);
+  expect(onOpen).toHaveBeenCalledWith('КР2', 7);
+  await user.click(screen.getByLabelText('КР1.pdf'));
+  await user.click(screen.getByText('Excel для проверки · 1'));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось собрать Excel');
+  expect(api.exportCadSlabEstimates).toHaveBeenCalledWith(
+    expect.objectContaining({ body: { publications: { КР2: 'j2' } } }),
+  );
+});

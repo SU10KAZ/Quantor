@@ -31,7 +31,9 @@ from app.contracts.cad_monolith import (
     CadMonolithSheetRead,
     CadMonolithSheetUpdate,
 )
+from app.contracts.cad_slab_preview import CadSlabEstimateRead
 from app.services import cad_monolith as cad_monolith_service
+from app.services import cad_monolith_estimates
 
 router = APIRouter(
     prefix="/projects/{project_id}/revisions/{revision_id}/cad/monolith",
@@ -73,6 +75,24 @@ async def create_cad_monolith_job(
     result = cad_monolith_service.job_to_read(job)
     await session.commit()
     return result
+
+
+@router.get(
+    "/slab-estimate",
+    operation_id="read_cad_slab_estimate",
+    summary="Предварительные объёмы базовых плит по действующей публикации тома",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_slab_estimate(
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    job_id: uuid.UUID,
+    session: SessionDep,
+    storage: StorageDep,
+    context: AuthDep,
+) -> CadSlabEstimateRead:
+    project, revision = await _scope(session, context, project_id, revision_id)
+    return await cad_monolith_estimates.estimate(session, storage, project, revision, job_id)
 
 
 @router.get(
