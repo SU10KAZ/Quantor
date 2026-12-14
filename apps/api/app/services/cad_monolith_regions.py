@@ -28,14 +28,24 @@ _OTHER_VIEW = re.compile(
     r"\b(?:разрез\w*|уз(?:ел|л\w*)|детал\w*|фасад\w*|сечени\w*|спецификац\w*|"
     r"таблиц\w*|ведомост\w*|аксонометр\w*|аксиометр\w*|изометр\w*)\b"
 )
-_PLAN_VIEW = re.compile(r"\b(?:план(?:а|ы)?\b|схем[ауы]\s+(?:расположения|вертикальн))")
+_PLAN_VIEW = re.compile(
+    r"\b(?:план(?:а|ы)?\b|плановый\s+фрагмент\b|схем[ауы]\s+(?:расположения|вертикальн))"
+)
 _LEGEND_SUBJECT = re.compile(r"\b(?:легенд\w*|примечани\w*|условн\w*\s+обозначени\w*)")
 _ACCOMPANYING_PLAN = re.compile(r"\b(?:и|также)\s+план\s+(?:плит|перекрыти|фундамент|стен|колон)")
 _PLAN_OF_DETAILS = re.compile(r"\b(?:план|схема)(?:\s+расположения)?\s+(?:узл|сечени|разрез)")
 _OTHER_SUBJECT = re.compile(
     r"\b(?:металлоконструкц|(?:стальн|металлическ)\w*\s+(?:конструкц|каркас|бал|колон|элемент)|"
-    r"гидроизол|котлован|геологическ|геодезическ|генеральн\w*\s+план)"
+    r"гидроизол|гидрогеолог|котлован|геологическ|геодезическ|генеральн\w*\s+план|"
+    r"схема\s+нагрузок\s+на\b|схема\s+расположения\s+(?:участка|малых\s+архитектурных)|"
+    r"схемой\s+пожарных\s+(?:секций|отсеков)|схемой\s+расположения\s+дома|"
+    r"план\s+паркинга\b[^.]{0,100}машино-мест[^.]{0,100}маршрут\w*\s+движения)"
 )
+_NUMBERED_ZONES = re.compile(
+    r"\b(?:зон|помещени)\w*\s*,?\s*(?:(?:пронумерованн\w*|обозначенн\w*)\s+)?"
+    r"(?:(?:позиционными\s+)?(?:номерами|цифрами)\s+)?\(?\d+\s*[-–—]\s*\d+\b"
+)
+_STRUCTURAL_PLAN = re.compile(r"\b(?:плит[аыуе]|фундамент\w*|колонн\w*|несущ\w*|стен[аы]?)\b")
 _LEGEND_KEYWORDS: Final[tuple[str, ...]] = (
     "условн",
     "обозначен",
@@ -110,7 +120,7 @@ def _legacy_image_field(node: object, field: str) -> str:
     return ""
 
 
-type _ImageKind = Literal["plan", "legend_plan", "off_topic", "other", "unknown"]
+type _ImageKind = Literal["plan", "legend_plan", "key_plan", "off_topic", "other", "unknown"]
 
 
 def _classify_image(region: Region) -> _ImageKind:
@@ -159,6 +169,15 @@ def _classify_image(region: Region) -> _ImageKind:
         ):
             return "other"
         if plan:
+            # Схема захваток тоже бывает подписана «План». Номера осей и
+            # штриховка самой плиты не доказывают, что это обзорная схема.
+            if (
+                not legend_first
+                and _NUMBERED_ZONES.search(subject)
+                and ("штрих" in subject or "выделен" in subject)
+                and not _STRUCTURAL_PLAN.search(subject)
+            ):
+                return "key_plan"
             return "legend_plan" if legend_first else "plan"
     if _PLAN_VIEW.search(view_type):
         return "legend_plan" if legend_first else "plan"
@@ -192,6 +211,7 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
     seen_notes: set[str] = set()
     fallback_images: list[tuple[float, list[float]]] = []
     legend_plans: list[list[float]] = []
+    key_plans: list[list[float]] = []
     largest_off_topic = 0.0
 
     for region in regions:
@@ -209,6 +229,8 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
                     largest_off_topic = max(largest_off_topic, _box_area(coords))
             elif kind == "legend_plan":
                 legend_plans.append(coords)
+            elif kind == "key_plan":
+                key_plans.append(coords)
             elif kind == "plan":
                 plan_regions.append(coords)
             else:
@@ -236,6 +258,11 @@ def classify_sheet_regions(page_number: int, regions: Sequence[Region]) -> Sheet
             exclude_regions.append(coords)
         else:
             plan_regions.append(coords)
+
+    if plan_regions:
+        exclude_regions.extend(key_plans)
+    else:
+        plan_regions.extend(key_plans)
 
     # Крупная неописанная картинка остаётся запасной ROI ручного запуска,
     # но её площадь сама по себе не подтверждает план для авторежима.

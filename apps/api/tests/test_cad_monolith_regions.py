@@ -319,6 +319,9 @@ def _recognized_image(summary: str, *, sheet_title: str = "План стен") -
         ("План перекрытия в осях.", "Металлические конструкции"),
         ("План раскладки мембран.", "Схема гидроизоляции"),
         ("Схема гидроизоляции подземной стены.", "Конструкции"),
+        ("Схема нагрузок на покрытие в виде плана с разбивкой зон.", "Нагрузки"),
+        ("Схема расположения малых архитектурных форм.", "План"),
+        ("План этажа со схемой пожарных отсеков.", "План"),
     ],
 )
 def test_non_plan_subject_overrides_plan_label(summary: str, title: str) -> None:
@@ -327,6 +330,28 @@ def test_non_plan_subject_overrides_plan_label(summary: str, title: str) -> None
     assert ctx.auto_plan is False
     assert ctx.plan_regions_norm == []
     assert ctx.exclude_regions_norm == [image.coords_norm]
+
+
+def test_fragment_with_section_references_takes_priority_over_hatched_key_plan() -> None:
+    plan = _recognized_image("Плановый фрагмент фундаментной плиты, отметки и разрезы 1-1, 2-2.")
+    key = _recognized_image("План здания с нумерацией зон 1–5. Зона 2 выделена штриховкой.")
+    key.coords_norm = [0.74, 0.1, 0.96, 0.25]
+    ctx = classify_sheet_regions(1, [key, plan])
+    assert ctx.plan_regions_norm == [plan.coords_norm]
+    assert ctx.exclude_regions_norm == [key.coords_norm]
+    assert classify_sheet_regions(1, [key]).plan_regions_norm == [key.coords_norm]
+    slab = _recognized_image("План плиты с нумерацией зон 1–5. Штриховка утолщений.")
+    slab.coords_norm = key.coords_norm
+    assert classify_sheet_regions(1, [plan, slab]).plan_regions_norm == [
+        plan.coords_norm,
+        slab.coords_norm,
+    ]
+    axes = _recognized_image("План с выделенной зоной в осях 1–5 и Б–Г.")
+    axes.coords_norm = key.coords_norm
+    assert classify_sheet_regions(1, [plan, axes]).plan_regions_norm == [
+        plan.coords_norm,
+        axes.coords_norm,
+    ]
 
 
 def test_select_plan_rois_on_mixed_sheet_and_preserve_manual_selection() -> None:
