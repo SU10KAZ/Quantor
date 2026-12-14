@@ -23,6 +23,10 @@ const SlabPreview = dynamic(
   () => import('@/components/projects/building3d/SlabPreview').then((m) => m.SlabPreview),
   { ssr: false, loading: () => <SkeletonRows rows={6} /> },
 );
+const MaskSite = dynamic(
+  () => import('@/components/projects/building3d/MaskSite').then((m) => m.MaskSite),
+  { ssr: false, loading: () => <SkeletonRows rows={6} /> },
+);
 
 /**
  * «3D: общий вид объекта» — просмотрщик здания из стен всех этажей. Закрыта флагом `cad.export`
@@ -51,10 +55,13 @@ const Building3dPage = ({ params }: IPageProps) => {
   const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
+  const site = masks.data?.site;
+  const zone = searchParams.get('zone');
+  const showSite = Boolean(site && !(preview && searchParams.has('grid')));
   const hasSources = Boolean(masks.data?.sources.length);
   const showMasks =
     source === 'masks' || (!quantities && source !== 'sheets' && !sheetLink && hasSources);
-  const showList = searchParams.get('list') === '1' || !preview;
+  const showList = searchParams.get('list') === '1' || !(preview || site);
   const choosing = masks.isPending && source !== 'sheets' && !sheetLink;
   useCadBuilding3dWalls(projectId, access === 'open' && !quantities && !showMasks && !choosing);
 
@@ -138,13 +145,28 @@ const Building3dPage = ({ params }: IPageProps) => {
             </Button>
             <Button
               compact
-              variant={showMasks && !showList ? 'primary' : 'default'}
-              aria-pressed={showMasks && !showList}
-              disabled={!preview && !quantities}
+              variant={showMasks && !showList && (!site || showSite) ? 'primary' : 'default'}
+              aria-pressed={showMasks && !showList && (!site || showSite)}
+              disabled={!preview && !site && !quantities}
               onClick={() => router.replace(`${pathname}?source=masks`, { scroll: false })}
             >
               3D по маскам
             </Button>
+            {site && preview && (
+              <Button
+                compact
+                aria-pressed={showMasks && !showList && !showSite}
+                variant={showMasks && !showList && !showSite ? 'primary' : 'default'}
+                onClick={() =>
+                  router.replace(
+                    `${pathname}?source=masks&grid=${encodeURIComponent(preview.floors[0]?.grid ?? '')}`,
+                    { scroll: false },
+                  )
+                }
+              >
+                Поэтажный расчёт
+              </Button>
+            )}
             <Button
               compact
               variant={showMasks && showList ? 'primary' : 'default'}
@@ -196,6 +218,18 @@ const Building3dPage = ({ params }: IPageProps) => {
                 revision={searchParams.get('revision')}
                 preview={preview ?? null}
                 onOpen={(revision, page, mode) => void openMaskPage(page, revision, mode)}
+              />
+            ) : showSite && site ? (
+              <MaskSite
+                key={`${site.job_id}:${zone ?? 'all'}`}
+                site={site}
+                zone={
+                  zone === 'underground' || zone === 'podium' || zone === 'tower' ? zone : 'all'
+                }
+                onZone={(value) =>
+                  router.replace(`${pathname}?source=masks&zone=${value}`, { scroll: false })
+                }
+                onOpen={(page) => void openMaskPage(page, site.revision_id)}
               />
             ) : preview ? (
               <SlabPreview

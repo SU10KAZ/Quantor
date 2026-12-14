@@ -23,12 +23,13 @@ from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import CadMonolithSheet, DocumentRevision, Job, Project, Sheet
-from app.services import cad, cad_monolith, cad_slab_preview, feature_flags, jobs
+from app.services import cad, cad_mask_site, cad_monolith, cad_slab_preview, feature_flags, jobs
+from app.services.cad_mask_site import VERTICAL_CLASSES as VERTICAL_CLASSES
+from app.services.cad_mask_site import visual as _visual
 from app.services.cad_monolith_regions import SheetRegionContext
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 MAX_BYTES = cad.MAX_JSON_ARTIFACT_BYTES
-VERTICAL_CLASSES = frozenset({"column", "pillar", "wall", "core_candidate", "vertical"})
 
 
 class MaskSet(BaseModel):
@@ -38,16 +39,6 @@ class MaskSet(BaseModel):
     snapshot: cad_slab_preview.Digest
     document: MonolithPagesFile
     slabs: cad_slab_preview.SlabInputs | None
-
-
-def _visual(x: float, y: float, width: float, height: float, rotation: int) -> tuple[float, float]:
-    if rotation == 90:
-        return width - y, x
-    if rotation == 180:
-        return width - x, height - y
-    if rotation == 270:
-        return y, height - x
-    return x, y
 
 
 def _verticals(
@@ -350,6 +341,7 @@ async def building(
     sources: list[CadMaskSourceRead] = []
     seen: set[UUID] = set()
     preview = None
+    site = None
     for job in snapshots:
         revision_id = UUID(job.payload["revision_id"])
         if revision_id in seen:
@@ -383,6 +375,7 @@ async def building(
             )
         )
         sha = None if auto else result.get("slabs_sha256")
+        raw = None
         if preview is None and isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha):
             preview = await cad_slab_preview.read(storage, project, revision, sha)
             try:
@@ -394,4 +387,14 @@ async def building(
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
             except StorageUnavailableError as exc:
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-    return CadBuildingMasksRead(project_id=project.id, sources=sources, preview=preview)
+        if site is None and (auto or raw is not None):
+            try:
+                site = await cad_mask_site.read_site(
+                    storage, project, revision, job, sources[-1].sha256, raw
+                )
+            except (ValueError, ObjectNotFoundError):
+                # Схема обзора необязательна, реестр и расчёт от неё не зависят.
+                continue
+            except StorageUnavailableError as exc:
+                raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
+    return CadBuildingMasksRead(project_id=project.id, sources=sources, preview=preview, site=site)

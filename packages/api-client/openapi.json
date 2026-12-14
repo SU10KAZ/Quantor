@@ -4224,6 +4224,16 @@
             "title": "Project Id",
             "type": "string"
           },
+          "site": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadMaskSiteRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/CadMaskSourceRead"
@@ -9591,6 +9601,58 @@
           "page_index"
         ],
         "title": "CadLevelsDocAnswerRead",
+        "type": "object"
+      },
+      "CadMaskSiteRead": {
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/CadSiteLevelRead"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "views": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadSiteViewRead"
+            },
+            "title": "Views",
+            "type": "object"
+          }
+        },
+        "required": [
+          "revision_id",
+          "job_id",
+          "masks_sha256",
+          "reference",
+          "levels",
+          "views",
+          "accepted"
+        ],
+        "title": "CadMaskSiteRead",
         "type": "object"
       },
       "CadMaskSourceRead": {
@@ -14977,6 +15039,125 @@
         "title": "CadSheetRisersPut",
         "type": "object"
       },
+      "CadSiteLevelRead": {
+        "properties": {
+          "grid": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grid"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 256,
+            "title": "Note",
+            "type": "string"
+          },
+          "separate": {
+            "default": false,
+            "title": "Separate",
+            "type": "boolean"
+          },
+          "slab_view": {
+            "pattern": "^[1-9]\\d{0,5}\\.[1-9]\\d{0,2}$",
+            "title": "Slab View",
+            "type": "string"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "top_mm": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "vertical_top_mm": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Top Mm"
+          },
+          "vertical_view": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9]\\d{0,5}\\.[1-9]\\d{0,2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical View"
+          },
+          "vertical_zone": {
+            "anyOf": [
+              {
+                "enum": [
+                  "underground",
+                  "podium",
+                  "tower"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Zone"
+          },
+          "zone": {
+            "enum": [
+              "underground",
+              "podium",
+              "tower"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "zone",
+          "grid",
+          "slab_view",
+          "vertical_view",
+          "top_mm",
+          "thickness_mm",
+          "vertical_top_mm",
+          "note"
+        ],
+        "title": "CadSiteLevelRead",
+        "type": "object"
+      },
       "CadSitePinCreate": {
         "additionalProperties": false,
         "description": "Две точки листа корпуса (`source`) и те же две точки листа площадки (`target`).",
@@ -15235,6 +15416,68 @@
           "view"
         ],
         "title": "CadSiteSheetRef",
+        "type": "object"
+      },
+      "CadSiteViewRead": {
+        "description": "Маски одного вида в общей системе осей, без количеств.",
+        "properties": {
+          "residual_mm": {
+            "title": "Residual Mm",
+            "type": "number"
+          },
+          "slabs_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Slabs M",
+            "type": "array"
+          },
+          "verticals_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Verticals M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slabs_m",
+          "verticals_m",
+          "residual_mm"
+        ],
+        "title": "CadSiteViewRead",
         "type": "object"
       },
       "CadSlabEstimateRead": {

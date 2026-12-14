@@ -14,7 +14,8 @@ from app.contracts.cad_slab_preview import (
     CadJointScenarioRead,
     CadSlabPreviewRead,
 )
-from app.services.cad_mask_import import VERTICAL_CLASSES, MaskSet, _visual
+from app.services.cad_mask_import import MaskSet
+from app.services.cad_mask_site import VERTICAL_CLASSES, visual
 
 # Только вычисление над параметрами: геометрия в метрах, без таблиц и перепроекции.
 # Вертикали объединяем, пересекающиеся капители или выход за плиту — отказ.
@@ -92,7 +93,7 @@ def _geometry(bundle: MaskSet, preview: CadSlabPreviewRead) -> str:
                 depths[key] = max(depths.get(key, 0), depth)
             parts = [
                 [
-                    [view.point_m(*_visual(x, y, w, h, diag.rotation)) for x, y in ring]
+                    [view.point_m(*visual(x, y, w, h, diag.rotation)) for x, y in ring]
                     for ring in part
                 ]
                 for part in el.polygons_pt

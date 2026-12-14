@@ -101,8 +101,15 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
   /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
   readonly maskVerticals?: readonly IViewerLevel[];
   readonly hideSlab?: boolean;
+  /** Для обзора КР: поверхность без выдуманной толщины и отдельный цвет подземных плит. */
+  readonly surfaceOnly?: boolean;
+  readonly underground?: boolean;
 };
-export type ScenePlan = Omit<IViewerPlan, 'floors'> & { readonly floors: readonly SceneFloor[] };
+export type ScenePlan = Omit<IViewerPlan, 'floors'> & {
+  readonly floors: readonly SceneFloor[];
+  /** Для широких подземных плит, которые закрывают друг друга в аксонометрии. */
+  readonly minExplodeGapM?: number;
+};
 
 /** Диапазон треугольников слитой геометрии, принадлежащий одной конструкции: `[start, end)`. */
 export interface IWallRange {
@@ -271,7 +278,7 @@ const typicalFloorHeightM = (plan: ScenePlan): number => {
  * (`EXPLODE_GAP_FACTOR` типовых высот этажа). Нижний уровень остаётся на месте.
  */
 export const explodeOffsets = (plan: ScenePlan): ReadonlyMap<string, number> => {
-  const gap = EXPLODE_GAP_FACTOR * typicalFloorHeightM(plan);
+  const gap = Math.max(plan.minExplodeGapM ?? 0, EXPLODE_GAP_FACTOR * typicalFloorHeightM(plan));
   const { ranks } = levelRanks(plan);
   return new Map([...ranks].map(([key, rank]) => [key, rank * gap]));
 };

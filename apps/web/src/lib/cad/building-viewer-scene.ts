@@ -253,6 +253,7 @@ export const createBuildingViewer = (
               ? colors.masonry
               : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base);
+        if (entry.underground && part === 'slab') scratch.set(colors.masonry);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         if (selected) scratch.copy(accentColor);
         else if (hovered) scratch.lerp(accentColor, 0.55);

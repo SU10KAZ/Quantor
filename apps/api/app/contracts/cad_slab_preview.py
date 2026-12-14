@@ -54,10 +54,43 @@ class CadMaskSourceRead(BaseModel):
     sheets: list[CadMonolithSheetRead]
 
 
+class CadSiteViewRead(BaseModel):
+    """Маски одного вида в общей системе осей, без количеств."""
+
+    slabs_m: list[list[list[tuple[float, float]]]]
+    verticals_m: list[list[list[tuple[float, float]]]]
+    residual_mm: float
+
+
+class CadSiteLevelRead(BaseModel):
+    label: str = Field(min_length=1, max_length=100)
+    zone: Literal["underground", "podium", "tower"]
+    vertical_zone: Literal["underground", "podium", "tower"] | None = None
+    separate: bool = False
+    grid: str | None = Field(max_length=32)
+    slab_view: str = Field(pattern=r"^[1-9]\d{0,5}\.[1-9]\d{0,2}$")
+    vertical_view: str | None = Field(pattern=r"^[1-9]\d{0,5}\.[1-9]\d{0,2}$")
+    top_mm: int = Field(ge=-1000000, le=1000000)
+    thickness_mm: int | None = Field(gt=0, le=10000)
+    vertical_top_mm: int | None = Field(ge=-1000000, le=1000000)
+    note: str = Field(max_length=256)
+
+
+class CadMaskSiteRead(BaseModel):
+    revision_id: UUID
+    job_id: UUID
+    masks_sha256: str
+    reference: str
+    levels: list[CadSiteLevelRead]
+    views: dict[str, CadSiteViewRead]
+    accepted: Literal[False]
+
+
 class CadBuildingMasksRead(BaseModel):
     project_id: UUID
     sources: list[CadMaskSourceRead]
     preview: CadSlabPreviewRead | None
+    site: CadMaskSiteRead | None = None
 
 
 class CadMonolithVolumeRead(BaseModel):

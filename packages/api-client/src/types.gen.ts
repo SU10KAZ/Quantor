@@ -2207,6 +2207,7 @@ export type CadBuildingMasksRead = {
      * Project Id
      */
     project_id: string;
+    site?: CadMaskSiteRead | null;
     /**
      * Sources
      */
@@ -4645,6 +4646,42 @@ export type CadLevelsDocAnswerRead = {
      * Question Code
      */
     question_code: string;
+};
+
+/**
+ * CadMaskSiteRead
+ */
+export type CadMaskSiteRead = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Levels
+     */
+    levels: Array<CadSiteLevelRead>;
+    /**
+     * Masks Sha256
+     */
+    masks_sha256: string;
+    /**
+     * Reference
+     */
+    reference: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Views
+     */
+    views: {
+        [key: string]: CadSiteViewRead;
+    };
 };
 
 /**
@@ -7390,6 +7427,56 @@ export type CadSheetRisersPut = {
 };
 
 /**
+ * CadSiteLevelRead
+ */
+export type CadSiteLevelRead = {
+    /**
+     * Grid
+     */
+    grid: string | null;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Separate
+     */
+    separate?: boolean;
+    /**
+     * Slab View
+     */
+    slab_view: string;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number | null;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * Vertical Top Mm
+     */
+    vertical_top_mm: number | null;
+    /**
+     * Vertical View
+     */
+    vertical_view: string | null;
+    /**
+     * Vertical Zone
+     */
+    vertical_zone?: 'underground' | 'podium' | 'tower' | null;
+    /**
+     * Zone
+     */
+    zone: 'underground' | 'podium' | 'tower';
+};
+
+/**
  * CadSitePinCreate
  *
  * Две точки листа корпуса (`source`) и те же две точки листа площадки (`target`).
@@ -7537,6 +7624,32 @@ export type CadSiteSheetRef = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadSiteViewRead
+ *
+ * Маски одного вида в общей системе осей, без количеств.
+ */
+export type CadSiteViewRead = {
+    /**
+     * Residual Mm
+     */
+    residual_mm: number;
+    /**
+     * Slabs M
+     */
+    slabs_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Verticals M
+     */
+    verticals_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
 };
 
 /**

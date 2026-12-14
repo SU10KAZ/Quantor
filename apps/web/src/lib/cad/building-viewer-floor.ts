@@ -19,6 +19,7 @@ export interface IFloorEntry {
   readonly offset: number;
   /** Этаж здания, не поставленного на объект: рисуется полупрозрачным. */
   readonly ghost: boolean;
+  readonly underground?: boolean;
   readonly meshes: ReadonlyMap<Part, THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>>;
 }
 
@@ -69,9 +70,13 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   if (!spec.hideSlab) {
     const slab =
       spec.levels.length > 0
-        ? extrudeLevels(spec.levels, spec.slabTop - spec.slabBottom)
+        ? extrudeLevels(spec.levels, spec.surfaceOnly ? null : spec.slabTop - spec.slabBottom)
         : mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabBottom, spec.slabTop);
-    if (slab !== null) meshes.set('slab', makeMesh(slab, spec.key));
+    if (slab !== null) {
+      const mesh = makeMesh(slab, spec.key);
+      if (spec.surfaceOnly) mesh.material.side = THREE.DoubleSide;
+      meshes.set('slab', mesh);
+    }
   }
   if (spec.maskVerticals?.length) {
     const height = spec.wallTop - spec.slabTop;
@@ -114,5 +119,12 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   const group = new THREE.Group();
   group.userData.floorKey = spec.key;
   for (const mesh of meshes.values()) group.add(mesh);
-  return { key: spec.key, group, offset, ghost: spec.ghost === true, meshes };
+  return {
+    key: spec.key,
+    group,
+    offset,
+    ghost: spec.ghost === true,
+    underground: spec.underground === true,
+    meshes,
+  };
 };
