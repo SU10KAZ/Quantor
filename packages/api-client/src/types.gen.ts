@@ -1765,6 +1765,10 @@ export type CadBaseSlabRead = {
      */
     holes: number;
     /**
+     * Level Source
+     */
+    level_source?: 'plan' | 'table' | 'section' | null;
+    /**
      * Mask Id
      */
     mask_id?: string | null;
@@ -1772,6 +1776,10 @@ export type CadBaseSlabRead = {
      * Page
      */
     page: number;
+    /**
+     * Section Page
+     */
+    section_page?: number | null;
     /**
      * Thickness Mm
      */

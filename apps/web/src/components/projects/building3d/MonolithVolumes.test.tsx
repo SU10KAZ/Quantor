@@ -61,6 +61,50 @@ it('запускает только новые выбранные PDF без д�
   expect(screen.getByLabelText('АР.pdf')).not.toBeChecked();
 });
 
+it('открывает контрольный разрез и исходный план на разных страницах того же тома', async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  api.listCadMonolithVolumes.mockResolvedValue({
+    data: [volume('КР', { can_start: false, published_job_id: 'j' })],
+  });
+  api.readCadSlabEstimate.mockResolvedValue({
+    data: {
+      revision_id: 'КР',
+      job_id: 'j',
+      source_sha256: 'КР',
+      rows: [
+        {
+          view: '6.1',
+          page: 6,
+          grid: '3',
+          floor: 4,
+          level_source: 'section',
+          section_page: 19,
+          top_mm: 8200,
+          thickness_mm: 200,
+          area_m2: 100,
+          volume_m3: 20,
+          holes: 0,
+        },
+      ],
+      excluded: {},
+      subtotal_m3: 20,
+      mode: 'floor_assembly',
+    },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonolithVolumes projectId="p" onOpen={onOpen} />
+    </QueryClientProvider>,
+  );
+  await user.click(await screen.findByText('Разрез · стр. 19'));
+  await user.click(screen.getByText('6.1'));
+  expect(onOpen.mock.calls).toEqual([
+    ['КР', 19],
+    ['КР', 6],
+  ]);
+});
+
 it('открывает причины по исходному листу, в Excel передаёт только выбранную публикацию', async () => {
   const user = userEvent.setup();
   const onOpen = vi.fn();

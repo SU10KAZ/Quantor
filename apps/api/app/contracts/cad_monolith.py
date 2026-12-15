@@ -237,6 +237,20 @@ class MonolithSlabFrames(BaseModel):
 _FLOOR_KEY_RE = re.compile(r"^[1-9]\d{0,2}$")
 
 
+class MonolithSectionProof(BaseModel):
+    """Верх/низ на листе плана, две подписи на независимом разрезе того же PDF."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    page: int = Field(strict=True, ge=1)
+    grid: str = Field(min_length=1, max_length=64)
+    anchor_floors: tuple[int, int]
+    labels_pt: tuple[tuple[float, float, float, float], tuple[float, float, float, float]]
+    pairs_pt: list[tuple[tuple[float, float, float, float], tuple[float, float, float, float]]] = (
+        Field(min_length=2, max_length=128)
+    )
+
+
 class MonolithPlanEvidence(BaseModel):
     """Свидетельства отметок, этажей и толщин для одно-видового сеточного плана КР."""
 
@@ -246,6 +260,9 @@ class MonolithPlanEvidence(BaseModel):
     floors: list[int] = Field(default_factory=list, max_length=64)
     thickness_mm: list[int] = Field(default_factory=list, max_length=32)
     tops_mm: dict[str, int] = Field(default_factory=dict)
+    source: Literal["plan", "table", "section"] | None = None
+    conflict: bool = False
+    section: MonolithSectionProof | None = None
 
     @field_validator("floors", mode="before")
     @classmethod

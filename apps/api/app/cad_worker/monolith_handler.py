@@ -1495,6 +1495,7 @@ async def execute_cad_monolith(
                 )
                 target = view_dir / cad_monolith.MONOLITH_PAGES_JSON
                 original = out_dir / cad_monolith.MONOLITH_PAGES_JSON
+                legacy = set(job.payload.get("legacy_view_pages", [])) & set(region_pages)
                 outcome = await _run_while_owned(
                     session,
                     job,
@@ -1518,6 +1519,7 @@ async def execute_cad_monolith(
                         str(excluded),
                         "--out",
                         str(target),
+                        *(["--legacy-pages", *map(str, sorted(legacy))] if legacy else []),
                     ],
                     limit_seconds=float(settings.cad_total_timeout_seconds),
                     poll_interval=settings.worker_heartbeat_interval_seconds,
@@ -1671,6 +1673,7 @@ async def execute_cad_monolith(
     }
     if stage_mode == "auto_masks":
         result["model_pages"] = sorted(model_pages)
+        result["legacy_view_pages"] = job.payload.get("legacy_view_pages", [])
     if axes_execution is not None:
         result["axes_execution"] = axes_execution
     if region_pages:

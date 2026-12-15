@@ -606,6 +606,14 @@ def check_plan_masks(
         )
     if any(e.details.get("reason") == "adjacent_fill" for e in page.elements):
         notes.append("Смежная заливка другого тона: проверьте границы плиты и перепад отметок")
+    ev = page.diagnostics.plan_evidence
+    if ev and ev.conflict:
+        notes.append("Противоречивые отметки на плане или в таблице. Проверьте зоны плиты")
+    elif ev and ev.section:
+        notes.append(
+            f"Верх плиты по сечениям листа ({len(ev.section.pairs_pt)} пар верх/низ) "
+            f"и разрезу на стр. {ev.section.page} PDF. Проверьте корпус и этаж"
+        )
     if any(e.details.get("roof_without_parapets") is True for e in page.elements):
         notes.append("Только плита покрытия. Схема парапетов исключена, парапеты не построены")
     if any("key_corner_cells" in e.details for e in page.elements):

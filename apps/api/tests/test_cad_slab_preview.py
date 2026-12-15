@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import MonolithPlanEvidence, MonolithScaleMeta
-from app.contracts.cad_slab_preview import CadSlabEstimateRead
+from app.contracts.cad_slab_preview import CadBaseSlabRead, CadSlabEstimateRead
 from app.models import DocumentRevision, Sheet, Workspace
 from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
@@ -545,3 +545,56 @@ def test_grid_plan_estimate_and_excel_export() -> None:
     dup_rows, dup_excl, _ = _plans(dup_raw, hashlib.sha256(dup_raw).hexdigest(), [1, 2], {1, 2})
     assert not dup_rows
     assert dup_excl == {"1": "Повтор этажа в корпусе", "2": "Повтор этажа в корпусе"}
+
+    control = json.loads(
+        json.dumps(
+            [
+                grid_page(1, floors=[4, 5], tops_mm={"4": 12400, "5": 15500}),
+                grid_page(2, floors=[6], tops_mm={"6": 18600}),
+                grid_page(3, floors=[7], tops_mm={"7": 21700}),
+            ]
+        )
+    )
+    for page, source in zip(control, ("table", "section", "plan"), strict=True):
+        page["diagnostics"]["plan_evidence"]["source"] = source
+    control[1]["diagnostics"]["plan_evidence"]["section"] = {
+        "page": 8,
+        "grid": "1",
+        "anchor_floors": [5, 7],
+        "labels_pt": [[10, 30, 25, 40], [80, 30, 95, 40]],
+        "pairs_pt": [
+            [[10, 50, 25, 60], [10, 70, 25, 80]],
+            [[50, 50, 65, 60], [50, 70, 65, 80]],
+        ],
+    }
+
+    def calculate() -> tuple[list[CadBaseSlabRead], dict[str, str]]:
+        raw = json.dumps({"generator_version": "test", "pages": control}).encode()
+        inc, exc, _ = _plans(raw, hashlib.sha256(raw).hexdigest(), [1, 2, 3], {1, 2, 3})
+        return inc, exc
+
+    resolved, excluded = calculate()
+    assert not excluded and [r.floor for r in resolved] == [4, 5, 6, 7]
+    middle = resolved[2]
+    assert (middle.level_source, middle.section_page, middle.top_mm) == ("section", 8, 18600)
+    sheet = load_workbook(
+        BytesIO(workbook([("test.pdf", est.model_copy(update={"rows": resolved}))]))
+    )["Плиты"]
+    assert (sheet["K4"].value, sheet["L4"].value) == ("Сечения и разрез", 8)
+    proof = control[1]["diagnostics"]["plan_evidence"]["section"]
+    proof["grid"] = "2"
+    assert set(calculate()[1]) == {"2"}
+    proof["grid"] = "1"
+    control[0]["diagnostics"]["plan_evidence"]["conflict"] = True
+    assert set(calculate()[1]) == {"1", "2"}
+    control[0]["diagnostics"]["plan_evidence"]["conflict"] = False
+    control[2]["sheet"]["title_elevations"] = [{"value_m": 21.5}]
+    assert set(calculate()[1]) == {"2", "3"}
+    del control[2]["sheet"]["title_elevations"]
+    control[2]["diagnostics"]["region_candidates"].append(
+        {"roi": 2, "bounds_norm": [0.1, 0.1, 0.3, 0.3], "axes": None, "building_axes": {}}
+    )
+    assert set(calculate()[1]) == {"2", "3"}
+    control[2]["diagnostics"]["region_candidates"].pop()
+    control[2]["scale"] = control[2]["diagnostics"]["view_scales"].pop("1.1")
+    assert set(calculate()[1]) == {"2", "3"}

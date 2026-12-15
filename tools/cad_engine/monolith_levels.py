@@ -1,0 +1,191 @@
+"""Контроль пропущенной отметки по сечениям листа и разрезу того же корпуса."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pymupdf
+    from cad_monolith.plan_evidence import Line, Rect
+
+
+@dataclass(frozen=True)
+class SectionCandidate:
+    grid: str
+    marks: frozenset[str]
+    floor: int
+    top: int
+    pairs: list[tuple[Rect, Rect]]
+
+
+def section_candidate(
+    grid: str,
+    marks: frozenset[str],
+    floor: int,
+    thickness: int,
+    plan: Rect,
+    lines: list[Line],
+) -> SectionCandidate | None:
+    from cad_monolith.plan_evidence import section_pairs
+
+    # Только полоса сечений под планом. Подпись из легенды справа и отметки
+    # внутри самого плана не могут служить независимым источником.
+    outside = [
+        s
+        for s in lines
+        if s.z_mm is not None
+        and plan[0] <= s.bounds[0] < s.bounds[2] <= plan[2]
+        and s.bounds[1] >= plan[3]
+    ]
+    if not 4 <= len(outside) <= 256:
+        return None
+    controls = {s.z_mm for s in outside if s.z_mm is not None}
+    pairs = section_pairs(outside, thickness, controls)
+    if not pairs or (top := pairs[0][0].z_mm) is None:
+        return None
+    return SectionCandidate(
+        grid, marks, floor, top, [(a.bounds, b.bounds) for a, b in pairs]
+    )
+
+
+def section_levels(
+    lines: list[Line], grid: str, marks: frozenset[str]
+) -> dict[int, tuple[Rect, Rect]]:
+    """Два ряда выносок по разные стороны заголовка корпуса, над общей осью разреза."""
+    titles = [s for s in lines if s.text.casefold() == f"корпус {grid}".casefold()]
+    if len(titles) != 1:
+        return {}
+    x, y, r, bottom = titles[0].bounds
+    mid = (x + r) / 2
+    headings = [
+        s
+        for s in lines
+        if re.fullmatch(r"разрез\s+(\w+)\s*[-–—]\s*\1", s.text, re.IGNORECASE)
+        and s.bounds[0] <= mid <= s.bounds[2]
+        and s.bounds[3] < y
+    ]
+    if not headings:
+        return {}
+    axes = [
+        s
+        for s in lines
+        if s.text in marks and s.text.endswith(f"/{grid}") and s.bounds[1] > bottom
+    ]
+    rows: list[list[Line]] = []
+    for axis in sorted(axes, key=lambda s: s.bounds[1]):
+        if not rows or rows[-1][0].bounds[3] < axis.bounds[1]:
+            rows.append([])
+        rows[-1].append(axis)
+    baselines = [
+        row
+        for row in rows
+        if len(row) >= 3
+        and min(s.bounds[0] for s in row) < mid < max(s.bounds[2] for s in row)
+    ]
+    if len(baselines) != 1:
+        return {}
+    (axes,) = baselines
+    if len({s.text for s in axes}) != len(axes):
+        return {}
+    end = axes[0].bounds[1]
+    left = min(s.bounds[0] for s in axes)
+    right = max(s.bounds[2] for s in axes)
+    if not left < mid < right or any(
+        re.match(r"разрез\s+", s.text, re.IGNORECASE)
+        and bottom < s.bounds[1] < end
+        and left < s.bounds[0] < right
+        for s in lines
+    ):
+        return {}
+    labels: dict[int, list[Rect]] = {}
+    for line in lines:
+        a, b, c, d = line.bounds
+        if bottom < b < d < end and left < a < c < right and line.z_mm is not None:
+            labels.setdefault(line.z_mm, []).append(line.bounds)
+    levels: dict[int, tuple[Rect, Rect]] = {}
+    for z, boxes in labels.items():
+        if len(boxes) != 2:
+            continue
+        u, v = sorted(boxes)
+        if u[2] < mid < v[0] and abs(u[1] - v[1]) <= 0.4 * (u[3] - u[1]):
+            levels[z] = u, v
+    return levels
+
+
+def confirmed_interval(
+    candidate: SectionCandidate,
+    levels: dict[int, tuple[Rect, Rect]],
+    anchors: dict[int, list[int]],
+) -> tuple[int, int] | None:
+    """Соседние планы ограничивают выбор, сами отметки никогда не интерполируются."""
+    floor = candidate.floor
+    lo = max((i for i in anchors if i < floor), default=None)
+    hi = min((i for i in anchors if i > floor), default=None)
+    if lo is None or hi is None or floor in anchors:
+        return None
+    if len(anchors[lo]) != 1 or len(anchors[hi]) != 1:
+        return None
+    a, b = anchors[lo][0], anchors[hi][0]
+    if a not in levels or b not in levels or not a < candidate.top < b:
+        return None
+    band = sorted(z for z in levels if a <= z <= b)
+    if len(band) != hi - lo + 1 or band[floor - lo] != candidate.top:
+        return None
+    for side in (0, 1):
+        boxes = [levels[z][side] for z in band]
+        if any(u[1] <= v[3] for u, v in pairwise(boxes)):
+            return None
+        if max(box[0] for box in boxes) >= min(box[2] for box in boxes):
+            return None
+    return lo, hi
+
+
+def check_sections(
+    pdf: pymupdf.Document,
+    plans: set[int],
+    known: dict[str, dict[int, list[int]]],
+    candidates: dict[int, SectionCandidate],
+    read_lines: Callable[[pymupdf.Page], list[Line]],
+) -> dict[int, dict[str, object]]:
+    """Второй проход по тому, только если плану действительно нужна контрольная отметка."""
+    if not candidates:
+        return {}
+    matches: dict[int, list[dict[str, object]]] = {n: [] for n in candidates}
+    for i in range(len(pdf)):
+        if i + 1 in plans:
+            continue
+        try:
+            page = pdf[i]
+            text = page.get_text("text").casefold()
+            if "разрез" not in text or "корпус" not in text:
+                continue
+            lines = read_lines(page)
+        except (RuntimeError, ValueError):
+            # Не пропускать возможный конкурирующий разрез.
+            return {}
+        for n, c in candidates.items():
+            controls = section_levels(lines, c.grid, c.marks)
+            if not controls:
+                continue
+            interval = confirmed_interval(c, controls, known.get(c.grid, {}))
+            if interval is None:
+                matches[n].append({})
+                continue
+            matches[n].append(
+                {
+                    "page": i + 1,
+                    "grid": c.grid,
+                    "anchor_floors": interval,
+                    "labels_pt": controls[c.top],
+                    "pairs_pt": c.pairs,
+                }
+            )
+    return {
+        n: choices[0]
+        for n, choices in matches.items()
+        if len(choices) == 1 and choices[0]
+    }

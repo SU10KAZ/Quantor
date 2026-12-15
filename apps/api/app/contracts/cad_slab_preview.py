@@ -110,6 +110,8 @@ class CadBaseSlabRead(BaseModel):
     page: int
     view: str
     mask_id: str | None = None
+    level_source: Literal["plan", "table", "section"] | None = None
+    section_page: int | None = None
     grid: str | None
     floor: int | None
     top_mm: int

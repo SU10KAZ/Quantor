@@ -3389,6 +3389,22 @@
             "title": "Holes",
             "type": "integer"
           },
+          "level_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "plan",
+                  "table",
+                  "section"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Source"
+          },
           "mask_id": {
             "anyOf": [
               {
@@ -3403,6 +3419,17 @@
           "page": {
             "title": "Page",
             "type": "integer"
+          },
+          "section_page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Page"
           },
           "thickness_mm": {
             "title": "Thickness Mm",

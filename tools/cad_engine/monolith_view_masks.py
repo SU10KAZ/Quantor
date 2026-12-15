@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from cad_monolith.plan_evidence import Line
     from cad_monolith.plan_masks import Layers
     from cad_monolith.scale import ScaleInfo
+    from monolith_levels import SectionCandidate
 
 
 class Grid(TypedDict):
@@ -36,6 +37,7 @@ class View(TypedDict):
     primary_building: NotRequired[str]
     line_confirmed_marks: NotRequired[list[str]]
     axes: Grid | None
+    marker_warnings: NotRequired[list[str]]
 
 
 def local_control(tick: Control, xs: list[float], ys: list[float]) -> bool:
@@ -196,7 +198,8 @@ def process(
     *,
     empty_sheet: bool,
     title: str = "",
-) -> dict[str, object]:
+    legacy: bool = False,
+) -> tuple[dict[str, object], SectionCandidate | None, dict[tuple[str, int], int]]:
     import monolith_axis_scale as engine
     import pymupdf
     from cad_monolith.dimension_ticks import controls
@@ -211,6 +214,7 @@ def process(
     from cad_monolith.plan_masks import MaskProfile, extract, roof_pair
     from cad_monolith.scale import load_scale, printed_scale_check
     from cad_monolith.slab_frames import slab_frames
+    from monolith_levels import section_candidate
     from shapely import box, union_all
     from shapely.geometry import Polygon
 
@@ -237,6 +241,9 @@ def process(
     directed_roi = None
     frames = None
     plan_evidence: dict[str, object] | None = None
+    candidate = None
+    anchors: dict[tuple[str, int], int] = {}
+    classifications: dict[str, ShapeEvidence] = {}
     roof = (
         roof_pair(page, windows)
         if not active and empty_sheet and kind == "horizontal"
@@ -320,14 +327,15 @@ def process(
             raise ValueError("overlapping_openings")
         if (
             layers.vertical
-            and sum(g.area for g in layers.vertical) - union_all(layers.vertical).area > 0.001
+            and sum(g.area for g in layers.vertical) - union_all(layers.vertical).area
+            > 0.001
         ):
             raise ValueError("overlapping_masks")
 
         slab_class = "foundation" if kind == "foundation" else "slab"
         slab_evidence: dict[str, object] | None = None
         if (
-            len(views) == 1
+            len(active) == 1
             and axes is not None
             and kind in ("combined", "horizontal")
             and layers.slab
@@ -336,7 +344,8 @@ def process(
             bx0, by0, bx1, by1 = view["bounds_norm"]
             plan_visual = (bx0 * w, by0 * h, bx1 * w, by1 * h)
             excl_visual = [
-                (ex0 * w, ey0 * h, ex1 * w, ey1 * h) for ex0, ey0, ex1, ey1 in exclusions
+                (ex0 * w, ey0 * h, ex1 * w, ey1 * h)
+                for ex0, ey0, ex1, ey1 in exclusions
             ]
             lines = _lines_of(page)
             tags = slab_tags(lines, plan_visual, excl_visual)
@@ -346,20 +355,54 @@ def process(
             tops_mm: dict[str, int] = {
                 str(n): ln.z_mm for n, ln in tbl.items() if ln.z_mm is not None
             }
-            if len(fl) == 1 and tags and all(t.top for t in tags):
-                direct = {
-                    t.top.z_mm
-                    for t in tags
-                    if t.top is not None and t.top.z_mm is not None
-                }
-                if len(direct) == 1:
-                    tops_mm[str(fl[0])] = direct.pop()
+            direct = {
+                t.top.z_mm for t in tags if t.top is not None and t.top.z_mm is not None
+            }
+            conflict = len(direct) > 1 or bool(tbl and direct - set(tops_mm.values()))
+            # Отсутствие отметки и несколько возможных отметок — разные случаи.
+            # Если у подписи есть конкуренты, разрез не должен выбрать за нас.
+            for tag in tags:
+                if tag.top is not None:
+                    continue
+                left, top, right, bottom = tag.label.bounds
+                if any(
+                    line.z_mm is not None
+                    and left <= (line.bounds[0] + line.bounds[2]) / 2 <= right
+                    and 0 < top - line.bounds[1] <= 2.2 * (bottom - top)
+                    for line in lines
+                ):
+                    conflict = True
+            if len(fl) == 1 and len(direct) == 1 and all(t.top for t in tags):
+                tops_mm[str(fl[0])] = next(iter(direct))
+            if conflict:
+                tops_mm.clear()
+            if (
+                len(views) == 1
+                and len(view["building_axes"]) == 1
+                and len(layers.slab) == len(thickness_mm) == 1
+                and not view.get("marker_warnings")
+                and not conflict
+                and "фрагмент" not in title.casefold()
+            ):
+                (grid_name,) = view["building_axes"]
+                anchors = {(grid_name, int(f)): z for f, z in tops_mm.items()}
+                if len(fl) == 1 and not direct and len(tags) == 1:
+                    candidate = section_candidate(
+                        grid_name,
+                        frozenset(view.get("line_confirmed_marks", [])),
+                        fl[0],
+                        thickness_mm[0],
+                        plan_visual,
+                        lines,
+                    )
             if fl or thickness_mm or tops_mm:
                 slab_evidence = {
                     "roi": view["roi"],
                     "floors": fl,
                     "thickness_mm": thickness_mm,
                     "tops_mm": tops_mm,
+                    "source": "table" if tbl else "plan" if tops_mm else None,
+                    "conflict": conflict,
                 }
                 plan_evidence = slab_evidence
 
@@ -370,10 +413,12 @@ def process(
                 if shape.is_empty or not shape.is_valid:
                     raise ValueError("invalid_polygon")
                 if view_scale_k is not None:
-                    ev = shape_evidence(
+                    evidence_shape = shape_evidence(
                         shape, layers.openings, view_scale_k, params, slab_bounds
                     )
-                    classified_verticals.append((ev.kind, shape, ev))
+                    classified_verticals.append(
+                        (evidence_shape.kind, shape, evidence_shape)
+                    )
                 else:
                     classified_verticals.append(("vertical", shape, None))
 
@@ -382,6 +427,8 @@ def process(
             ("slab_hole", layers.openings),
             ("review", [f.shape for f in layers.review]),
         ]
+        if legacy:
+            groups.insert(1, ("vertical", layers.vertical))
         if directed_roi is not None and kind == "horizontal":
             from cad_monolith.plan_masks import control_window
 
@@ -408,9 +455,15 @@ def process(
                     details["roof_without_parapets"] = True
                 if key == "slab" and layers.key_corner:
                     details["key_corner_cells"] = layers.key_corner.cells
-                if key == "slab" and slab_evidence is not None:
+                if key == "slab" and slab_evidence is not None and not legacy:
                     details["thickness"] = slab_evidence["thickness_mm"]
                     details["tops"] = slab_evidence["tops_mm"]
+                if key == "vertical" and layers.hatch_match:
+                    details["verified_hatch"] = True
+                    details["legend_conflict"] = (
+                        layers.hatch_match.sample_gray
+                        != layers.hatch_match.color_sample_gray
+                    )
                 if key == "review":
                     f = layers.review[index]
                     details.update(reason=f.reason, origin=f.origin)
@@ -424,10 +477,15 @@ def process(
                 )
                 counts[key] += 1
         vert_indices: Counter[str] = Counter()
-        for cls_name, shape, ev in classified_verticals:
+        for position, (cls_name, shape, ev) in enumerate(classified_verticals):
+            if legacy:
+                if ev is not None:
+                    classifications[f"{view['roi']}-vertical-{position}"] = ev
+                continue
             idx = vert_indices[cls_name]
             vert_indices[cls_name] += 1
-            details = {"index": idx, "roi": view["roi"]}
+            # Ссылки lower_index адресуют все вертикали вида, независимо от класса.
+            details = {"index": position, "roi": view["roi"]}
             if ev is not None:
                 details["classification"] = asdict(ev)
             if layers.hatch_match:
@@ -447,13 +505,22 @@ def process(
             counts[cls_name] += 1
     if not items:
         raise ValueError("no_view_masks")
-    return {
+    result: dict[str, object] = {
         "status": "ok",
         "elements": items,
         "totals": {key: {"n": n} for key, n in counts.items()},
         "scale": single_scale,
         "axes": views[0]["axes"] if single_scale else None,
         "diagnostics": {
+            **(
+                {
+                    "vertical_classes": {
+                        key: asdict(ev) for key, ev in classifications.items()
+                    }
+                }
+                if classifications
+                else {}
+            ),
             **({"directed_roi": directed_roi} if directed_roi is not None else {}),
             **({"slab_frames": asdict(frames)} if frames is not None else {}),
             **({"plan_evidence": plan_evidence} if plan_evidence is not None else {}),
@@ -464,12 +531,14 @@ def process(
         },
         "sources": sorted(sources),
     }
+    return result, candidate, anchors
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("pdf", "generators", "params", "masks", "axes", "exclusions", "out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--legacy-pages", type=int, nargs="*", default=[])
     args = parser.parse_args()
     sys.path[:0] = [
         str(Path(__file__).resolve().parent),
@@ -478,6 +547,7 @@ def main() -> None:
     import pymupdf
     from cad_monolith import line_plans
     from cad_monolith.params import load_params
+    from monolith_levels import check_sections
     from shapely.errors import ShapelyError
 
     params = load_params(args.params)
@@ -492,6 +562,8 @@ def main() -> None:
     ):
         raise ValueError("different_input")
     pages = {p["page"]: p for p in masks["pages"]}
+    candidates: dict[int, SectionCandidate] = {}
+    anchors: dict[str, dict[int, list[int]]] = {}
     with pymupdf.open(args.pdf) as pdf:
         for record in axes["pages"]:
             n = record["page"]
@@ -505,7 +577,7 @@ def main() -> None:
             if line_plans.is_line_plan(page):
                 continue
             try:
-                updated = process(
+                updated, candidate, known = process(
                     pdf,
                     page,
                     params,
@@ -515,10 +587,15 @@ def main() -> None:
                     empty_sheet=not pages[n]["elements"]
                     and pages[n]["status"] in ("no_plan", "scale_unconfirmed"),
                     title=str(record["sheet"].get("title") or ""),
+                    legacy=n in args.legacy_pages,
                 )
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
                 pages[n]["diagnostics"]["view_fallback"] = str(error)[:100]
             else:
+                if candidate is not None:
+                    candidates[n] = candidate
+                for (grid, floor), top in known.items():
+                    anchors.setdefault(grid, {}).setdefault(floor, []).append(top)
                 mode = (
                     "revit_raster_tiles"
                     if updated["sources"] == ["tiles"]
@@ -529,6 +606,13 @@ def main() -> None:
                     "page": n,
                     "sheet": {**record["sheet"], "mode": mode},
                 }
+        for n, proof in check_sections(
+            pdf, set(pages), anchors, candidates, _lines_of
+        ).items():
+            c = candidates[n]
+            ev = pages[n]["diagnostics"]["plan_evidence"]
+            ev["tops_mm"][str(c.floor)] = c.top
+            ev.update(source="section", section=proof)
     masks["pages"] = list(pages.values())
     args.out.write_text(
         json.dumps(masks, ensure_ascii=False, allow_nan=False, separators=(",", ":")),

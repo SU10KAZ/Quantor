@@ -314,6 +314,21 @@ async def schedule(
                 "row_versions": _row_versions(rows),
                 "edited_pages": sorted(edited),
             }
+            # В ранних авторазборах все вертикали хранились единым классом.
+            # Для них сохраняем исходный порядок, идентификаторы и байты масок;
+            # новые признаки остаются в диагностике задания. SHA проверяется как обычно.
+            prior = cad_service.current_result(published)
+            if "legacy_view_pages" in prior:
+                legacy = _int_pages(prior["legacy_view_pages"])
+            elif any("vertical" in row.counts for row in rows) and not any(
+                row.counts.keys()
+                & {"column", "pillar", "wall", "core_candidate", "perimeter_review"}
+                for row in rows
+            ):
+                legacy = _int_pages(prior.get("model_pages"))
+            else:
+                legacy = set()
+            refresh["legacy_view_pages"] = sorted(legacy)
         elif rows:
             raise DomainError(
                 ErrorCode.CAD_RESULT_NOT_READY, "Авторазбор доступен для нового тома КР"

@@ -358,9 +358,10 @@ def _grid_plan(
     if "фрагмент" in (page.sheet.title or "").casefold():
         return [], [], "Требуется проверка стыков фрагментов"
     views = diag.region_candidates
-    if len(views) != 1:
+    active = [v for v in views if v.axes is not None]
+    if len(active) != 1:
         return [], [], "Несколько видов на листе: проверьте границы и масштаб"
-    cand = views[0]
+    (cand,) = active
     if len(cand.building_axes) == 0:
         return [], [], "Проверьте сетку осей вида"
     if len(cand.building_axes) > 1:
@@ -372,11 +373,13 @@ def _grid_plan(
     slab = slabs[0]
     if slab.details.get("roi") != cand.roi or slab.details.get("view") != view:
         return [], [], "Нет однозначной привязки плиты к виду"
-    scale = diag.view_scales.get(f"{cand.roi}.{grid}") or page.scale
+    scale = diag.view_scales.get(f"{cand.roi}.{grid}")
     if (
         scale is None
         or not scale.confirmed
         or scale.source not in ("axis_grid", "dimension_chains")
+        or (scale.source == "dimension_chains" and scale.engine_status != "dimension_checks_passed")
+        or (page.scale is not None and page.scale != scale)
         or scale.mm_per_pt is None
         or not 0 < scale.mm_per_pt <= 100000
     ):
@@ -386,11 +389,36 @@ def _grid_plan(
         return [], [], "Нет парной марки верха и толщины"
     if len(ev.thickness_mm) > 1:
         return [], [], "Несколько толщин: проверьте границы зон"
+    if ev.conflict:
+        return [], [], "Противоречивые отметки на плане или в таблице"
+    if any(e.details.get("reason") == "adjacent_fill" for e in page.elements):
+        return [], [], "Проверьте границы соседней заливки"
     if not ev.floors:
         return [], [], "Нет этажей в заголовке плана"
-    if any(str(fl) not in ev.tops_mm for fl in ev.floors):
+    if sorted(ev.floors) != ev.floors or set(ev.tops_mm) != {str(fl) for fl in ev.floors}:
         return [], [], "Нет единой проверенной отметки"
     level_values = [ev.tops_mm[str(fl)] for fl in ev.floors]
+    if ev.source == "section" or ev.section is not None:
+        proof = ev.section
+        if (
+            ev.source != "section"
+            or not proof
+            or proof.grid != grid
+            or proof.page == page.page
+            or len(ev.floors) != 1
+            or not proof.anchor_floors[0] < ev.floors[0] < proof.anchor_floors[1]
+            or len(set(proof.pairs_pt)) < 2
+            or proof.labels_pt[0][2] >= proof.labels_pt[1][0]
+        ):
+            return [], [], "Проверьте привязку контрольного разреза"
+    if page.sheet.title_elevations:
+        title_levels = {
+            round(mark["value_m"] * 1000)
+            for mark in page.sheet.title_elevations
+            if isinstance(mark, dict) and type(mark.get("value_m")) in (float, int)
+        }
+        if title_levels != set(level_values):
+            return [], [], "Отметка в заголовке не совпадает с планом"
     if len(level_values) > 1 and any(a >= b for a, b in itertools.pairwise(level_values)):
         return [], [], "Нет единой проверенной отметки"
     built: list[CadBaseSlabRead] = []
@@ -400,7 +428,11 @@ def _grid_plan(
             return [], [], row
         row.grid = grid
         row.floor = fl
+        row.level_source = ev.source
+        row.section_page = ev.section.page if ev.section else None
         built.append(row)
+    if len(views) != 1:
+        return [], built if len(built) == 1 else [], "Проверьте границы вида: есть план без осей"
     if cand.marker_warnings:
         if len(built) == 1:
             return [], built, "Замечания к осям"
@@ -453,6 +485,26 @@ def _plans(
                 excluded[str(r.page)] = "Повтор этажа в корпусе"
             elif len(grid_level_pages[(r.grid, r.top_mm, round(r.area_m2, 4))]) > 1:
                 excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
+    # Опорный план мог не пройти проверку осей, повторов или полной модели.
+    # Разрез не должен стать единственным основанием для назначения этажа.
+    anchors = {
+        (r.grid, r.floor): r.top_mm
+        for r in rows
+        if str(r.page) not in excluded and r.level_source in ("plan", "table")
+    }
+    for page in data.pages:
+        ev = page.diagnostics.plan_evidence
+        if not ev or not ev.section or str(page.page) in excluded:
+            continue
+        lo, hi = ev.section.anchor_floors
+        lower = anchors.get((ev.section.grid, lo))
+        upper = anchors.get((ev.section.grid, hi))
+        if (
+            lower is None
+            or upper is None
+            or not all(lower < z < upper for z in ev.tops_mm.values())
+        ):
+            excluded[str(page.page)] = "Нет двух опорных этажей для контрольного разреза"
     return [r for r in rows if str(r.page) not in excluded], excluded, review
 
 
@@ -579,7 +631,9 @@ async def estimate(
         job_id=job_id,
         source_sha256=revision.source_sha256,
         inputs_sha256=sha,
-        mode="floor_assembly" if bundle and bundle.slabs else "single_plan",
+        mode="floor_assembly"
+        if (bundle and bundle.slabs) or (rows and all(r.floor is not None for r in rows))
+        else "single_plan",
         accepted=False,
         rows=rows,
         excluded=excluded,

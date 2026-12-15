@@ -59,8 +59,10 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
             "Внутренние кольца",
             "Нетто, м²",
             "Плита, м³",
+            "Источник отметки",
+            "Разрез, стр. PDF",
         ],
-        [9, 12, 12, 16, 10, 15, 17, 22, 18, 18],
+        [9, 12, 12, 16, 10, 15, 17, 22, 18, 18, 24, 20],
     )
     exclusions = _sheet(book, "Исключения", ["Том", "Лист или вид", "Причина"], [9, 18, 92])
     joints = _sheet(
@@ -139,6 +141,12 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
                     r.holes,
                     r.area_m2,
                     r.volume_m3,
+                    {
+                        "plan": "Марка плана",
+                        "table": "Таблица этажей",
+                        "section": "Сечения и разрез",
+                    }.get(r.level_source or ""),
+                    r.section_page,
                 ]
             )
         for view, reason in result.excluded.items():

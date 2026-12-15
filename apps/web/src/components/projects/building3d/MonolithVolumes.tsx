@@ -147,6 +147,7 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
                   'Кольца',
                   'Нетто, м²',
                   'Плита, м³',
+                  'Источник отметки',
                 ].map((h) => (
                   <th className="px-2 py-1" key={h}>
                     {h}
@@ -168,6 +169,19 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
                   <td className="px-2">{r.holes}</td>
                   <td className="px-2">{fmt.format(r.area_m2)}</td>
                   <td className="px-2">{fmt.format(r.volume_m3)}</td>
+                  <td className="px-2">
+                    {r.level_source === 'section' && r.section_page ? (
+                      <Button compact onClick={() => onOpen(volume.revision_id, r.section_page!)}>
+                        Разрез · стр. {r.section_page}
+                      </Button>
+                    ) : r.level_source === 'table' ? (
+                      'Таблица этажей'
+                    ) : r.level_source === 'plan' ? (
+                      'Марка плана'
+                    ) : (
+                      '—'
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -240,10 +254,10 @@ export function MonolithVolumes(props: Props) {
     <section className="min-h-0 flex-1 overflow-auto p-4 text-sm md:p-6">
       <h1 className="text-lg font-semibold">Монолит · плиты и примыкания</h1>
       <p className="my-2 max-w-4xl text-muted">
-        Предварительный расчёт. Для отдельных планов считаем один экземпляр с постоянной толщиной по
-        марке. Отверстия вычитаются по внутренним кольцам. Проверьте стыки, повторы и границы зон.
-        Для поэтажных сборок с масками отдельно показаны капители и вертикали. Фундаменты, балки,
-        лестницы и парапеты в расчёт не входят.
+        Предварительный расчёт. Типовой план повторяется только по этажам с подтверждёнными
+        отметками. Толщину по марке применяем ко всему контуру, отверстия вычитаем по внутренним
+        кольцам. Проверьте стыки, повторы и границы зон. Для поэтажных сборок с масками отдельно
+        показаны капители и вертикали. Фундаменты, балки, лестницы и парапеты в расчёт не входят.
       </p>
       <div className="my-4 flex flex-wrap items-center gap-3">
         {canStart && (
