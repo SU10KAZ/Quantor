@@ -17076,7 +17076,7 @@ export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancell
  * Реальны legacy_import и pdf_geometry_extract. Остальные объявлены как контракт и
  * не исполняются.
  */
-export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align';
+export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release';
 
 /**
  * LengthUnit
@@ -21992,6 +21992,30 @@ export type TenderBaseReleaseRead = {
      * Views
      */
     views: Array<TenderBaseViewRead>;
+};
+
+/**
+ * TenderBaseStatusRead
+ *
+ * Состояние автовыпуска и последний доступный ZIP без перечня всех видов проекта.
+ */
+export type TenderBaseStatusRead = {
+    /**
+     * Number
+     */
+    number: number | null;
+    /**
+     * Release Id
+     */
+    release_id: string | null;
+    /**
+     * State
+     */
+    state: 'waiting' | 'queued' | 'running' | 'failed' | 'released' | 'revoked';
+    /**
+     * Views Count
+     */
+    views_count: number;
 };
 
 /**
@@ -33313,6 +33337,36 @@ export type RevokeTenderBaseReleaseResponses = {
 };
 
 export type RevokeTenderBaseReleaseResponse = RevokeTenderBaseReleaseResponses[keyof RevokeTenderBaseReleaseResponses];
+
+export type ReadTenderBaseStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/tender/base/status';
+};
+
+export type ReadTenderBaseStatusErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadTenderBaseStatusError = ReadTenderBaseStatusErrors[keyof ReadTenderBaseStatusErrors];
+
+export type ReadTenderBaseStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: TenderBaseStatusRead;
+};
+
+export type ReadTenderBaseStatusResponse = ReadTenderBaseStatusResponses[keyof ReadTenderBaseStatusResponses];
 
 export type ReadTenderBuildingLayersData = {
     body?: never;

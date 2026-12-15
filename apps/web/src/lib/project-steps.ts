@@ -1,7 +1,6 @@
 import { CAD_FEATURE } from '@/lib/cad/access';
 import { CONSISTENCY_FEATURE } from '@/lib/consistency/access';
 import { MODEL_FEATURE } from '@/lib/model/model-access';
-import { TENDER_EXCHANGE_FEATURE } from '@/lib/tender/access';
 import { TENDER_VERSIONS_FEATURE } from '@/lib/tender-versions';
 
 /**
@@ -9,7 +8,7 @@ import { TENDER_VERSIONS_FEATURE } from '@/lib/tender-versions';
  * Шаг закрытого флагом раздела не показывается; номера считаются по видимым шагам.
  */
 
-export type ProjectStepKey = 'documents' | 'building' | 'model' | 'base';
+export type ProjectStepKey = 'documents' | 'building' | 'model';
 
 export interface IProjectStep {
   readonly key: ProjectStepKey;
@@ -51,14 +50,6 @@ export const projectSteps = (projectId: string, features: Features): IProjectSte
           title: 'Модель здания',
           hint: 'из IFC; утвердите версию',
           href: `${base}/model`,
-        }
-      : null,
-    on(features, TENDER_EXCHANGE_FEATURE)
-      ? {
-          key: 'base',
-          title: 'Обмен с TENDER',
-          hint: 'база объекта, расчёты и токены',
-          href: `${base}/calcs?tab=base`,
         }
       : null,
   ];

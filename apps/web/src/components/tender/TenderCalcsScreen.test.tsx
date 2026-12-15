@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as queries from '@/lib/queries';
 import * as session from '@/lib/session';
 
+import { ProjectBaseStatus } from '../projects/ProjectBaseStatus';
 import { BaseTab } from './BaseTab';
 import { CalcsTab } from './CalcsTab';
 import { TenderCalcsScreen } from './TenderCalcsScreen';
@@ -46,6 +47,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   readTenderCalcVersion: vi.fn(),
   withdrawTenderCalcVersion: vi.fn(),
   listTenderBaseReleases: vi.fn(),
+  readTenderBaseStatus: vi.fn(),
   listTenderBaseCandidates: vi.fn(),
   createTenderBaseRelease: vi.fn(),
   revokeTenderBaseRelease: vi.fn(),
@@ -382,6 +384,51 @@ describe('раздел «Расчёты»', () => {
   });
 });
 
+describe('база в карточке проекта', () => {
+  it('показывает результат и скачивание без запроса на выпуск', async () => {
+    permissions(['tender.calc.read']);
+    vi.mocked(client.readTenderBaseStatus).mockImplementation(() =>
+      ok({ state: 'released', release_id: 'rel-3', number: 3, views_count: 7 }),
+    );
+    mountWith(<ProjectBaseStatus projectId="p-1" />);
+    expect(await screen.findByText('№3 · видов: 7')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Скачать ZIP' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/tender/base/releases/rel-3/download'),
+    );
+    expect(screen.getByRole('link', { name: 'История выпусков' })).toHaveAttribute(
+      'href',
+      '/projects/p-1/calcs?tab=base',
+    );
+    expect(client.createTenderBaseRelease).not.toHaveBeenCalled();
+  });
+
+  it('при ожидании сетки объясняет условие и не предлагает скачать пустой пакет', async () => {
+    permissions(['tender.calc.read']);
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'tender.exchange': true });
+    vi.mocked(client.readTenderBaseStatus).mockImplementation(() =>
+      ok({ state: 'waiting', release_id: null, number: null, views_count: 0 }),
+    );
+    mountWith(<ProjectBaseStatus projectId="p-1" />);
+    expect(await screen.findByText(/База появится автоматически/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Скачать/ })).toBeNull();
+  });
+
+  it('не запрашивает базу без права чтения или при выключенном обмене', () => {
+    permissions([]);
+    const view = mountWith(<ProjectBaseStatus projectId="p-1" />);
+    expect(screen.getByRole('link', { name: 'Доступ к TENDER' })).toHaveAttribute(
+      'href',
+      '/projects/p-1/calcs?tab=tokens',
+    );
+    view.unmount();
+    permissions(['tender.calc.read']);
+    vi.mocked(queries.useFeatures).mockReturnValue({});
+    expect(mountWith(<ProjectBaseStatus projectId="p-1" />).container).toBeEmptyDOMElement();
+    expect(client.readTenderBaseStatus).not.toHaveBeenCalled();
+  });
+});
+
 describe('раздел «База объекта»', () => {
   it('выпуски и кнопки по праву; без права «Выпустить» нет', async () => {
     permissions(['tender.calc.read']);
@@ -391,7 +438,7 @@ describe('раздел «База объекта»', () => {
       'href',
       expect.stringContaining('/tender/base/releases/rel-1/download'),
     );
-    expect(screen.queryByRole('button', { name: 'Выпустить базу' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Выпустить вручную' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Отозвать' })).not.toBeInTheDocument();
   });
 
@@ -399,7 +446,7 @@ describe('раздел «База объекта»', () => {
     permissions(['tender.calc.read', 'tender.base.release']);
     vi.mocked(client.createTenderBaseRelease).mockImplementation(() => ok(release({ number: 4 })));
     mountWith(<BaseTab projectId="p-1" />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Выпустить базу' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Выпустить вручную' }));
     const dialog = await screen.findByRole('dialog');
     const first = await within(dialog).findByRole('checkbox', { name: 'Включить: Этажи 1' });
     expect(first).toBeChecked();

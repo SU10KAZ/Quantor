@@ -38,7 +38,15 @@ from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import AiPromptVersion, DocumentRevision, Job, Project
-from app.services import ai_loop, cad, cad_ai_feedback, cad_ai_memory, cad_remarks, jobs
+from app.services import (
+    ai_loop,
+    cad,
+    cad_ai_feedback,
+    cad_ai_memory,
+    cad_remarks,
+    jobs,
+    tender_base_auto,
+)
 from app.services.cad_walls import WALLS_JSON
 from app.storage.base import ObjectStorage
 
@@ -507,7 +515,11 @@ async def execute_ai_review(
         # Роль «координация»: пары осей этажа и эталона «Здания», свой пакет, схема и CLI.
         from app.cad_worker.ai_coordination import execute_ai_coordination  # цикл модулей
 
-        return await execute_ai_coordination(session, job, storage, settings)
+        done = await execute_ai_coordination(session, job, storage, settings)
+        coordination = done.payload.get("ai_coordination")
+        if isinstance(coordination, dict) and coordination.get("status") == "ok":
+            await tender_base_auto.enqueue_after_grid(session, done, settings)
+        return done
     owner, attempt = job.worker_id, job.attempt
     await jobs.start(session, job=job, stage="cad_ai_review")
     await session.commit()

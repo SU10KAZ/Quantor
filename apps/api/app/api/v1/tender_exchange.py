@@ -22,6 +22,7 @@ from app.contracts.tender_exchange import (
     TenderBaseCandidatesRead,
     TenderBaseReleaseCreate,
     TenderBaseReleaseRead,
+    TenderBaseStatusRead,
     TenderBuildingLayersRead,
     TenderCalcsRead,
     TenderCalcVersionRead,
@@ -36,7 +37,7 @@ from app.errors import ErrorCode, http_error, not_found
 from app.models import Project, TenderBaseRelease, TenderCalc, TenderCalcVersion
 from app.services import audit as audit_service
 from app.services import projects as projects_service
-from app.services import tender_base, tender_calc, tender_calc_import
+from app.services import tender_base, tender_base_auto, tender_calc, tender_calc_import
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 router = APIRouter(
@@ -98,6 +99,19 @@ async def _stream_package(storage: ObjectStorage, key: str, filename: str, sha25
 
 
 @router.get(
+    "/base/status",
+    response_model=TenderBaseStatusRead,
+    summary="Автовыпуск базы объекта и последний доступный выпуск",
+    dependencies=[require(Permission.TENDER_CALC_READ)],
+)
+async def read_tender_base_status(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep
+) -> TenderBaseStatusRead:
+    project = await _project(session, context, project_id)
+    return await tender_base_auto.read_status(session, project)
+
+
+@router.get(
     "/base/candidates",
     response_model=TenderBaseCandidatesRead,
     summary="Виды проекта, которые можно включить в выпуск базы (этажи «Здания»)",
@@ -128,30 +142,10 @@ async def create_tender_base_release(
     settings: SettingsDep,
 ) -> TenderBaseReleaseRead:
     project = await _project(session, context, project_id)
-    release, _author = await tender_base.create_release(
-        session, storage, settings, context=context, project=project, body=body
+    release = await tender_base.create_release(
+        session, storage, settings, actor=context, project=project, body=body
     )
-    try:
-        await audit_service.record(
-            session,
-            context,
-            action=AuditAction.TENDER_BASE_RELEASED,
-            resource_type="tender_base_release",
-            resource_id=str(release.id),
-            after={
-                "project_id": project.id,
-                "number": release.number,
-                "views": len(release.views),
-                "include_dxf": release.include_dxf,
-                "manifest_sha256": release.manifest_sha256,
-                "package_sha256": release.package_sha256,
-            },
-        )
-        await session.commit()
-    except Exception:
-        # Строки выпуска не будет: пакет в хранилище никому не нужен.
-        await storage.delete(release.package_key)
-        raise
+    assert release is not None
     names = await tender_base.user_names(session, [release.released_by])
     return tender_base.release_read(release, names)
 

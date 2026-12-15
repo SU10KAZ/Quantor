@@ -36,6 +36,7 @@ describe('путь проекта', () => {
       'step',
     );
     expect(within(nav).queryByRole('link', { name: /CAD по листам/ })).toBeNull();
+    expect(within(nav).queryByRole('link', { name: /TENDER/ })).toBeNull();
     expect(within(nav).getByRole('link', { name: /Здание/ })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByRole('link', { name: 'Каркас здания' })).toHaveAttribute(
       'href',
@@ -52,7 +53,7 @@ describe('путь проекта', () => {
   });
 
   it('последний шаг - кнопки «Дальше» нет', () => {
-    const { container } = render(<ProjectNextStep projectId="p1" current="base" />);
+    const { container } = render(<ProjectNextStep projectId="p1" current="model" />);
     expect(container).toBeEmptyDOMElement();
   });
 });

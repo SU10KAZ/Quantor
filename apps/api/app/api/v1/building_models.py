@@ -48,6 +48,7 @@ from app.services import building_models as models_service
 from app.services import model_import as import_service
 from app.services import model_package as qmp
 from app.services import projects as projects_service
+from app.services import tender_base_auto
 
 router = APIRouter(
     prefix="/projects/{project_id}/model",
@@ -228,12 +229,16 @@ async def approve_model_version(
     body: ModelApprove,
     session: SessionDep,
     context: AuthDep,
+    settings: SettingsDep,
 ) -> ModelVersionDetail:
     version = await _version(session, context, project_id, version_id, lock=True)
     await models_service.approve_version(
         session, version, user_id=context.principal.user_id, comment=body.comment
     )
     await _audit(session, context, AuditAction.MODEL_VERSION_APPROVED, version)
+    await tender_base_auto.enqueue_project(
+        session, settings, workspace_id=context.tenant, project_id=project_id
+    )
     await session.commit()
     return await _detail(session, version)
 

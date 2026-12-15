@@ -57,7 +57,7 @@ from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import DocumentRevision, Job
 from app.services import cad as cad_service
-from app.services import cad_monolith, cad_pins, cad_progress
+from app.services import cad_monolith, cad_pins, cad_progress, tender_base_auto
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
     SheetRegionContext,
@@ -1700,4 +1700,7 @@ async def execute_cad_monolith(
         outcome="succeeded",
         result_status=cad_monolith.RESULT_READY,
     )
-    return await jobs_service.succeed(session, job=job, payload={"cad_result": result})
+    done = await jobs_service.succeed(session, job=job, payload={"cad_result": result})
+    if set(axes_pages).intersection(scaled_pages):
+        await tender_base_auto.enqueue_after_grid(session, done, settings)
+    return done

@@ -33664,7 +33664,8 @@
           "sheet_passport_extract",
           "doc_questions_search",
           "sheet_register_extract",
-          "plan_align"
+          "plan_align",
+          "tender_base_release"
         ],
         "title": "JobType",
         "type": "string"
@@ -43036,6 +43037,58 @@
           "revoked_by_name"
         ],
         "title": "TenderBaseReleaseRead",
+        "type": "object"
+      },
+      "TenderBaseStatusRead": {
+        "description": "Состояние автовыпуска и последний доступный ZIP без перечня всех видов проекта.",
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "release_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Id"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "queued",
+              "running",
+              "failed",
+              "released",
+              "revoked"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "views_count": {
+            "title": "Views Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "release_id",
+          "number",
+          "views_count"
+        ],
+        "title": "TenderBaseStatusRead",
         "type": "object"
       },
       "TenderBaseViewRead": {
@@ -62199,6 +62252,49 @@
           }
         },
         "summary": "Отозвать выпуск базы: новые расчёты по нему не принимаются",
+        "tags": [
+          "tender-exchange"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/tender/base/status": {
+      "get": {
+        "operationId": "read_tender_base_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenderBaseStatusRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Автовыпуск базы объекта и последний доступный выпуск",
         "tags": [
           "tender-exchange"
         ]

@@ -7,6 +7,7 @@ import { Suspense, use, useMemo, useRef, useState, ViewTransition } from 'react'
 import { CadQueuePopover } from '@/components/projects/CadQueuePopover';
 import { DocumentPipelinePanel } from '@/components/projects/DocumentPipelinePanel';
 import { DocumentSections } from '@/components/projects/DocumentSections';
+import { ProjectBaseStatus } from '@/components/projects/ProjectBaseStatus';
 import { ProjectSteps } from '@/components/projects/ProjectSteps';
 import { UploadFilesDialog } from '@/components/projects/UploadFilesDialog';
 import { TopBar } from '@/components/shell/TopBar';
@@ -318,6 +319,7 @@ const ProjectPage = ({ params }: IPageProps) => {
             ref={panelRef}
             className="min-w-0 scroll-mt-[var(--s-6)] lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:[&>section]:flex-1"
           >
+            <ProjectBaseStatus projectId={projectId} />
             {selected ? (
               <DocumentPipelinePanel
                 key={selected.id}

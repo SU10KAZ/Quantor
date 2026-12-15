@@ -595,6 +595,15 @@ class TenderBaseReleaseCreate(BaseModel):
     comment: str = Field(default="", max_length=1000)
 
 
+class TenderBaseStatusRead(BaseModel):
+    """Состояние автовыпуска и последний доступный ZIP без перечня всех видов проекта."""
+
+    state: Literal["waiting", "queued", "running", "failed", "released", "revoked"]
+    release_id: UUID | None
+    number: int | None
+    views_count: int
+
+
 class TenderBaseReleaseRead(BaseModel):
     id: UUID
     project_id: UUID

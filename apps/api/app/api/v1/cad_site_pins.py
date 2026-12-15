@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, status
 
-from app.api.v1.deps import AuthDep, SessionDep, require, require_feature
+from app.api.v1.deps import AuthDep, SessionDep, SettingsDep, require, require_feature
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad_site_pins import (
@@ -24,7 +24,7 @@ from app.contracts.cad_site_pins import (
 )
 from app.errors import not_found
 from app.models import Project
-from app.services import cad_site_pins
+from app.services import cad_site_pins, tender_base_auto
 from app.services import projects as projects_service
 
 router = APIRouter(tags=["cad-building3d"], dependencies=[require_feature("cad.export")])
@@ -63,13 +63,20 @@ async def list_site_pins(
     dependencies=[require(Permission.DOCUMENT_UPLOAD)],
 )
 async def create_site_pin(
-    project_id: uuid.UUID, body: CadSitePinCreate, session: SessionDep, context: AuthDep
+    project_id: uuid.UUID,
+    body: CadSitePinCreate,
+    session: SessionDep,
+    context: AuthDep,
+    settings: SettingsDep,
 ) -> CadSitePinRead:
     project = await _project(session, context, project_id)
     pin = await cad_site_pins.create_pin(
         session, project=project, body=body, user_id=context.principal.user_id
     )
     result = site_pin_read(pin, await cad_site_pins.author_name(session, pin))
+    await tender_base_auto.enqueue_project(
+        session, settings, workspace_id=project.workspace_id, project_id=project.id
+    )
     await session.commit()
     return result
 
@@ -85,6 +92,7 @@ async def revoke_site_pin(
     pin_id: uuid.UUID,
     session: SessionDep,
     context: AuthDep,
+    settings: SettingsDep,
     body: Annotated[CadSitePinRevoke | None, Body()] = None,
 ) -> CadSitePinRead:
     project = await _project(session, context, project_id)
@@ -96,6 +104,9 @@ async def revoke_site_pin(
         user_id=context.principal.user_id,
     )
     result = site_pin_read(pin, await cad_site_pins.author_name(session, pin))
+    await tender_base_auto.enqueue_project(
+        session, settings, workspace_id=project.workspace_id, project_id=project.id
+    )
     await session.commit()
     return result
 

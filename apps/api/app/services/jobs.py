@@ -316,6 +316,17 @@ CLAIM_SQL = text(
          where status = 'queued'
            and job_type = any(:job_types)
            and available_at <= now()
+           -- Один снимок после всей пачки планов, включая последние ошибки и отмены.
+           and (job_type <> 'tender_base_release' or not exists (
+               select 1 from jobs source
+                where source.project_id = jobs.project_id
+                  and source.workspace_id = jobs.workspace_id
+                  and source.status in ('queued', 'running')
+                  and (source.job_type in ('cad_pdf_convert', 'cad_walls', 'cad_zones',
+                                           'cad_monolith', 'plan_align')
+                       or (source.job_type = 'cad_ai_review'
+                           and source.payload->>'role' = 'coordination'))
+           ))
          order by case when job_type = any(:urgent_types) then 0
                        when job_type = any(:heavy_types) then 2
                        else 1 end,

@@ -23,12 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.workspace import DEV_WORKSPACE_ID
-from app.domain import AuditAction, JobStatus, JobType, Role
+from app.domain import AuditAction, GeometryStatus, JobStatus, JobType, Role
 from app.main import create_app
 from app.models import (
     AuditEvent,
     CadConstructionProps,
     CadZone,
+    Document,
+    DocumentRevision,
     Job,
     Project,
     TenderBaseRelease,
@@ -36,9 +38,12 @@ from app.models import (
     TenderCalcVersion,
     Workspace,
 )
+from app.services import jobs, tender_base_auto
 from app.services import projects as projects_service
 from app.services.tender_calc_import import find_prices
+from app.worker.registry import HANDLERS
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
+from tests.test_cad_building3d import ref_axes
 from tests.test_cad_constructions_api import _ready_sheet, walls_settings
 from tests.test_cad_mep import _approve_and_queue, _parent, mep_settings
 
@@ -975,6 +980,148 @@ def walls_tools_dir(tmp_path: Path) -> Path:
     (root / "params" / "v1.json").write_text(json.dumps(PARAMS), encoding="utf-8")
     (root / "run_walls.py").write_text(STUB, encoding="utf-8")
     return root
+
+
+async def _include_plan(session: AsyncSession) -> None:
+    # _ready_sheet создаёт лист с калибровкой на заглушке PDF, без задания геометрии.
+    document = await session.scalar(select(Document))
+    revision = await session.scalar(select(DocumentRevision))
+    assert document and revision
+    document.include_in_calc_override = True
+    revision.geometry_status = GeometryStatus.READY
+    await session.commit()
+
+
+async def test_auto_base_waits_for_grid_batch_and_reuses_snapshot(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools_dir: Path,
+    tmp_path: Path,
+) -> None:
+    settings = _flags(walls_settings(walls_tools_dir, tmp_path), "tender.exchange=true")
+    runner = walls_tools_dir / "run_walls.py"
+    runner.write_text(
+        runner.read_text(encoding="utf-8").replace(
+            "out = pathlib.Path(args.out)",
+            f'doc["axes"] = {ref_axes()!r}\nout = pathlib.Path(args.out)',
+        ),
+        encoding="utf-8",
+    )
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _, _, walls_id = await _ready_sheet(api, db_session, fake_storage, settings)
+        await _include_plan(db_session)
+        source = await db_session.get(Job, uuid.UUID(walls_id))
+        assert source is not None
+        status_url = _url(project_id, "base/status")
+        assert (await api.get(status_url)).json()["state"] == "queued"
+        await tender_base_auto.enqueue_after_grid(db_session, source, settings)
+        other = await jobs.enqueue(
+            db_session,
+            job_type=JobType.CAD_WALLS,
+            workspace_id=DEV_WORKSPACE_ID,
+            project_id=uuid.UUID(project_id),
+        )
+        await db_session.commit()
+
+        async def claim() -> Job | None:
+            return await jobs.claim(
+                db_session,
+                worker_id="base-test",
+                job_types=[JobType.TENDER_BASE_RELEASE.value],
+                lease_seconds=600,
+            )
+
+        async def run() -> None:
+            job = await claim()
+            assert job is not None
+            await HANDLERS[job.job_type](db_session, job, fake_storage, settings)
+            await db_session.commit()
+            assert job.status == JobStatus.SUCCEEDED
+
+        assert await claim() is None
+        await jobs.cancel(db_session, job=other)
+        await run()
+        assert await claim() is None
+        status = (await api.get(status_url)).json()
+        assert status["state"] == "released" and status["number"] == 1
+        assert status["views_count"] == 1
+        grid = (await api.get(_url(project_id, "base/coordination.json"))).json()
+        assert grid["groups"][0]["axes"]
+        event = await db_session.scalar(
+            select(AuditEvent).where(AuditEvent.action == AuditAction.TENDER_BASE_RELEASED.value)
+        )
+        assert event and event.workspace_id == DEV_WORKSPACE_ID and event.actor_label == "Quantor"
+        for revoked in (False, True):
+            if revoked:
+                # У прежних выпусков из базы нет кэшированного хеша снимка.
+                previous = await db_session.scalar(select(TenderBaseRelease))
+                assert previous is not None
+                previous.views = [
+                    {k: v for k, v in view.items() if k != "snapshot_sha256"}
+                    for view in previous.views
+                ]
+                await db_session.commit()
+                url = _url(project_id, f"base/releases/{status['release_id']}/revoke")
+                assert (await api.post(url)).status_code == 200
+            await tender_base_auto.enqueue_after_grid(db_session, source, settings)
+            await run()
+            assert len((await api.get(_url(project_id, "base/releases"))).json()) == 1
+        assert (await api.get(status_url)).json()["state"] == "revoked"
+        assert (await api.get(status_url)).json()["release_id"] is None
+
+        # Изменившееся содержимое вида при прежнем DXF — уже другой снимок.
+        revision = await db_session.scalar(select(DocumentRevision))
+        assert revision
+        db_session.add(
+            CadZone(
+                workspace_id=DEV_WORKSPACE_ID,
+                project_id=uuid.UUID(project_id),
+                revision_id=revision.id,
+                page_index=0,
+                kind="room_apartment",
+                apartment_no="1",
+                room_mark="1",
+                name="Комната",
+                points=[[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]],
+            )
+        )
+        await tender_base_auto.enqueue_after_grid(db_session, source, settings)
+        await run()
+        updated = (await api.get(status_url)).json()
+        assert updated["number"] == 2 and updated["release_id"] != status["release_id"]
+
+
+async def test_auto_base_skips_unaligned_views_and_disabled_exchange(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools_dir: Path,
+    tmp_path: Path,
+) -> None:
+    disabled = walls_settings(walls_tools_dir, tmp_path)
+    settings = _flags(disabled, "tender.exchange=true")
+    async with build_api(make_context(), settings=disabled) as api:
+        project_id, _, _, walls_id = await _ready_sheet(api, db_session, fake_storage, disabled)
+        assert (
+            await db_session.scalar(
+                select(Job.id).where(Job.job_type == JobType.TENDER_BASE_RELEASE)
+            )
+            is None
+        )
+    async with build_api(make_context(), settings=settings) as api:
+        await _include_plan(db_session)
+        source = await db_session.get(Job, uuid.UUID(walls_id))
+        assert source is not None
+        await tender_base_auto.enqueue_after_grid(db_session, source, settings)
+        queued = await db_session.scalar(
+            select(Job).where(Job.job_type == JobType.TENDER_BASE_RELEASE)
+        )
+        assert queued is not None
+        await tender_base_auto.execute_release(db_session, queued, fake_storage, settings)
+        await db_session.commit()
+        assert (await api.get(_url(project_id, "base/status"))).json()["state"] == "waiting"
+        assert (await api.get(_url(project_id, "base/releases"))).json() == []
 
 
 async def test_base_release_builds_a_checked_package(

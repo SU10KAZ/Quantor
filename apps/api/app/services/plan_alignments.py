@@ -33,7 +33,7 @@ from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import ErrorCode, not_found
 from app.models import Job, PlanAlignment, Project, SheetPassport
-from app.services import cad_building3d, cad_views
+from app.services import cad_building3d, cad_views, tender_base_auto
 from app.services import jobs as jobs_service
 from app.services.cad_building3d import SheetRef
 from app.services.consistency.align_checks import ALIGN_CHECKS_VERSION, AlignmentView
@@ -276,7 +276,6 @@ async def execute_plan_align(
     Лист без CAD, вид без конструкций, кадра или осей задание не валят: строка с итогом
     `not_run` и причиной. Содержимое документов в итог и журнал не попадает.
     """
-    del settings  # пределы чтения JSON CAD - общие (`cad_views.read_json`)
     try:
         project_id = uuid.UUID(str(job.payload.get("project_id")))
     except ValueError:
@@ -378,6 +377,8 @@ async def execute_plan_align(
             "versions": versions(),
         },
     )
+    if counts[AlignResult.ALIGNED] or counts[AlignResult.REFERENCE]:
+        await tender_base_auto.enqueue_after_grid(session, result, settings)
     await session.commit()
     return result
 

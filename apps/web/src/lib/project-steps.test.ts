@@ -11,19 +11,13 @@ const ALL = {
 };
 
 describe('путь проекта', () => {
-  it('все разделы включены: четыре шага по порядку, у каждого адрес и подсказка', () => {
+  it('даже с TENDER в пути только три шага, у каждого адрес и подсказка', () => {
     const steps = projectSteps('p1', ALL);
-    expect(steps.map((step) => step.title)).toEqual([
-      'Документы',
-      'Здание',
-      'Модель здания',
-      'Обмен с TENDER',
-    ]);
+    expect(steps.map((step) => step.title)).toEqual(['Документы', 'Здание', 'Модель здания']);
     expect(steps.map((step) => step.href)).toEqual([
       '/projects/p1',
       '/projects/p1/building3d',
       '/projects/p1/model',
-      '/projects/p1/calcs?tab=base',
     ]);
     expect(steps.every((step) => step.hint.length > 0)).toBe(true);
   });
@@ -44,8 +38,7 @@ describe('путь проекта', () => {
     const steps = projectSteps('p1', ALL);
     expect(nextProjectStep(steps, 'documents')?.key).toBe('building');
     expect(nextProjectStep(steps, 'building')?.key).toBe('model');
-    expect(nextProjectStep(steps, 'model')?.key).toBe('base');
-    expect(nextProjectStep(steps, 'base')).toBeNull();
+    expect(nextProjectStep(steps, 'model')).toBeNull();
   });
 
   it('только CAD: после документов - «Здание»', () => {

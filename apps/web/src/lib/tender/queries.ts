@@ -8,6 +8,7 @@ import {
   listTenderBaseReleases,
   listTenderCalcVersions,
   listTenderCalcs,
+  readTenderBaseStatus,
   readTenderCalcVersion,
   revokePersonalToken,
   revokeTenderBaseRelease,
@@ -18,6 +19,7 @@ import {
   type TenderBaseCandidatesRead,
   type TenderBaseReleaseCreate,
   type TenderBaseReleaseRead,
+  type TenderBaseStatusRead,
   type TenderCalcVersionRead,
   type TenderCalcVersionSummaryRead,
   type TenderCalcVersionsRead,
@@ -36,8 +38,7 @@ import { unwrap } from '@/lib/queries';
 
 /**
  * Запросы страницы «Расчёты» (ADR-0051, флаг `tender.exchange`): репозитории расчётов и их версии,
- * выпуски базы объекта, личные токены. Тяжёлого опроса нет: данные меняет человек или внешний навык,
- * обновление — при возврате на вкладку и после своих действий.
+ * выпуски базы объекта, личные токены. На странице проекта опрашивается только статус автовыпуска.
  */
 
 export const tenderKeys = {
@@ -48,6 +49,7 @@ export const tenderKeys = {
   version: (projectId: string, versionId: string) =>
     ['tender', projectId, 'version', versionId] as const,
   releases: (projectId: string) => ['tender', projectId, 'releases'] as const,
+  status: (projectId: string) => [...tenderKeys.releases(projectId), 'status'] as const,
   candidates: (projectId: string) => ['tender', projectId, 'candidates'] as const,
   tokens: ['tender', 'personal-tokens'] as const,
 };
@@ -128,6 +130,21 @@ export const useWithdrawTenderVersion = (
 };
 
 /* ------------------------------------------------------------------ база объекта */
+
+export const useTenderBaseStatus = (
+  projectId: string,
+  enabled: boolean,
+): UseQueryResult<TenderBaseStatusRead> =>
+  useQuery({
+    queryKey: tenderKeys.status(projectId),
+    enabled,
+    queryFn: async () =>
+      unwrap(await readTenderBaseStatus({ throwOnError: true, path: { project_id: projectId } })),
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state === 'queued' || state === 'running' ? 3000 : 30_000;
+    },
+  });
 
 export const useTenderBaseReleases = (
   projectId: string,

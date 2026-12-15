@@ -109,14 +109,10 @@ export const BaseTab: FC<ITabProps> = ({ projectId }) => {
     <div className="flex flex-col gap-[var(--s-5)]">
       <div className="flex flex-wrap items-center gap-[var(--s-4)]">
         <p className="m-0 max-w-[70ch] flex-1 basis-[280px] text-sm text-muted">
-          База объекта — кадры листов, оси, зоны, конструкции и размещение этажей. Скачанный ZIP
-          положите в <span className="mono">TENDER/Работа/Quantor/Базы/&lt;объект&gt;/</span>.
+          Quantor выпускает базу автоматически после совмещения планов по осям. Для работы в TENDER
+          положите ZIP в <span className="mono">TENDER/Работа/Quantor/Базы/&lt;объект&gt;/</span>.
         </p>
-        {canRelease && (
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            Выпустить базу
-          </Button>
-        )}
+        {canRelease && <Button onClick={() => setCreating(true)}>Выпустить вручную</Button>}
       </div>
 
       {releases.isPending && <SkeletonRows rows={4} />}
@@ -132,7 +128,7 @@ export const BaseTab: FC<ITabProps> = ({ projectId }) => {
         <EmptyState
           compact
           title="Выпусков базы пока нет"
-          description="Нужны этажи «Здания» с посчитанными конструкциями."
+          description="Нужны планы с подтверждённым масштабом и конструкциями, совмещённые по осям в «Здании»."
           action={
             <ButtonLink href={`/projects/${projectId}/building3d`}>Открыть «Здание»</ButtonLink>
           }

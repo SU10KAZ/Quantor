@@ -128,6 +128,7 @@ async def record(
     before: dict[str, Any] | None = None,
     after: dict[str, Any] | None = None,
     error_code: str | None = None,
+    system_workspace_id: uuid.UUID | None = None,
 ) -> AuditEvent:
     """Пишет событие в текущую транзакцию."""
     event = _event(
@@ -140,6 +141,9 @@ async def record(
         after=after,
         error_code=error_code,
     )
+    if context is None and system_workspace_id is not None:
+        event.workspace_id = system_workspace_id
+        event.actor_label = "Quantor"
     session.add(event)
     await session.flush()
     return event

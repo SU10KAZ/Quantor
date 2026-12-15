@@ -11,12 +11,14 @@ from app.api.v1.deps import (
     LimitDep,
     OffsetDep,
     SessionDep,
+    SettingsDep,
     StorageDep,
     WorkspaceDep,
     require,
 )
 from app.auth.permissions import Permission
 from app.core.config import get_settings
+from app.domain import DocumentKind
 from app.errors import ErrorCode, http_error, not_found
 from app.schemas import (
     ContentUrl,
@@ -30,6 +32,7 @@ from app.schemas import (
     SheetRead,
 )
 from app.services import documents as documents_service
+from app.services import tender_base_auto
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 
 router = APIRouter(tags=["documents"])
@@ -63,6 +66,7 @@ async def update_document(
     payload: DocumentUpdate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    settings: SettingsDep,
 ) -> DocumentRead:
     document = await documents_service.get_document(
         session, workspace_id=workspace.tenant, document_id=document_id
@@ -71,9 +75,14 @@ async def update_document(
         raise not_found("Документ")
 
     if "include_in_calc" in payload.model_fields_set:
+        included = document.include_in_calc
         await documents_service.update_document_calc_scope(
             session, document=document, include_in_calc=payload.include_in_calc
         )
+        if document.document_kind == DocumentKind.PDF and document.include_in_calc != included:
+            await tender_base_auto.enqueue_project(
+                session, settings, workspace_id=workspace.tenant, project_id=document.project_id
+            )
         await session.commit()
 
     return DocumentRead.model_validate(document)

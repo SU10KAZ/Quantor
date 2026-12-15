@@ -51,7 +51,7 @@ from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import ErrorCode
 from app.models import DocumentRevision, Job
-from app.services import ai_loop, cad_progress, cad_quality, cad_walls_zones
+from app.services import ai_loop, cad_progress, cad_quality, cad_walls_zones, tender_base_auto
 from app.services import cad as cad_service
 from app.services import cad_mep as cad_mep_service
 from app.services import cad_requeue as requeue
@@ -645,4 +645,5 @@ async def execute_cad_walls(
     done = await jobs_service.succeed(session, job=job, payload={"cad_result": result})
     # Автоход петли ИИ пилота: правщик по готовым конструкциям вида (в той же транзакции).
     await ai_loop.after_walls(session, done, settings, storage)
+    await tender_base_auto.enqueue_after_grid(session, done, settings)
     return done

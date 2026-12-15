@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from typing import IO, Any, Final
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
@@ -84,7 +84,7 @@ from app.contracts.tender_exchange import (
 )
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.domain import JobStatus, JobType
+from app.domain import AuditAction, JobStatus, JobType
 from app.errors import DomainError, ErrorCode, http_error
 from app.models import (
     Document,
@@ -93,18 +93,21 @@ from app.models import (
     TenderBaseRelease,
     UserIdentity,
 )
-from app.services import cad as cad_service
 from app.services import (
+    audit,
     cad_building3d,
     cad_building3d_assembly,
     cad_construction_store,
     cad_floor3d,
     cad_pins,
     cad_risers,
+    cad_summary,
     cad_views,
     cad_walls,
     cad_zones,
+    jobs,
 )
+from app.services import cad as cad_service
 from app.services.tender_base_coordination import (
     CoordinationFloor,
     build_coordination,
@@ -829,37 +832,62 @@ def _author_name(context: AuthContext) -> str:
     return principal.display_name or principal.email or principal.label
 
 
-async def create_release(
+async def _same_snapshot(
+    storage: ObjectStorage,
+    previous: TenderBaseRelease,
+    hashes: dict[str, str],
+    snapshot: str,
+) -> bool:
+    if not previous.views:
+        return False
+    known = previous.views[0].get("snapshot_sha256")
+    if known is not None:
+        return bool(known == snapshot)
+    # У выпусков до автовыпуска отпечатка в метаданных нет. Сравнение по манифесту
+    # защищает и старые отозванные выпуски от повторной публикации при переходе.
+    raw = await read_package_member(storage, previous.package_key, "manifest.json")
+    if raw is None or hashlib.sha256(raw).hexdigest() != previous.manifest_sha256:
+        raise DomainError(ErrorCode.CONTENT_NOT_AVAILABLE)
+    manifest = ObjectBaseManifest.model_validate_json(raw)
+    files = dict(manifest.files)
+    files.pop("coordination.ifc", None)
+    files.update({f"{view.dir}/plan.dxf": view.dxf_sha256 for view in manifest.views})
+    return hashes == files
+
+
+async def _build_release(
     session: AsyncSession,
     storage: ObjectStorage,
     settings: Settings,
     *,
-    context: AuthContext,
+    context: AuthContext | None,
     project: Project,
     body: TenderBaseReleaseCreate,
-) -> tuple[TenderBaseRelease, str | None]:
-    """Выпуск базы объекта: ZIP в хранилище и строка выпуска.
-
-    Транзакция держит блокировку проекта на время сборки: номер выпуска нужен манифесту, а два
-    параллельных выпуска одного проекта получили бы один номер. Возвращает выпуск и имя
-    выпустившего (для ответа).
-    """
-    await session.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
+    previous: TenderBaseRelease | None,
+) -> TenderBaseRelease | None:
+    """Новый ZIP и строка выпуска, прежний выпуск при совпадении или None при отсутствии сетки."""
     sources, _warnings = await load_sources(
         session, storage, workspace_id=project.workspace_id, project_id=project.id
     )
-    chosen = _select(sources, body.view_keys)
-    number = (
-        await session.scalar(
-            select(func.coalesce(func.max(TenderBaseRelease.number), 0)).where(
-                TenderBaseRelease.project_id == project.id
-            )
-        )
-        or 0
-    ) + 1
+    if context is None:
+        revisions = set(await cad_summary.latest_openable_revisions(session, project_id=project.id))
+        # Один типовой план может представлять несколько этажей. В ZIP он входит один раз.
+        aligned = {
+            source.key: source
+            for source in sources
+            if source.ready
+            and source.floor.alignment != "none"
+            and source.floor.revision_id in revisions
+        }
+        if not aligned:
+            return None
+        chosen = _select(list(aligned.values()), None)
+    else:
+        chosen = _select(sources, body.view_keys)
+    number = previous.number + 1 if previous else 1
     release_id = uuid.uuid4()
     released_at = datetime.now(UTC).replace(microsecond=0)
-    author = _author_name(context)
+    author = _author_name(context) if context else "Quantor"
 
     stored_key = package_key(project.id, release_id)
     with tempfile.TemporaryFile() as target:
@@ -910,6 +938,19 @@ async def create_release(
         # Координационный файл: общая сетка осей и этажи - из тех же осей и размещения этажей.
         coordination = build_coordination(coordination_floors)
         await sink.add_bytes("coordination.json", _dump(coordination))
+        # Номер, время и UUID в IFC и манифесте всегда новые. Сравниваем содержимое
+        # до их добавления, включая DXF по хешу даже при выпуске без самих чертежей.
+        hashes = {k: v for k, v in sink.files.items() if not k.endswith("/plan.dxf")}
+        hashes.update({f"views/{s.dir}/plan.dxf": s.dxf_sha256 or "" for s in chosen})
+        snapshot = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+        if context is None:
+            if not coordination.groups or any(not group.axes for group in coordination.groups):
+                await sink.close()
+                return None
+            # Отзыв не должен приводить к автоматической перепубликации того же снимка.
+            if previous and await _same_snapshot(storage, previous, hashes, snapshot):
+                await sink.close()
+                return previous
         await sink.add_bytes(
             "coordination.ifc",
             coordination_ifc(
@@ -966,13 +1007,13 @@ async def create_release(
         await storage.delete(stored_key)
         raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "хранилище приняло пакет не полностью")
 
-    release = TenderBaseRelease(
+    return TenderBaseRelease(
         id=release_id,
         workspace_id=project.workspace_id,
         project_id=project.id,
         number=number,
         comment=body.comment,
-        released_by=context.principal.user_id,
+        released_by=context.principal.user_id if context else None,
         released_at=released_at,
         include_dxf=body.include_dxf,
         views=[
@@ -983,6 +1024,8 @@ async def create_release(
                 "page_index": source.floor.page_index,
                 "view": source.floor.view,
                 "job_id": str(source.job.id),
+                "snapshot_sha256": snapshot,
+                "automatic": context is None,
                 "dxf_sha256": source.dxf_sha256,
                 "document_title": source.document_title,
                 "label": source.floor.label,
@@ -1000,9 +1043,81 @@ async def create_release(
         manifest_sha256=manifest_sha,
         size_bytes=stored.size,
     )
-    session.add(release)
-    await session.flush()
-    return release, author
+
+
+async def create_release(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    settings: Settings,
+    *,
+    actor: AuthContext | Job,
+    project: Project,
+    body: TenderBaseReleaseCreate,
+) -> TenderBaseRelease | None:
+    """Блокировка проекта общая для координатора и автовыпуска: номер нужен уже в манифесте.
+
+    Публикация, аудит и завершение фонового задания фиксируются одной транзакцией.
+    """
+    await session.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
+    previous = await session.scalar(
+        select(TenderBaseRelease)
+        .where(
+            TenderBaseRelease.workspace_id == project.workspace_id,
+            TenderBaseRelease.project_id == project.id,
+        )
+        .order_by(TenderBaseRelease.number.desc())
+        .limit(1)
+    )
+    context = actor if isinstance(actor, AuthContext) else None
+    release = await _build_release(
+        session, storage, settings, context=context, project=project, body=body, previous=previous
+    )
+    new_release = release if release is not previous else None
+    try:
+        if isinstance(actor, Job):
+            job = actor
+            owned = await session.scalar(
+                select(Job.id)
+                .where(
+                    Job.id == job.id,
+                    Job.status == JobStatus.RUNNING,
+                    Job.worker_id == job.worker_id,
+                    Job.attempt == job.attempt,
+                )
+                .with_for_update()
+            )
+            if owned is None:
+                raise DomainError(
+                    ErrorCode.JOB_LEASE_LOST, "Задание выпуска передано другому исполнителю"
+                )
+            await jobs.succeed(
+                session, job=job, payload={"release_id": str(release.id) if release else None}
+            )
+        if new_release is not None:
+            session.add(new_release)
+            await audit.record(
+                session,
+                context,
+                system_workspace_id=project.workspace_id if context is None else None,
+                action=AuditAction.TENDER_BASE_RELEASED,
+                resource_type="tender_base_release",
+                resource_id=str(new_release.id),
+                after={
+                    "project_id": project.id,
+                    "number": new_release.number,
+                    "views": len(new_release.views),
+                    "include_dxf": new_release.include_dxf,
+                    "manifest_sha256": new_release.manifest_sha256,
+                    "package_sha256": new_release.package_sha256,
+                    "automatic": context is None,
+                },
+            )
+        await session.commit()
+    except Exception:
+        if new_release is not None:
+            await storage.delete(new_release.package_key)
+        raise
+    return release
 
 
 # --------------------------------------------------------------------------- чтение и отзыв
@@ -1024,7 +1139,13 @@ def release_read(release: TenderBaseRelease, names: dict[uuid.UUID, str]) -> Ten
         project_id=release.project_id,
         number=release.number,
         comment=release.comment,
-        released_by_name=names.get(release.released_by) if release.released_by else None,
+        released_by_name=(
+            "Quantor"
+            if release.views and release.views[0].get("automatic")
+            else names.get(release.released_by)
+            if release.released_by
+            else None
+        ),
         released_at=release.released_at,
         include_dxf=release.include_dxf,
         views=[TenderBaseViewRead.model_validate(view) for view in release.views],
