@@ -77,6 +77,38 @@ class CadSiteLevelRead(BaseModel):
     note: str = Field(max_length=256)
 
 
+class CadSitePatchRead(BaseModel):
+    parts_m: list[list[list[tuple[float, float]]]] = Field(min_length=1)
+    top_mm: int
+    thickness_mm: int | None
+    source: Literal["fill", "frame", "opening", "closed_fill", "remainder_assumed", "surface"]
+
+
+class CadSiteSupportRead(BaseModel):
+    id: str
+    parts_m: list[list[list[tuple[float, float]]]] = Field(min_length=1)
+    kind: Literal["column", "vertical", "unresolved"]
+    peer: str | None
+    overlap: float
+    below: float
+    above: float
+
+
+class CadSiteProbeRead(BaseModel):
+    patches: list[CadSitePatchRead] = Field(default_factory=list)
+    supports: list[CadSiteSupportRead] = Field(default_factory=list)
+    spans_mm: list[tuple[int, int] | None] = Field(default_factory=list)
+    labels_mm: list[int] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    pages: list[int] = Field(default_factory=list)
+
+
+class CadSiteTrialRead(BaseModel):
+    accepted: Literal[False]
+    sha256: str
+    views: dict[str, CadSiteProbeRead]
+
+
 class CadMaskSiteRead(BaseModel):
     revision_id: UUID
     job_id: UUID
@@ -85,6 +117,7 @@ class CadMaskSiteRead(BaseModel):
     levels: list[CadSiteLevelRead]
     views: dict[str, CadSiteViewRead]
     accepted: Literal[False]
+    trial: CadSiteTrialRead | None = None
 
 
 class CadBuildingMasksRead(BaseModel):

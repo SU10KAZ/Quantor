@@ -2,8 +2,51 @@
 
 from dataclasses import replace
 
+import numpy as np
+import pymupdf
 from cad_monolith.plan_evidence import Line
-from monolith_levels import confirmed_interval, section_candidate, section_levels
+from monolith_levels import axis_centers, confirmed_interval, section_candidate, section_levels
+from monolith_openings import trace
+from monolith_zones import component
+
+
+def test_zone_labels_must_be_separated_by_closed_boundary() -> None:
+    gray = np.full((60, 60), 233, dtype=np.uint8)
+    gray[10:30, 10:30] = 0
+    gray[11:29, 11:29] = 233
+    seeds = [(15, 15), (15, 20), (40, 35), (40, 40)]
+    assert component(gray, seeds).sum() == 18 * 18
+    gray[10, 20] = 233
+    with np.testing.assert_raises_regex(ValueError, "ambiguous_zone"):
+        component(gray, seeds)
+
+
+def test_tile_edge_requires_stroke_fill_and_void_on_correct_side() -> None:
+    gray = np.full((200, 200), 255, dtype=np.uint8)
+    gray[:, :42] = 230
+    gray[:, 42:46] = 0
+    ring = [(10, 5), (40, 5), (40, 45), (10, 45), (10, 5)]
+    (edge,) = trace(gray, (0, 0), 4, ring, 1)
+    assert edge["position_pt"] == 11 and edge["edge"] == 3 and edge["support"] == 20
+    assert trace(gray, (0, 0), 4, ring[::-1], 1)[0]["position_pt"] == 11
+    gray[:, :42] = 255
+    assert not trace(gray, (0, 0), 4, ring, 1)
+    gray[:, :42] = 230
+    gray[:100, 42:46] = 255
+    assert not trace(gray, (0, 0), 4, ring, 1)
+
+
+def test_rotated_circles_include_details_and_require_all_occurrences() -> None:
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=200, height=300)
+        for x, y in [(30, 60), (140, 180)]:
+            page.draw_circle((x, y), 12)
+            page.insert_text((x - 6, y + 3), "1/2", fontsize=9)
+        page.set_rotation(90)
+        marks = axis_centers(page, {"1/2"})
+        assert [(round(x), round(y)) for x, y, _ in marks["1/2"]] == [(120, 140), (240, 30)]
+        page.insert_text((40, 260), "1/2", fontsize=9)
+        assert "1/2" not in axis_centers(page, {"1/2"})
 
 
 def test_missing_top_requires_separate_sections_and_the_right_building() -> None:

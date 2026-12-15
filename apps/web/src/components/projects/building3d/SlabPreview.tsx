@@ -66,7 +66,17 @@ export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
       {[...levels, ...(floor?.maskVerticals ?? [])].map((level, i) => (
         <path
           key={i}
-          className={i < levels.length ? 'text-accent' : 'text-text'}
+          className={
+            level.probe === 'disputed'
+              ? 'text-danger'
+              : level.probe === 'addition'
+                ? 'text-success'
+                : level.probe === 'thickening'
+                  ? 'text-warning'
+                  : i < levels.length
+                    ? 'text-accent'
+                    : 'text-text'
+          }
           fillRule="evenodd"
           fill="currentColor"
           fillOpacity={i < levels.length ? 0.28 : 0.85}

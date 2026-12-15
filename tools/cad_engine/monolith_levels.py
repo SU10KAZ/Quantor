@@ -47,9 +47,7 @@ def section_candidate(
     pairs = section_pairs(outside, thickness, controls)
     if not pairs or (top := pairs[0][0].z_mm) is None:
         return None
-    return SectionCandidate(
-        grid, marks, floor, top, [(a.bounds, b.bounds) for a, b in pairs]
-    )
+    return SectionCandidate(grid, marks, floor, top, [(a.bounds, b.bounds) for a, b in pairs])
 
 
 def section_levels(
@@ -74,9 +72,7 @@ def section_levels(
     if not headings:
         return {}
     axes = [
-        s
-        for s in lines
-        if s.text in marks and s.text.endswith(f"/{grid}") and s.bounds[1] > bottom
+        s for s in lines if s.text in marks and s.text.endswith(f"/{grid}") and s.bounds[1] > bottom
     ]
     rows: list[list[Line]] = []
     for axis in sorted(axes, key=lambda s: s.bounds[1]):
@@ -86,8 +82,7 @@ def section_levels(
     baselines = [
         row
         for row in rows
-        if len(row) >= 3
-        and min(s.bounds[0] for s in row) < mid < max(s.bounds[2] for s in row)
+        if len(row) >= 3 and min(s.bounds[0] for s in row) < mid < max(s.bounds[2] for s in row)
     ]
     if len(baselines) != 1:
         return {}
@@ -201,9 +196,7 @@ def check_sections(
                     "labels": {
                         str(z): [(a / w, b / h, c / w, d / h) for a, b, c, d in boxes]
                         for z, boxes in labels.items()
-                        if all(
-                            0 <= a < c <= w and 0 <= b < d <= h for a, b, c, d in boxes
-                        )
+                        if all(0 <= a < c <= w and 0 <= b < d <= h for a, b, c, d in boxes)
                     },
                 }
             )
@@ -226,11 +219,28 @@ def check_sections(
             )
     if sections is not None:
         sections.update({g: rows[0] for g, rows in found.items() if len(rows) == 1})
-    return {
-        n: choices[0]
-        for n, choices in matches.items()
-        if len(choices) == 1 and choices[0]
-    }
+    return {n: choices[0] for n, choices in matches.items() if len(choices) == 1 and choices[0]}
+
+
+def axis_centers(
+    page: pymupdf.Page, labels: set[str]
+) -> dict[str, list[tuple[float, float, float]]]:
+    """Все одноимённые векторные марки листа, включая узлы за границами вида."""
+    from cad_monolith.axis_markers import circles, region_marks
+
+    words = [w[:5] for w in page.get_text("words") if w[4] in labels]
+    rect = page.rect * page.derotation_matrix
+    marks = region_marks(words, circles(page.get_drawings()), tuple(rect))
+    result = {}
+    for label, rings in marks.items():
+        # Нельзя доказывать единственность, если один из дублей потерял круг.
+        if len(rings) != sum(w[4] == label for w in words):
+            continue
+        result[label] = sorted(
+            (b.x, b.y, b.radius) if page.rotation == 0 else (page.rect.width - b.y, b.x, b.radius)
+            for b in rings
+        )
+    return result
 
 
 def main() -> None:
@@ -242,6 +252,9 @@ def main() -> None:
     from pathlib import Path
 
     parser = argparse.ArgumentParser()
+    parser.add_argument("--axis-page", type=int)
+    parser.add_argument("--zones", action="store_true")
+    parser.add_argument("--site", type=Path)
     for arg in ("pdf", "masks", "generators", "out"):
         parser.add_argument(f"--{arg}", type=Path, required=True)
     args = parser.parse_args()
@@ -254,12 +267,55 @@ def main() -> None:
 
     bundle = json.loads(args.masks.read_bytes())
     document = bundle.get("document", bundle)
-    expected = (
-        bundle["pdf"] if "document" in bundle else document["source"]["pdf_sha256"]
-    )
+    expected = bundle["pdf"] if "document" in bundle else document["source"]["pdf_sha256"]
     with args.pdf.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("different_pdf")
+    if args.site:
+        from monolith_site import build
+
+        with pymupdf.open(args.pdf) as pdf:
+            probes = build(pdf, document["pages"], json.loads(args.site.read_bytes()))
+        with args.out.open("x", encoding="utf-8") as sink:
+            json.dump(probes, sink, allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+        return
+    if args.axis_page is not None:
+        from monolith_openings import inspect
+
+        (record,) = (p for p in document["pages"] if p["page"] == args.axis_page)
+        diag = record["diagnostics"]
+        (slab,) = (
+            e for e in record["elements"] if e.get("class", e.get("element_class")) == "slab"
+        )
+        (part,) = slab["polygons_pt"]
+        (view,) = (
+            r
+            for r in diag["region_candidates"]
+            if f"{args.axis_page}.{r['roi']}" == slab["details"]["view"]
+        )
+        names = {
+            name for r in diag["region_candidates"] for name in r.get("line_confirmed_marks", [])
+        }
+        with pymupdf.open(args.pdf) as pdf:
+            page = pdf[args.axis_page - 1]
+            if (
+                page.rotation not in (0, 90)
+                or page.rotation != diag["rotation"]
+                or [round(page.rect.width, 2), round(page.rect.height, 2)] != diag["page_size_pt"]
+            ):
+                raise ValueError("different_frame")
+            if args.zones:
+                from monolith_zones import scan
+
+                report = scan(page, view["bounds_norm"], part)
+            else:
+                report = {
+                    "centers": axis_centers(page, names),
+                    "openings": inspect(page, view["bounds_norm"], part),
+                }
+        with args.out.open("x", encoding="utf-8") as sink:
+            json.dump(report, sink, allow_nan=False)
+        return
     plans = {p["page"] for p in document["pages"]}
     grids = section_grids(
         [

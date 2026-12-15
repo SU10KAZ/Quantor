@@ -11,6 +11,7 @@ from app.contracts.cad_monolith import CadMonolithSheetRead, MonolithPagesFile
 from app.contracts.cad_slab_preview import CadMaskSourceRead
 from app.models import DocumentRevision
 from app.services.cad_mask_site import SiteLayout, assemble, automatic_floors
+from app.services.cad_site_trial import TrialFile, evidence, layout_digest
 
 
 def _page(n: int, rotation: int, start: int) -> dict[str, object]:
@@ -89,6 +90,24 @@ def test_reference_grid_is_not_a_local_origin() -> None:
     rid, jid = uuid.uuid4(), uuid.uuid4()
     result = assemble(layout, doc, rid, jid)
     assert not result.accepted and len(result.levels) == 3 and len(result.views) == 2
+    artifact = TrialFile.model_validate(
+        {
+            "revision": rid,
+            "publication": jid,
+            "pdf": layout.pdf,
+            "masks": layout.masks,
+            "layout": layout_digest(layout),
+            "inputs": "c" * 64,
+            "views": {"1.1": {"notes": ["Проверить отметку"]}},
+        }
+    )
+    assert artifact.bind(result, layout).accepted is False
+    changed = layout.model_copy(deep=True)
+    changed.levels[0].top_mm += 100
+    with pytest.raises(ValueError, match="схеме"):
+        artifact.bind(result, changed)
+    with pytest.raises(ValueError, match="схеме"):
+        artifact.bind(result.model_copy(update={"job_id": uuid.uuid4()}), layout)
     assert result.views["2.1"].slabs_m[0][0][0] == pytest.approx((6.5, -1.0))
     scale = doc.pages[1].diagnostics.view_scales["1.2"]
     scale.source = "dimension_chains"
@@ -103,6 +122,25 @@ def test_reference_grid_is_not_a_local_origin() -> None:
     region.marker_warnings.append("1/2: два центра")
     with pytest.raises(ValueError, match="Недостаточно"):
         assemble(layout, doc, rid, jid)
+
+
+def test_site_evidence_does_not_use_image_summary_as_a_schedule() -> None:
+    proof = evidence(
+        [
+            (1, uuid.uuid4(), "text", "Колонны предусмотрены сечением: 800×400 и 500х700мм."),
+            (
+                2,
+                uuid.uuid4(),
+                "image",
+                "> **Stamp:** Наименование листа: План −1 |\n"
+                "Колонны предусмотрены сечением: 200x200мм.",
+            ),
+            (3, uuid.uuid4(), "image", "**Entities:** Разрез 1-1; −0.600; +5.200"),
+        ]
+    )
+    assert proof["sizes"] == [(400, 800), (500, 700)]
+    assert proof["sections"] == {-600: [3], 5200: [3]}
+    assert proof["titles"] == {2: ["план -1"]}
 
 
 def test_automatic_floor_alignment_and_missing_storey() -> None:

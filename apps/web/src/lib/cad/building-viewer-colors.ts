@@ -8,6 +8,9 @@ export interface IBuildingViewerColors {
   readonly monolith: string;
   /** Стекло окна: тот же токен, что в 3D этажа. */
   readonly glass: string;
+  readonly addition?: string;
+  readonly disputed?: string;
+  readonly thickening?: string;
 }
 
 const FALLBACK_COLOR = 'gray';
@@ -33,5 +36,8 @@ export const readBuildingViewerColors = (): IBuildingViewerColors => {
     masonry: token('--cad-construction-masonry'),
     monolith: token('--cad-construction-monolith'),
     glass: token('--cad-layer-9'),
+    addition: token('--success'),
+    disputed: token('--danger'),
+    thickening: token('--warning'),
   };
 };

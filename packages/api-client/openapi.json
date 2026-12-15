@@ -10393,6 +10393,16 @@
             "title": "Revision Id",
             "type": "string"
           },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSiteTrialRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "views": {
             "additionalProperties": {
               "$ref": "#/components/schemas/CadSiteViewRead"
@@ -16008,6 +16018,69 @@
         "title": "CadSiteLevelRead",
         "type": "object"
       },
+      "CadSitePatchRead": {
+        "properties": {
+          "parts_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "minItems": 1,
+            "title": "Parts M",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "fill",
+              "frame",
+              "opening",
+              "closed_fill",
+              "remainder_assumed",
+              "surface"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts_m",
+          "top_mm",
+          "thickness_mm",
+          "source"
+        ],
+        "title": "CadSitePatchRead",
+        "type": "object"
+      },
       "CadSitePinCreate": {
         "additionalProperties": false,
         "description": "Две точки листа корпуса (`source`) и те же две точки листа площадки (`target`).",
@@ -16240,6 +16313,71 @@
         "title": "CadSitePoint",
         "type": "object"
       },
+      "CadSiteProbeRead": {
+        "properties": {
+          "labels_mm": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Labels Mm",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "patches": {
+            "items": {
+              "$ref": "#/components/schemas/CadSitePatchRead"
+            },
+            "title": "Patches",
+            "type": "array"
+          },
+          "spans_mm": {
+            "items": {
+              "anyOf": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Spans Mm",
+            "type": "array"
+          },
+          "supports": {
+            "items": {
+              "$ref": "#/components/schemas/CadSiteSupportRead"
+            },
+            "title": "Supports",
+            "type": "array"
+          }
+        },
+        "title": "CadSiteProbeRead",
+        "type": "object"
+      },
       "CadSiteSheetRef": {
         "additionalProperties": false,
         "description": "Лист в сборке 3D: ревизия документа, страница, вид (как в `CadBuilding3dFloorRead`).",
@@ -16266,6 +16404,108 @@
           "view"
         ],
         "title": "CadSiteSheetRef",
+        "type": "object"
+      },
+      "CadSiteSupportRead": {
+        "properties": {
+          "above": {
+            "title": "Above",
+            "type": "number"
+          },
+          "below": {
+            "title": "Below",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "column",
+              "vertical",
+              "unresolved"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "overlap": {
+            "title": "Overlap",
+            "type": "number"
+          },
+          "parts_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "minItems": 1,
+            "title": "Parts M",
+            "type": "array"
+          },
+          "peer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peer"
+          }
+        },
+        "required": [
+          "id",
+          "parts_m",
+          "kind",
+          "peer",
+          "overlap",
+          "below",
+          "above"
+        ],
+        "title": "CadSiteSupportRead",
+        "type": "object"
+      },
+      "CadSiteTrialRead": {
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "views": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadSiteProbeRead"
+            },
+            "title": "Views",
+            "type": "object"
+          }
+        },
+        "required": [
+          "accepted",
+          "sha256",
+          "views"
+        ],
+        "title": "CadSiteTrialRead",
         "type": "object"
       },
       "CadSiteViewRead": {

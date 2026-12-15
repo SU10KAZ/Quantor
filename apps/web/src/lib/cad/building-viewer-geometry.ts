@@ -58,6 +58,9 @@ export interface IViewerLevel {
   readonly shell: readonly Point2[];
   readonly holes: readonly (readonly Point2[])[];
   readonly top: number;
+  /** Перепад в пробе КР: null — только поверхность; отсутствие — толщина этажа. */
+  readonly depth?: number | null;
+  readonly probe?: 'addition' | 'disputed' | 'thickening';
 }
 
 export interface IViewerFloorSpec extends IBuildingFloorSpec {
@@ -498,15 +501,17 @@ export const extrudeLevels = (
   if (thickness !== null && !(thickness > 0)) return null;
   const parts: THREE.BufferGeometry[] = [];
   for (const level of levels) {
+    const depth = level.depth === undefined ? thickness : level.depth;
+    if (depth !== null && !(depth > 0)) continue;
     const shape = new THREE.Shape(level.shell.map(([u, v]) => new THREE.Vector2(u, v)));
     for (const hole of level.holes)
       shape.holes.push(new THREE.Path(hole.map(([u, v]) => new THREE.Vector2(u, v))));
     const geometry =
-      thickness === null
+      depth === null
         ? new THREE.ShapeGeometry(shape)
-        : new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+        : new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
     geometry.rotateX(-Math.PI / 2);
-    geometry.translate(0, level.top - (thickness ?? 0), 0);
+    geometry.translate(0, level.top - (depth ?? 0), 0);
     // Атрибуты как у слитых призм (позиция и нормали): без UV слияние не спотыкается о разный состав.
     geometry.deleteAttribute('uv');
     if (geometry.index === null) parts.push(geometry);

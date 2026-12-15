@@ -10,7 +10,17 @@ import {
 /** Меши одного этажа просмотрщика объекта: плита, слитые стены по материалам, окна, объём. */
 
 /** `sill` - подоконная часть и перемычки окон; `glass` и `glassCandidate` - стекло по принятой высоте и кандидат. */
-export type Part = 'slab' | 'monolith' | 'masonry' | 'sill' | 'glass' | 'glassCandidate' | 'volume';
+export type Part =
+  | 'slab'
+  | 'monolith'
+  | 'masonry'
+  | 'sill'
+  | 'glass'
+  | 'glassCandidate'
+  | 'volume'
+  | 'addition'
+  | 'disputed'
+  | 'thickening';
 
 export interface IFloorEntry {
   readonly key: string;
@@ -68,9 +78,18 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   const meshes = new Map<Part, FloorMesh>();
   // Участки уровней (кровля, ступенчатый этаж) - плита по ним, иначе одна плита по контуру.
   if (!spec.hideSlab) {
+    const depth = spec.surfaceOnly ? null : spec.slabTop - spec.slabBottom;
+    const caps = spec.levels.filter((level) => level.probe === 'thickening');
+    if (caps.length) {
+      const geometry = extrudeLevels(caps, depth);
+      if (geometry) meshes.set('thickening', makeMesh(geometry, spec.key));
+    }
     const slab =
       spec.levels.length > 0
-        ? extrudeLevels(spec.levels, spec.surfaceOnly ? null : spec.slabTop - spec.slabBottom)
+        ? extrudeLevels(
+            caps.length ? spec.levels.filter((level) => !level.probe) : spec.levels,
+            depth,
+          )
         : mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabBottom, spec.slabTop);
     if (slab !== null) {
       const mesh = makeMesh(slab, spec.key);
@@ -80,8 +99,11 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   }
   if (spec.maskVerticals?.length) {
     const height = spec.wallTop - spec.slabTop;
-    const geometry = extrudeLevels(spec.maskVerticals, height > 0 ? height : null);
-    if (geometry) {
+    for (const kind of ['monolith', 'addition', 'disputed'] as const) {
+      const levels = spec.maskVerticals.filter((level) => (level.probe ?? 'monolith') === kind);
+      if (!levels.length) continue;
+      const geometry = extrudeLevels(levels, height > 0 ? height : null);
+      if (!geometry) continue;
       const mesh = makeMesh(geometry, spec.key);
       if (height === 0) {
         // След лежит точно на плите: разводим буфер глубины, не меняя отметку.
@@ -90,7 +112,7 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
         mesh.material.polygonOffsetUnits = -1;
         mesh.material.side = THREE.DoubleSide;
       }
-      meshes.set('monolith', mesh);
+      meshes.set(kind, mesh);
     }
   }
   for (const material of ['monolith', 'masonry'] as const) {

@@ -252,10 +252,11 @@ export const createBuildingViewer = (
             : part === 'sill'
               ? colors.masonry
               : colors[part === 'glassCandidate' ? 'glass' : part];
-        scratch.set(base);
+        scratch.set(base ?? colors.accent);
         if (entry.underground && part === 'slab') scratch.set(colors.masonry);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
-        if (selected) scratch.copy(accentColor);
+        const probe = part === 'addition' || part === 'disputed' || part === 'thickening';
+        if (selected && !probe) scratch.copy(accentColor);
         else if (hovered) scratch.lerp(accentColor, 0.55);
         mesh.material.color.copy(scratch);
         let opacity =

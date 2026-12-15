@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker.handler import CadError, _download, _run
 from app.contracts.cad_monolith import MonolithSectionFile
-from app.contracts.cad_slab_preview import CadMaskSourceRead
+from app.contracts.cad_slab_preview import CadMaskSourceRead, CadSlabPreviewRead
 from app.core.config import Settings, get_settings
 from app.db.session import dispose_engine, get_session_factory
 from app.errors import DomainError
@@ -34,19 +35,38 @@ from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavaila
 _SCRIPT = Path(__file__).resolve().parents[4] / "tools/cad_engine/monolith_levels.py"
 
 
-def _read_result(out: Path) -> dict[str, MonolithSectionFile]:
-    if out.is_symlink() or not out.is_file() or out.stat().st_size > cad_floor_sections.MAX_BYTES:
-        raise ValueError("Нет допустимого файла разрезов")
-    return TypeAdapter(dict[str, MonolithSectionFile]).validate_json(out.read_bytes())
+def _read_result(out: Path, limit: int = cad_floor_sections.MAX_BYTES) -> bytes:
+    if out.is_symlink() or not out.is_file() or out.stat().st_size > limit:
+        raise ValueError("Нет допустимого файла диагностики")
+    return out.read_bytes()
 
 
-async def _scan(
-    settings: Settings,
+async def verified_masks(
     storage: ObjectStorage,
     revision: DocumentRevision,
     job: Job,
     source: CadMaskSourceRead,
-) -> dict[str, MonolithSectionFile]:
+) -> bytes:
+    if job.payload["stage_mode"] == "auto_masks":
+        raw = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
+    else:
+        key = cad.current_result(job)["mask_inputs_key"]
+        raw = await cad_slab_preview._bytes(storage, key, cad_mask_import.MAX_BYTES)
+    if hashlib.sha256(raw).hexdigest() != source.sha256:
+        raise ValueError("Изменился файл масок")
+    return raw
+
+
+async def scan_pdf(
+    settings: Settings,
+    storage: ObjectStorage,
+    revision: DocumentRevision,
+    raw: bytes,
+    *,
+    axis_page: int | None = None,
+    zones: bool = False,
+    site: bytes | None = None,
+) -> bytes:
     generators = cad_pins.generators_root(settings)
     python = settings.cad_engine_python.strip()
     if (
@@ -55,13 +75,6 @@ async def _scan(
         or not await asyncio.to_thread(_SCRIPT.is_file)
     ):
         raise ValueError("Требуется образ CAD-исполнителя")
-    if job.payload["stage_mode"] == "auto_masks":
-        raw = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
-    else:
-        key = cad.current_result(job)["mask_inputs_key"]
-        raw = await cad_slab_preview._bytes(storage, key, cad_mask_import.MAX_BYTES)
-    if hashlib.sha256(raw).hexdigest() != source.sha256:
-        raise ValueError("Изменился файл масок")
     if settings.cad_work_root:
         await asyncio.to_thread(
             Path(settings.cad_work_root).mkdir, mode=0o700, parents=True, exist_ok=True
@@ -70,6 +83,8 @@ async def _scan(
         root = Path(tmp)
         pdf, masks, out = root / "source.pdf", root / "masks.json", root / "sections.json"
         await asyncio.to_thread(masks.write_bytes, raw)
+        if site:
+            await asyncio.to_thread((root / "site.json").write_bytes, site)
         del raw
         await _download(storage, revision, pdf)
         code, _ = await _run(
@@ -86,13 +101,74 @@ async def _scan(
                 str(generators),
                 "--out",
                 str(out),
+                *(["--axis-page", str(axis_page)] if axis_page is not None else []),
+                *(["--zones"] if zones else []),
+                *(["--site", str(root / "site.json")] if site else []),
             ],
             limit_seconds=settings.cad_total_timeout_seconds,
             memory_limit_mb=settings.cad_max_memory_mb,
         )
         if code:
-            raise ValueError("Не удалось извлечь подписи разрезов")
+            raise ValueError("Не удалось извлечь подписи PDF")
+        if site:
+            from app.services.cad_site_trial import MAX_BYTES
+
+            return await asyncio.to_thread(_read_result, out, MAX_BYTES)
         return await asyncio.to_thread(_read_result, out)
+
+
+async def _scan(
+    settings: Settings,
+    storage: ObjectStorage,
+    revision: DocumentRevision,
+    job: Job,
+    source: CadMaskSourceRead,
+) -> dict[str, MonolithSectionFile]:
+    result = await scan_pdf(
+        settings, storage, revision, await verified_masks(storage, revision, job, source)
+    )
+    return TypeAdapter(dict[str, MonolithSectionFile]).validate_json(result)
+
+
+@dataclass(frozen=True)
+class Publication:
+    project: Project
+    revision: DocumentRevision
+    job: Job
+    source: CadMaskSourceRead
+    data: CadSlabPreviewRead
+    frames: dict[str, cad_mask_site.Projection]
+
+
+async def active_publication(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    settings: Settings,
+    project_id: UUID,
+    publication_id: UUID,
+    plans: dict[str, cad_mask_site.PlanCheck] | None = None,
+) -> Publication:
+    project = await session.get(Project, project_id)
+    if not project:
+        raise ValueError("Проект недоступен")
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    if not flags["cad.export"]:
+        raise ValueError("CAD выключен")
+    frames: dict[str, cad_mask_site.Projection] = {}
+    building = await cad_mask_import.building(
+        session, storage, project, projections=frames, plans=plans
+    )
+    data = building.preview
+    source = next((s for s in building.sources if s.job_id == publication_id), None)
+    if not data or not source or source.revision_id != data.revision_id:
+        raise ValueError("Нет действующей публикации поэтажных масок")
+    revision = await cad_slab_preview.current_revision(session, project, data.revision_id)
+    job = await session.get(Job, publication_id)
+    if not job:
+        raise ValueError("Задание недоступно")
+    return Publication(project, revision, job, source, data, frames)
 
 
 async def enrich(
@@ -104,26 +180,11 @@ async def enrich(
     *,
     dry_run: bool,
 ) -> cad_floor_sections.SectionFile:
-    project = await session.get(Project, project_id)
-    if not project:
-        raise ValueError("Проект недоступен")
-    flags = await feature_flags.as_mapping(
-        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
-    )
-    if not flags["cad.export"]:
-        raise ValueError("CAD выключен")
-    frames: dict[str, cad_mask_site.Projection] = {}
-    building = await cad_mask_import.building(session, storage, project, projections=frames)
-    data = building.preview
-    source = next((s for s in building.sources if s.job_id == publication_id), None)
-    if not data or not source or source.revision_id != data.revision_id:
-        raise ValueError("Нет действующей публикации поэтажных масок")
-    if any(p.section for p in frames.values()):
+    pub = await active_publication(session, storage, settings, project_id, publication_id)
+    if any(p.section for p in pub.frames.values()):
         raise ValueError("Разрезы уже встроены в публикацию")
-    revision = await cad_slab_preview.current_revision(session, project, data.revision_id)
-    job = await session.get(Job, publication_id)
-    if not job:
-        raise ValueError("Задание недоступно")
+    project, revision, job = pub.project, pub.revision, pub.job
+    source, data = pub.source, pub.data
     if existing := await cad_floor_sections.read(storage, project, source, data):
         return existing
     scanned = await _scan(settings, storage, revision, job, source)

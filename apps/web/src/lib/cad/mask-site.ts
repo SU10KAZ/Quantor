@@ -21,19 +21,60 @@ export const sitePlan = (
   zone: SiteZone,
   layer: MaskLayer,
   isolated: string | null,
+  trial = false,
+  unresolved = false,
+  isolatedTop: number | null = null,
 ): ScenePlan | null => {
+  const probes = trial ? site.trial?.views : undefined;
   const rows = site.levels.flatMap((r) => {
-    if (!inZone(r, zone) || (isolated ? siteKey(r) !== isolated : r.separate)) return [];
-    const slabs =
+    const patches = probes?.[r.slab_view]?.patches;
+    const supports = r.vertical_view ? probes?.[r.vertical_view] : undefined;
+    const filterTop = isolated && patches?.length ? isolatedTop : null;
+    if (!inZone(r, zone) || (isolated ? siteKey(r) !== isolated : r.separate && !patches?.length))
+      return [];
+    const base =
       layer !== 'verticals' && (zone === 'all' || r.zone === zone)
         ? (site.views[r.slab_view]?.slabs_m ?? [])
         : [];
-    const walls =
+    const slabs =
+      base.length && patches?.length
+        ? patches
+            .filter(
+              (p) => filterTop === null || (p.top_mm === filterTop && p.thickness_mm !== null),
+            )
+            .flatMap((p) =>
+              p.parts_m.map((part) => ({
+                part,
+                top: p.top_mm,
+                depth: p.thickness_mm,
+                cap: p.source === 'frame',
+              })),
+            )
+        : base.map((part) => ({ part, top: r.top_mm, depth: r.thickness_mm, cap: false }));
+    const original =
+      filterTop === null &&
       layer !== 'slabs' &&
       r.vertical_view &&
       (zone === 'all' || (r.vertical_zone ?? r.zone) === zone)
         ? (site.views[r.vertical_view]?.verticals_m ?? [])
         : [];
+    const walls = original.map((part, i) => ({
+      part,
+      span: supports?.spans_mm?.[i],
+      extra: false,
+      disputed: false,
+    }));
+    if (original.length)
+      supports?.supports?.forEach((item, i) => {
+        if (item.kind === 'unresolved' && !unresolved) return;
+        for (const part of item.parts_m)
+          walls.push({
+            part,
+            span: supports.spans_mm?.[original.length + i],
+            extra: true,
+            disputed: item.kind === 'unresolved',
+          });
+      });
     return slabs.length || walls.length ? [{ r, slabs, walls }] : [];
   });
   if (!rows.length) return null;
@@ -41,15 +82,20 @@ export const sitePlan = (
     x1 = -Infinity,
     y0 = Infinity,
     y1 = -Infinity;
-  const low = Math.min(
-    ...rows.map(({ r, slabs }) => r.top_mm - (slabs.length ? (r.thickness_mm ?? 0) : 0)),
-  );
-  const high = Math.max(
-    ...rows.map(({ r, walls }) => (walls.length ? (r.vertical_top_mm ?? r.top_mm) : r.top_mm)),
-  );
-  const zCenterMm = (low + high) / 2;
-  for (const { slabs, walls } of rows) {
-    for (const [shell] of [...slabs, ...walls]) {
+  let low = Infinity,
+    high = -Infinity;
+  for (const { r, slabs, walls } of rows) {
+    for (const { top, depth } of slabs) {
+      low = Math.min(low, top - (depth ?? 0));
+      high = Math.max(high, top);
+    }
+    for (const { span } of walls) {
+      low = Math.min(low, span?.[0] ?? r.top_mm);
+      high = Math.max(high, span?.[1] ?? r.vertical_top_mm ?? r.top_mm);
+    }
+    for (const {
+      part: [shell],
+    } of [...slabs, ...walls]) {
       for (const [x, y] of shell ?? []) {
         x0 = Math.min(x0, x);
         x1 = Math.max(x1, x);
@@ -58,6 +104,7 @@ export const sitePlan = (
       }
     }
   }
+  const zCenterMm = (low + high) / 2;
   const ring = (points: Point2[]) =>
     points.slice(0, -1).map(([x, y]): Point2 => [x - (x0 + x1) / 2, y - (y0 + y1) / 2]);
   const labels = new Map<string, ScenePlan['labels'][number]>();
@@ -66,15 +113,19 @@ export const sitePlan = (
     const slabTop = (r.top_mm - zCenterMm) / 1000;
     const wallTop =
       walls.length && r.vertical_top_mm !== null ? (r.vertical_top_mm - zCenterMm) / 1000 : slabTop;
-    const levels = slabs.map(([shell, ...holes]) => ({
+    const levels = slabs.map(({ part: [shell, ...holes], top, depth, cap }) => ({
       shell: ring(shell ?? []),
       holes: holes.map(ring),
-      top: slabTop,
+      top: (top - zCenterMm) / 1000,
+      depth: depth === null ? null : depth / 1000,
+      ...(cap ? { probe: 'thickening' as const } : {}),
     }));
-    const maskVerticals = walls.map(([shell, ...holes]) => ({
+    const maskVerticals = walls.map(({ part: [shell, ...holes], span, extra, disputed }) => ({
       shell: ring(shell ?? []),
       holes: holes.map(ring),
-      top: wallTop,
+      top: span ? (span[1] - zCenterMm) / 1000 : wallTop,
+      ...(span ? { depth: (span[1] - span[0]) / 1000 } : {}),
+      ...(extra ? { probe: disputed ? ('disputed' as const) : ('addition' as const) } : {}),
     }));
     const title =
       r.zone === 'tower' && r.grid
@@ -97,8 +148,8 @@ export const sitePlan = (
       slabTop,
       wallTop,
       volumeTop: wallTop,
-      slabBottom: slabTop - (slabs.length ? (r.thickness_mm ?? 0) : 0) / 1000,
-      surfaceOnly: r.thickness_mm === null,
+      slabBottom: levels.reduce((bottom, p) => Math.min(bottom, p.top - (p.depth ?? 0)), slabTop),
+      surfaceOnly: r.thickness_mm === null || levels.some((p) => p.depth === null),
       underground: r.zone === 'underground' && zone !== 'podium',
       levels,
       maskVerticals,

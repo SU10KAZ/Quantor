@@ -5045,6 +5045,7 @@ export type CadMaskSiteRead = {
      * Revision Id
      */
     revision_id: string;
+    trial?: CadSiteTrialRead | null;
     /**
      * Views
      */
@@ -7885,6 +7886,31 @@ export type CadSiteLevelRead = {
 };
 
 /**
+ * CadSitePatchRead
+ */
+export type CadSitePatchRead = {
+    /**
+     * Parts M
+     */
+    parts_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Source
+     */
+    source: 'fill' | 'frame' | 'opening' | 'closed_fill' | 'remainder_assumed' | 'surface';
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number | null;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+};
+
+/**
  * CadSitePinCreate
  *
  * Две точки листа корпуса (`source`) и те же две точки листа площадки (`target`).
@@ -8015,6 +8041,39 @@ export type CadSitePoint = {
 };
 
 /**
+ * CadSiteProbeRead
+ */
+export type CadSiteProbeRead = {
+    /**
+     * Labels Mm
+     */
+    labels_mm?: Array<number>;
+    /**
+     * Notes
+     */
+    notes?: Array<string>;
+    /**
+     * Pages
+     */
+    pages?: Array<number>;
+    /**
+     * Patches
+     */
+    patches?: Array<CadSitePatchRead>;
+    /**
+     * Spans Mm
+     */
+    spans_mm?: Array<[
+        number,
+        number
+    ] | null>;
+    /**
+     * Supports
+     */
+    supports?: Array<CadSiteSupportRead>;
+};
+
+/**
  * CadSiteSheetRef
  *
  * Лист в сборке 3D: ревизия документа, страница, вид (как в `CadBuilding3dFloorRead`).
@@ -8032,6 +8091,63 @@ export type CadSiteSheetRef = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadSiteSupportRead
+ */
+export type CadSiteSupportRead = {
+    /**
+     * Above
+     */
+    above: number;
+    /**
+     * Below
+     */
+    below: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'column' | 'vertical' | 'unresolved';
+    /**
+     * Overlap
+     */
+    overlap: number;
+    /**
+     * Parts M
+     */
+    parts_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Peer
+     */
+    peer: string | null;
+};
+
+/**
+ * CadSiteTrialRead
+ */
+export type CadSiteTrialRead = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Views
+     */
+    views: {
+        [key: string]: CadSiteProbeRead;
+    };
 };
 
 /**

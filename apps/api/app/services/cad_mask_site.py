@@ -281,7 +281,11 @@ def _view(
 
 
 def assemble(
-    layout: SiteLayout, document: MonolithPagesFile, revision_id: UUID, job_id: UUID
+    layout: SiteLayout,
+    document: MonolithPagesFile,
+    revision_id: UUID,
+    job_id: UUID,
+    projections: dict[str, Projection] | None = None,
 ) -> CadMaskSiteRead:
     pages = {p.page: p for p in document.pages}
     if len(pages) != len(document.pages):
@@ -298,7 +302,7 @@ def assemble(
         page = pages.get(int(key.split(".")[0]))
         if not page:
             raise ValueError("Вид из другого тома")
-        view, axes, _ = _view(page, key, reference)
+        view, axes, _ = _view(page, key, reference, projections)
         if reference is None:
             reference = axes
         views[key] = view
@@ -469,4 +473,9 @@ async def read_site(
             document = MonolithPagesFile.model_validate_json(data)
         return assemble(layout, document, revision.id, job.id)
 
-    return await asyncio.to_thread(build, snapshot)
+    from app.services import cad_site_trial
+
+    site = await asyncio.to_thread(build, snapshot)
+    with suppress(ValueError, ObjectNotFoundError):
+        site.trial = await cad_site_trial.read(storage, project, site, layout)
+    return site
