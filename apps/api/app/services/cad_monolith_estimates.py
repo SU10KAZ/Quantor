@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import math
 import re
 from collections import Counter
@@ -340,6 +341,73 @@ def _snapshot(
     return bundle
 
 
+def _grid_plan(
+    page: MonolithPageFile,
+) -> tuple[list[CadBaseSlabRead], list[CadBaseSlabRead], str | None]:
+    """Сеточный одно-видовой план из `auto_masks`: проверка осей, масштаба, отметок и толщины."""
+    slabs = [e for e in page.elements if e.element_class == "slab"]
+    if not slabs:
+        return [], [], "Нет контура плиты перекрытия или покрытия"
+    diag = page.diagnostics
+    if (
+        page.status != "ok"
+        or page.sheet.kind not in ("combined", "horizontal")
+        or diag.view_fallback
+    ):
+        return [], [], "Проверьте тип плана и границы вида"
+    if "фрагмент" in (page.sheet.title or "").casefold():
+        return [], [], "Требуется проверка стыков фрагментов"
+    views = diag.region_candidates
+    if len(views) != 1:
+        return [], [], "Несколько видов на листе: проверьте границы и масштаб"
+    cand = views[0]
+    if len(cand.building_axes) == 0:
+        return [], [], "Проверьте сетку осей вида"
+    if len(cand.building_axes) > 1:
+        return [], [], "Несколько сеток: проверьте масштаб и границы корпусов"
+    grid = next(iter(cand.building_axes))
+    view = f"{page.page}.{cand.roi}"
+    if len(slabs) != 1 or len(slabs[0].polygons_pt) != 1:
+        return [], [], "Несколько частей плиты: проверьте стыки и зоны"
+    slab = slabs[0]
+    if slab.details.get("roi") != cand.roi or slab.details.get("view") != view:
+        return [], [], "Нет однозначной привязки плиты к виду"
+    scale = diag.view_scales.get(f"{cand.roi}.{grid}") or page.scale
+    if (
+        scale is None
+        or not scale.confirmed
+        or scale.source not in ("axis_grid", "dimension_chains")
+        or scale.mm_per_pt is None
+        or not 0 < scale.mm_per_pt <= 100000
+    ):
+        return [], [], "Нет проверенного масштаба вида"
+    ev = diag.plan_evidence
+    if ev is None or ev.roi != cand.roi or not ev.thickness_mm:
+        return [], [], "Нет парной марки верха и толщины"
+    if len(ev.thickness_mm) > 1:
+        return [], [], "Несколько толщин: проверьте границы зон"
+    if not ev.floors:
+        return [], [], "Нет этажей в заголовке плана"
+    if any(str(fl) not in ev.tops_mm for fl in ev.floors):
+        return [], [], "Нет единой проверенной отметки"
+    level_values = [ev.tops_mm[str(fl)] for fl in ev.floors]
+    if len(level_values) > 1 and any(a >= b for a, b in itertools.pairwise(level_values)):
+        return [], [], "Нет единой проверенной отметки"
+    built: list[CadBaseSlabRead] = []
+    for fl in ev.floors:
+        row = _measured(page, slab, view, scale.mm_per_pt, ev.tops_mm[str(fl)], ev.thickness_mm[0])
+        if isinstance(row, str):
+            return [], [], row
+        row.grid = grid
+        row.floor = fl
+        built.append(row)
+    if cand.marker_warnings:
+        if len(built) == 1:
+            return [], built, "Замечания к осям"
+        return [], [], "Замечания к осям"
+    return built, [], None
+
+
 def _plans(
     raw: bytes, sha: str, pages: list[int], models: set[int]
 ) -> tuple[list[CadBaseSlabRead], dict[str, str], list[CadBaseSlabRead]]:
@@ -348,23 +416,43 @@ def _plans(
     data = MonolithPagesFile.model_validate_json(raw)
     if sorted(p.page for p in data.pages) != pages:
         raise ValueError("Изменился состав листов")
-    rows = []
-    excluded = {}
-    review = []
+    rows: list[CadBaseSlabRead] = []
+    excluded: dict[str, str] = {}
+    review: list[CadBaseSlabRead] = []
     for page in data.pages:
-        row = _single(page) if page.page in models else "Нет модели листа"
-        if isinstance(row, str):
-            excluded[str(page.page)] = row
-            if page.page in models:
+        if page.page not in models:
+            excluded[str(page.page)] = "Нет модели листа"
+        elif page.diagnostics.directed_roi is not None or not page.diagnostics.region_candidates:
+            row = _single(page)
+            if isinstance(row, str):
+                excluded[str(page.page)] = row
                 review.extend(_marked_zones(page))
+            else:
+                rows.append(row)
         else:
-            rows.append(row)
+            inc, rev, reason = _grid_plan(page)
+            rows.extend(inc)
+            review.extend(rev)
+            if reason is not None:
+                excluded[str(page.page)] = reason
     # Совпадение отметки и площади — повод проверить повтор, а не выбрать один лист.
-    keys = [(r.top_mm, round(r.area_m2, 4)) for r in rows]
-    counts = Counter(keys)
-    for r, key in zip(rows, keys, strict=True):
-        if counts[key] > 1:
-            excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
+    ungridded_counts = Counter((r.top_mm, round(r.area_m2, 4)) for r in rows if r.grid is None)
+    grid_floor_counts = Counter(
+        (r.grid, r.floor) for r in rows if r.grid is not None and r.floor is not None
+    )
+    grid_level_pages: dict[tuple[str, int, float], set[int]] = {}
+    for r in rows:
+        if r.grid is not None:
+            grid_level_pages.setdefault((r.grid, r.top_mm, round(r.area_m2, 4)), set()).add(r.page)
+    for r in rows:
+        if r.grid is None:
+            if ungridded_counts[(r.top_mm, round(r.area_m2, 4))] > 1:
+                excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
+        else:
+            if r.floor is not None and grid_floor_counts[(r.grid, r.floor)] > 1:
+                excluded[str(r.page)] = "Повтор этажа в корпусе"
+            elif len(grid_level_pages[(r.grid, r.top_mm, round(r.area_m2, 4))]) > 1:
+                excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
     return [r for r in rows if str(r.page) not in excluded], excluded, review
 
 

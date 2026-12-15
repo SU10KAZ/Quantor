@@ -1175,6 +1175,10 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert source["job_id"] == str(job.id)
         sheets = source["sheets"]
         assert sheets[0]["has_mask_3d"] and sheets[0]["mask_status"] == "needs_review"
+        if mode == "local":
+            assert sheets[0]["building_keys"] == ["1"]
+        elif mode in ("unnamed", "directed"):
+            assert sheets[0]["building_keys"] == []
         if not with_region:
             assert not sheets[1]["has_mask_3d"] and not sheets[1]["has_masks"]
             assert any("нет конструкций" in note for note in sheets[1]["qa_notes"])

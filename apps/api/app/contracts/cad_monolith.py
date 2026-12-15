@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -233,6 +234,64 @@ class MonolithSlabFrames(BaseModel):
     unmatched: int = Field(ge=0)
 
 
+_FLOOR_KEY_RE = re.compile(r"^[1-9]\d{0,2}$")
+
+
+class MonolithPlanEvidence(BaseModel):
+    """Свидетельства отметок, этажей и толщин для одно-видового сеточного плана КР."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    roi: int = Field(strict=True, ge=1, le=64)
+    floors: list[int] = Field(default_factory=list, max_length=64)
+    thickness_mm: list[int] = Field(default_factory=list, max_length=32)
+    tops_mm: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("floors", mode="before")
+    @classmethod
+    def _check_floors(cls, value: object) -> list[int]:
+        if not isinstance(value, list):
+            raise ValueError("floors должен быть списком")
+        seen: set[int] = set()
+        cleaned: list[int] = []
+        for item in value:
+            if type(item) is not int or not 1 <= item <= 999:
+                raise ValueError("каждый этаж должен быть целым числом от 1 до 999")
+            if item in seen:
+                raise ValueError("повторяющийся номер этажа в floors")
+            seen.add(item)
+            cleaned.append(item)
+        return cleaned
+
+    @field_validator("thickness_mm", mode="before")
+    @classmethod
+    def _check_thickness_mm(cls, value: object) -> list[int]:
+        if not isinstance(value, list):
+            raise ValueError("thickness_mm должен быть списком")
+        cleaned: list[int] = []
+        for item in value:
+            if type(item) is not int or not 10 <= item <= 9999:
+                raise ValueError("каждая толщина должна быть целым числом от 10 до 9999 мм")
+            cleaned.append(item)
+        return cleaned
+
+    @field_validator("tops_mm", mode="before")
+    @classmethod
+    def _check_tops_mm(cls, value: object) -> dict[str, int]:
+        if not isinstance(value, dict):
+            raise ValueError("tops_mm должен быть словарём")
+        if len(value) > 64:
+            raise ValueError("не более 64 отметок в tops_mm")
+        cleaned: dict[str, int] = {}
+        for key, raw_val in value.items():
+            if not isinstance(key, str) or not _FLOOR_KEY_RE.fullmatch(key):
+                raise ValueError("ключ tops_mm должен быть положительным номером этажа")
+            if type(raw_val) is not int or not -999999 <= raw_val <= 999999:
+                raise ValueError("значение tops_mm должно быть целым числом в мм")
+            cleaned[key] = raw_val
+        return cleaned
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -244,6 +303,7 @@ class MonolithDiagnosticsFile(BaseModel):
     view_fallback: str | None = None
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     slab_frames: MonolithSlabFrames | None = None
+    plan_evidence: MonolithPlanEvidence | None = None
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(

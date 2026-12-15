@@ -9,14 +9,17 @@ from io import BytesIO
 import pytest
 from httpx import AsyncClient
 from openpyxl import load_workbook
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_monolith import MonolithScaleMeta
+from app.contracts.cad_monolith import MonolithPlanEvidence, MonolithScaleMeta
+from app.contracts.cad_slab_preview import CadSlabEstimateRead
 from app.models import DocumentRevision, Sheet, Workspace
 from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
 from app.services.cad_monolith_estimates import _isolated_slabs, _line_candidate, _plans, _suggested
+from app.services.cad_slab_export import workbook
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -404,3 +407,141 @@ async def test_joint_union_upper_capital_and_gap(db_session: AsyncSession) -> No
     elements.append(elements[-1].model_copy(update={"id": "extra"}))
     with pytest.raises(ValueError, match="пересечения"):
         await cad_floor_joints.calculate(db_session, bundle, preview)
+
+
+def test_monolith_plan_evidence_validation() -> None:
+    valid = MonolithPlanEvidence(
+        roi=1, floors=[3, 4], thickness_mm=[220], tops_mm={"3": 9450, "4": 13050}
+    )
+    assert valid.floors == [3, 4] and valid.tops_mm["3"] == 9450
+    for bad in (
+        {"roi": 1, "floors": [0]},
+        {"roi": 1, "floors": [3, 3]},
+        {"roi": 1, "floors": [True]},
+        {"roi": 1, "thickness_mm": [5]},
+        {"roi": 1, "tops_mm": {"0": 1000}},
+        {"roi": 1, "tops_mm": {"-1": 1000}},
+        {"roi": 1, "tops_mm": {"1": 1000.5}},
+        {"roi": 1, "tops_mm": {"1": True}},
+        {"roi": 1, "tops_mm": {"1": float("nan")}},
+    ):
+        with pytest.raises(ValidationError):
+            MonolithPlanEvidence.model_validate(bad)
+
+
+def test_grid_plan_estimate_and_excel_export() -> None:
+    rings = json.loads(_data())["views"]["3.1"]["rings_pt"]
+
+    def grid_page(
+        n: int,
+        *,
+        grid: str = "1",
+        extra_grids: tuple[str, ...] = (),
+        floors: list[int] | None = None,
+        thickness_mm: list[int] | None = None,
+        tops_mm: dict[str, int] | None = None,
+        warnings: list[str] | None = None,
+        kind: str = "combined",
+    ) -> dict[str, object]:
+        axis = {"x_pt": {"1": 0.0}, "y_pt": {"А": 0.0}, "rotation_deg": 0}
+        building_axes = dict.fromkeys((grid, *extra_grids), axis)
+        scale = {"status": "confirmed", "source": "axis_grid", "mm_per_pt": 100.0}
+        return {
+            "page": n,
+            "status": "ok",
+            "sheet": {"kind": kind, "title": f"План этажа {n}"},
+            "diagnostics": {
+                "view_scales": {f"1.{g}": scale for g in building_axes},
+                "region_candidates": [
+                    {
+                        "roi": 1,
+                        "bounds_norm": [0.0, 0.0, 1.0, 1.0],
+                        "axes": axis,
+                        "building_axes": building_axes,
+                        "line_confirmed_marks": ["1", "А"],
+                        "marker_warnings": warnings or [],
+                    }
+                ],
+                "plan_evidence": {
+                    "roi": 1,
+                    "floors": floors if floors is not None else [3],
+                    "thickness_mm": thickness_mm if thickness_mm is not None else [220],
+                    "tops_mm": tops_mm if tops_mm is not None else {"3": 9450},
+                },
+            },
+            "elements": [
+                {
+                    "id": "1-slab-0",
+                    "class": "slab",
+                    "details": {"roi": 1, "view": f"{n}.1"},
+                    "polygons_pt": rings,
+                },
+                {
+                    "id": "1-wall-0",
+                    "class": "wall",
+                    "details": {"roi": 1, "view": f"{n}.1"},
+                    "polygons_pt": [[[[0, 0], [2, 0], [2, 5], [0, 5], [0, 0]]]],
+                },
+            ],
+        }
+
+    pages = [
+        grid_page(1, grid="1", floors=[3], tops_mm={"3": 9450}),
+        grid_page(2, grid="1", floors=[7, 8], tops_mm={"7": 23850, "8": 27450}),
+        grid_page(3, grid="2", floors=[3], tops_mm={"3": 9450}),
+        grid_page(4, grid="2", floors=[11], tops_mm={"11": 38250}, warnings=["В/2: повтор"]),
+        grid_page(5, grid="1", floors=[12], thickness_mm=[250, 350], tops_mm={"12": 41850}),
+        grid_page(6, grid="1", extra_grids=("2",), floors=[13], tops_mm={"13": 45450}),
+        grid_page(7, grid="1", floors=[14], tops_mm={}),
+        grid_page(8, grid="1", floors=[15, 16], tops_mm={"15": 52650, "16": 52650}),
+    ]
+    raw = json.dumps({"generator_version": "test", "pages": pages}).encode()
+    sha = hashlib.sha256(raw).hexdigest()
+    nums = list(range(1, len(pages) + 1))
+    rows, excluded, review = _plans(raw, sha, nums, set(nums))
+
+    assert [(r.page, r.grid, r.floor, r.top_mm) for r in rows] == [
+        (1, "1", 3, 9450),
+        (2, "1", 7, 23850),
+        (2, "1", 8, 27450),
+        (3, "2", 3, 9450),
+    ]
+    assert all(
+        r.area_m2 == pytest.approx(11.0) and r.volume_m3 == pytest.approx(2.42) for r in rows
+    )
+    assert [(r.page, r.grid, r.floor, r.volume_m3) for r in review] == [
+        (4, "2", 11, pytest.approx(2.42))
+    ]
+    assert excluded == {
+        "4": "Замечания к осям",
+        "5": "Несколько толщин: проверьте границы зон",
+        "6": "Несколько сеток: проверьте масштаб и границы корпусов",
+        "7": "Нет единой проверенной отметки",
+        "8": "Нет единой проверенной отметки",
+    }
+
+    est = CadSlabEstimateRead(
+        revision_id=uuid.uuid4(),
+        job_id=uuid.uuid4(),
+        source_sha256="a" * 64,
+        inputs_sha256=sha,
+        mode="single_plan",
+        accepted=False,
+        rows=rows,
+        excluded=excluded,
+        subtotal_m3=sum(r.volume_m3 for r in rows),
+        review_plans=review,
+    )
+    book = load_workbook(BytesIO(workbook([("veer.pdf", est)])))
+    assert "Плиты" in book.sheetnames and "Маски вне суммы" in book.sheetnames
+    assert book["Плиты"].max_row == 5
+    assert book["Маски вне суммы"].max_row == 2
+
+    dup_pages = [
+        grid_page(1, grid="1", floors=[3], tops_mm={"3": 9450}),
+        grid_page(2, grid="1", floors=[3, 4], tops_mm={"3": 9450, "4": 13050}),
+    ]
+    dup_raw = json.dumps({"generator_version": "test", "pages": dup_pages}).encode()
+    dup_rows, dup_excl, _ = _plans(dup_raw, hashlib.sha256(dup_raw).hexdigest(), [1, 2], {1, 2})
+    assert not dup_rows
+    assert dup_excl == {"1": "Повтор этажа в корпусе", "2": "Повтор этажа в корпусе"}

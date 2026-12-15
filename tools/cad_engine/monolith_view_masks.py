@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     import pymupdf
     from cad_monolith.dimension_ticks import Control
     from cad_monolith.params import Params
+    from cad_monolith.plan_evidence import Line
     from cad_monolith.plan_masks import Layers
     from cad_monolith.scale import ScaleInfo
 
@@ -171,6 +173,19 @@ def directed_view(
     )
 
 
+def _lines_of(page: pymupdf.Page) -> list[Line]:
+    import pymupdf
+    from cad_monolith.plan_evidence import Line
+
+    result: list[Line] = []
+    for block in page.get_text("dict", flags=0)["blocks"]:
+        for line in block.get("lines", []):
+            text = "".join(span["text"] for span in line["spans"]).strip()
+            rect = pymupdf.Rect(line["bbox"]) * page.rotation_matrix
+            result.append(Line(text, (rect.x0, rect.y0, rect.x1, rect.y1)))
+    return result
+
+
 def process(
     pdf: pymupdf.Document,
     page: pymupdf.Page,
@@ -180,11 +195,19 @@ def process(
     kind: str,
     *,
     empty_sheet: bool,
+    title: str = "",
 ) -> dict[str, object]:
     import monolith_axis_scale as engine
     import pymupdf
     from cad_monolith.dimension_ticks import controls
     from cad_monolith.geom import poly_rings
+    from cad_monolith.plan_evidence import (
+        ShapeEvidence,
+        floors,
+        shape_evidence,
+        slab_tags,
+        table_levels,
+    )
     from cad_monolith.plan_masks import MaskProfile, extract, roof_pair
     from cad_monolith.scale import load_scale, printed_scale_check
     from cad_monolith.slab_frames import slab_frames
@@ -213,6 +236,7 @@ def process(
     sources: set[str] = set()
     directed_roi = None
     frames = None
+    plan_evidence: dict[str, object] | None = None
     roof = (
         roof_pair(page, windows)
         if not active and empty_sheet and kind == "horizontal"
@@ -220,6 +244,7 @@ def process(
     )
     for view, win in zip(views, windows, strict=True):
         axes = view["axes"]
+        view_scale_k: float | None = None
         if axes is None:
             if (
                 active
@@ -239,6 +264,12 @@ def process(
             layers, scale, check = directed
             directed_roi = view["roi"]
             evidence[str(directed_roi)] = check
+            if (
+                scale.mm_per_pt is not None
+                and math.isfinite(scale.mm_per_pt)
+                and scale.mm_per_pt > 0
+            ):
+                view_scale_k = float(scale.mm_per_pt)
             if len(views) == 1:
                 single_scale = scale.out()
         else:
@@ -268,6 +299,13 @@ def process(
             layers = extract(
                 pdf, page, win, exclude, boxes, scales, kind, params, MaskProfile()
             )
+            if (
+                scales
+                and scales[0].mm_per_pt is not None
+                and math.isfinite(scales[0].mm_per_pt)
+                and scales[0].mm_per_pt > 0
+            ):
+                view_scale_k = float(scales[0].mm_per_pt)
             if len(views) == 1 and len(grids) == 1:
                 single_scale = scales[0].out()
         sources.add(layers.source)
@@ -280,9 +318,67 @@ def process(
             > 0.001
         ):
             raise ValueError("overlapping_openings")
+        if (
+            layers.vertical
+            and sum(g.area for g in layers.vertical) - union_all(layers.vertical).area > 0.001
+        ):
+            raise ValueError("overlapping_masks")
+
+        slab_class = "foundation" if kind == "foundation" else "slab"
+        slab_evidence: dict[str, object] | None = None
+        if (
+            len(views) == 1
+            and axes is not None
+            and kind in ("combined", "horizontal")
+            and layers.slab
+        ):
+            w, h = page.rect.width, page.rect.height
+            bx0, by0, bx1, by1 = view["bounds_norm"]
+            plan_visual = (bx0 * w, by0 * h, bx1 * w, by1 * h)
+            excl_visual = [
+                (ex0 * w, ey0 * h, ex1 * w, ey1 * h) for ex0, ey0, ex1, ey1 in exclusions
+            ]
+            lines = _lines_of(page)
+            tags = slab_tags(lines, plan_visual, excl_visual)
+            fl = floors(title)
+            thickness_mm = sorted({t.thickness_mm for t in tags})
+            tbl = table_levels(lines, fl)
+            tops_mm: dict[str, int] = {
+                str(n): ln.z_mm for n, ln in tbl.items() if ln.z_mm is not None
+            }
+            if len(fl) == 1 and tags and all(t.top for t in tags):
+                direct = {
+                    t.top.z_mm
+                    for t in tags
+                    if t.top is not None and t.top.z_mm is not None
+                }
+                if len(direct) == 1:
+                    tops_mm[str(fl[0])] = direct.pop()
+            if fl or thickness_mm or tops_mm:
+                slab_evidence = {
+                    "roi": view["roi"],
+                    "floors": fl,
+                    "thickness_mm": thickness_mm,
+                    "tops_mm": tops_mm,
+                }
+                plan_evidence = slab_evidence
+
+        classified_verticals: list[tuple[str, Polygon, ShapeEvidence | None]] = []
+        if layers.vertical:
+            slab_bounds = union_all(layers.slab).bounds if layers.slab else None
+            for shape in layers.vertical:
+                if shape.is_empty or not shape.is_valid:
+                    raise ValueError("invalid_polygon")
+                if view_scale_k is not None:
+                    ev = shape_evidence(
+                        shape, layers.openings, view_scale_k, params, slab_bounds
+                    )
+                    classified_verticals.append((ev.kind, shape, ev))
+                else:
+                    classified_verticals.append(("vertical", shape, None))
+
         groups: list[tuple[str, list[Polygon]]] = [
-            ("foundation" if kind == "foundation" else "slab", layers.slab),
-            ("vertical", layers.vertical),
+            (slab_class, layers.slab),
             ("slab_hole", layers.openings),
             ("review", [f.shape for f in layers.review]),
         ]
@@ -312,12 +408,9 @@ def process(
                     details["roof_without_parapets"] = True
                 if key == "slab" and layers.key_corner:
                     details["key_corner_cells"] = layers.key_corner.cells
-                if key == "vertical" and layers.hatch_match:
-                    details["verified_hatch"] = True
-                    details["legend_conflict"] = (
-                        layers.hatch_match.sample_gray
-                        != layers.hatch_match.color_sample_gray
-                    )
+                if key == "slab" and slab_evidence is not None:
+                    details["thickness"] = slab_evidence["thickness_mm"]
+                    details["tops"] = slab_evidence["tops_mm"]
                 if key == "review":
                     f = layers.review[index]
                     details.update(reason=f.reason, origin=f.origin)
@@ -330,6 +423,28 @@ def process(
                     }
                 )
                 counts[key] += 1
+        vert_indices: Counter[str] = Counter()
+        for cls_name, shape, ev in classified_verticals:
+            idx = vert_indices[cls_name]
+            vert_indices[cls_name] += 1
+            details = {"index": idx, "roi": view["roi"]}
+            if ev is not None:
+                details["classification"] = asdict(ev)
+            if layers.hatch_match:
+                details["verified_hatch"] = True
+                details["legend_conflict"] = (
+                    layers.hatch_match.sample_gray
+                    != layers.hatch_match.color_sample_gray
+                )
+            items.append(
+                {
+                    "id": f"{view['roi']}-{cls_name}-{idx}",
+                    "class": cls_name,
+                    "polygons_pt": [poly_rings(shape)],
+                    "details": details,
+                }
+            )
+            counts[cls_name] += 1
     if not items:
         raise ValueError("no_view_masks")
     return {
@@ -341,6 +456,7 @@ def process(
         "diagnostics": {
             **({"directed_roi": directed_roi} if directed_roi is not None else {}),
             **({"slab_frames": asdict(frames)} if frames is not None else {}),
+            **({"plan_evidence": plan_evidence} if plan_evidence is not None else {}),
             "view_scales": evidence,
             "region_candidates": views,
             "rotation": page.rotation,
@@ -398,6 +514,7 @@ def main() -> None:
                     record["sheet"]["kind"],
                     empty_sheet=not pages[n]["elements"]
                     and pages[n]["status"] in ("no_plan", "scale_unconfirmed"),
+                    title=str(record["sheet"].get("title") or ""),
                 )
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
                 pages[n]["diagnostics"]["view_fallback"] = str(error)[:100]

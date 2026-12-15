@@ -739,11 +739,22 @@ async def publish_pages(
 
         sheet_kind = normalize_sheet_kind(page_item.sheet.kind)
         extraction_mode = normalize_extraction_mode(page_item.sheet.mode, sheet_kind)
-        building_keys = (
-            sorted(str(key) for key in page_item.axes.coord_base.buildings)
-            if page_item.axes is not None and page_item.axes.coord_base is not None
-            else []
-        )
+        if (
+            page_item.axes is not None
+            and page_item.axes.coord_base is not None
+            and page_item.axes.coord_base.buildings
+        ):
+            building_keys = sorted(str(key) for key in page_item.axes.coord_base.buildings)
+        else:
+            building_keys = sorted(
+                {g.building for g in grids if g.building}
+                | {
+                    str(key)
+                    for cand in page_item.diagnostics.region_candidates
+                    for key in cand.building_axes
+                    if key
+                }
+            )
         title = page_item.sheet.title[:500] if page_item.sheet.title is not None else None
         elevation_m = _extract_elevation_m(page_item.sheet.title_elevations)
         counts = (
