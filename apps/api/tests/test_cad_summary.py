@@ -386,3 +386,39 @@ async def test_pipeline_shows_the_only_queued_run_without_update(
         assert sheet["convert"]["job_id"] == str(only.id)
         assert sheet["update"] is None
         assert sheet["views"] == []
+
+
+async def test_summary_excludes_non_calc_and_respects_manual_override(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+) -> None:
+    async with build_api(make_context(), settings=queue_settings()) as api:
+        project_id = await make_project(api)
+        pz = await add_pdf(db_session, fake_storage, project_id, "Дом-П-ПЗ.pdf")
+        add_sheets(db_session, pz.id, ["ПЗ лист 1"])
+        ar = await add_pdf(db_session, fake_storage, project_id, "Дом-П-АР1.pdf")
+        add_sheets(db_session, ar.id, ["План 1 этажа", "План 2 этажа"])
+        await db_session.commit()
+
+        # По умолчанию в сводку попадает только АР (2 листа); ПЗ не попадает.
+        body = (await api.get(summary_url(project_id))).json()
+        assert body["documents_total"] == 1
+        assert body["sheets_total"] == 2
+
+        # Включаем ПЗ вручную — теперь 2 документа, 3 листа.
+        assert (
+            await api.patch(f"/api/v1/documents/{pz.document_id}", json={"include_in_calc": True})
+        ).status_code == 200
+        body = (await api.get(summary_url(project_id))).json()
+        assert body["documents_total"] == 2
+        assert body["sheets_total"] == 3
+
+        # Убираем АР из расчёта — остаётся только ПЗ (1 документ, 1 лист).
+        assert (
+            await api.patch(f"/api/v1/documents/{ar.document_id}", json={"include_in_calc": False})
+        ).status_code == 200
+        body = (await api.get(summary_url(project_id))).json()
+        assert body["documents_total"] == 1
+        assert body["sheets_total"] == 1

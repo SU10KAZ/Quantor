@@ -22,6 +22,7 @@ from app.schemas import (
     ContentUrl,
     DocumentRead,
     DocumentRevisionRead,
+    DocumentUpdate,
     Page,
     PageGeometryRead,
     RecognitionArtifactRead,
@@ -48,6 +49,33 @@ async def read_document(
     )
     if document is None:
         raise not_found("Документ")
+    return DocumentRead.model_validate(document)
+
+
+@router.patch(
+    "/documents/{document_id}",
+    response_model=DocumentRead,
+    summary="Изменить настройки документа",
+    dependencies=[require(Permission.PROJECT_UPDATE)],
+)
+async def update_document(
+    document_id: uuid.UUID,
+    payload: DocumentUpdate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> DocumentRead:
+    document = await documents_service.get_document(
+        session, workspace_id=workspace.tenant, document_id=document_id
+    )
+    if document is None:
+        raise not_found("Документ")
+
+    if "include_in_calc" in payload.model_fields_set:
+        await documents_service.update_document_calc_scope(
+            session, document=document, include_in_calc=payload.include_in_calc
+        )
+        await session.commit()
+
     return DocumentRead.model_validate(document)
 
 

@@ -3,7 +3,7 @@
 import type { DocumentRead, DocumentRevisionRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
-import { ButtonLink, Skeleton, StatusBadge, cx } from '@/components/ui';
+import { Button, ButtonLink, Skeleton, StatusBadge, cx } from '@/components/ui';
 import { IconBim, IconPdf, IconZip } from '@/components/ui/icons';
 import { errorMessage } from '@/lib/errors';
 import {
@@ -47,6 +47,8 @@ export interface IDocumentRowProps {
   readonly packageCount?: number;
   readonly selected?: boolean;
   readonly onSelect?: (documentId: string) => void;
+  readonly onToggleCalc?: (documentId: string, includeInCalc: boolean) => void;
+  readonly toggling?: boolean;
 }
 
 export const DocumentRow: FC<IDocumentRowProps> = ({
@@ -57,6 +59,8 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
   packageCount = 0,
   selected = false,
   onSelect,
+  onToggleCalc,
+  toggling = false,
 }) => {
   const Icon = ICONS[document.document_kind] ?? IconPdf;
   const latest = revisions?.at(-1) ?? null;
@@ -130,6 +134,24 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
             Листы подготовить не удалось
             {state.errorCode ? `: ${errorMessage(state.errorCode)}` : '.'}
           </p>
+        )}
+
+        {onToggleCalc && (
+          <div className="mt-[var(--s-2)]">
+            <Button
+              compact
+              disabled={toggling}
+              onClick={() => onToggleCalc(document.id, !document.include_in_calc)}
+              aria-label={
+                document.include_in_calc
+                  ? `Убрать ${document.display_name} из расчёта`
+                  : `Включить ${document.display_name} в расчёт`
+              }
+              className="relative z-10"
+            >
+              {document.include_in_calc ? 'Убрать из расчёта' : 'В расчёт'}
+            </Button>
+          </div>
         )}
       </div>
 

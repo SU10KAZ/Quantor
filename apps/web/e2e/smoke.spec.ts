@@ -269,6 +269,8 @@ test.describe('карточка проекта', () => {
     display_name: 'План 3 этажа.pdf',
     discipline: null,
     document_kind: 'pdf',
+    include_in_calc: true,
+    include_in_calc_override: null,
     created_at: '2026-09-01T10:00:00Z',
     updated_at: '2026-09-01T10:00:00Z',
   };
@@ -348,6 +350,7 @@ test.describe('карточка проекта', () => {
           id: PACKAGE_ID,
           display_name: 'План 3 этажа.zip',
           document_kind: 'recognized_package',
+          include_in_calc: false,
         },
         PDF_DOCUMENT,
       ],

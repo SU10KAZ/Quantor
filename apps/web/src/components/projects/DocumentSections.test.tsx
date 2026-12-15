@@ -9,12 +9,15 @@ const doc = (
   id: string,
   name: string,
   kind: DocumentRead['document_kind'] = 'pdf',
+  includeInCalc = true,
 ): DocumentRead => ({
   id,
   project_id: 'p-1',
   display_name: name,
   discipline: null,
   document_kind: kind,
+  include_in_calc: includeInCalc,
+  include_in_calc_override: null,
   created_at: '2026-09-01T10:00:00Z',
   updated_at: '2026-09-01T10:00:00Z',
 });
@@ -162,5 +165,30 @@ describe('документы по разделам', () => {
       'aria-expanded',
       'true',
     );
+  });
+
+  it('пробрасывает onToggleCalc и togglingId в строки документов', async () => {
+    const user = userEvent.setup();
+    const onToggleCalc = vi.fn();
+    render(
+      <DocumentSections
+        projectId="p-1"
+        documents={[
+          doc('1', 'М-П-АР1.1_ver5.pdf', 'pdf', true),
+          doc('5', 'Письмо.pdf', 'pdf', false),
+        ]}
+        revisionsOf={() => null}
+        onToggleCalc={onToggleCalc}
+        togglingId="5"
+      />,
+    );
+
+    const removeBtn = screen.getByRole('button', { name: 'Убрать М-П-АР1.1_ver5.pdf из расчёта' });
+    const includeBtn = screen.getByRole('button', { name: 'Включить Письмо.pdf в расчёт' });
+    expect(removeBtn).toBeEnabled();
+    expect(includeBtn).toBeDisabled();
+
+    await user.click(removeBtn);
+    expect(onToggleCalc).toHaveBeenCalledWith('1', false);
   });
 });

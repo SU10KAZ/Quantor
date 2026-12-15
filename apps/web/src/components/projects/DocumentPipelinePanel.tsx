@@ -30,6 +30,8 @@ export interface IDocumentPipelinePanelProps {
   readonly cadEnabled: boolean;
   /** Последнее задание проекта (импорт пакета); `null`/`undefined` - заданий не было. */
   readonly importJob?: ProjectJobSummary | null;
+  readonly onToggleCalc?: (documentId: string, includeInCalc: boolean) => void;
+  readonly toggling?: boolean;
 }
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -47,6 +49,8 @@ export const DocumentPipelinePanel: FC<IDocumentPipelinePanelProps> = ({
   revisions,
   cadEnabled,
   importJob = null,
+  onToggleCalc,
+  toggling = false,
 }) => {
   const latest = revisions?.at(-1) ?? null;
   const openable = revisions ? latestOpenableRevision(document, revisions) : null;
@@ -84,6 +88,11 @@ export const DocumentPipelinePanel: FC<IDocumentPipelinePanelProps> = ({
             <p className="m-0 text-micro font-semibold tracking-[0.06em] text-muted uppercase">
               Обработка
             </p>
+            {!document.include_in_calc && (
+              <StatusBadge tone="neutral" dot={false}>
+                Вне расчёта
+              </StatusBadge>
+            )}
             {preparationNormal && showCad && geometry && (
               <StatusBadge tone={geometry.tone} dot={false}>
                 {geometry.label}
@@ -94,24 +103,35 @@ export const DocumentPipelinePanel: FC<IDocumentPipelinePanelProps> = ({
             {document.display_name}
           </h2>
         </div>
-        {openable ? (
-          <ButtonLink
-            href={`/projects/${projectId}/workspace?revision=${openable.id}`}
-            variant="primary"
-            aria-label={`Открыть ${document.display_name} в рабочей области`}
-            transitionTypes={['nav-forward']}
-          >
-            Открыть
-          </ButtonLink>
-        ) : (
-          <Button
-            variant="primary"
-            disabled
-            title={state ? noTargetReason([state]) : 'Ревизии документа ещё загружаются'}
-          >
-            Открыть
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-[var(--s-3)]">
+          {onToggleCalc && (
+            <Button
+              compact
+              disabled={toggling}
+              onClick={() => onToggleCalc(document.id, !document.include_in_calc)}
+            >
+              {document.include_in_calc ? 'Убрать из расчёта' : 'В расчёт'}
+            </Button>
+          )}
+          {openable ? (
+            <ButtonLink
+              href={`/projects/${projectId}/workspace?revision=${openable.id}`}
+              variant="primary"
+              aria-label={`Открыть ${document.display_name} в рабочей области`}
+              transitionTypes={['nav-forward']}
+            >
+              Открыть
+            </ButtonLink>
+          ) : (
+            <Button
+              variant="primary"
+              disabled
+              title={state ? noTargetReason([state]) : 'Ревизии документа ещё загружаются'}
+            >
+              Открыть
+            </Button>
+          )}
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-col gap-[var(--s-5)] overflow-y-auto overscroll-contain px-[var(--s-6)] py-[var(--s-5)]">

@@ -5,7 +5,7 @@ import { useMemo, useState, type FC } from 'react';
 
 import { cx } from '@/components/ui';
 import { IconChevronRight } from '@/components/ui/icons';
-import { groupDocuments, type SectionId } from '@/lib/documentSections';
+import { groupDocuments, type ISectionGroup, type SectionId } from '@/lib/documentSections';
 
 import { DocumentRow } from './DocumentRow';
 
@@ -31,6 +31,10 @@ export interface IDocumentSectionsProps {
   /** Выбранный документ: его обработка показана рядом со списком. */
   readonly selectedId?: string | null;
   readonly onSelect?: (documentId: string) => void;
+  /** Предварительно сгруппированный список (например, «Для расчёта» или «Прочие»). */
+  readonly groups?: readonly ISectionGroup<DocumentRead>[];
+  readonly onToggleCalc?: (documentId: string, includeInCalc: boolean) => void;
+  readonly togglingId?: string | null;
 }
 
 export const collapsedKey = (projectId: string): string =>
@@ -64,8 +68,12 @@ export const DocumentSections: FC<IDocumentSectionsProps> = ({
   revisionsOf,
   selectedId = null,
   onSelect,
+  groups: providedGroups,
+  onToggleCalc,
+  togglingId = null,
 }) => {
-  const groups = useMemo(() => groupDocuments(documents), [documents]);
+  const computedGroups = useMemo(() => groupDocuments(documents), [documents]);
+  const groups = providedGroups ?? computedGroups;
   const [collapsed, setCollapsed] = useState<ReadonlySet<SectionId>>(() =>
     readCollapsed(projectId),
   );
@@ -120,6 +128,8 @@ export const DocumentSections: FC<IDocumentSectionsProps> = ({
                       packageCount={packages.length}
                       selected={document.id === selectedId}
                       onSelect={onSelect}
+                      onToggleCalc={onToggleCalc}
+                      toggling={togglingId === document.id}
                     />
                   );
                 })}

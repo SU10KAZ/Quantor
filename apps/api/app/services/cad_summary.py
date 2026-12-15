@@ -20,6 +20,7 @@ from app.contracts.cad_summary import CadProjectSummaryRead
 from app.domain import DocumentKind, GeometryStatus, JobStatus
 from app.models import Document, DocumentRevision, Sheet
 from app.services import cad_pipeline
+from app.services.document_sections import effective_include_in_calc
 
 SheetState = Literal["done", "review", "running", "failed", "idle"]
 
@@ -66,18 +67,28 @@ async def latest_openable_revisions(
         > 0
     )
     rows = await session.execute(
-        select(DocumentRevision.document_id, DocumentRevision.id)
+        select(
+            DocumentRevision.document_id,
+            DocumentRevision.id,
+            Document.display_name,
+            Document.document_kind,
+            Document.include_in_calc_override,
+        )
         .join(Document, Document.id == DocumentRevision.document_id)
         .where(
             Document.project_id == project_id,
             Document.document_kind == DocumentKind.PDF,
+            Document.include_in_calc_override.is_not(False),
             DocumentRevision.geometry_status.not_in(_NOT_READY),
             has_sheets,
         )
         .order_by(DocumentRevision.created_at.asc(), DocumentRevision.id.asc())
     )
     # Порядок возрастающий: последняя запись документа перезаписывает предыдущие.
-    latest = dict(rows.tuples().all())
+    latest: dict[uuid.UUID, uuid.UUID] = {}
+    for document_id, revision_id, display_name, document_kind, override in rows.tuples().all():
+        if effective_include_in_calc(display_name, document_kind, override):
+            latest[document_id] = revision_id
     return list(latest.values())
 
 

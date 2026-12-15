@@ -32,6 +32,23 @@ export type SectionId =
   | 'other'
   | 'packages';
 
+export type DocumentScope = 'calc' | 'other';
+
+/** Разделы, документы которых по умолчанию участвуют в расчёте. */
+export const CALC_SECTIONS: ReadonlySet<SectionId> = new Set([
+  'ar',
+  'kr',
+  'ios1',
+  'ios2',
+  'ios3',
+  'ios4',
+  'ios5',
+  'ios6',
+  'ios7',
+  'tables',
+  'bim',
+]);
+
 /** Порядок групп: как в составе проекта; пакеты распознавания — внизу. */
 export const SECTION_ORDER: readonly SectionId[] = [
   'general',
@@ -195,6 +212,9 @@ export interface ISectionInfo {
 export const isRecognizedPackage = (name: string, kind: DocumentKind): boolean =>
   kind === 'recognized_package' || fileExtension(name) === 'zip';
 
+export const isDefaultCalcDocument = (name: string, kind: DocumentKind): boolean =>
+  !isRecognizedPackage(name, kind) && CALC_SECTIONS.has(documentSection(name, kind).section);
+
 /**
  * Раздел документа по имени и виду. Порядок: BIM → ведомости → шифр после знака стадии
  * («-П-», «-РД-») → шифр в любом месте имени → «Прочее».
@@ -222,6 +242,7 @@ export interface ISectionDocument {
   readonly id: string;
   readonly display_name: string;
   readonly document_kind: DocumentKind;
+  readonly include_in_calc?: boolean;
 }
 
 export interface ISectionEntry<T extends ISectionDocument> {
@@ -284,4 +305,50 @@ export const groupDocuments = <T extends ISectionDocument>(
     const entries = buckets.get(id);
     return entries && entries.length > 0 ? [{ id, title: SECTION_TITLES[id], entries }] : [];
   });
+};
+
+export interface IScopedDocumentGroups<T extends ISectionDocument> {
+  readonly calc: readonly ISectionGroup<T>[];
+  readonly other: readonly ISectionGroup<T>[];
+  readonly calcCount: number;
+  readonly otherCount: number;
+}
+
+/**
+ * Делит сгруппированные документы на «Для расчёта» и «Прочие».
+ *
+ * Сначала группирует полный список, чтобы пакеты распознавания `.zip` привязались к своим PDF
+ * и не превратились в сирот в «Прочих».
+ */
+export const splitDocumentGroups = <T extends ISectionDocument>(
+  documents: readonly T[],
+): IScopedDocumentGroups<T> => {
+  const allGroups = groupDocuments(documents);
+  const calc: ISectionGroup<T>[] = [];
+  const other: ISectionGroup<T>[] = [];
+  let calcCount = 0;
+  let otherCount = 0;
+
+  for (const group of allGroups) {
+    const defaultCalc = group.id !== 'packages' && CALC_SECTIONS.has(group.id);
+    const calcEntries: ISectionEntry<T>[] = [];
+    const otherEntries: ISectionEntry<T>[] = [];
+
+    for (const entry of group.entries) {
+      const inCalc = entry.document.include_in_calc ?? defaultCalc;
+      if (inCalc) calcEntries.push(entry);
+      else otherEntries.push(entry);
+    }
+
+    if (calcEntries.length > 0) {
+      calc.push({ id: group.id, title: group.title, entries: calcEntries });
+      calcCount += calcEntries.length;
+    }
+    if (otherEntries.length > 0) {
+      other.push({ id: group.id, title: group.title, entries: otherEntries });
+      otherCount += otherEntries.length;
+    }
+  }
+
+  return { calc, other, calcCount, otherCount };
 };

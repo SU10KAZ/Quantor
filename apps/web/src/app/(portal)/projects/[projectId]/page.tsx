@@ -2,7 +2,7 @@
 
 import type { DocumentRevisionRead } from '@quantor/api-client';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, use, useRef, useState, ViewTransition } from 'react';
+import { Suspense, use, useMemo, useRef, useState, ViewTransition } from 'react';
 
 import { CadQueueCard } from '@/components/projects/CadQueueCard';
 import { CadScaleNeededCard } from '@/components/projects/CadScaleNeededCard';
@@ -11,7 +11,18 @@ import { DocumentSections } from '@/components/projects/DocumentSections';
 import { ProjectSteps } from '@/components/projects/ProjectSteps';
 import { UploadFilesDialog } from '@/components/projects/UploadFilesDialog';
 import { TopBar } from '@/components/shell/TopBar';
-import { Button, ButtonLink, EmptyState, ErrorState, Skeleton, StatusBadge } from '@/components/ui';
+import {
+  Button,
+  ButtonLink,
+  EmptyState,
+  ErrorState,
+  SegmentedControl,
+  Skeleton,
+  StatusBadge,
+} from '@/components/ui';
+import { CAD_FEATURE } from '@/lib/cad/access';
+import { splitDocumentGroups, type DocumentScope } from '@/lib/documentSections';
+import { errorMessage, extractCode } from '@/lib/errors';
 import { projectStatus } from '@/lib/format';
 import {
   chooseOpenTarget,
@@ -20,8 +31,14 @@ import {
   openTargets,
   type OpenState,
 } from '@/lib/openability';
-import { CAD_FEATURE } from '@/lib/cad/access';
-import { useFeatures, useProject, useProjectDocuments, useProjectRevisions } from '@/lib/queries';
+import {
+  useFeatures,
+  useProject,
+  useProjectDocuments,
+  useProjectRevisions,
+  useUpdateDocumentCalc,
+} from '@/lib/queries';
+import { useHasPermission } from '@/lib/session';
 
 /**
  * Карточка проекта.
@@ -42,6 +59,7 @@ const workspaceHref = (projectId: string, revisionId: string): string =>
 const ProjectPage = ({ params }: IPageProps) => {
   const { projectId } = use(params);
   const [uploading, setUploading] = useState(false);
+  const [scope, setScope] = useState<DocumentScope>('calc');
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -50,8 +68,10 @@ const ProjectPage = ({ params }: IPageProps) => {
   const project = useProject(projectId);
   const documents = useProjectDocuments(projectId);
   const features = useFeatures();
+  const canEdit = useHasPermission('project.update');
+  const updateCalc = useUpdateDocumentCalc(projectId);
 
-  const items = documents.data?.items ?? [];
+  const items = useMemo(() => documents.data?.items ?? [], [documents.data]);
   const revisions = useProjectRevisions(
     projectId,
     items.map((document) => document.id),
@@ -59,9 +79,22 @@ const ProjectPage = ({ params }: IPageProps) => {
   const revisionsOf = (documentId: string): readonly DocumentRevisionRead[] =>
     revisions.byDocument.get(documentId)?.items ?? [];
 
-  // Верхняя кнопка ведёт в самый свежий открываемый документ проекта. Выбор не зависит
-  // от порядка списка — иначе он менялся бы вместе с сортировкой выдачи.
-  const target = chooseOpenTarget(openTargets(items, revisionsOf));
+  const grouped = useMemo(() => splitDocumentGroups(items), [items]);
+  const activeGroups = scope === 'calc' ? grouped.calc : grouped.other;
+  const visibleItems = useMemo(
+    () => activeGroups.flatMap((group) => group.entries.map((entry) => entry.document)),
+    [activeGroups],
+  );
+
+  // Верхняя кнопка ведёт в самый свежий открываемый документ расчёта (а при их отсутствии —
+  // в любой открываемый документ проекта). Выбор не зависит от порядка выдачи.
+  const calcTargets = openTargets(
+    items.filter((document) => document.include_in_calc),
+    revisionsOf,
+  );
+  const target = chooseOpenTarget(
+    calcTargets.length > 0 ? calcTargets : openTargets(items, revisionsOf),
+  );
   const states = items
     .map((document) => documentOpenState(document, revisionsOf(document.id)))
     .filter((state): state is OpenState => state !== null);
@@ -69,14 +102,22 @@ const ProjectPage = ({ params }: IPageProps) => {
   const status = projectStatus(project.data?.last_job);
   const cadOn = features[CAD_FEATURE] === true;
 
-  // Выбранный документ живёт в адресе (`?doc=`); без него или с чужим id - документ верхней
-  // кнопки, а за неимением - первый.
+  // Выбранный документ живёт в адресе (`?doc=`); без него или с чужим id - документ из
+  // текущей вкладки («Для расчёта» / «Прочие»), а за неимением - любой в проекте.
   const requested = searchParams.get('doc');
   const selected =
     items.find((document) => document.id === requested) ??
+    visibleItems.find((document) => document.id === target?.document.id) ??
+    visibleItems[0] ??
     items.find((document) => document.id === target?.document.id) ??
     items[0] ??
     null;
+
+  const handleToggleCalc = (documentId: string, includeInCalc: boolean): void => {
+    updateCalc.mutate({ documentId, includeInCalc });
+  };
+
+  const togglingId = updateCalc.isPending ? (updateCalc.variables?.documentId ?? null) : null;
 
   const selectDocument = (documentId: string): void => {
     const params = new URLSearchParams(searchParams.toString());
@@ -135,7 +176,7 @@ const ProjectPage = ({ params }: IPageProps) => {
               cadOn ? ' xl:h-full' : ''
             }`}
           >
-            <header className="flex shrink-0 flex-wrap items-center gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
               <h2 className="flex min-h-[var(--h-ctl)] items-center gap-[var(--s-5)] text-sm font-medium max-md:min-h-[44px]">
                 Документы
                 {documents.data && (
@@ -144,9 +185,46 @@ const ProjectPage = ({ params }: IPageProps) => {
                   </span>
                 )}
               </h2>
+              {items.length > 0 && (
+                <SegmentedControl<DocumentScope>
+                  label="Категория документов"
+                  compact
+                  value={scope}
+                  onChange={setScope}
+                  options={[
+                    {
+                      value: 'calc',
+                      label: (
+                        <span className="inline-flex items-center gap-[var(--s-2)]">
+                          <span>Для расчёта</span>
+                          <span className="mono text-micro opacity-75">{grouped.calcCount}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'other',
+                      label: (
+                        <span className="inline-flex items-center gap-[var(--s-2)]">
+                          <span>Прочие</span>
+                          <span className="mono text-micro opacity-75">{grouped.otherCount}</span>
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              )}
             </header>
 
             <div className="px-[var(--s-6)] lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
+              {updateCalc.isError && (
+                <p
+                  role="alert"
+                  className="mt-[var(--s-4)] rounded-[var(--radius-sm)] border border-danger/30 bg-danger/10 px-[var(--s-4)] py-[var(--s-3)] text-xs text-danger"
+                >
+                  Не удалось изменить состав расчёта: {errorMessage(extractCode(updateCalc.error))}
+                </p>
+              )}
+
               {documents.isPending && <Skeleton className="my-[var(--s-6)] h-[64px] w-full" />}
 
               {documents.isError && (
@@ -169,14 +247,49 @@ const ProjectPage = ({ params }: IPageProps) => {
                 </div>
               )}
 
-              {items.length > 0 && (
+              {items.length > 0 && activeGroups.length === 0 && (
+                <div className="py-[var(--s-6)]">
+                  {scope === 'calc' ? (
+                    <EmptyState
+                      compact
+                      title="Документов для расчёта нет"
+                      description="Остальные загруженные файлы находятся на вкладке «Прочие»."
+                      action={
+                        grouped.otherCount > 0 ? (
+                          <Button onClick={() => setScope('other')}>
+                            Показать «Прочие» ({grouped.otherCount})
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ) : (
+                    <EmptyState
+                      compact
+                      title="Прочих документов нет"
+                      description="Все документы проекта включены в расчёт."
+                      action={
+                        grouped.calcCount > 0 ? (
+                          <Button onClick={() => setScope('calc')}>
+                            Перейти «Для расчёта» ({grouped.calcCount})
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  )}
+                </div>
+              )}
+
+              {activeGroups.length > 0 && (
                 <DocumentSections
                   key={projectId}
                   projectId={projectId}
                   documents={items}
+                  groups={activeGroups}
                   revisionsOf={(documentId) => revisions.byDocument.get(documentId)}
                   selectedId={selected?.id ?? null}
                   onSelect={selectDocument}
+                  onToggleCalc={canEdit ? handleToggleCalc : undefined}
+                  togglingId={togglingId}
                 />
               )}
             </div>
@@ -196,6 +309,8 @@ const ProjectPage = ({ params }: IPageProps) => {
                 revisions={revisions.byDocument.get(selected.id)?.items ?? null}
                 cadEnabled={cadOn}
                 importJob={project.data?.last_job ?? null}
+                onToggleCalc={canEdit ? handleToggleCalc : undefined}
+                toggling={togglingId === selected.id}
               />
             ) : (
               <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">

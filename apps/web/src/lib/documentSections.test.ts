@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { documentSection, groupDocuments, SECTION_TITLES } from './documentSections';
+import {
+  documentSection,
+  groupDocuments,
+  SECTION_TITLES,
+  splitDocumentGroups,
+} from './documentSections';
 
 const doc = (
   id: string,
   name: string,
   kind: 'pdf' | 'recognized_package' | 'other' | 'ifc' = 'pdf',
+  include_in_calc?: boolean,
 ) => ({
   id,
   display_name: name,
   document_kind: kind,
+  include_in_calc,
 });
 
 describe('раздел по шифру в имени', () => {
@@ -101,6 +108,7 @@ describe('раздел по шифру в имени', () => {
 
   it('ВОР, смета и таблицы — «Ведомости и таблицы»', () => {
     expect(documentSection('ВОР ИОС2.xlsx', 'other').section).toBe('tables');
+    expect(documentSection('ВОР1.pdf', 'pdf').section).toBe('tables');
     expect(documentSection('Смета корпус 9.pdf', 'pdf').section).toBe('tables');
     expect(documentSection('данные.xlsx', 'other').section).toBe('tables');
   });
@@ -150,5 +158,51 @@ describe('группировка документов', () => {
     expect(groups.map((group) => group.id)).toEqual(['ar', 'packages']);
     expect(groups[1]?.entries.map((entry) => entry.document.id)).toEqual(['zip', 'zip2']);
     expect(groups[0]?.entries[0]?.packages).toEqual([]);
+  });
+});
+
+describe('разделение документов «Для расчёта» и «Прочие»', () => {
+  it('отделяет рабочие чертежи, ВОР и IFC от ПЗ, ПОС, изысканий, писем и пакетов', () => {
+    const result = splitDocumentGroups([
+      doc('ar', 'М-П-АР1.1.pdf', 'pdf', true),
+      doc('kr', 'Дом-РД-КР2.pdf', 'pdf', true),
+      doc('ios', 'М-П-ИОС2.1.pdf', 'pdf', true),
+      doc('vor', 'ВОР.xlsx', 'other', true),
+      doc('ifc', 'Модель.ifc', 'ifc', true),
+      doc('pz', 'М-П-ПЗ.pdf', 'pdf', false),
+      doc('pos', 'Дом-П-ПОС.pdf', 'pdf', false),
+      doc('igi', 'ГК-ИГИ.pdf', 'pdf', false),
+      doc('letter', 'Письмо.pdf', 'pdf', false),
+      doc('zip-attached', 'М-П-АР1.1.zip', 'recognized_package', false),
+      doc('zip-orphan', 'Одинокий.zip', 'recognized_package', false),
+    ]);
+
+    expect(result.calcCount).toBe(5);
+    expect(result.otherCount).toBe(5);
+    expect(result.calc.map((g) => g.id)).toEqual(['ar', 'kr', 'ios2', 'tables', 'bim']);
+    expect(result.other.map((g) => g.id)).toEqual([
+      'general',
+      'surveys',
+      'pos',
+      'other',
+      'packages',
+    ]);
+    // Привязанный к АР пакет распознавания остаётся в записи АР и не плодит сироту в «Прочих».
+    expect(result.calc[0]?.entries[0]?.packages.map((p) => p.id)).toEqual(['zip-attached']);
+    expect(
+      result.other.find((g) => g.id === 'packages')?.entries.map((e) => e.document.id),
+    ).toEqual(['zip-orphan']);
+  });
+
+  it('учитывает серверное переопределение include_in_calc', () => {
+    const result = splitDocumentGroups([
+      doc('pz', 'М-П-ПЗ.pdf', 'pdf', true),
+      doc('ar', 'М-П-АР1.1.pdf', 'pdf', false),
+    ]);
+
+    expect(result.calc.map((g) => g.id)).toEqual(['general']);
+    expect(result.other.map((g) => g.id)).toEqual(['ar']);
+    expect(result.calcCount).toBe(1);
+    expect(result.otherCount).toBe(1);
   });
 });

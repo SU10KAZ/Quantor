@@ -5,13 +5,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.domain import DocumentKind, GeometryStatus, ProcessingStatus
 from app.models.mixins import CreatedAtMixin, TimestampMixin, str_enum, uuid_pk
+from app.services.document_sections import effective_include_in_calc
 
 if TYPE_CHECKING:
     from app.models.artifact import RecognitionArtifact
@@ -35,6 +36,16 @@ class Document(TimestampMixin, Base):
         str_enum(DocumentKind, name="document_kind"),
         nullable=False,
     )
+    include_in_calc_override: Mapped[bool | None] = mapped_column(
+        "include_in_calc", Boolean, nullable=True
+    )
+
+    @property
+    def include_in_calc(self) -> bool:
+        """Эффективный признак участия документа в расчёте (ручной приоритетнее авто)."""
+        return effective_include_in_calc(
+            self.display_name, self.document_kind, self.include_in_calc_override
+        )
 
     project: Mapped[Project] = relationship(back_populates="documents")
     revisions: Mapped[list[DocumentRevision]] = relationship(

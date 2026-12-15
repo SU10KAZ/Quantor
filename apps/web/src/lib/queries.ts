@@ -19,6 +19,7 @@ import {
   listSheetRegions,
   listTenders,
   updateMeasurement,
+  updateDocument,
   updateTakeoffItem,
   readMeta,
   readProject,
@@ -31,12 +32,7 @@ import {
   type TakeoffItemRead,
   type TenderBriefRead,
 } from '@quantor/api-client';
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type UseQueryResult,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useMemo, useSyncExternalStore } from 'react';
 
 /**
@@ -65,6 +61,8 @@ export const queryKeys = {
   takeoffItems: (projectId: string) => ['project', projectId, 'takeoff-items'] as const,
   measurements: (sheetId: string) => ['sheet', sheetId, 'measurements'] as const,
   quantities: (sheetId: string) => ['sheet', sheetId, 'quantities'] as const,
+  cadSummary: (projectId: string) => ['cad', projectId, 'summary'] as const,
+  cadScaleNeeded: (projectId: string) => ['cad', projectId, 'scale-needed'] as const,
 };
 
 export interface ProjectsParams {
@@ -192,8 +190,7 @@ export const useProjectRevisions = (
       unwrap(await listProjectRevisions({ throwOnError: true, path: { project_id: projectId } })),
     // Пока листы готовятся, страница должна сама дойти до готовности: иначе «Подготавливаем
     // листы» висит до ручной перезагрузки, хотя задание давно завершилось.
-    refetchInterval: (state) =>
-      state.state.data?.some(isPreparing) ? JOB_POLL_INTERVAL : false,
+    refetchInterval: (state) => (state.state.data?.some(isPreparing) ? JOB_POLL_INTERVAL : false),
   });
   const revisions = query.data;
   // Потребители передают новый массив на каждом рендере: ключ из идентификаторов держит
@@ -555,6 +552,28 @@ export const useDeleteMeasurement = (sheetId: string) => {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.measurements(sheetId) });
       void client.invalidateQueries({ queryKey: queryKeys.quantities(sheetId) });
+    },
+  });
+};
+
+/** Переключение участия документа в расчёте (перекидка между «Для расчёта» и «Прочие»). */
+export const useUpdateDocumentCalc = (projectId: string) => {
+  const client = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (input: { documentId: string; includeInCalc: boolean | null }) =>
+      unwrap(
+        await updateDocument({
+          throwOnError: true,
+          path: { document_id: input.documentId },
+          body: { include_in_calc: input.includeInCalc },
+        }),
+      ),
+    onSuccess: (updated) => {
+      void client.invalidateQueries({ queryKey: queryKeys.documents(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.document(updated.id) });
+      void client.invalidateQueries({ queryKey: queryKeys.cadSummary(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.cadScaleNeeded(projectId) });
     },
   });
 };

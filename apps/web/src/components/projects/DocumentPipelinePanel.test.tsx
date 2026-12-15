@@ -39,6 +39,8 @@ const document = (overrides: Partial<DocumentRead> = {}): DocumentRead => ({
   display_name: 'План 3 этажа.pdf',
   discipline: null,
   document_kind: 'pdf',
+  include_in_calc: true,
+  include_in_calc_override: null,
   created_at: '2026-09-01T10:00:00Z',
   updated_at: '2026-09-01T10:00:00Z',
   ...overrides,
@@ -536,6 +538,22 @@ describe('панель обработки документа', () => {
         path: { project_id: 'p-1', revision_id: 'rev-1' },
         body: { pages: [0] },
       });
+    });
+
+    it('показывает статус «Вне расчёта» и кнопку переключения в шапке панели', async () => {
+      const user = userEvent.setup();
+      const onToggleCalc = vi.fn();
+      renderPanel(
+        panel({
+          document: document({ include_in_calc: false }),
+          onToggleCalc,
+        }),
+      );
+
+      expect(screen.getByText('Вне расчёта')).toBeInTheDocument();
+      const btn = screen.getByRole('button', { name: 'В расчёт' });
+      await user.click(btn);
+      expect(onToggleCalc).toHaveBeenCalledWith('doc-1', true);
     });
   });
 });

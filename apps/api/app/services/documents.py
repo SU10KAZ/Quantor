@@ -116,6 +116,16 @@ async def count_documents(session: AsyncSession, *, project_id: uuid.UUID) -> in
     return int(result.scalar_one())
 
 
+async def update_document_calc_scope(
+    session: AsyncSession, *, document: Document, include_in_calc: bool | None
+) -> Document:
+    """Обновляет ручное переопределение участия документа в расчёте."""
+    document.include_in_calc_override = include_in_calc
+    await session.flush()
+    await session.refresh(document)
+    return document
+
+
 # --------------------------------------------------------------------------- ревизии
 
 

@@ -15666,6 +15666,14 @@ export type DocumentRead = {
      */
     id: string;
     /**
+     * Include In Calc
+     */
+    include_in_calc: boolean;
+    /**
+     * Include In Calc Override
+     */
+    include_in_calc_override?: boolean | null;
+    /**
      * Project Id
      */
     project_id: string;
@@ -15755,6 +15763,18 @@ export type DocumentRevisionRead = {
      * Source Size
      */
     source_size: number;
+};
+
+/**
+ * DocumentUpdate
+ *
+ * Изменение настроек документа (включение или исключение из расчёта).
+ */
+export type DocumentUpdate = {
+    /**
+     * Include In Calc
+     */
+    include_in_calc?: boolean | null;
 };
 
 /**
@@ -27001,6 +27021,36 @@ export type ReadDocumentResponses = {
 };
 
 export type ReadDocumentResponse = ReadDocumentResponses[keyof ReadDocumentResponses];
+
+export type UpdateDocumentData = {
+    body: DocumentUpdate;
+    path: {
+        /**
+         * Document Id
+         */
+        document_id: string;
+    };
+    query?: never;
+    url: '/api/v1/documents/{document_id}';
+};
+
+export type UpdateDocumentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateDocumentError = UpdateDocumentErrors[keyof UpdateDocumentErrors];
+
+export type UpdateDocumentResponses = {
+    /**
+     * Successful Response
+     */
+    200: DocumentRead;
+};
+
+export type UpdateDocumentResponse = UpdateDocumentResponses[keyof UpdateDocumentResponses];
 
 export type ListDocumentRevisionsData = {
     body?: never;

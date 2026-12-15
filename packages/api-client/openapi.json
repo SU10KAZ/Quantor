@@ -30873,6 +30873,21 @@
             "title": "Id",
             "type": "string"
           },
+          "include_in_calc": {
+            "title": "Include In Calc",
+            "type": "boolean"
+          },
+          "include_in_calc_override": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include In Calc Override"
+          },
           "project_id": {
             "format": "uuid",
             "title": "Project Id",
@@ -30890,6 +30905,7 @@
           "display_name",
           "discipline",
           "document_kind",
+          "include_in_calc",
           "created_at",
           "updated_at"
         ],
@@ -31040,6 +31056,24 @@
           "created_at"
         ],
         "title": "DocumentRevisionRead",
+        "type": "object"
+      },
+      "DocumentUpdate": {
+        "description": "Изменение настроек документа (включение или исключение из расчёта).",
+        "properties": {
+          "include_in_calc": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include In Calc"
+          }
+        },
+        "title": "DocumentUpdate",
         "type": "object"
       },
       "EngineRef": {
@@ -51438,6 +51472,57 @@
           }
         },
         "summary": "Документ",
+        "tags": [
+          "documents"
+        ]
+      },
+      "patch": {
+        "operationId": "update_document",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Изменить настройки документа",
         "tags": [
           "documents"
         ]

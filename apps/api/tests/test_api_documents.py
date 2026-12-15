@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -19,6 +20,7 @@ from app.domain import (
     DocumentKind,
     GeometryStatus,
     ProcessingStatus,
+    Role,
 )
 from app.models import (
     Document,
@@ -32,7 +34,7 @@ from app.models import (
 from app.services import documents as documents_service
 from app.services import projects as projects_service
 from app.storage.keys import revision_key
-from tests.conftest import FakeObjectStorage
+from tests.conftest import FakeObjectStorage, make_context
 
 RUSSIAN_FILENAME = "01-03-00-01-12_ПД-00260560-АР.pdf"
 FAKE_SHA = "a" * 64
@@ -584,3 +586,72 @@ class TestCrossProjectAccess:
             f"/api/v1/sheets/{data.sheet.id}/regions",
         ):
             assert (await api.get(path)).status_code == 404, path
+
+        patch_response = await api.patch(
+            f"/api/v1/documents/{data.document.id}",
+            json={"include_in_calc": True},
+        )
+        assert patch_response.status_code == 404
+
+
+class TestDocumentCalcScope:
+    async def test_patch_include_in_calc_and_reset_to_default(
+        self, api: AsyncClient, db_session: AsyncSession, workspace_id: uuid.UUID
+    ) -> None:
+        data = await _build(db_session, workspace_id)
+        project = data.project
+        pz = await documents_service.create_document(
+            db_session,
+            project=project,
+            display_name="Дом-П-ПЗ.pdf",
+            document_kind=DocumentKind.PDF,
+        )
+        ar = await documents_service.create_document(
+            db_session,
+            project=project,
+            display_name="Дом-П-АР1.pdf",
+            document_kind=DocumentKind.PDF,
+        )
+        await db_session.commit()
+
+        # Изначальные значения по умолчанию
+        listed = (await api.get(f"/api/v1/projects/{project.id}/documents")).json()["items"]
+        by_id = {item["id"]: item for item in listed}
+        assert by_id[str(pz.id)]["include_in_calc"] is False
+        assert by_id[str(pz.id)]["include_in_calc_override"] is None
+        assert by_id[str(ar.id)]["include_in_calc"] is True
+        assert by_id[str(ar.id)]["include_in_calc_override"] is None
+
+        # Включаем ПЗ в расчёт
+        res_pz = await api.patch(f"/api/v1/documents/{pz.id}", json={"include_in_calc": True})
+        assert res_pz.status_code == 200, res_pz.text
+        assert res_pz.json()["include_in_calc"] is True
+        assert res_pz.json()["include_in_calc_override"] is True
+
+        # Убираем АР из расчёта
+        res_ar = await api.patch(f"/api/v1/documents/{ar.id}", json={"include_in_calc": False})
+        assert res_ar.status_code == 200, res_ar.text
+        assert res_ar.json()["include_in_calc"] is False
+        assert res_ar.json()["include_in_calc_override"] is False
+
+        # Сброс в null возвращает правило по умолчанию
+        reset_ar = await api.patch(f"/api/v1/documents/{ar.id}", json={"include_in_calc": None})
+        assert reset_ar.status_code == 200
+        assert reset_ar.json()["include_in_calc"] is True
+        assert reset_ar.json()["include_in_calc_override"] is None
+
+    async def test_viewer_and_reviewer_cannot_patch_document(
+        self,
+        build_api: Callable[..., AsyncClient],
+        db_session: AsyncSession,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        data = await _build(db_session, workspace_id)
+
+        for role in (Role.VIEWER, Role.REVIEWER):
+            async with build_api(make_context(role=role)) as restricted_api:
+                response = await restricted_api.patch(
+                    f"/api/v1/documents/{data.document.id}",
+                    json={"include_in_calc": False},
+                )
+                assert response.status_code == 403

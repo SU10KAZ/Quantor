@@ -628,8 +628,16 @@ class DocumentRead(ApiModel):
     display_name: str
     discipline: str | None
     document_kind: DocumentKind
+    include_in_calc: bool
+    include_in_calc_override: bool | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class DocumentUpdate(BaseModel):
+    """Изменение настроек документа (включение или исключение из расчёта)."""
+
+    include_in_calc: bool | None = None
 
 
 class DocumentRevisionRead(ApiModel):

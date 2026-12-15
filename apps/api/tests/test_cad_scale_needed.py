@@ -310,3 +310,44 @@ async def test_scale_needed_checks_operator_scale_against_the_limit(
         body = (await api.get(url(project_id))).json()
         assert [item["page_index"] for item in body["items"]] == [0]
         assert body["items"][0]["reason"] == "scale_missing"
+
+
+async def test_scale_needed_excludes_non_calc_and_respects_manual_override(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+) -> None:
+    async with build_api(make_context(), settings=queue_settings()) as api:
+        project_id = await make_project(api)
+        pid = uuid.UUID(project_id)
+        pz = await add_pdf(db_session, fake_storage, project_id, "Дом-П-ПЗ.pdf")
+        add_sheets(db_session, pz.id, ["ПЗ 1"])
+        ar = await add_pdf(db_session, fake_storage, project_id, "Дом-П-АР1.pdf")
+        add_sheets(db_session, ar.id, ["АР 1"])
+        for rev in (pz, ar):
+            convert(
+                db_session,
+                workspace_id=workspace_id,
+                project_id=pid,
+                revision_id=rev.id,
+                page=0,
+                status=JobStatus.FAILED,
+                error_code="CAD_AUTO_SCALE_UNCONFIRMED",
+            )
+        await db_session.commit()
+
+        # По умолчанию в списке только АР.
+        body = (await api.get(url(project_id))).json()
+        assert [item["document_id"] for item in body["items"]] == [str(ar.document_id)]
+
+        # После включения ПЗ и исключения АР — в списке только ПЗ.
+        assert (
+            await api.patch(f"/api/v1/documents/{pz.document_id}", json={"include_in_calc": True})
+        ).status_code == 200
+        assert (
+            await api.patch(f"/api/v1/documents/{ar.document_id}", json={"include_in_calc": False})
+        ).status_code == 200
+
+        body = (await api.get(url(project_id))).json()
+        assert [item["document_id"] for item in body["items"]] == [str(pz.document_id)]

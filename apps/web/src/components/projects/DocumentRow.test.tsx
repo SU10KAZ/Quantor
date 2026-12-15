@@ -18,6 +18,8 @@ const pdf = (overrides: Partial<DocumentRead> = {}): DocumentRead => ({
   display_name: 'План 3 этажа.pdf',
   discipline: null,
   document_kind: 'pdf',
+  include_in_calc: true,
+  include_in_calc_override: null,
   created_at: '2026-09-01T10:00:00Z',
   updated_at: '2026-09-01T10:00:00Z',
   ...overrides,
@@ -235,5 +237,45 @@ describe('строка документа', () => {
 
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(screen.getByText('План 3 этажа.pdf')).toBeInTheDocument();
+  });
+
+  it('кнопка перекидки вызывает onToggleCalc и не выбирает документ', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const onToggleCalc = vi.fn();
+    const { rerender } = render(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        onSelect={onSelect}
+        onToggleCalc={onToggleCalc}
+      />,
+    );
+
+    const button = screen.getByRole('button', { name: 'Убрать План 3 этажа.pdf из расчёта' });
+    expect(button).toHaveTextContent('Убрать из расчёта');
+    await user.click(button);
+    expect(onToggleCalc).toHaveBeenCalledWith('doc-1', false);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    rerender(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf({ include_in_calc: false })}
+        revisions={[revision()]}
+        total={1}
+        onSelect={onSelect}
+        onToggleCalc={onToggleCalc}
+        toggling
+      />,
+    );
+
+    const includeButton = screen.getByRole('button', {
+      name: 'Включить План 3 этажа.pdf в расчёт',
+    });
+    expect(includeButton).toHaveTextContent('В расчёт');
+    expect(includeButton).toBeDisabled();
   });
 });

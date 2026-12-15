@@ -23,6 +23,8 @@ const pdf = (id = 'doc-1'): DocumentRead => ({
   display_name: 'чертёж.pdf',
   discipline: null,
   document_kind: 'pdf',
+  include_in_calc: true,
+  include_in_calc_override: null,
   created_at: '2026-09-01T10:00:00Z',
   updated_at: '2026-09-01T10:00:00Z',
 });
