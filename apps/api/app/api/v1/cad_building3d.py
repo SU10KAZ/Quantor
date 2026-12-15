@@ -43,6 +43,7 @@ from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_assembly,
     cad_floor_check,
+    cad_floor_sections,
     cad_floor_text,
     cad_floor_trial,
     cad_mask_import,
@@ -128,30 +129,40 @@ async def read_cad_floor_check(
     if project is None:
         raise not_found("Проект")
     projections: dict[str, cad_mask_site.Projection] = {}
-    building = await cad_mask_import.building(session, storage, project, projections=projections)
+    plans: dict[str, cad_mask_site.PlanCheck] = {}
+    building = await cad_mask_import.building(
+        session, storage, project, projections=projections, plans=plans
+    )
     data = building.preview
+    source = next(
+        (
+            s
+            for s in building.sources
+            if s.revision_id == revision_id and s.job_id == publication_id
+        ),
+        None,
+    )
     if (
         not data
         or data.revision_id != revision_id
         or data.inputs_sha256 != inputs_sha256
-        or not any(
-            s.revision_id == revision_id and s.job_id == publication_id for s in building.sources
-        )
+        or source is None
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите сборку КР")
+    await cad_floor_sections.supplement(storage, project, source, data, projections, grid)
     try:
         step: Literal[-1, 1] = 1 if direction == "above" else -1
         report = await cad_floor_check.check(session, data, projections, grid, floor, step)
-        gap = next(
-            (
-                floor + d
-                for d in (-1, 1)
-                if not any(r.grid == grid and r.floor == floor + d for r in data.floors)
-                and any(r.grid == grid and r.floor == floor + 2 * d for r in data.floors)
-            ),
-            None,
+        report.gaps = cad_floor_check.missing_floors(
+            data,
+            source,
+            report.current,
+            projections[report.current.view].section if report.section else None,
+            plans,
         )
-        report.evidence = await cad_floor_text.read(session, revision_id, report.current, gap)
+        report.evidence = await cad_floor_text.read(
+            session, revision_id, report.current, {g.floor for g in report.gaps}
+        )
         if trial:
             report.trial = await cad_floor_trial.simulate(
                 session, data, projections, report, step, publication_id

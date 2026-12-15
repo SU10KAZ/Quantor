@@ -8,10 +8,17 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_floor_check import CadFloorCheckLayer, CadFloorCheckRead, CadSectionCheckRead
+from app.contracts.cad_floor_check import (
+    CadFloorCheckLayer,
+    CadFloorCheckRead,
+    CadFloorGapRead,
+    CadGapAxesRead,
+    CadSectionCheckRead,
+)
 from app.contracts.cad_monolith import MonolithSectionFile
-from app.contracts.cad_slab_preview import CadSlabFloorRead, CadSlabPreviewRead
-from app.services.cad_mask_site import Projection
+from app.contracts.cad_slab_preview import CadMaskSourceRead, CadSlabFloorRead, CadSlabPreviewRead
+from app.services.cad_floor_text import is_floor_plan
+from app.services.cad_mask_site import PlanCheck, Projection, compare_plan_axes
 
 # Разность считаем в метрах до перевода на PDF. Пересекающиеся стены и ядра
 # объединяем, а выход за контур (включая отверстия) считаем по исходным элементам.
@@ -48,8 +55,15 @@ WITH raw AS MATERIALIZED (
            CASE WHEN g @ frame OR ST_IsEmpty(g) THEN g
                 ELSE ST_CollectionExtract(ST_Intersection(g,frame),3) END AS visible
     FROM framed
+), outlines AS MATERIALIZED (
+    -- Объединение внешних колец учитывает и островки внутри вырезов.
+    SELECT kind, ST_Union(ST_MakePolygon(ST_ExteriorRing(g))) AS shell
+    FROM valid WHERE kind IN ('slab', 'next_slab') GROUP BY kind
 ), stats AS MATERIALIZED (
     SELECT ST_Area(ST_Intersection(s,t)) / NULLIF(ST_Area(ST_Union(s,t)),0) AS slab_iou,
+           ST_Area(ST_Difference(s,(SELECT shell FROM outlines WHERE kind='next_slab')))
+           + ST_Area(ST_Difference(t,(SELECT shell FROM outlines WHERE kind='slab')))
+           AS outer_delta,
            ST_Area(ST_Intersection(v,w)) / NULLIF(ST_Area(ST_Union(v,w)),0) AS vertical_iou,
            CASE WHEN v IS NOT NULL THEN (
                SELECT count(*) FROM valid WHERE kind='vertical' AND NOT ST_CoveredBy(g,s)
@@ -82,6 +96,100 @@ def _shapes(data: CadSlabPreviewRead, view: str, other: str | None) -> str:
     return json.dumps(shapes, allow_nan=False, separators=(",", ":"))
 
 
+def _between(
+    section: MonolithSectionFile, lo: CadSlabFloorRead | None, hi: CadSlabFloorRead | None
+) -> int | None:
+    # Только единственная пара в тех же двух столбцах между опорами.
+    # Не ищем ближайшее число и не заполняем разрыв интерполяцией.
+    labels = section.labels
+    if (
+        not lo
+        or not hi
+        or any(
+            r.section_page not in (None, section.page) or len(labels.get(r.top_mm, [])) != 2
+            for r in (lo, hi)
+        )
+    ):
+        return None
+    band = [h for h in labels if lo.top_mm < h < hi.top_mm]
+    if len(band) != 1 or len(labels[band[0]]) != 2:
+        return None
+    z = band[0]
+    if not all(
+        upper[3] < mid[1] < mid[3] < lower[1]
+        and max(upper[0], mid[0], lower[0]) < min(upper[2], mid[2], lower[2])
+        for upper, mid, lower in zip(labels[hi.top_mm], labels[z], labels[lo.top_mm], strict=True)
+    ):
+        return None
+    return z
+
+
+def missing_floors(
+    data: CadSlabPreviewRead,
+    source: CadMaskSourceRead,
+    row: CadSlabFloorRead,
+    section: MonolithSectionFile | None,
+    checks: dict[str, PlanCheck],
+) -> list[CadFloorGapRead]:
+    levels = {r.floor: r for r in data.floors if r.grid == row.grid}
+    gaps = []
+    for floor in (row.floor - 1, row.floor + 1):
+        if floor in levels:
+            continue
+        plans = [
+            s
+            for s in source.sheets
+            if s.building_keys == [row.grid]
+            and is_floor_plan(s.title, row.grid, floor)
+            and any(key.split(".")[0] == str(s.page_index) for key in data.excluded)
+        ]
+        page = plans[0].page_index if len(plans) == 1 else None
+        lo, hi = levels.get(floor - 1), levels.get(floor + 1)
+        # У края сборки сообщаем только о явно названном исключённом плане.
+        if page is None and (not lo or not hi):
+            continue
+        reasons = [
+            reason
+            for key, items in data.excluded.items()
+            if key.split(".")[0] == str(page)
+            for reason in items
+        ]
+        views = [v for k, v in checks.items() if k.startswith(f"{page}.") and v.grid == row.grid]
+        plan = views[0] if len(views) == 1 else None
+        axes = []
+        if plan:
+            reasons.extend(plan.warnings)
+            compared: set[str] = set()
+            for other in (lo, hi):
+                if other is None or other.view not in checks or other.view in compared:
+                    continue
+                compared.add(other.view)
+                match = compare_plan_axes(plan, checks[other.view])
+                if match:
+                    axes.append(
+                        CadGapAxesRead(
+                            floor=other.floor,
+                            view=other.view,
+                            common_axes=match[0],
+                            residual_mm=match[1],
+                        )
+                    )
+        z = _between(section, lo, hi) if section else None
+        gaps.append(
+            CadFloorGapRead(
+                floor=floor,
+                plan_page=page,
+                reasons=list(dict.fromkeys(reasons)),
+                thickness_mm=plan.thickness_mm if plan else [],
+                plan_top_mm=plan.tops.get(floor) if plan else None,
+                axes=axes,
+                section_top_mm=z,
+                labels_norm=section.labels[z] if section and z is not None else [],
+            )
+        )
+    return gaps
+
+
 def section_check(
     section: MonolithSectionFile | None,
     levels: dict[int, CadSlabFloorRead],
@@ -108,23 +216,10 @@ def section_check(
         if row.section_page is not None or row.level_source == "section":
             result.status = "source"
     else:
-        # Указываем только единственную пару между двумя соседними опорными
-        # этажами. Не ищем ближайшее число и не заполняем разрыв интерполяцией.
-        lo, hi = levels.get(row.floor - 1), levels.get(row.floor + 1)
-        if not lo or not hi or any(len(labels.get(r.top_mm, [])) != 2 for r in (lo, hi)):
+        observed = _between(section, levels.get(row.floor - 1), levels.get(row.floor + 1))
+        if observed is None:
             return result
-        band = [h for h in labels if lo.top_mm < h < hi.top_mm]
-        if len(band) != 1 or len(labels[band[0]]) != 2:
-            return result
-        z = band[0]
-        if not all(
-            upper[3] < mid[1] < mid[3] < lower[1]
-            and max(upper[0], mid[0], lower[0]) < min(upper[2], mid[2], lower[2])
-            for upper, mid, lower in zip(
-                labels[hi.top_mm], labels[z], labels[lo.top_mm], strict=True
-            )
-        ):
-            return result
+        z = observed
         result.status = "mismatch"
     result.labels_norm = labels[z]
     result.observed_mm = z
@@ -175,6 +270,14 @@ async def check(
     if not rows:
         raise ValueError("Недопустимая геометрия сечения")
     stats = rows[0]
+    outer = holes = None
+    if other and stats.outer_delta is not None:
+        # Всё, что осталось внутри обоих наружных контуров, относится к вырезам.
+        total = next(r.area for r in rows if r.k == "slab_delta")
+        if stats.outer_delta > total + 1e-7:
+            raise ValueError("Разность плит не согласуется с внешними контурами")
+        outer = min(stats.outer_delta, total)
+        holes = total - outer
     return CadFloorCheckRead(
         revision_id=data.revision_id,
         inputs_sha256=data.inputs_sha256,
@@ -186,6 +289,8 @@ async def check(
         common_axes=projection.common_axes,
         residual_mm=projection.residual_mm,
         slab_iou=stats.slab_iou,
+        slab_outer_delta_m2=outer,
+        slab_holes_delta_m2=holes,
         vertical_iou=stats.vertical_iou,
         vertical_count=len(data.verticals_m.get(row.view, [])),
         outside_count=stats.outside_count,

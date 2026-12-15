@@ -160,6 +160,12 @@ async def simulate(
         return trial
     trial.status = "review"
     digest = hashlib.sha256(f"floor-trial.v1:{publication_id}:{data.inputs_sha256}:{view}".encode())
+    # Дополнительное свидетельство меняет предмет проверки. Интервал зависит
+    # от направления просмотра, сама отметка и её источник — нет.
+    if before.section:
+        digest.update(before.section.model_dump_json(exclude={"interval_mm"}).encode())
+    for gap in before.gaps:
+        digest.update(gap.model_dump_json().encode())
     for citation in before.evidence:
         digest.update(citation.model_dump_json().encode())
     for v in updated:

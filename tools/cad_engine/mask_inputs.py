@@ -472,6 +472,13 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
         # Старый офлайн-комплект без cad_monolith остаётся пригоден для показа планов.
         from importlib.util import find_spec
 
+        # В образе запуск с -I не добавляет каталог скрипта в sys.path.
+        home = Path(__file__).resolve().parents[1]
+        if home == Path("/opt/cad-engine"):
+            sys.path[:0] = [
+                "/app/tools/cad_engine",
+                str(home / "generators/cad_monolith"),
+            ]
         if find_spec("cad_monolith") is not None:
             from monolith_levels import check_sections
             from monolith_view_masks import _lines_of, section_grids

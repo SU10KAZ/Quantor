@@ -1,7 +1,9 @@
+import hashlib
 import json
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -9,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import CredentialKind
+from app.cad_worker import floor_sections
 from app.contracts.cad_floor_check import CadFloorCheckRead
 from app.contracts.cad_monolith import MonolithPagesFile, MonolithSectionFile
 from app.contracts.cad_slab_preview import CadBaseSlabRead, CadMaskVerticalRead
@@ -50,6 +53,7 @@ async def test_control_access_and_repeated_view(
         data = response.json()
         assert not data["accepted"] and data["comparison"] == "repeated_view"
         assert data["slab_iou"] is None and data["outside_count"] is None
+        assert data["slab_outer_delta_m2"] is None and data["slab_holes_delta_m2"] is None
         assert (await client.get(url + "&trial=true")).json()["trial"]["status"] == "shared_view"
         (layer,) = data["layers"]
         assert layer["area_m2"] == pytest.approx(11)
@@ -63,6 +67,87 @@ async def test_control_access_and_repeated_view(
     foreign = make_context(platform_admin=False, workspace_id=second_workspace.id)
     async with build_api(foreign, settings=FLAG_ON) as client:
         assert (await client.get(url)).status_code == 404
+
+
+async def test_legacy_sections_and_excluded_plan(
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    build_api: Callable[..., AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    project, revision = await _seed_revision(db_session)
+    db_session.add_all([Sheet(revision_id=revision.id, page_index=i) for i in range(9)])
+    await db_session.flush()
+    bundle = json.loads(
+        _snapshot(floors=[{"floor": i, "top_mm": i * 3200, "checked": True} for i in (3, 5)])
+    )
+    bundle["slabs"]["views"]["5.1"]["floors"] = [{"floor": 4, "top_mm": 12800, "checked": True}]
+    for page in bundle["document"]["pages"]:
+        if page["page"] == 5:
+            page["sheet"]["title"] = "План плиты +4-го этажа — Корпус 1"
+        if page["page"] in (3, 5):
+            region = page["diagnostics"]["region_candidates"][0]
+            grid = region["building_axes"]["1"]
+            grid["x_pt"] = {"1": 10, "2": 20, "3": 30}
+            grid["y_pt"] = {"А": 10, "Б": 20, "В": 30, "Г": 40}
+            region["line_confirmed_marks"] = [*grid["x_pt"], *grid["y_pt"]]
+            if page["page"] == 5:
+                region["marker_warnings"] = ["В: повтор марки"]
+                grid["y_pt"]["В"] = 89
+    await publish(
+        db_session,
+        fake_storage,
+        FLAG_ON,
+        project.id,
+        revision.id,
+        json.dumps(bundle).encode(),
+        None,
+    )
+    base = f"/api/v1/projects/{project.id}/cad/building3d/masks"
+    async with build_api(make_context(), settings=FLAG_ON) as client:
+        building = (await client.get(base)).json()
+        job = uuid.UUID(building["sources"][0]["job_id"])
+        url = (
+            f"{base}/control?revision_id={revision.id}&inputs_sha256={building['preview']['inputs_sha256']}"
+            f"&publication_id={job}&grid=1&floor=3&direction=above"
+        )
+        initial = (await client.get(url)).json()
+        assert initial["section"] is None and initial["gaps"][0]["section_top_mm"] is None
+        section = MonolithSectionFile(
+            page=9,
+            labels={
+                z: [(0.1, y, 0.2, y + 0.01), (0.7, y, 0.8, y + 0.01)]
+                for z, y in ((9600, 0.8), (12800, 0.5), (16000, 0.2))
+            },
+        )
+        scan = AsyncMock(return_value={"1": section})
+        monkeypatch.setattr(floor_sections, "_scan", scan)
+        original = fake_storage.objects.copy()
+        args = (db_session, fake_storage, FLAG_ON, project.id, job)
+        dry = await floor_sections.enrich(*args, dry_run=True)
+        assert original == fake_storage.objects
+        assert await floor_sections.enrich(*args, dry_run=False) == dry
+        assert await floor_sections.enrich(*args, dry_run=False) == dry
+        assert scan.await_count == 2
+        (key,) = fake_storage.objects.keys() - original.keys()
+        assert all(fake_storage.objects[k] == v for k, v in original.items())
+        report = CadFloorCheckRead.model_validate((await client.get(url)).json())
+        assert report.section and report.section.status == "source"
+        assert not report.neighbor and report.slab_iou is None
+        (gap,) = report.gaps
+        assert gap.floor == 4 and gap.plan_page == 5 and gap.thickness_mm == [200]
+        assert gap.section_top_mm == gap.plan_top_mm == 12800 and len(gap.labels_norm) == 2
+        assert "В: повтор марки" in gap.reasons
+        # Этажи 3 и 5 опираются на один вид; это одна сверка.
+        assert [(a.floor, a.common_axes, a.residual_mm) for a in gap.axes] == [(3, (3, 3), 0)]
+        fake_storage.objects[key] += b" "
+        assert (await client.get(url)).status_code == 409
+        for field in ("masks", "pdf"):
+            raw = dry.model_copy(update={field: "0" * 64}).model_dump_json().encode()
+            fake_storage.objects[key] = raw
+            fake_storage.metadata[key]["sha256"] = hashlib.sha256(raw).hexdigest()
+            assert (await client.get(url)).status_code == 409
 
 
 async def test_check_holes_overlap_missing_floor_and_invalid_shape(
@@ -102,7 +187,14 @@ async def test_check_holes_overlap_missing_floor_and_invalid_shape(
     assert areas["outside"] == pytest.approx(1)
     assert areas["duplicate"] == pytest.approx(1)
     assert areas["slab_delta"] == pytest.approx(1)
+    assert result.slab_outer_delta_m2 == 0 and result.slab_holes_delta_m2 == pytest.approx(1)
     assert areas["only_here"] == areas["only_there"] == 0
+    # Дополнительная часть снаружи, остров внутри отверстия уже покрыт верхней плитой.
+    data.shapes_m[b.view].append([[(5, 0), (6, 0), (6, 2), (5, 2), (5, 0)]])
+    data.shapes_m[a.view].append([[(1.5, -1), (2, -1), (2, -1.5), (1.5, -1.5), (1.5, -1)]])
+    mixed = await run()
+    assert mixed.slab_outer_delta_m2 == pytest.approx(2)
+    assert mixed.slab_holes_delta_m2 == pytest.approx(0.75)
     data.verticals_m[b.view] = []
     missing = await run()
     assert missing.vertical_iou is None
@@ -286,7 +378,7 @@ async def test_text_provenance_mcp_and_session_review(
             ("slab_note", "match"),
         ]
         assert report.evidence[-1].thickness_mm == 200 and report.evidence[-1].page == 1
-        gap = await cad_floor_text.read(db_session, revision.id, report.current, 4)
+        gap = await cad_floor_text.read(db_session, revision.id, report.current, {4})
         assert gap[-1].kind == "gap" and gap[-1].top_mm == 12800
         trial = report.trial
         assert trial and trial.status == "review" and trial.removed_ids == ["wall2"]

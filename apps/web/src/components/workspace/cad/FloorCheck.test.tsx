@@ -42,7 +42,7 @@ function Page({ index, enabled }: { index: number; enabled: boolean }) {
     enabled,
     camera,
     navigate,
-    pages: [{ page_index: 0 }, { page_index: 6 }, { page_index: 15 }],
+    pages: [{ page_index: 0 }, { page_index: 6 }, { page_index: 15 }, { page_index: 21 }],
     goToPage,
     page: { width: 1000, height: 500 },
     viewport: () => ({ width: 800, height: 600 }),
@@ -101,12 +101,29 @@ it('показывает проекцию только на исходном л�
       interval_mm: null,
       labels_norm: [[0.25, 0.5, 0.5, 0.75]],
     },
+    gaps: [
+      {
+        floor: 4,
+        plan_page: 22,
+        reasons: ['Замечания к осям'],
+        axes: [{ floor: 3, view: '7.1', common_axes: [5, 3], residual_mm: 2.45 }],
+        thickness_mm: [250],
+        plan_top_mm: 13200,
+        section_top_mm: 13200,
+        labels_norm: [
+          [0.1, 0.2, 0.2, 0.25],
+          [0.6, 0.2, 0.7, 0.25],
+        ],
+      },
+    ],
     evidence: [
       {
         page: 1,
         region_id: revision,
         floor: 4,
         kind: 'gap',
+        thickness_mm: 250,
+        top_mm: 13200,
         status: 'context',
         quote: 'Плита в уровне +4-го этажа — 250 мм',
       },
@@ -135,6 +152,14 @@ it('показывает проекцию только на исходном л�
   expect(screen.queryByText(/100 %/)).toBeNull();
   expect(screen.getByText('Слой активен')).toBeVisible();
   expect(screen.getByText(/Пропущен этаж 4/)).toBeVisible();
+  expect(screen.getByText('Замечания к осям')).toBeVisible();
+  expect(screen.getByText('Отметка совпадает с запиской.')).toBeVisible();
+  expect(screen.getByText(/Толщина на плане: 250 мм. Совпадает с запиской/)).toBeVisible();
+  expect(screen.getByText(/оси 5 × 3, невязка 2,45 мм/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Проверить план · PDF 22' })).toHaveAttribute(
+    'href',
+    `/projects/p/workspace?revision=${revision}&page=4`,
+  );
   expect(screen.getByText(/Плита в уровне/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'PDF 1' })).toHaveAttribute(
     'href',
@@ -145,6 +170,12 @@ it('показывает проекцию только на исходном л�
   params.set('sectionPage', '16');
   rerender(show(15));
   expect(screen.getByText('Вернуться на план')).toBeVisible();
+  await user.click(screen.getByText('Приблизить участок 1 из 2'));
+  expect(fit).toHaveBeenCalledWith(
+    expect.objectContaining({ x: 100, y: 100 }),
+    expect.anything(),
+    10,
+  );
   expect(screen.queryByText('За плитой и в вырезах')).toBeNull();
   params.delete('sectionPage');
   rerender(show(6));

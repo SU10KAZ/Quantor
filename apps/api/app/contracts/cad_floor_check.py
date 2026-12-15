@@ -29,6 +29,26 @@ class CadSectionCheckRead(BaseModel):
     interval_mm: int | None
 
 
+class CadGapAxesRead(BaseModel):
+    floor: int
+    view: str
+    common_axes: tuple[int, int]
+    residual_mm: float
+
+
+class CadFloorGapRead(BaseModel):
+    """Источники для проверки пропуска, без добавления этажа в сборку."""
+
+    floor: int
+    plan_page: int | None
+    reasons: list[str]
+    thickness_mm: list[int]
+    plan_top_mm: int | None
+    axes: list[CadGapAxesRead]
+    section_top_mm: int | None
+    labels_norm: list[tuple[float, float, float, float]]
+
+
 class CadFloorTextRead(BaseModel):
     page: int
     region_id: UUID
@@ -86,10 +106,13 @@ class CadFloorCheckRead(BaseModel):
     common_axes: tuple[int, int] | None
     residual_mm: float | None
     slab_iou: float | None
+    slab_outer_delta_m2: float | None = None
+    slab_holes_delta_m2: float | None = None
     vertical_iou: float | None
     vertical_count: int
     outside_count: int | None
     layers: list[CadFloorCheckLayer]
     section: CadSectionCheckRead | None = None
+    gaps: list[CadFloorGapRead] = Field(default_factory=list)
     evidence: list[CadFloorTextRead] = Field(default_factory=list)
     trial: CadFloorTrialRead | None = None

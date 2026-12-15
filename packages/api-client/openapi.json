@@ -8529,6 +8529,13 @@
             "title": "Evidence",
             "type": "array"
           },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CadFloorGapRead"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
           "inputs_sha256": {
             "title": "Inputs Sha256",
             "type": "string"
@@ -8587,6 +8594,17 @@
               }
             ]
           },
+          "slab_holes_delta_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Holes Delta M2"
+          },
           "slab_iou": {
             "anyOf": [
               {
@@ -8597,6 +8615,17 @@
               }
             ],
             "title": "Slab Iou"
+          },
+          "slab_outer_delta_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Outer Delta M2"
           },
           "trial": {
             "anyOf": [
@@ -8640,6 +8669,104 @@
           "layers"
         ],
         "title": "CadFloorCheckRead",
+        "type": "object"
+      },
+      "CadFloorGapRead": {
+        "description": "Источники для проверки пропуска, без добавления этажа в сборку.",
+        "properties": {
+          "axes": {
+            "items": {
+              "$ref": "#/components/schemas/CadGapAxesRead"
+            },
+            "title": "Axes",
+            "type": "array"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "labels_norm": {
+            "items": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Labels Norm",
+            "type": "array"
+          },
+          "plan_page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Page"
+          },
+          "plan_top_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Top Mm"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "section_top_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Top Mm"
+          },
+          "thickness_mm": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Thickness Mm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "floor",
+          "plan_page",
+          "reasons",
+          "thickness_mm",
+          "plan_top_mm",
+          "axes",
+          "section_top_mm",
+          "labels_norm"
+        ],
+        "title": "CadFloorGapRead",
         "type": "object"
       },
       "CadFloorJointRead": {
@@ -9140,6 +9267,44 @@
           "mm_per_pdf_point"
         ],
         "title": "CadFrameRead",
+        "type": "object"
+      },
+      "CadGapAxesRead": {
+        "properties": {
+          "common_axes": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Common Axes",
+            "type": "array"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "residual_mm": {
+            "title": "Residual Mm",
+            "type": "number"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor",
+          "view",
+          "common_axes",
+          "residual_mm"
+        ],
+        "title": "CadGapAxesRead",
         "type": "object"
       },
       "CadHeightsRead": {

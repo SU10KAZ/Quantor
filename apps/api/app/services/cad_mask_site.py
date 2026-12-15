@@ -6,13 +6,19 @@ import asyncio
 import hashlib
 import math
 import statistics
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile, MonolithSectionFile
+from app.contracts.cad_monolith import (
+    MonolithPageFile,
+    MonolithPagesFile,
+    MonolithScaleMeta,
+    MonolithSectionFile,
+)
 from app.contracts.cad_slab_preview import (
     CadBaseSlabRead,
     CadMaskSiteRead,
@@ -43,6 +49,81 @@ class Projection:
     common_axes: tuple[int, int] | None = None
     residual_mm: float | None = None
     section: MonolithSectionFile | None = None
+
+
+@dataclass(frozen=True)
+class PlanCheck:
+    """Диагностика, в том числе для исключённых видов. Не даёт привязки масок."""
+
+    grid: str
+    axes: _Axes | None
+    warnings: list[str]
+    thickness_mm: list[int]
+    tops: dict[int, int]
+
+
+def _confirmed(local: MonolithScaleMeta) -> bool:
+    return local.confirmed and (
+        local.source == "axis_grid"
+        or (local.source == "dimension_chains" and local.engine_status == "dimension_checks_passed")
+    )
+
+
+def collect_plans(
+    document: MonolithPagesFile,
+    plans: dict[str, PlanCheck],
+    slabs: cad_slab_preview.SlabInputs | None = None,
+) -> None:
+    for page in document.pages:
+        diag = page.diagnostics
+        for region in diag.region_candidates:
+            if len(region.building_axes) != 1:
+                continue
+            grid = next(iter(region.building_axes))
+            key = f"{page.page}.{region.roi}"
+            scale = None
+            thickness: list[int] = []
+            tops: dict[int, int] = {}
+            if slabs:
+                view = slabs.views.get(key)
+                if not view or view.grid != grid or view.grid_count != 1:
+                    continue
+                scale = view.mm_per_pt if view.scale_ok else None
+                thickness = view.thickness_mm
+                tops = {
+                    r.floor: r.top_mm for r in view.floors if r.checked and r.top_mm is not None
+                }
+            else:
+                local = diag.view_scales.get(f"{region.roi}.{grid}")
+                if local and _confirmed(local):
+                    scale = local.mm_per_pt
+                proof = diag.plan_evidence
+                if proof and proof.roi == region.roi:
+                    thickness = proof.thickness_mm
+                    if not proof.conflict and proof.source in ("plan", "table"):
+                        tops = {int(k): v for k, v in proof.tops_mm.items()}
+            axes = None
+            if (
+                scale
+                and 0 < scale <= 100000
+                and not diag.view_fallback
+                and len(diag.page_size_pt) == 2
+            ):
+                # Неудачная привязка не мешает показать причину исключения.
+                with suppress(ValueError):
+                    axes = _anchors(page, region.roi, scale)
+            plans[key] = PlanCheck(grid, axes, region.marker_warnings, sorted(set(thickness)), tops)
+
+
+def compare_plan_axes(plan: PlanCheck, neighbor: PlanCheck) -> tuple[tuple[int, int], float] | None:
+    a, b = plan.axes, neighbor.axes
+    if plan.grid != neighbor.grid or not a or not b:
+        return None
+    try:
+        _, _, residual = _align(a, b)
+    except ValueError:
+        return None
+    return (len(a[0].keys() & b[0]), len(a[1].keys() & b[1])), residual
 
 
 class SiteLayout(BaseModel):
@@ -131,11 +212,7 @@ def _view(
     for grid in sorted(region.building_axes):
         local = diag.view_scales.get(f"{roi}.{grid}")
         if local is not None:
-            chains_ok = (
-                local.source == "dimension_chains"
-                and local.engine_status == "dimension_checks_passed"
-            )
-            if not local.confirmed or not (local.source == "axis_grid" or chains_ok):
+            if not _confirmed(local):
                 raise ValueError("Масштаб сетки не подтверждён")
             value = local.mm_per_pt
         else:
@@ -264,6 +341,7 @@ def automatic_floors(
     revision: DocumentRevision,
     source: CadMaskSourceRead,
     projections: dict[str, Projection] | None = None,
+    plans: dict[str, PlanCheck] | None = None,
 ) -> CadSlabPreviewRead | None:
     """Поэтажный просмотр одной публикации. У каждого корпуса своя опорная сетка."""
     from app.services.cad_monolith_estimates import plan_rows
@@ -275,6 +353,8 @@ def automatic_floors(
     if len(pages) != len(document.pages) or sorted(pages) != [s.page_index for s in source.sheets]:
         raise ValueError("Изменился состав листов")
     models = {s.page_index for s in source.sheets if s.has_mask_3d and s.has_masks}
+    if plans is not None:
+        collect_plans(document, plans)
     rows, skipped, _ = plan_rows(document, models)
     return project_floors(document, revision, source.sha256, rows, skipped, projections)
 

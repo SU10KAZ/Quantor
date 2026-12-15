@@ -4199,6 +4199,10 @@ export type CadFloorCheckRead = {
      */
     evidence?: Array<CadFloorTextRead>;
     /**
+     * Gaps
+     */
+    gaps?: Array<CadFloorGapRead>;
+    /**
      * Inputs Sha256
      */
     inputs_sha256: string;
@@ -4221,9 +4225,17 @@ export type CadFloorCheckRead = {
     revision_id: string;
     section?: CadSectionCheckRead | null;
     /**
+     * Slab Holes Delta M2
+     */
+    slab_holes_delta_m2?: number | null;
+    /**
      * Slab Iou
      */
     slab_iou: number | null;
+    /**
+     * Slab Outer Delta M2
+     */
+    slab_outer_delta_m2?: number | null;
     trial?: CadFloorTrialRead | null;
     /**
      * Vertical Count
@@ -4233,6 +4245,51 @@ export type CadFloorCheckRead = {
      * Vertical Iou
      */
     vertical_iou: number | null;
+};
+
+/**
+ * CadFloorGapRead
+ *
+ * Источники для проверки пропуска, без добавления этажа в сборку.
+ */
+export type CadFloorGapRead = {
+    /**
+     * Axes
+     */
+    axes: Array<CadGapAxesRead>;
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Labels Norm
+     */
+    labels_norm: Array<[
+        number,
+        number,
+        number,
+        number
+    ]>;
+    /**
+     * Plan Page
+     */
+    plan_page: number | null;
+    /**
+     * Plan Top Mm
+     */
+    plan_top_mm: number | null;
+    /**
+     * Reasons
+     */
+    reasons: Array<string>;
+    /**
+     * Section Top Mm
+     */
+    section_top_mm: number | null;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: Array<number>;
 };
 
 /**
@@ -4484,6 +4541,31 @@ export type CadFrameRead = {
      * Units
      */
     units: string | null;
+};
+
+/**
+ * CadGapAxesRead
+ */
+export type CadGapAxesRead = {
+    /**
+     * Common Axes
+     */
+    common_axes: [
+        number,
+        number
+    ];
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Residual Mm
+     */
+    residual_mm: number;
+    /**
+     * View
+     */
+    view: string;
 };
 
 /**

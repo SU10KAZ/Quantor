@@ -4,6 +4,7 @@ import {
   readCadFloorCheck,
   type CadFloorCheckLayer,
   type CadFloorCheckRead,
+  type CadSectionCheckRead,
   type SheetRead,
 } from '@quantor/api-client';
 import { useQuery } from '@tanstack/react-query';
@@ -51,6 +52,19 @@ const prepare = (input: CadFloorCheckLayer[] | undefined) =>
     return layer ? [{ ...layer, style, polygons: layer.polygons_norm.map(polygon) }] : [];
   });
 
+const labelParts = (boxes: CadSectionCheckRead['labels_norm']) =>
+  boxes.map(([x, y, u, v]) =>
+    polygon([
+      [
+        [x, y],
+        [u, y],
+        [u, v],
+        [x, v],
+        [x, y],
+      ],
+    ]),
+  );
+
 const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 const percent = (n: number | null) =>
   n === null ? 'нет сравнения' : n < 1 && n >= 0.99995 ? '< 100 %' : `${number.format(n * 100)} %`;
@@ -90,6 +104,18 @@ function FloorMetrics({ data }: { data: CadFloorCheckRead }) {
           <p>
             Плиты: {percent(data.slab_iou)} · вертикали: {percent(data.vertical_iou)}
           </p>
+          {neighbor && (
+            <p>
+              Толщина: {current.thickness_mm} → {neighbor.thickness_mm} мм · вырезы: {current.holes}{' '}
+              → {neighbor.holes}
+            </p>
+          )}
+          {data.slab_outer_delta_m2 != null && data.slab_holes_delta_m2 != null && (
+            <p>
+              Различия плит: внешний контур — {number.format(data.slab_outer_delta_m2)} м², вырезы
+              внутри общего контура — {number.format(data.slab_holes_delta_m2)} м².
+            </p>
+          )}
         </>
       )}
     </div>
@@ -158,20 +184,14 @@ export function useFloorCheck({
   const candidate = !!selected && selected === data?.trial?.candidate_sha256;
   const input = candidate ? data?.trial?.layers : data?.layers;
   const layers = useMemo(() => prepare(input), [input]);
-  const labels = useMemo(
+  const labels = useMemo(() => labelParts(section?.labels_norm ?? []), [section]);
+  const gaps = useMemo(
     () =>
-      (section?.labels_norm ?? []).map(([x, y, u, v]) =>
-        polygon([
-          [
-            [x, y],
-            [u, y],
-            [u, v],
-            [x, v],
-            [x, y],
-          ],
-        ]),
-      ),
-    [section],
+      (data?.gaps ?? []).map((gap) => ({
+        ...gap,
+        parts: labelParts(gap.labels_norm),
+      })),
+    [data?.gaps],
   );
   const painter = useMemo(
     () =>
@@ -183,12 +203,13 @@ export function useFloorCheck({
                     style: section?.status === 'mismatch' ? styles.outside : styles.slab_delta,
                     polygons: labels,
                   },
+                  { style: styles.only_here, polygons: gaps.flatMap((gap) => gap.parts) },
                 ]
               : layers.filter((l) => !hidden.includes(l.kind)),
             { clear: true },
           )
         : null,
-    [show, data, layers, hidden, sectionPage, section, labels],
+    [show, data, layers, hidden, sectionPage, section, labels, gaps],
   );
   if (!query) return null;
   const close = () =>
@@ -269,6 +290,80 @@ export function useFloorCheck({
         ) : (
           <>
             <FloorMetrics data={data} />
+            {gaps.map((gap) => {
+              const pos = gap.plan_page === null ? null : sheetPosition(pages, gap.plan_page - 1);
+              const notes =
+                data.evidence?.filter((e) => e.kind === 'gap' && e.floor === gap.floor) ?? [];
+              const levels = notes.filter((e) => e.top_mm != null);
+              return (
+                <div key={gap.floor} className="space-y-2 border-l-2 border-amber-500 pl-2">
+                  <strong>Пропущен этаж {gap.floor}</strong>
+                  <p>{gap.reasons.join('; ') || 'Нет однозначной привязки исключённого плана.'}</p>
+                  {pos !== null && (
+                    <Link
+                      target="_blank"
+                      rel="noopener"
+                      className="text-accent underline"
+                      href={`/projects/${projectId}/workspace?revision=${query.revision_id}&page=${pos}`}
+                    >
+                      Проверить план · PDF {gap.plan_page}
+                    </Link>
+                  )}
+                  {gap.plan_top_mm !== null && (
+                    <p>В исключённом виде: {formatElevation(gap.plan_top_mm)} м.</p>
+                  )}
+                  {gap.thickness_mm.length > 0 && (
+                    <p>
+                      {gap.thickness_mm.length > 1 ? 'Проверить зоны толщины' : 'Толщина на плане'}:{' '}
+                      {gap.thickness_mm.join(' и ')} мм.
+                      {gap.thickness_mm.length === 1 &&
+                        notes.length > 0 &&
+                        (notes.every((e) => e.thickness_mm === gap.thickness_mm[0])
+                          ? ' Совпадает с запиской.'
+                          : ' Есть расхождение с запиской.')}
+                    </p>
+                  )}
+                  {gap.axes.length > 0 && (
+                    <>
+                      <p>Совмещение без спорных марок:</p>
+                      {gap.axes.map((a) => (
+                        <p key={a.floor}>
+                          Этаж {a.floor} · вид {a.view}: оси {a.common_axes.join(' × ')}, невязка{' '}
+                          {a.residual_mm.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} мм.
+                        </p>
+                      ))}
+                    </>
+                  )}
+                  {gap.section_top_mm !== null && (
+                    <>
+                      <p>
+                        Парные подписи между соседними этажами:{' '}
+                        {formatElevation(gap.section_top_mm)} м.
+                      </p>
+                      {gap.plan_top_mm !== null && gap.plan_top_mm !== gap.section_top_mm && (
+                        <p>Отметки плана и разреза расходятся.</p>
+                      )}
+                      {levels.length > 0 && (
+                        <p>
+                          {levels.every((e) => e.top_mm === gap.section_top_mm)
+                            ? 'Отметка совпадает с запиской.'
+                            : 'Отметка расходится с запиской. Проверьте источники.'}
+                        </p>
+                      )}
+                      {sectionPage !== null && gap.parts.length > 0 && (
+                        <>
+                          <p>Фиолетовый — подписи для проверки пропуска.</p>
+                          <FocusPart parts={gap.parts} onFit={fit} />
+                        </>
+                      )}
+                    </>
+                  )}
+                  <p className="text-muted">
+                    Этаж не включён в сборку. Сравнение через пропуск недоступно.
+                  </p>
+                </div>
+              );
+            })}
             <div className="space-y-2 border-t border-border pt-3">
               <h4 className="font-semibold">Разрез КР{section ? ` · PDF ${section.page}` : ''}</h4>
               {section ? (
@@ -334,7 +429,7 @@ export function useFloorCheck({
                           title: 'Штамп',
                           level_table: 'Таблица отметок',
                           slab_note: 'Толщина плиты',
-                          gap: `Пропущен этаж ${e.floor}`,
+                          gap: `Записка · этаж ${e.floor}`,
                         }[e.kind]
                       }
                     </strong>

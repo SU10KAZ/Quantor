@@ -45,6 +45,13 @@ def _scope(line: str) -> set[int]:
     return set(range(lo, hi + 1))
 
 
+def is_floor_plan(title: str | None, grid: str, floor: int) -> bool:
+    if not title or "план" not in title.casefold() or _scope(title) != {floor}:
+        return False
+    grids = _BUILDING.findall(title.casefold())
+    return not grids or grids == [grid.casefold()]
+
+
 def _notes(block: Block, grid: str, targets: set[int]) -> list[tuple[bool, CadFloorTextRead]]:
     page, region_id, _, body = block
     found = []
@@ -101,7 +108,7 @@ def _notes(block: Block, grid: str, targets: set[int]) -> list[tuple[bool, CadFl
 def extract(
     blocks: Sequence[Block],
     row: CadSlabFloorRead,
-    gap: int | None,
+    gaps: set[int] | None,
 ) -> list[CadFloorTextRead]:
     page = int(row.view.split(".")[0])
     found: list[CadFloorTextRead] = []
@@ -112,7 +119,7 @@ def extract(
         # У последнего блока бывает хвост экспорта уже со следующего листа.
         body = _PAGE.split(raw, maxsplit=1)[0]
         if kind in ("text", "table"):
-            targets = {row.floor} if gap is None else {row.floor, gap}
+            targets = {row.floor} | (gaps or set())
             notes.extend(_notes((n, rid, kind, body), row.grid, targets))
             if n == page:
                 tables.append((rid, body))
@@ -180,7 +187,7 @@ async def read(
     session: AsyncSession,
     revision: UUID,
     row: CadSlabFloorRead,
-    gap: int | None,
+    gaps: set[int] | None,
 ) -> list[CadFloorTextRead]:
     page_index = int(row.view.split(".")[0]) - 1
     md = Region.raw_content_md
@@ -204,4 +211,4 @@ async def read(
         .limit(128)
     )
     blocks = [(idx + 1, rid, kind, body) for idx, rid, kind, body in rows]
-    return await asyncio.to_thread(extract, blocks, row, gap)
+    return await asyncio.to_thread(extract, blocks, row, gaps)

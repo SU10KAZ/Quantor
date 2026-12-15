@@ -231,3 +231,50 @@ def check_sections(
         for n, choices in matches.items()
         if len(choices) == 1 and choices[0]
     }
+
+
+def main() -> None:
+    """Дополнение старой публикации. Входы уже сверены CAD-исполнителем."""
+    import argparse
+    import hashlib
+    import json
+    import sys
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser()
+    for arg in ("pdf", "masks", "generators", "out"):
+        parser.add_argument(f"--{arg}", type=Path, required=True)
+    args = parser.parse_args()
+    sys.path[:0] = [
+        str(Path(__file__).resolve().parent),
+        str(args.generators / "cad_monolith"),
+    ]
+    import pymupdf
+    from monolith_view_masks import _lines_of, section_grids
+
+    bundle = json.loads(args.masks.read_bytes())
+    document = bundle.get("document", bundle)
+    expected = (
+        bundle["pdf"] if "document" in bundle else document["source"]["pdf_sha256"]
+    )
+    with args.pdf.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise ValueError("different_pdf")
+    plans = {p["page"] for p in document["pages"]}
+    grids = section_grids(
+        [
+            r
+            for p in document["pages"]
+            for r in p["diagnostics"].get("region_candidates", [])
+            if r.get("building_axes")
+        ]
+    )
+    sections: dict[str, dict[str, object]] = {}
+    with pymupdf.open(args.pdf) as pdf:
+        check_sections(pdf, plans, {}, {}, _lines_of, grids, sections)
+    with args.out.open("x", encoding="utf-8") as sink:
+        json.dump(sections, sink, allow_nan=False, separators=(",", ":"))
+
+
+if __name__ == "__main__":
+    main()

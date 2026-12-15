@@ -46,6 +46,7 @@ def _verticals(
     digest: str,
     preview: CadSlabPreviewRead,
     projections: dict[str, cad_mask_site.Projection] | None = None,
+    plans: dict[str, cad_mask_site.PlanCheck] | None = None,
 ) -> dict[str, list[CadMaskVerticalRead]]:
     """Геометрия из того же неизменяемого комплекта, что и плиты; без повторов этажей."""
     if hashlib.sha256(raw).hexdigest() != digest:
@@ -59,6 +60,8 @@ def _verticals(
         or hashlib.sha256(slabs.model_dump_json().encode()).hexdigest() != preview.inputs_sha256
     ):
         raise ValueError("Маски от другого среза плит")
+    if plans is not None:
+        cad_mask_site.collect_plans(bundle.document, plans, slabs)
     result: dict[str, list[CadMaskVerticalRead]] = {}
     for page in bundle.document.pages:
         width, height = page.diagnostics.page_size_pt
@@ -347,6 +350,7 @@ async def building(
     project: Project,
     *,
     projections: dict[str, cad_mask_site.Projection] | None = None,
+    plans: dict[str, cad_mask_site.PlanCheck] | None = None,
 ) -> CadBuildingMasksRead:
     snapshots = await session.scalars(
         select(Job)
@@ -405,7 +409,7 @@ async def building(
             try:
                 raw = await cad_monolith._read_storage_bytes(storage, result["mask_inputs_key"])
                 preview.verticals_m = await asyncio.to_thread(
-                    _verticals, raw, sources[-1].sha256, preview, projections
+                    _verticals, raw, sources[-1].sha256, preview, projections, plans
                 )
             except (ValueError, ObjectNotFoundError) as exc:
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
@@ -429,7 +433,7 @@ async def building(
         try:
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
             preview = await asyncio.to_thread(
-                cad_mask_site.automatic_floors, data, revision, source, projections
+                cad_mask_site.automatic_floors, data, revision, source, projections, plans
             )
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.
