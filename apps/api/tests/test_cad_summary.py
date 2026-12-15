@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_pipeline import CadPipelineSheetRead
 from app.domain import DocumentKind, GeometryStatus, JobStatus, JobType
 from app.models import Document, DocumentRevision, Job, Project, Sheet, Workspace
+from app.models.cad_monolith import CadMonolithSheet
 from app.services.cad_summary import sheet_state
 from tests.conftest import FakeObjectStorage, make_context
 from tests.doc_questions_support import add_pdf, make_project
@@ -174,6 +175,7 @@ async def test_empty_project_summary_is_zeros(build_api: Callable[..., AsyncClie
             "sheets_failed": 0,
             "sheets_idle": 0,
             "documents_total": 0,
+            "documents": [],
         }
 
 
@@ -285,6 +287,26 @@ async def test_summary_counts_sheets_of_the_latest_openable_revisions(
             "sheets_failed": 2,
             "sheets_idle": 2,
             "documents_total": 2,
+            "documents": [
+                {
+                    "document_id": str(old.document_id),
+                    "sheets_total": 6,
+                    "sheets_done": 1,
+                    "sheets_review": 0,
+                    "sheets_running": 2,
+                    "sheets_failed": 2,
+                    "sheets_idle": 1,
+                },
+                {
+                    "document_id": str(other.document_id),
+                    "sheets_total": 1,
+                    "sheets_done": 0,
+                    "sheets_review": 0,
+                    "sheets_running": 0,
+                    "sheets_failed": 0,
+                    "sheets_idle": 1,
+                },
+            ],
         }
         assert body["sheets_total"] == sum(
             body[key] for key in ("sheets_done", "sheets_running", "sheets_failed", "sheets_idle")
@@ -397,7 +419,8 @@ async def test_summary_excludes_non_calc_and_respects_manual_override(
     async with build_api(make_context(), settings=queue_settings()) as api:
         project_id = await make_project(api)
         pz = await add_pdf(db_session, fake_storage, project_id, "Дом-П-ПЗ.pdf")
-        add_sheets(db_session, pz.id, ["ПЗ лист 1"])
+        # Включение тома вручную не превращает текстовые страницы в планы CAD.
+        add_sheets(db_session, pz.id, ["ПЗ лист 1", "План участка"])
         ar = await add_pdf(db_session, fake_storage, project_id, "Дом-П-АР1.pdf")
         add_sheets(db_session, ar.id, ["План 1 этажа", "План 2 этажа"])
         await db_session.commit()
@@ -422,3 +445,64 @@ async def test_summary_excludes_non_calc_and_respects_manual_override(
         body = (await api.get(summary_url(project_id))).json()
         assert body["documents_total"] == 1
         assert body["sheets_total"] == 1
+
+
+async def test_summary_includes_kr_monolith_sheets_per_document(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+) -> None:
+    async with build_api(make_context(), settings=queue_settings()) as api:
+        project_id = await make_project(api)
+        pid = uuid.UUID(project_id)
+        kr = await add_pdf(db_session, fake_storage, project_id, "Дом-П-КР1.pdf")
+        add_sheets(db_session, kr.id, ["Схема 1", "Схема 2", "Схема 3"])
+        db_session.add_all(
+            [
+                CadMonolithSheet(
+                    workspace_id=workspace_id,
+                    project_id=pid,
+                    revision_id=kr.id,
+                    page_index=1,
+                    sheet_kind="vertical",
+                    extraction_mode="vector_hatch",
+                    mask_status="ready",
+                ),
+                CadMonolithSheet(
+                    workspace_id=workspace_id,
+                    project_id=pid,
+                    revision_id=kr.id,
+                    page_index=2,
+                    sheet_kind="horizontal",
+                    extraction_mode="vector_fill",
+                    mask_status="approved",
+                ),
+                CadMonolithSheet(
+                    workspace_id=workspace_id,
+                    project_id=pid,
+                    revision_id=kr.id,
+                    page_index=3,
+                    sheet_kind="vertical",
+                    extraction_mode="vector_hatch",
+                    mask_status="needs_review",
+                ),
+            ]
+        )
+        await db_session.commit()
+
+        body = (await api.get(summary_url(project_id))).json()
+        assert body["sheets_total"] == 3
+        assert body["sheets_done"] == 2
+        assert body["sheets_review"] == 1
+        assert body["documents"] == [
+            {
+                "document_id": str(kr.document_id),
+                "sheets_total": 3,
+                "sheets_done": 2,
+                "sheets_review": 1,
+                "sheets_running": 0,
+                "sheets_failed": 0,
+                "sheets_idle": 0,
+            }
+        ]

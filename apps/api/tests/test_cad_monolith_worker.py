@@ -216,7 +216,8 @@ if args.plan_regions:
         page["sheet"]["mode"] = "axes_only"
         page["status"] = "scale_unconfirmed"
         page["elements"], page["totals"] = [], {}
-        grid = page["axes"]
+        # Локальная сетка вида не наследует список корпусов полистовой сетки.
+        grid = {k: v for k, v in page["axes"].items() if k != "coord_base"}
         page["diagnostics"]["region_candidates"] = [
             {"roi": i, "bounds_norm": bounds, "axes": grid, "building_axes": {"1": grid},
              "line_confirmed_marks": ["1","2","А","Б"] if mode != "missing_line" else ["1"]}
@@ -1098,6 +1099,7 @@ if mode == "fallback":
     page["diagnostics"]["view_fallback"] = "scale_conflict"
 else:
     page["diagnostics"] = local["diagnostics"]
+    page["axes"] = local["diagnostics"]["region_candidates"][0]["axes"]
     page["scale"] = {"source":"axis_grid","status":"confirmed","mm_per_pt":35.28,
                      "engine_status":"dimension_checks_passed"}
     key = "1.2" if mode == "wrong_grid" else "1.1"

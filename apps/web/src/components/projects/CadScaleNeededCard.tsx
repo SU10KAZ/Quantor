@@ -55,9 +55,14 @@ const hrefOf = (projectId: string, item: CadScaleNeededItem): string => {
 
 export interface ICadScaleNeededCardProps {
   readonly projectId: string;
+  /** Внутри поповера верхней панели — без внешней рамки и нижнего отступа. */
+  readonly embedded?: boolean;
 }
 
-export const CadScaleNeededCard: FC<ICadScaleNeededCardProps> = ({ projectId }) => {
+export const CadScaleNeededCard: FC<ICadScaleNeededCardProps> = ({
+  projectId,
+  embedded = false,
+}) => {
   const query = useCadScaleNeeded(projectId, true);
   const [expanded, setExpanded] = useState(false);
   const data = query.data;
@@ -66,7 +71,11 @@ export const CadScaleNeededCard: FC<ICadScaleNeededCardProps> = ({ projectId }) 
     return (
       <div
         role="alert"
-        className="mb-[var(--s-4)] flex flex-wrap items-center gap-[var(--s-4)] rounded-[var(--radius-md)] border border-border-strong bg-surface px-[var(--s-6)] py-[var(--s-3)]"
+        className={
+          embedded
+            ? 'flex flex-wrap items-center gap-[var(--s-4)] border-b border-border bg-danger-soft/30 px-[var(--s-6)] py-[var(--s-3)]'
+            : 'mb-[var(--s-4)] flex flex-wrap items-center gap-[var(--s-4)] rounded-[var(--radius-md)] border border-border-strong bg-surface px-[var(--s-6)] py-[var(--s-3)]'
+        }
       >
         <span className="min-w-0 flex-1 text-xs text-danger">
           Не удалось получить список листов без масштаба
@@ -84,7 +93,11 @@ export const CadScaleNeededCard: FC<ICadScaleNeededCardProps> = ({ projectId }) 
   return (
     <section
       aria-label="Нужен масштаб"
-      className="mb-[var(--s-4)] min-w-0 shrink-0 overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface"
+      className={
+        embedded
+          ? 'min-w-0 shrink-0 overflow-hidden border-b border-border bg-warning-soft/25'
+          : 'mb-[var(--s-4)] min-w-0 shrink-0 overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface'
+      }
     >
       <h2 className="m-0 border-b border-border px-[var(--s-6)] py-[var(--s-3)] text-sm font-medium">
         Нужен масштаб: {data.total}

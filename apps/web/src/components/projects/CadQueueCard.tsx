@@ -16,16 +16,22 @@ import { CadRecognitionSummary } from './CadRecognitionSummary';
 
 export interface ICadQueueCardProps {
   readonly projectId: string;
+  /** Внутри поповера верхней панели — без внешней рамки и с прокруткой по высоте окна. */
+  readonly embedded?: boolean;
 }
 
-export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId }) => {
+export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId, embedded = false }) => {
   const queue = useCadQueue(projectId, true);
   const data = queue.data;
 
   return (
     <section
       aria-label="Очередь CAD"
-      className="min-w-0 overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface lg:flex lg:max-h-full lg:min-h-0 lg:flex-col xl:flex-1"
+      className={
+        embedded
+          ? 'min-w-0 shrink-0 bg-surface'
+          : 'min-w-0 overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface lg:flex lg:max-h-full lg:min-h-0 lg:flex-col xl:flex-1'
+      }
     >
       <div className="flex shrink-0 items-center justify-between gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
         <h2 className="m-0 flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
@@ -69,7 +75,11 @@ export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId }) => {
           ) : (
             <ul
               aria-label="Задания CAD проекта"
-              className="m-0 max-h-[60dvh] list-none overflow-y-auto overscroll-contain p-0 lg:max-h-none lg:min-h-0"
+              className={
+                embedded
+                  ? 'm-0 min-h-0 flex-1 list-none overflow-y-auto overscroll-contain p-0'
+                  : 'm-0 max-h-[60dvh] list-none overflow-y-auto overscroll-contain p-0 lg:max-h-none lg:min-h-0'
+              }
             >
               {data.items.map((item) => (
                 <CadQueueRow key={item.job_id} projectId={projectId} item={item} />

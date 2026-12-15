@@ -4,8 +4,7 @@ import type { DocumentRevisionRead } from '@quantor/api-client';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use, useMemo, useRef, useState, ViewTransition } from 'react';
 
-import { CadQueueCard } from '@/components/projects/CadQueueCard';
-import { CadScaleNeededCard } from '@/components/projects/CadScaleNeededCard';
+import { CadQueuePopover } from '@/components/projects/CadQueuePopover';
 import { DocumentPipelinePanel } from '@/components/projects/DocumentPipelinePanel';
 import { DocumentSections } from '@/components/projects/DocumentSections';
 import { ProjectSteps } from '@/components/projects/ProjectSteps';
@@ -19,8 +18,12 @@ import {
   SegmentedControl,
   Skeleton,
   StatusBadge,
+  cx,
 } from '@/components/ui';
 import { CAD_FEATURE } from '@/lib/cad/access';
+import { cadActivityByDocument } from '@/lib/cad/document-activity';
+import { cadSummaryByDocument } from '@/lib/cad/document-progress';
+import { useCadQueue, useCadSummary } from '@/lib/cad/queue-queries';
 import { splitDocumentGroups, type DocumentScope } from '@/lib/documentSections';
 import { errorMessage, extractCode } from '@/lib/errors';
 import { projectStatus } from '@/lib/format';
@@ -101,6 +104,13 @@ const ProjectPage = ({ params }: IPageProps) => {
 
   const status = projectStatus(project.data?.last_job);
   const cadOn = features[CAD_FEATURE] === true;
+  const cadQueue = useCadQueue(projectId, cadOn);
+  const cadSummary = useCadSummary(projectId, cadOn);
+  const activityByDocument = useMemo(
+    () => cadActivityByDocument(cadQueue.data?.items),
+    [cadQueue.data?.items],
+  );
+  const summaryByDocument = useMemo(() => cadSummaryByDocument(cadSummary.data), [cadSummary.data]);
 
   // Выбранный документ живёт в адресе (`?doc=`); без него или с чужим id - документ из
   // текущей вкладки («Для расчёта» / «Прочие»), а за неимением - любой в проекте.
@@ -138,6 +148,7 @@ const ProjectPage = ({ params }: IPageProps) => {
       <TopBar
         crumbs={[{ label: 'Проекты', href: '/projects' }, { label: project.data?.name ?? '…' }]}
         status={status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null}
+        utility={cadOn ? <CadQueuePopover projectId={projectId} /> : null}
         actions={
           <>
             <Button onClick={() => setUploading(true)}>Загрузить файл</Button>
@@ -159,23 +170,10 @@ const ProjectPage = ({ params }: IPageProps) => {
 
       <main className="min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)] md:py-[var(--s-7)] lg:min-h-0 lg:overflow-hidden">
         {/* Страница в высоту экрана от lg, каждая колонка листается сама.
-            xl, CAD включён: три колонки в одну строку - документы | очередь CAD | обработка
-            (самая правая, главное рабочее место).
-            lg (и xl без CAD): две колонки - слева документы (с очередью CAD под ними), справа обработка.
-            Узкий экран: одна колонка в порядке DOM - документы, обработка, очередь. Колонки на
-            lg/xl ставятся явными col-start/row-start, поэтому порядок DOM от них не зависит. */}
-        <div
-          className={`mx-auto grid w-full max-w-[1760px] items-start gap-[var(--s-6)] lg:h-full lg:grid-cols-[minmax(340px,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)_auto]${
-            cadOn
-              ? ' xl:grid-cols-[minmax(300px,1fr)_minmax(300px,1fr)_minmax(0,1.6fr)] xl:grid-rows-[minmax(0,1fr)]'
-              : ''
-          }`}
-        >
-          <section
-            className={`overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface lg:col-start-1 lg:row-start-1 lg:flex lg:max-h-full lg:flex-col${
-              cadOn ? ' xl:h-full' : ''
-            }`}
-          >
+            Две колонки от lg: слева документы, справа обработка на всю оставшуюся ширину
+            (очередь CAD и список листов без масштаба перенесены в верхнюю панель). */}
+        <div className="mx-auto grid w-full max-w-[1760px] items-start gap-[var(--s-6)] lg:h-full lg:grid-cols-[minmax(320px,1fr)_minmax(0,2fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(320px,1fr)_minmax(0,2.6fr)]">
+          <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface lg:col-start-1 lg:row-start-1 lg:flex lg:h-full lg:max-h-full lg:flex-col">
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
               <h2 className="flex min-h-[var(--h-ctl)] items-center gap-[var(--s-5)] text-sm font-medium max-md:min-h-[44px]">
                 Документы
@@ -191,22 +189,41 @@ const ProjectPage = ({ params }: IPageProps) => {
                   compact
                   value={scope}
                   onChange={setScope}
+                  className="gap-[var(--s-2)] border border-border bg-surface-muted/65 p-[3px]"
                   options={[
                     {
                       value: 'calc',
                       label: (
-                        <span className="inline-flex items-center gap-[var(--s-2)]">
+                        <span className="inline-flex items-center gap-[var(--s-3)]">
                           <span>Для расчёта</span>
-                          <span className="mono text-micro opacity-75">{grouped.calcCount}</span>
+                          <span
+                            className={cx(
+                              'mono rounded-full px-[6px] py-[1px] text-micro leading-none font-semibold',
+                              scope === 'calc'
+                                ? 'bg-accent/20 text-accent'
+                                : 'bg-surface text-muted',
+                            )}
+                          >
+                            {grouped.calcCount}
+                          </span>
                         </span>
                       ),
                     },
                     {
                       value: 'other',
                       label: (
-                        <span className="inline-flex items-center gap-[var(--s-2)]">
+                        <span className="inline-flex items-center gap-[var(--s-3)]">
                           <span>Прочие</span>
-                          <span className="mono text-micro opacity-75">{grouped.otherCount}</span>
+                          <span
+                            className={cx(
+                              'mono rounded-full px-[6px] py-[1px] text-micro leading-none font-semibold',
+                              scope === 'other'
+                                ? 'bg-accent/20 text-accent'
+                                : 'bg-surface text-muted',
+                            )}
+                          >
+                            {grouped.otherCount}
+                          </span>
                         </span>
                       ),
                     },
@@ -290,6 +307,8 @@ const ProjectPage = ({ params }: IPageProps) => {
                   onSelect={selectDocument}
                   onToggleCalc={canEdit ? handleToggleCalc : undefined}
                   togglingId={togglingId}
+                  activityByDocument={activityByDocument}
+                  summaryByDocument={scope === 'calc' ? summaryByDocument : undefined}
                 />
               )}
             </div>
@@ -297,9 +316,7 @@ const ProjectPage = ({ params }: IPageProps) => {
 
           <div
             ref={panelRef}
-            className={`min-w-0 scroll-mt-[var(--s-6)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col${
-              cadOn ? ' xl:col-start-3 xl:row-span-1 xl:[&>section]:flex-1' : ''
-            }`}
+            className="min-w-0 scroll-mt-[var(--s-6)] lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:[&>section]:flex-1"
           >
             {selected ? (
               <DocumentPipelinePanel
@@ -331,14 +348,6 @@ const ProjectPage = ({ params }: IPageProps) => {
               </section>
             )}
           </div>
-          {cadOn && (
-            <div className="min-w-0 lg:col-start-1 lg:row-start-2 lg:flex lg:max-h-[36dvh] lg:min-h-0 lg:flex-col xl:col-start-2 xl:row-start-1 xl:h-full xl:max-h-none">
-              <CadScaleNeededCard projectId={projectId} />
-              <div className="min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
-                <CadQueueCard projectId={projectId} />
-              </div>
-            </div>
-          )}
         </div>
       </main>
 

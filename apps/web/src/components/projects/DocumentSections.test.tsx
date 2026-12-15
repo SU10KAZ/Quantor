@@ -191,4 +191,105 @@ describe('документы по разделам', () => {
     await user.click(removeBtn);
     expect(onToggleCalc).toHaveBeenCalledWith('1', false);
   });
+
+  it('показывает индикатор активности в строке альбома и на заголовке секции без искажения текста', () => {
+    const activityByDocument = new Map([
+      ['1', { running: 1, queued: 0, label: 'Выполняется: Вектор CAD' }],
+      ['3', { running: 0, queued: 2, label: 'В очереди: Конструкции (2)' }],
+    ]);
+
+    render(
+      <DocumentSections
+        projectId="p-1"
+        documents={DOCS}
+        revisionsOf={() => null}
+        activityByDocument={activityByDocument}
+      />,
+    );
+
+    const arButton = screen.getByRole('button', { name: /Архитектурные решения/ });
+    expect(arButton).toHaveTextContent('1');
+    expect(within(arButton).getByTestId('section-process-ar')).toHaveAttribute(
+      'data-state',
+      'running',
+    );
+
+    const ios2Button = screen.getByRole('button', {
+      name: /Водоснабжение и пожаротушение \(ИОС2\)/,
+    });
+    expect(ios2Button).toHaveTextContent('2');
+    expect(within(ios2Button).getByTestId('section-process-ios2')).toHaveAttribute(
+      'data-state',
+      'queued',
+    );
+
+    const arRegion = screen.getByRole('region', { name: 'Архитектурные решения' });
+    expect(within(arRegion).getByTestId('document-process-indicator')).toHaveAttribute(
+      'data-state',
+      'running',
+    );
+    expect(within(arRegion).getByTestId('document-process-bar')).toBeInTheDocument();
+  });
+
+  it('выводит цветной итог 1/1 и 1/2 в заголовках секций, когда по ним проведена работа', () => {
+    const summaryByDocument = new Map([
+      [
+        '1',
+        {
+          document_id: '1',
+          sheets_total: 4,
+          sheets_done: 4,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 0,
+        },
+      ],
+      [
+        '3',
+        {
+          document_id: '3',
+          sheets_total: 5,
+          sheets_done: 5,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 0,
+        },
+      ],
+      [
+        '4',
+        {
+          document_id: '4',
+          sheets_total: 3,
+          sheets_done: 0,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 3,
+        },
+      ],
+    ]);
+
+    render(
+      <DocumentSections
+        projectId="p-1"
+        documents={DOCS}
+        revisionsOf={() => null}
+        summaryByDocument={summaryByDocument}
+      />,
+    );
+
+    const arProgress = screen.getByTestId('section-progress-ar');
+    expect(arProgress).toHaveTextContent('1/1');
+    expect(arProgress).toHaveAttribute('data-tone', 'success');
+
+    const ios2Progress = screen.getByTestId('section-progress-ios2');
+    expect(ios2Progress).toHaveTextContent('1/2');
+    expect(ios2Progress).toHaveAttribute('data-tone', 'warning');
+
+    // Нетронутая секция «Прочее» остаётся с обычным числом без прогресс-плашки.
+    expect(screen.queryByTestId('section-progress-other')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Прочее/ })).toHaveTextContent('1');
+  });
 });

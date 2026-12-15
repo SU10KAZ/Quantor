@@ -64,7 +64,7 @@ export const SegmentedControl = <T extends string | number>({
     className={cx(
       CONTAINERS[layout],
       // Тап-цель растит сегменты на телефоне; дорожка обязана расти вместе с ними.
-      layout === 'row' && (compact ? 'h-[var(--h-ctl-ws)]' : 'h-[var(--h-ctl)] max-md:h-[44px]'),
+      layout === 'row' && (compact ? 'h-[30px]' : 'h-[var(--h-ctl)] max-md:h-[44px]'),
       className,
     )}
   >
@@ -81,8 +81,12 @@ export const SegmentedControl = <T extends string | number>({
           title={option.hint}
           className={cx(
             'press whitespace-nowrap',
-            compact ? 'h-[var(--h-ctl-ws)] text-micro' : 'h-full text-sm',
-            layout === 'row' && !compact && 'px-[var(--s-5)]',
+            compact
+              ? layout === 'row'
+                ? 'h-full text-xs'
+                : 'h-[var(--h-ctl-ws)] text-micro'
+              : 'h-full text-sm',
+            layout === 'row' && (compact ? 'px-[var(--s-4)]' : 'px-[var(--s-5)]'),
             layout === 'grid' && 'px-[var(--s-3)]',
             ITEMS[layout],
             active

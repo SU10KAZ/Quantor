@@ -2878,6 +2878,42 @@ export type CadDecisionRead = {
 };
 
 /**
+ * CadDocumentSummaryRead
+ *
+ * Сводка состояния листов CAD / монолита КР по одному документу.
+ */
+export type CadDocumentSummaryRead = {
+    /**
+     * Document Id
+     */
+    document_id: string;
+    /**
+     * Sheets Done
+     */
+    sheets_done: number;
+    /**
+     * Sheets Failed
+     */
+    sheets_failed: number;
+    /**
+     * Sheets Idle
+     */
+    sheets_idle: number;
+    /**
+     * Sheets Review
+     */
+    sheets_review?: number;
+    /**
+     * Sheets Running
+     */
+    sheets_running: number;
+    /**
+     * Sheets Total
+     */
+    sheets_total: number;
+};
+
+/**
  * CadEngineStateRead
  */
 export type CadEngineStateRead = {
@@ -6346,6 +6382,10 @@ export type CadProjectSectionLevel = {
  * `sheets_failed` + `sheets_idle`.
  */
 export type CadProjectSummaryRead = {
+    /**
+     * Documents
+     */
+    documents?: Array<CadDocumentSummaryRead>;
     /**
      * Documents Total
      */

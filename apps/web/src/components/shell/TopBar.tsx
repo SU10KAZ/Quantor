@@ -27,12 +27,14 @@ export interface Crumb {
 interface ITopBarProps {
   crumbs: readonly Crumb[];
   actions?: ReactNode;
+  /** Компактный контрол в правой группе рядом с переключателем темы (например, очередь CAD). */
+  utility?: ReactNode;
   status?: ReactNode;
   /** Короткая сводка под стать разделу: сколько проектов, документов. */
   summary?: ReactNode;
 }
 
-export const TopBar = ({ crumbs, actions, status, summary }: ITopBarProps) => (
+export const TopBar = ({ crumbs, actions, utility, status, summary }: ITopBarProps) => (
   <header
     // Имя перехода закрепляет шапку: контент едет, шапка стоит (см. globals.css).
     style={{ viewTransitionName: 'shell-topbar' }}
@@ -80,6 +82,7 @@ export const TopBar = ({ crumbs, actions, status, summary }: ITopBarProps) => (
 
       <div className="ml-auto flex flex-none items-center gap-[var(--s-4)]">
         {actions && <div className="hidden items-center gap-[var(--s-4)] md:flex">{actions}</div>}
+        {utility}
         <ThemeToggle />
       </div>
     </div>

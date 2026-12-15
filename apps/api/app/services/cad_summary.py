@@ -16,9 +16,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_pipeline import CadPipelineSheetRead, CadPipelineStageRead
-from app.contracts.cad_summary import CadProjectSummaryRead
+from app.contracts.cad_summary import CadDocumentSummaryRead, CadProjectSummaryRead
 from app.domain import DocumentKind, GeometryStatus, JobStatus
 from app.models import Document, DocumentRevision, Sheet
+from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad_pipeline
 from app.services.document_sections import effective_include_in_calc
 
@@ -52,9 +53,21 @@ def sheet_state(sheet: CadPipelineSheetRead) -> SheetState:
     return "done" if stages else "idle"
 
 
-async def latest_openable_revisions(
+def _monolith_sheet_state(mask_status: str) -> SheetState:
+    if mask_status in ("ready", "approved"):
+        return "done"
+    if mask_status == "needs_review":
+        return "review"
+    if mask_status == "pending":
+        return "running"
+    if mask_status == "failed":
+        return "failed"
+    return "idle"
+
+
+async def _latest_openable_by_document(
     session: AsyncSession, *, project_id: uuid.UUID
-) -> list[uuid.UUID]:
+) -> dict[uuid.UUID, uuid.UUID]:
     """Последняя открываемая ревизия каждого PDF-документа проекта (как в веб-клиенте).
 
     Открываемая: геометрия не готовится и не отказала, листы есть.
@@ -89,20 +102,75 @@ async def latest_openable_revisions(
     for document_id, revision_id, display_name, document_kind, override in rows.tuples().all():
         if effective_include_in_calc(display_name, document_kind, override):
             latest[document_id] = revision_id
-    return list(latest.values())
+    return latest
+
+
+async def latest_openable_revisions(
+    session: AsyncSession, *, project_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """Список id последних открываемых ревизий PDF-документов расчёта."""
+    return list((await _latest_openable_by_document(session, project_id=project_id)).values())
 
 
 async def build_summary(
     session: AsyncSession, *, workspace_id: uuid.UUID, project_id: uuid.UUID
 ) -> CadProjectSummaryRead:
-    revision_ids = await latest_openable_revisions(session, project_id=project_id)
+    by_document = await _latest_openable_by_document(session, project_id=project_id)
+    revision_ids = list(by_document.values())
     pipelines = await cad_pipeline.build_pipelines(
         session, workspace_id=workspace_id, project_id=project_id, revision_ids=revision_ids
     )
+    monolith_by_rev: dict[uuid.UUID, list[tuple[int, str]]] = {}
+    if revision_ids:
+        monolith_rows = await session.execute(
+            select(
+                CadMonolithSheet.revision_id,
+                CadMonolithSheet.page_index,
+                CadMonolithSheet.mask_status,
+            ).where(
+                CadMonolithSheet.workspace_id == workspace_id,
+                CadMonolithSheet.project_id == project_id,
+                CadMonolithSheet.revision_id.in_(revision_ids),
+            )
+        )
+        for rev_id, page_index_1based, mask_status in monolith_rows.tuples().all():
+            monolith_by_rev.setdefault(rev_id, []).append((page_index_1based, mask_status))
+
     counts: dict[SheetState, int] = {"done": 0, "review": 0, "running": 0, "failed": 0, "idle": 0}
-    for pipeline in pipelines.values():
-        for sheet in pipeline.sheets:
-            counts[sheet_state(sheet)] += 1
+    documents: list[CadDocumentSummaryRead] = []
+    for doc_id, rev_id in by_document.items():
+        pipeline = pipelines.get(rev_id)
+        page_states: dict[int, SheetState] = (
+            {sheet.page_index: sheet_state(sheet) for sheet in pipeline.sheets}
+            if pipeline is not None
+            else {}
+        )
+        for page_index_1based, mask_status in monolith_by_rev.get(rev_id, ()):
+            page_states[page_index_1based - 1] = _monolith_sheet_state(mask_status)
+
+        doc_counts: dict[SheetState, int] = {
+            "done": 0,
+            "review": 0,
+            "running": 0,
+            "failed": 0,
+            "idle": 0,
+        }
+        for state in page_states.values():
+            doc_counts[state] += 1
+            counts[state] += 1
+
+        documents.append(
+            CadDocumentSummaryRead(
+                document_id=doc_id,
+                sheets_total=sum(doc_counts.values()),
+                sheets_done=doc_counts["done"],
+                sheets_review=doc_counts["review"],
+                sheets_running=doc_counts["running"],
+                sheets_failed=doc_counts["failed"],
+                sheets_idle=doc_counts["idle"],
+            )
+        )
+
     return CadProjectSummaryRead(
         sheets_total=sum(counts.values()),
         sheets_done=counts["done"],
@@ -111,4 +179,5 @@ async def build_summary(
         sheets_failed=counts["failed"],
         sheets_idle=counts["idle"],
         documents_total=len(revision_ids),
+        documents=documents,
     )

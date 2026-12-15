@@ -278,4 +278,128 @@ describe('строка документа', () => {
     expect(includeButton).toHaveTextContent('В расчёт');
     expect(includeButton).toBeDisabled();
   });
+
+  it('активный процесс CAD рисует вращающийся индикатор справа и бегущую полоску', () => {
+    const { rerender } = render(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        activity={{
+          running: 2,
+          queued: 1,
+          label: 'Выполняется: Вектор CAD · в очереди ещё 1',
+        }}
+      />,
+    );
+
+    const indicator = screen.getByTestId('document-process-indicator');
+    expect(indicator).toHaveAttribute('data-state', 'running');
+    expect(indicator).toHaveAttribute('title', 'Выполняется: Вектор CAD · в очереди ещё 1');
+    expect(indicator).toHaveAttribute('aria-label', 'Выполняется: Вектор CAD · в очереди ещё 1');
+    expect(indicator).toHaveTextContent('3');
+    expect(screen.getByTestId('document-process-bar')).toBeInTheDocument();
+
+    rerender(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        activity={{
+          running: 0,
+          queued: 1,
+          label: 'В очереди: Конструкции',
+        }}
+      />,
+    );
+
+    const queuedIndicator = screen.getByTestId('document-process-indicator');
+    expect(queuedIndicator).toHaveAttribute('data-state', 'queued');
+    expect(queuedIndicator).toHaveTextContent('');
+    expect(screen.queryByTestId('document-process-bar')).not.toBeInTheDocument();
+  });
+
+  it('выводит цветную плашку прогресса 4/4, 4/10, 0/3 и скрывает при отсутствии работы', () => {
+    const { rerender } = render(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        cadSummary={{
+          document_id: 'doc-1',
+          sheets_total: 4,
+          sheets_done: 0,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 4,
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId('document-progress-badge')).not.toBeInTheDocument();
+
+    rerender(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        cadSummary={{
+          document_id: 'doc-1',
+          sheets_total: 4,
+          sheets_done: 4,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 0,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('document-progress-badge')).toHaveTextContent('4/4');
+    expect(screen.getByTestId('document-progress-badge')).toHaveAttribute('data-tone', 'success');
+
+    rerender(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        cadSummary={{
+          document_id: 'doc-1',
+          sheets_total: 10,
+          sheets_done: 4,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 0,
+          sheets_idle: 6,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('document-progress-badge')).toHaveTextContent('4/10');
+    expect(screen.getByTestId('document-progress-badge')).toHaveAttribute('data-tone', 'warning');
+
+    rerender(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        cadSummary={{
+          document_id: 'doc-1',
+          sheets_total: 3,
+          sheets_done: 0,
+          sheets_review: 0,
+          sheets_running: 0,
+          sheets_failed: 2,
+          sheets_idle: 1,
+        }}
+      />,
+    );
+    expect(screen.getByTestId('document-progress-badge')).toHaveTextContent('0/3');
+    expect(screen.getByTestId('document-progress-badge')).toHaveAttribute('data-tone', 'danger');
+  });
 });

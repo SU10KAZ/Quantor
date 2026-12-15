@@ -901,6 +901,16 @@
   }
 }
 
+/* Бегущая полоска активного процесса на строке альбома: только transform, без пересчёта раскладки. */
+@keyframes process-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
 @layer components {
   .dialog-scrim {
     background-color: var(--scrim);
@@ -948,6 +958,10 @@
     border-inline-end-color: transparent;
     border-radius: 9999px;
     animation: spin 640ms linear infinite;
+  }
+
+  .animate-process-sweep {
+    animation: process-sweep 1.8s var(--ease-in-out) infinite;
   }
 
   /* Нажатие на контрол. Отдача под пальцем важнее, чем на мыши: на телефоне
@@ -1044,7 +1058,8 @@
 
   /* Кольцо индикатора иначе замирает в случайном положении: длительность
      сведена к 0,01 мс, но анимация формально продолжается. */
-  .spinner {
+  .spinner,
+  .animate-process-sweep {
     animation: none !important;
   }
 

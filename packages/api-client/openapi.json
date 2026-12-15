@@ -5656,6 +5656,51 @@
         "title": "CadDecisionRead",
         "type": "object"
       },
+      "CadDocumentSummaryRead": {
+        "description": "Сводка состояния листов CAD / монолита КР по одному документу.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "sheets_done": {
+            "title": "Sheets Done",
+            "type": "integer"
+          },
+          "sheets_failed": {
+            "title": "Sheets Failed",
+            "type": "integer"
+          },
+          "sheets_idle": {
+            "title": "Sheets Idle",
+            "type": "integer"
+          },
+          "sheets_review": {
+            "default": 0,
+            "title": "Sheets Review",
+            "type": "integer"
+          },
+          "sheets_running": {
+            "title": "Sheets Running",
+            "type": "integer"
+          },
+          "sheets_total": {
+            "title": "Sheets Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_id",
+          "sheets_total",
+          "sheets_done",
+          "sheets_running",
+          "sheets_failed",
+          "sheets_idle"
+        ],
+        "title": "CadDocumentSummaryRead",
+        "type": "object"
+      },
       "CadEngineStateRead": {
         "properties": {
           "error": {
@@ -12874,6 +12919,13 @@
       "CadProjectSummaryRead": {
         "description": "Листы последних открываемых ревизий проекта по состоянию конвейера CAD.\n\nИнвариант: `sheets_total` = `sheets_done` + `sheets_review` + `sheets_running` +\n`sheets_failed` + `sheets_idle`.",
         "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/CadDocumentSummaryRead"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
           "documents_total": {
             "title": "Documents Total",
             "type": "integer"

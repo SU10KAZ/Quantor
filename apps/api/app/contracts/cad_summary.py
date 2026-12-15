@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+import uuid
+
+from pydantic import BaseModel, Field
+
+
+class CadDocumentSummaryRead(BaseModel):
+    """Сводка состояния листов CAD / монолита КР по одному документу."""
+
+    document_id: uuid.UUID
+    sheets_total: int
+    sheets_done: int
+    sheets_review: int = 0
+    sheets_running: int
+    sheets_failed: int
+    sheets_idle: int
 
 
 class CadProjectSummaryRead(BaseModel):
@@ -25,3 +39,5 @@ class CadProjectSummaryRead(BaseModel):
     sheets_idle: int
     # Сколько ревизий учтено (последняя открываемая у каждого PDF-документа проекта).
     documents_total: int
+    # Разбивка по документам (последним открываемым ревизиям), включая листы монолита КР.
+    documents: list[CadDocumentSummaryRead] = Field(default_factory=list)
