@@ -18,7 +18,12 @@ export interface IGroupLabels {
   /** Новый набор подписей; прежние убираются. */
   set: (labels: readonly IViewerGroupLabel[]) => void;
   /** Ставит плашки по камере; `shiftOf` - подъём этажа при разнесении, м. */
-  update: (camera: THREE.Camera, width: number, height: number, shiftOf: (floorKey: string) => number) => void;
+  update: (
+    camera: THREE.Camera,
+    width: number,
+    height: number,
+    shiftOf: (floorKey: string) => number,
+  ) => void;
   dispose: () => void;
 }
 
@@ -37,6 +42,8 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
       items = labels.map((label) => {
         const element = document.createElement('div');
         element.className = label.note === undefined ? LABEL_CLASS : `${LABEL_CLASS} ${NOTE_CLASS}`;
+        if (label.compactText) element.dataset.levelLabel = '';
+        element.style.visibility = 'hidden';
         element.textContent = label.text;
         element.title = label.text;
         if (label.note !== undefined) {
@@ -50,6 +57,7 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
       });
     },
     update: (camera, width, height, shiftOf) => {
+      const placed: { x: number; y: number }[] = [];
       for (const { label, element } of items) {
         point.set(label.x, label.y + shiftOf(label.floorKey), label.z).project(camera);
         // За камерой или далеко за краем кадра плашка не нужна.
@@ -58,6 +66,23 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
         if (hidden) continue;
         const x = (point.x * 0.5 + 0.5) * width;
         const y = (-point.y * 0.5 + 0.5) * height;
+        if (label.compactText) {
+          // При отдалении и взгляде сверху отметки могут проецироваться друг на друга.
+          // Не измеряем DOM во время вращения: ширина плашки ограничена LABEL_CLASS.
+          const compact = width < 520;
+          const gap = compact ? 20 : 24;
+          if (placed.some((p) => Math.abs(x - p.x) < 200 && Math.abs(y - p.y) < gap)) {
+            element.style.visibility = 'hidden';
+            continue;
+          }
+          placed.push({ x, y });
+          const text = compact ? label.compactText : label.text;
+          if (element.textContent !== text) {
+            element.textContent = text;
+            element.classList.toggle('py-[var(--s-1)]', !compact);
+            element.classList.toggle('py-0', compact);
+          }
+        }
         // Положение зависит от камеры - динамическое значение; центр плашки над точкой.
         element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       }

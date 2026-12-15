@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 
+import type { SlabTone } from './building-viewer-colors';
 import {
   extrudeLevels,
   mergeShells,
@@ -11,7 +12,7 @@ import {
 
 /** `sill` - подоконная часть и перемычки окон; `glass` и `glassCandidate` - стекло по принятой высоте и кандидат. */
 export type Part =
-  | 'slab'
+  | SlabTone
   | 'monolith'
   | 'masonry'
   | 'sill'
@@ -19,8 +20,7 @@ export type Part =
   | 'glassCandidate'
   | 'volume'
   | 'addition'
-  | 'disputed'
-  | 'thickening';
+  | 'disputed';
 
 export interface IFloorEntry {
   readonly key: string;
@@ -29,7 +29,6 @@ export interface IFloorEntry {
   readonly offset: number;
   /** Этаж здания, не поставленного на объект: рисуется полупрозрачным. */
   readonly ghost: boolean;
-  readonly underground?: boolean;
   readonly meshes: ReadonlyMap<Part, THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>>;
 }
 
@@ -79,22 +78,22 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   // Участки уровней (кровля, ступенчатый этаж) - плита по ним, иначе одна плита по контуру.
   if (!spec.hideSlab) {
     const depth = spec.surfaceOnly ? null : spec.slabTop - spec.slabBottom;
-    const caps = spec.levels.filter((level) => level.probe === 'thickening');
-    if (caps.length) {
-      const geometry = extrudeLevels(caps, depth);
-      if (geometry) meshes.set('thickening', makeMesh(geometry, spec.key));
+    const groups = new Map<SlabTone, SceneFloor['levels'][number][]>();
+    for (const level of spec.levels) {
+      const tone = level.probe === 'thickening' ? 'thickening' : (level.tone ?? 'slab');
+      const group = groups.get(tone);
+      if (group) group.push(level);
+      else groups.set(tone, [level]);
     }
-    const slab =
-      spec.levels.length > 0
-        ? extrudeLevels(
-            caps.length ? spec.levels.filter((level) => !level.probe) : spec.levels,
-            depth,
-          )
+    if (!groups.size) groups.set('slab', []);
+    for (const [tone, levels] of groups) {
+      const slab = levels.length
+        ? extrudeLevels(levels, depth)
         : mergeShells([spec.shell, ...(spec.extraShells ?? [])], spec.slabBottom, spec.slabTop);
-    if (slab !== null) {
+      if (!slab) continue;
       const mesh = makeMesh(slab, spec.key);
       if (spec.surfaceOnly) mesh.material.side = THREE.DoubleSide;
-      meshes.set('slab', mesh);
+      meshes.set(tone, mesh);
     }
   }
   if (spec.maskVerticals?.length) {
@@ -146,7 +145,6 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
     group,
     offset,
     ghost: spec.ghost === true,
-    underground: spec.underground === true,
     meshes,
   };
 };

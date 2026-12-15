@@ -8,7 +8,8 @@ import { Suspense, use } from 'react';
 
 import { ProjectNextStep } from '@/components/projects/ProjectSteps';
 import { TopBar } from '@/components/shell/TopBar';
-import { Button, EmptyState, SkeletonRows } from '@/components/ui';
+import { EmptyState, SkeletonRows } from '@/components/ui';
+import { BuildingSections } from '@/components/projects/building3d/BuildingSections';
 import type { IBuildingViewerSelection } from '@/components/projects/building3d/BuildingViewer';
 import { BuildingViewerLazy } from '@/components/projects/building3d/BuildingViewerLazy';
 import { MaskSheets } from '@/components/projects/building3d/MaskSheets';
@@ -131,73 +132,24 @@ const Building3dPage = ({ params }: IPageProps) => {
         </main>
       ) : (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg">
-          <nav
-            aria-label="Источник здания"
-            className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2"
-          >
-            <Button
-              compact
-              variant={quantities ? 'primary' : 'default'}
-              aria-pressed={quantities}
-              onClick={() => router.replace(`${pathname}?source=monolith`, { scroll: false })}
-            >
-              Объёмы монолита
-            </Button>
-            <Button
-              compact
-              variant={showMasks && !showList && (!site || showSite) ? 'primary' : 'default'}
-              aria-pressed={showMasks && !showList && (!site || showSite)}
-              disabled={!preview && !site && !quantities}
-              onClick={() => router.replace(`${pathname}?source=masks`, { scroll: false })}
-            >
-              3D по маскам
-            </Button>
-            {site && preview && (
-              <Button
-                compact
-                aria-pressed={showMasks && !showList && !showSite}
-                variant={showMasks && !showList && !showSite ? 'primary' : 'default'}
-                onClick={() =>
-                  router.replace(
-                    `${pathname}?source=masks&grid=${encodeURIComponent(preview.floors[0]?.grid ?? '')}`,
-                    { scroll: false },
-                  )
-                }
-              >
-                Поэтажный расчёт
-              </Button>
-            )}
-            <Button
-              compact
-              variant={showMasks && showList ? 'primary' : 'default'}
-              aria-pressed={showMasks && showList}
-              onClick={() => router.replace(`${pathname}?source=masks&list=1`, { scroll: false })}
-            >
-              Маски КР · листы
-            </Button>
-            <Button
-              compact
-              variant={!showMasks && !quantities ? 'primary' : 'default'}
-              aria-pressed={!showMasks && !quantities}
-              onClick={() => router.replace(`${pathname}?source=sheets`, { scroll: false })}
-            >
-              Конструкции по листам
-            </Button>
-            {!quantities && (
-              <Button
-                compact
-                className="ml-auto"
-                disabled={masks.isFetching}
-                onClick={() => void masks.refetch()}
-              >
-                {masks.isFetching
-                  ? 'Обновление…'
-                  : preview
-                    ? 'Пересчитать по маскам'
-                    : 'Обновить маски'}
-              </Button>
-            )}
-          </nav>
+          <BuildingSections
+            active={
+              quantities
+                ? 'monolith'
+                : !showMasks
+                  ? 'sheets'
+                  : showList
+                    ? 'list'
+                    : site && !showSite
+                      ? 'floors'
+                      : 'model'
+            }
+            canShowModel={!!preview || !!site || quantities}
+            grid={site && preview ? (preview.floors[0]?.grid ?? '') : undefined}
+            fetching={masks.isFetching}
+            onChange={(query) => router.replace(`${pathname}?${query}`, { scroll: false })}
+            onRefresh={() => void masks.refetch()}
+          />
           {!quantities && masks.isError && (
             <p role="alert" className="p-3 text-sm text-danger">
               Не удалось проверить срез масок КР. Проверьте ревизию PDF или повторите расчёт.

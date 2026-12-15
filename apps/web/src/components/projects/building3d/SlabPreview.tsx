@@ -3,13 +3,15 @@
 import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, StatusBadge } from '@/components/ui';
+import { Button, SegmentedControl, StatusBadge } from '@/components/ui';
 import { formatElevation } from '@/lib/cad/building3d-geometry';
-import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
+import { readBuildingViewerColors, siteTokens } from '@/lib/cad/building-viewer-colors';
 import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
 import { slabCsv, slabPlan, type MaskLayer } from '@/lib/cad/slab-preview';
 import { useTheme } from '@/lib/theme';
+
+import { modelSelect, ModelViewTools } from './ModelViewTools';
 
 const fmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const download = (data: CadSlabPreviewRead) => {
@@ -38,7 +40,7 @@ export const MaskLayerSelect = ({
 }) => (
   <select
     aria-label="Конструкции по маскам"
-    className="rounded border border-border bg-surface p-2 text-sm text-text"
+    className={modelSelect}
     value={layer}
     onChange={(e) => {
       const value = e.target.value;
@@ -66,6 +68,11 @@ export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
       {[...levels, ...(floor?.maskVerticals ?? [])].map((level, i) => (
         <path
           key={i}
+          style={
+            plan.siteModel
+              ? { color: `var(${siteTokens[level.tone ?? level.probe ?? 'monolith']})` }
+              : undefined
+          }
           className={
             level.probe === 'disputed'
               ? 'text-danger'
@@ -176,7 +183,7 @@ export const SlabPreview = ({
         <StatusBadge tone="warning">Сценарий · маски не приняты</StatusBadge>
         <strong>Базовые плиты · {fmt.format(data.total_m3)} м³</strong>
         <span className="text-xs text-muted">В объёме нет вертикалей, утолщений и балок</span>
-        <Button compact className="ml-auto" onClick={() => download(data)}>
+        <Button variant="ghost" className="ml-auto" onClick={() => download(data)}>
           Скачать CSV · все корпуса
         </Button>
       </header>
@@ -185,7 +192,7 @@ export const SlabPreview = ({
           <div className="flex flex-wrap items-center gap-2 p-3">
             <select
               aria-label="Корпус"
-              className="rounded border border-border bg-surface p-2 text-sm text-text"
+              className={`${modelSelect} max-sm:flex-1`}
               value={current}
               onChange={(e) => {
                 setMode('all');
@@ -200,7 +207,7 @@ export const SlabPreview = ({
             </select>
             <select
               aria-label="Этаж"
-              className="rounded border border-border bg-surface p-2 text-sm text-text"
+              className={`${modelSelect} max-sm:flex-1`}
               value={active?.floor ?? ''}
               onChange={(e) => {
                 const value = e.target.value;
@@ -215,41 +222,37 @@ export const SlabPreview = ({
                 </option>
               ))}
             </select>
-            <MaskLayerSelect layer={layer} onChange={setLayer} />
             {!failed && (
-              <>
-                <Button compact aria-pressed={!single} onClick={() => chooseMode('all')}>
-                  Корпус в 3D
-                </Button>
-                <Button compact aria-pressed={mode === 'solo'} onClick={() => chooseMode('solo')}>
-                  Один этаж
-                </Button>
-                <Button compact aria-pressed={flat} onClick={() => chooseMode('plan')}>
-                  План
-                </Button>
-                {!single && (
-                  <Button compact aria-pressed={exploded} onClick={() => setExploded(!exploded)}>
-                    Разнести этажи
-                  </Button>
-                )}
-                {!flat && (
-                  <Button compact onClick={() => viewer.current?.fit()}>
-                    Вписать
-                  </Button>
-                )}
-              </>
+              <SegmentedControl
+                label="Вид корпуса"
+                className="bg-surface shadow-[var(--shadow-1)] max-sm:w-full max-sm:[&>button]:flex-1"
+                value={mode}
+                onChange={chooseMode}
+                options={[
+                  { value: 'all', label: 'Корпус в 3D' },
+                  { value: 'solo', label: 'Один этаж' },
+                  { value: 'plan', label: 'План' },
+                ]}
+              />
             )}
           </div>
           <div className="relative h-[52dvh] min-h-64 lg:h-auto lg:min-h-0 lg:flex-1">
             {flat ? (
               <MaskPlan plan={plan} />
             ) : (
-              <div
-                ref={host}
-                role="img"
-                aria-label="Конструкции корпуса в 3D"
-                className="absolute inset-0 cursor-grab active:cursor-grabbing"
-              />
+              <>
+                <div
+                  ref={host}
+                  role="img"
+                  aria-label="Конструкции корпуса в 3D"
+                  className="absolute inset-0 bottom-20 cursor-grab active:cursor-grabbing md:bottom-16"
+                />
+                <ModelViewTools
+                  exploded={exploded && !single}
+                  onExplode={single ? undefined : () => setExploded(!exploded)}
+                  onFit={() => viewer.current?.fit()}
+                />
+              </>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 text-xs">
@@ -267,11 +270,11 @@ export const SlabPreview = ({
                   Вертикали: {data.verticals_m[active.view]?.length ?? 0}
                   {active.vertical_top_mm === null && ' · только контуры'}
                 </span>
-                <Button compact onClick={() => onOpen(Number(active.view.split('.')[0]))}>
+                <Button variant="ghost" onClick={() => onOpen(Number(active.view.split('.')[0]))}>
                   Вид {active.view}
                 </Button>
                 {active.section_page ? (
-                  <Button compact onClick={() => onOpen(active.section_page!)}>
+                  <Button variant="ghost" onClick={() => onOpen(active.section_page!)}>
                     Разрез · стр. {active.section_page}
                   </Button>
                 ) : active.level_source === 'table' ? (
@@ -280,7 +283,7 @@ export const SlabPreview = ({
                   <span>Отметка по марке плана</span>
                 ) : null}
                 {!single && (
-                  <Button compact onClick={() => onChange(current, null)}>
+                  <Button variant="ghost" onClick={() => onChange(current, null)}>
                     Снять выбор
                   </Button>
                 )}
@@ -294,6 +297,10 @@ export const SlabPreview = ({
           </div>
         </div>
         <aside className="shrink-0 border-l border-border bg-surface p-4 text-sm lg:w-[360px] lg:overflow-y-auto">
+          <label className="mb-3 flex items-center justify-between gap-2">
+            Конструкции
+            <MaskLayerSelect layer={layer} onChange={setLayer} />
+          </label>
           <h2 className="font-semibold">
             Корпус {current} · {fmt.format(data.by_grid_m3[current] ?? 0)} м³
           </h2>
@@ -339,7 +346,8 @@ export const SlabPreview = ({
                   <td>{fmt.format(r.volume_m3)}</td>
                   <td>
                     <Button
-                      compact
+                      variant="ghost"
+                      className="text-accent"
                       aria-label={`Контроль сборки · этаж ${r.floor}`}
                       onClick={() => onCheck(r)}
                     >

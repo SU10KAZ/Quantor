@@ -1,8 +1,35 @@
+import { OrthographicCamera } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { createGroupLabels } from './building-viewer-labels';
 
 describe('подписи групп над зданием', () => {
+  it('убирает наложение уровней и возвращает подписи, когда места снова хватает', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const labels = createGroupLabels(host);
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    labels.set(
+      ['Фундамент', 'Антресоль'].map((name, i) => ({
+        key: name,
+        floorKey: name,
+        text: `${name} · ${i + 1}.1`,
+        compactText: name,
+        x: 0,
+        y: i * 0.1,
+        z: -1,
+      })),
+    );
+    labels.update(camera, 320, 240, () => 0);
+    expect(host.firstElementChild).toHaveTextContent(/^Фундамент$/);
+    expect(host.lastElementChild).not.toBeVisible();
+    labels.update(camera, 800, 640, () => 0);
+    expect(host.lastElementChild).toBeVisible();
+    expect(host.lastElementChild).toHaveTextContent('Антресоль · 2.1');
+    labels.dispose();
+    host.remove();
+  });
+
   it('у не поставленного на объект здания - вторая строка с пометкой и пунктирная рамка', () => {
     const host = document.createElement('div');
     const labels = createGroupLabels(host);

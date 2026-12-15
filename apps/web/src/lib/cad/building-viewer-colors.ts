@@ -1,6 +1,6 @@
 /** Цвета просмотрщика объекта: только из токенов темы. */
 
-export interface IBuildingViewerColors {
+export interface IBuildingViewerColors extends Partial<Record<SiteTone, string>> {
   readonly accent: string;
   readonly muted: string;
   readonly slab: string;
@@ -8,11 +8,28 @@ export interface IBuildingViewerColors {
   readonly monolith: string;
   /** Стекло окна: тот же токен, что в 3D этажа. */
   readonly glass: string;
-  readonly addition?: string;
-  readonly disputed?: string;
-  readonly thickening?: string;
 }
 
+export const siteTokens = {
+  slab: '--site-tower',
+  towerAlt: '--site-tower-alt',
+  underground: '--site-underground',
+  podium: '--site-podium',
+  monolith: '--site-wall',
+  addition: '--site-addition',
+  disputed: '--site-disputed',
+  thickening: '--site-thickening',
+  surface: '--site-surface',
+  assumed: '--site-assumed',
+  opening: '--site-opening',
+  lower: '--site-lower',
+  step: '--site-step',
+  upper: '--site-upper',
+  parking: '--site-parking',
+  mezzanine: '--site-mezzanine',
+} as const;
+export type SiteTone = keyof typeof siteTokens;
+export type SlabTone = Exclude<SiteTone, 'monolith' | 'addition' | 'disputed'>;
 const FALLBACK_COLOR = 'gray';
 
 /** Цвета только из токенов темы: плита, кладка и монолит - как в 3D этажа. */
@@ -39,5 +56,18 @@ export const readBuildingViewerColors = (): IBuildingViewerColors => {
     addition: token('--success'),
     disputed: token('--danger'),
     thickening: token('--warning'),
+  };
+};
+
+export const readSiteColors = (): IBuildingViewerColors => {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    ...readBuildingViewerColors(),
+    ...Object.fromEntries(
+      Object.entries(siteTokens).map(([name, token]) => [
+        name,
+        style.getPropertyValue(token).trim() || FALLBACK_COLOR,
+      ]),
+    ),
   };
 };

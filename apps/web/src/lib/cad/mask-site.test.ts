@@ -1,7 +1,7 @@
 import type { CadMaskSiteRead, CadSiteLevelRead } from '@quantor/api-client';
 import { expect, it } from 'vitest';
 
-import { siteKey, sitePlan } from './mask-site';
+import { sharedSlab, siteKey, sitePlan } from './mask-site';
 import { extrudeLevels } from './building-viewer-geometry';
 import { buildFloor } from './building-viewer-floor';
 
@@ -70,6 +70,62 @@ it('показывает перекрытие один раз и отделяе�
   expect(extra?.floors[0]?.floor.base_z_mm).toBe(-900);
 });
 
+it('показывает связанные плиты на своих отметках без соседнего дополнительного вида', () => {
+  const lower = { ...row, slab_view: '4.1', top_mm: -1800 };
+  const parts = site.views['5.1']!.slabs_m;
+  const fill = { source: 'fill' as const, parts_m: parts, top_mm: -1800, thickness_mm: 300 };
+  const data: CadMaskSiteRead = {
+    ...site,
+    levels: [lower, ...site.levels],
+    views: { ...site.views, '4.1': site.views['5.1']! },
+    trial: {
+      accepted: false,
+      sha256: 'e'.repeat(64),
+      views: {
+        '4.1': { patches: [fill], pages: [5] },
+        '5.1': { patches: [fill, { ...fill, top_mm: -150 }] },
+      },
+    },
+  };
+  expect(sharedSlab(data, lower)).toBe(row);
+  expect(sharedSlab(data, row)).toBe(lower);
+  const plan = sitePlan(data, 'underground', 'slabs', [siteKey(lower), siteKey(row)], true);
+  expect(plan?.floors.map((f) => f.floor.base_z_mm)).toEqual([-1800, -150]);
+  expect(plan?.size.height).toBeCloseTo(1.95);
+  expect(plan?.explodedLabels).toBeUndefined();
+  data.trial!.views['4.1']!.pages = [];
+  expect(sharedSlab(data, row)).toBeUndefined();
+});
+
+it('сохраняет цвета перепадов при изоляции и отличает допущения от утолщений', () => {
+  const podium = { ...row, zone: 'podium' as const };
+  const parts = site.views['5.1']!.slabs_m;
+  const data: CadMaskSiteRead = {
+    ...site,
+    levels: [podium],
+    trial: {
+      accepted: false,
+      sha256: 'c'.repeat(64),
+      views: {
+        '5.1': {
+          patches: [
+            { source: 'fill', parts_m: parts, top_mm: 1000, thickness_mm: 200 },
+            { source: 'fill', parts_m: parts, top_mm: 2000, thickness_mm: 250 },
+            { source: 'frame', parts_m: parts, top_mm: 2000, thickness_mm: 450 },
+            { source: 'remainder_assumed', parts_m: parts, top_mm: 2000, thickness_mm: 250 },
+          ],
+        },
+      },
+    },
+  };
+  const tones = (top: number | null) =>
+    sitePlan(data, 'podium', 'slabs', siteKey(podium), true, false, top)?.floors[0]?.levels.map(
+      (level) => level.tone,
+    );
+  expect(tones(null)).toEqual(['lower', 'upper', 'thickening', 'assumed']);
+  expect(tones(2000)).toEqual(['upper', 'thickening', 'assumed']);
+});
+
 it('заменяет плоскую плиту зонами, сохраняя высоты и изоляцию спорных опор', () => {
   const parts = site.views['5.1']!.slabs_m;
   const support = { id: 'a', parts_m: parts, peer: '2.1', overlap: 1, below: 1, above: 1 };
@@ -111,7 +167,16 @@ it('заменяет плоскую плиту зонами, сохраняя в
   expect(spec.maskVerticals).toHaveLength(2);
   expect(spec.maskVerticals?.[1]?.depth).toBe(3.5);
   const entry = buildFloor(spec, 0)!;
-  expect([...entry.meshes.keys()].sort()).toEqual(['addition', 'monolith', 'slab']);
+  expect([...entry.meshes.keys()].sort()).toEqual([
+    'addition',
+    'monolith',
+    'surface',
+    'underground',
+  ]);
+  expect(cut?.levels[0]?.tone).toBe(spec.levels[0]?.tone);
+  const basement = sitePlan(data, 'underground', 'both', null, true)!;
+  expect(basement.explodedLabels?.[0]?.floorKey).toBe(siteKey(row));
+  expect(basement.explodedLabels?.[0]?.text).toContain('Покрытие');
   for (const item of entry.meshes.values()) {
     item.geometry.dispose();
     item.material.dispose();

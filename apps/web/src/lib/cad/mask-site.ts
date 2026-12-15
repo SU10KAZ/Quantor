@@ -1,10 +1,13 @@
-import type { CadMaskSiteRead, CadSiteLevelRead } from '@quantor/api-client';
+import type { CadMaskSiteRead, CadSiteLevelRead, CadSitePatchRead } from '@quantor/api-client';
 
 import type { Point2 } from './building3d-geometry';
+import type { SlabTone } from './building-viewer-colors';
 import type { ScenePlan } from './building-viewer-geometry';
 import type { MaskLayer } from './slab-preview';
 
 export const siteKey = (row: CadSiteLevelRead) => `${row.slab_view}:${row.top_mm}`;
+export const siteLevelName = (row: CadSiteLevelRead, hasZones: boolean) =>
+  row.separate && hasZones ? 'Техподполье' : row.label;
 export const siteZones = {
   all: 'Весь объект',
   underground: 'Подземная часть',
@@ -16,11 +19,55 @@ export type SiteZone = keyof typeof siteZones;
 export const inZone = (row: CadSiteLevelRead, zone: SiteZone) =>
   zone === 'all' || row.zone === zone || row.vertical_zone === zone;
 
+/** Цвет определяет исходный план целиком, даже когда изолирована одна отметка. */
+export const slabTone = (
+  r: CadSiteLevelRead,
+  patch?: CadSitePatchRead,
+  tops: number[] = [],
+): SlabTone => {
+  if (patch?.source === 'frame') return 'thickening';
+  if (patch?.source === 'surface') return 'surface';
+  if (patch?.source === 'remainder_assumed') return 'assumed';
+  if (patch?.source === 'opening') return 'opening';
+  if (patch?.source === 'closed_fill') return 'lower';
+  if (r.separate) return patch?.top_mm === r.top_mm ? 'lower' : 'step';
+  if (r.zone === 'tower') return r.grid === '2' ? 'towerAlt' : 'slab';
+  if (r.zone === 'podium') {
+    if (!patch || tops.length < 2) return 'podium';
+    if (patch.top_mm === tops[0]) return 'lower';
+    return patch.top_mm === tops.at(-1) ? 'upper' : 'step';
+  }
+  if (patch && tops.length > 1) {
+    if (patch.top_mm === r.top_mm) return 'mezzanine';
+    if (patch.top_mm > r.top_mm) return 'parking';
+  }
+  return 'underground';
+};
+
+/** Совместный просмотр только для связанных листов с общей отметкой заливки. */
+export const sharedSlab = (site: CadMaskSiteRead, active: CadSiteLevelRead) => {
+  const views = site.trial?.views;
+  if (!views || active.zone !== 'underground' || active.separate) return;
+  const here = views[active.slab_view];
+  const tops = new Set(here?.patches?.filter((p) => p.source === 'fill').map((p) => p.top_mm));
+  const peers = site.levels.filter((r) => {
+    if (r.zone !== 'underground' || r.separate || r.slab_view === active.slab_view) return false;
+    const other = views[r.slab_view];
+    const lower = active.top_mm < r.top_mm ? here : other;
+    const upper = active.top_mm < r.top_mm ? r : active;
+    return (
+      lower?.pages?.includes(Number(upper.slab_view.split('.')[0])) &&
+      other?.patches?.some((p) => p.source === 'fill' && tops.has(p.top_mm))
+    );
+  });
+  return peers.length === 1 ? peers[0] : undefined;
+};
+
 export const sitePlan = (
   site: CadMaskSiteRead,
   zone: SiteZone,
   layer: MaskLayer,
-  isolated: string | null,
+  isolated: string | readonly string[] | null,
   trial = false,
   unresolved = false,
   isolatedTop: number | null = null,
@@ -28,10 +75,18 @@ export const sitePlan = (
   const probes = trial ? site.trial?.views : undefined;
   const rows = site.levels.flatMap((r) => {
     const patches = probes?.[r.slab_view]?.patches;
+    const tops = [
+      ...new Set(patches?.filter((p) => p.source === 'fill').map((p) => p.top_mm)),
+    ].sort((a, b) => a - b);
     const supports = r.vertical_view ? probes?.[r.vertical_view] : undefined;
     const filterTop = isolated && patches?.length ? isolatedTop : null;
-    if (!inZone(r, zone) || (isolated ? siteKey(r) !== isolated : r.separate && !patches?.length))
-      return [];
+    const hidden =
+      typeof isolated === 'string'
+        ? siteKey(r) !== isolated
+        : isolated
+          ? !isolated.includes(siteKey(r))
+          : r.separate && !patches?.length;
+    if (!inZone(r, zone) || hidden) return [];
     const base =
       layer !== 'verticals' && (zone === 'all' || r.zone === zone)
         ? (site.views[r.slab_view]?.slabs_m ?? [])
@@ -47,10 +102,10 @@ export const sitePlan = (
                 part,
                 top: p.top_mm,
                 depth: p.thickness_mm,
-                cap: p.source === 'frame',
+                tone: slabTone(r, p, tops),
               })),
             )
-        : base.map((part) => ({ part, top: r.top_mm, depth: r.thickness_mm, cap: false }));
+        : base.map((part) => ({ part, top: r.top_mm, depth: r.thickness_mm, tone: slabTone(r) }));
     const original =
       filterTop === null &&
       layer !== 'slabs' &&
@@ -108,17 +163,18 @@ export const sitePlan = (
   const ring = (points: Point2[]) =>
     points.slice(0, -1).map(([x, y]): Point2 => [x - (x0 + x1) / 2, y - (y0 + y1) / 2]);
   const labels = new Map<string, ScenePlan['labels'][number]>();
+  const explodedLabels: ScenePlan['labels'][number][] = [];
   const floors = rows.map(({ r, slabs, walls }) => {
     const key = siteKey(r);
     const slabTop = (r.top_mm - zCenterMm) / 1000;
     const wallTop =
       walls.length && r.vertical_top_mm !== null ? (r.vertical_top_mm - zCenterMm) / 1000 : slabTop;
-    const levels = slabs.map(({ part: [shell, ...holes], top, depth, cap }) => ({
+    const levels = slabs.map(({ part: [shell, ...holes], top, depth, tone }) => ({
       shell: ring(shell ?? []),
       holes: holes.map(ring),
       top: (top - zCenterMm) / 1000,
       depth: depth === null ? null : depth / 1000,
-      ...(cap ? { probe: 'thickening' as const } : {}),
+      tone,
     }));
     const maskVerticals = walls.map(({ part: [shell, ...holes], span, extra, disputed }) => ({
       shell: ring(shell ?? []),
@@ -133,6 +189,18 @@ export const sitePlan = (
         : r.zone === 'underground' && slabs.length
           ? 'Подземная часть'
           : null;
+    if (zone === 'underground' && !isolated) {
+      const name = siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length).split(' · ')[0];
+      explodedLabels.push({
+        text: `${name} · ${r.slab_view}`,
+        compactText: name,
+        key,
+        floorKey: key,
+        x: -(x1 - x0) * 0.32,
+        y: slabTop + 1,
+        z: 0,
+      });
+    }
     if (title && (!labels.has(title) || (labels.get(title)?.y ?? 0) < wallTop + 2)) {
       const points = (levels.length ? levels : maskVerticals).flatMap((p) => p.shell);
       const x = points.reduce((sum, p) => sum + p[0], 0) / points.length;
@@ -147,10 +215,12 @@ export const sitePlan = (
       floor: { base_z_mm: r.top_mm },
       slabTop,
       wallTop,
-      volumeTop: wallTop,
+      volumeTop: maskVerticals.reduce(
+        (upper, p) => Math.max(upper, p.top),
+        levels.reduce((upper, p) => Math.max(upper, p.top), wallTop),
+      ),
       slabBottom: levels.reduce((bottom, p) => Math.min(bottom, p.top - (p.depth ?? 0)), slabTop),
       surfaceOnly: r.thickness_mm === null || levels.some((p) => p.depth === null),
-      underground: r.zone === 'underground' && zone !== 'podium',
       levels,
       maskVerticals,
       hideSlab: !slabs.length,
@@ -161,8 +231,10 @@ export const sitePlan = (
   });
   return {
     floors,
+    siteModel: true,
     minExplodeGapM: zone === 'underground' ? Math.min(x1 - x0, y1 - y0) * 0.22 : 0,
     labels: isolated ? [] : [...labels.values()],
+    ...(explodedLabels.length ? { explodedLabels } : {}),
     zCenterMm,
     size: { width: x1 - x0, depth: y1 - y0, height: (high - low) / 1000 },
   };

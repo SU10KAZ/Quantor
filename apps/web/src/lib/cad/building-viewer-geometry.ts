@@ -9,6 +9,7 @@ import {
   type IBuildingFloorSpec,
   type Point2,
 } from './building3d-geometry';
+import type { SlabTone } from './building-viewer-colors';
 
 /**
  * Просмотрщик объекта (страница «3D: общий вид объекта»): чистая геометрия без DOM и без рендерера.
@@ -61,6 +62,7 @@ export interface IViewerLevel {
   /** Перепад в пробе КР: null — только поверхность; отсутствие — толщина этажа. */
   readonly depth?: number | null;
   readonly probe?: 'addition' | 'disputed' | 'thickening';
+  readonly tone?: SlabTone;
 }
 
 export interface IViewerFloorSpec extends IBuildingFloorSpec {
@@ -79,6 +81,8 @@ export interface IViewerFloorSpec extends IBuildingFloorSpec {
 export interface IViewerGroupLabel {
   readonly key: string;
   readonly text: string;
+  /** Короткая подпись уровня у края модели на узком экране. */
+  readonly compactText?: string;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -104,12 +108,15 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
   /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
   readonly maskVerticals?: readonly IViewerLevel[];
   readonly hideSlab?: boolean;
-  /** Для обзора КР: поверхность без выдуманной толщины и отдельный цвет подземных плит. */
+  /** Для обзора КР: поверхность без выдуманной толщины. */
   readonly surfaceOnly?: boolean;
-  readonly underground?: boolean;
 };
 export type ScenePlan = Omit<IViewerPlan, 'floors'> & {
+  /** Площадка КР: палитра по зонам и осмотр нижних граней. */
+  readonly siteModel?: boolean;
   readonly floors: readonly SceneFloor[];
+  /** В разнесённой подземной части подписываем уровни вместо общей группы. */
+  readonly explodedLabels?: readonly IViewerGroupLabel[];
   /** Для широких подземных плит, которые закрывают друг друга в аксонометрии. */
   readonly minExplodeGapM?: number;
 };

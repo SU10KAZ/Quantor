@@ -4,3 +4,23 @@
 /* Tailwind не сканирует node_modules: без этой строки классы, использованные
    в примитивах пакета, не попадут в сборку и стили просто не применятся. */
 @source '../../../../packages/ui/src';
+
+/* Общая модель КР: один и тот же материал на светлой и тёмной подложках. */
+:root {
+  --site-tower: #bacbda;
+  --site-tower-alt: #9db4ca;
+  --site-underground: #90b5b3;
+  --site-podium: #92b0bc;
+  --site-wall: #697f91;
+  --site-addition: #00ae90;
+  --site-disputed: #da3f49;
+  --site-thickening: #f2a730;
+  --site-surface: #c2cbcd;
+  --site-assumed: #99a9d8;
+  --site-opening: #56baba;
+  --site-lower: #6559c7;
+  --site-step: #a48dea;
+  --site-upper: #87a5c1;
+  --site-parking: #41aeaa;
+  --site-mezzanine: #6498bf;
+}

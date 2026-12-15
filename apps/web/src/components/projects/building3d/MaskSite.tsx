@@ -3,14 +3,25 @@
 import type { CadMaskSiteRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, StatusBadge } from '@/components/ui';
+import { Button, cx, SegmentedControl, StatusBadge } from '@/components/ui';
+import { IconChevronRight, IconQueue, IconSettings } from '@/components/ui/icons';
 import { formatElevation } from '@/lib/cad/building3d-geometry';
-import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
+import { readSiteColors, siteTokens, type SiteTone } from '@/lib/cad/building-viewer-colors';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
-import { inZone, siteKey, sitePlan, siteZones, type SiteZone } from '@/lib/cad/mask-site';
+import {
+  inZone,
+  sharedSlab,
+  siteKey,
+  siteLevelName,
+  sitePlan,
+  siteZones,
+  type SiteZone,
+} from '@/lib/cad/mask-site';
 import type { MaskLayer } from '@/lib/cad/slab-preview';
 import { useTheme } from '@/lib/theme';
 
+import { modelSelect, ModelViewTools } from './ModelViewTools';
+import { SiteLevelDetails } from './SiteLevelDetails';
 import { MaskLayerSelect, MaskPlan } from './SlabPreview';
 
 interface IMaskSiteProps {
@@ -20,38 +31,86 @@ interface IMaskSiteProps {
   onOpen: (page: number) => void;
 }
 
+const legend: Record<SiteTone, string> = {
+  slab: 'Плиты К1',
+  towerAlt: 'Плиты К2',
+  podium: 'Стилобат',
+  underground: 'Подземные плиты',
+  monolith: 'Стены и колонны',
+  addition: 'Добавленные опоры',
+  disputed: 'Спорные вертикали',
+  thickening: 'Утолщения',
+  assumed: 'Условная толщина или отметка',
+  surface: 'Без толщины',
+  opening: 'Уточнённые вырезы',
+  lower: 'Нижняя зона / техподполье',
+  step: 'Перепад',
+  upper: 'Верхняя зона',
+  parking: 'Повышенный участок',
+  mezzanine: 'Основная отметка',
+};
+
+const zones = (Object.keys(siteZones) as SiteZone[]).map((value) => ({
+  value,
+  label: siteZones[value],
+}));
+type Panel = 'levels' | 'layers';
+
 export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const contents = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<MaskLayer>('both');
   const [key, setKey] = useState<string | null>(null);
   const [solo, setSolo] = useState(false);
+  const [paired, setPaired] = useState(false);
   const [trial, setTrial] = useState(!!site.trial);
   const [unresolved, setUnresolved] = useState(false);
   const [top, setTop] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
-  const [exploded, setExploded] = useState(zone === 'underground');
+  const [exploded, setExploded] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
   const theme = useTheme();
   const viewer = useRef<IBuildingViewer | null>(null);
   const selected = useRef<string | null>(null);
   const rows = site.levels.filter((r) => inZone(r, zone));
   const active = rows.find((r) => siteKey(r) === key) ?? (failed ? rows[0] : undefined);
+  const peer =
+    trial && active && !failed && zone !== 'podium' ? sharedSlab(site, active) : undefined;
+  const together = !!peer && paired;
   const isolated =
     active && (solo || failed || active.separate) ? `${active.slab_view}:${active.top_mm}` : null;
+  const peerKey = together ? `${peer.slab_view}:${peer.top_mm}` : null;
   const plan = useMemo(
-    () => sitePlan(site, zone, layer, isolated, trial, unresolved, top),
-    [site, zone, layer, isolated, trial, unresolved, top],
+    () =>
+      sitePlan(
+        site,
+        zone,
+        layer,
+        peerKey && isolated ? [isolated, peerKey] : isolated,
+        trial,
+        unresolved,
+        top,
+      ),
+    [site, zone, layer, isolated, trial, unresolved, top, peerKey],
   );
   const probes = trial ? site.trial?.views : undefined;
+  const tones = useMemo(() => {
+    const visible = new Set<SiteTone>();
+    for (const floor of plan?.floors ?? []) {
+      for (const level of floor.levels) visible.add(level.tone ?? 'slab');
+      for (const wall of floor.maskVerticals ?? []) visible.add(wall.probe ?? 'monolith');
+    }
+    return [...visible];
+  }, [plan]);
   const slab =
     active && (zone === 'all' || zone === active.zone) ? probes?.[active.slab_view] : undefined;
   const vertical =
     active?.vertical_view && (zone === 'all' || zone === (active.vertical_zone ?? active.zone))
       ? probes?.[active.vertical_view]
       : undefined;
-  const elevations = [
-    ...new Set(slab?.patches?.filter((p) => p.thickness_mm !== null).map((p) => p.top_mm)),
-  ].sort((a, b) => a - b);
-  const checks = [...new Set([slab, vertical])];
-  const candidates = vertical?.supports ?? [];
+  useEffect(() => {
+    if (contents.current) contents.current.scrollTop = 0;
+  }, [panel, key]);
   const host = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
     try {
@@ -60,12 +119,16 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
         onHover: (k) => viewer.current?.setStyle(selected.current, k),
         onSelect: (k) => {
           setKey(k);
+          if (k) setPanel('levels');
           if (!k) {
+            setPaired(false);
             setSolo(false);
             setTop(null);
           }
         },
         onOpenDetail: (k) => {
+          setPanel('levels');
+          setPaired(false);
           setKey(k);
           setSolo(true);
         },
@@ -79,10 +142,10 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
     };
   }, []);
   useEffect(() => {
-    viewer.current?.setPlan(plan, readBuildingViewerColors());
+    viewer.current?.setPlan(plan, readSiteColors());
   }, [plan]);
   useEffect(() => {
-    viewer.current?.setColors(readBuildingViewerColors());
+    viewer.current?.setColors(readSiteColors());
   }, [theme]);
   useEffect(() => {
     selected.current = isolated ? null : key;
@@ -90,83 +153,71 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
     viewer.current?.setExploded(exploded && !isolated);
   }, [key, exploded, isolated, plan]);
   const clear = () => {
+    if (paired || top !== null) setLayer('both');
+    setPaired(false);
     setSolo(false);
     setTop(null);
     setKey(null);
   };
+  const chooseZone = (value: SiteZone) => {
+    clear();
+    setLayer('both');
+    onZone(value);
+  };
+  const panels = [
+    { value: 'levels', label: `Уровни · ${rows.length}`, icon: <IconQueue /> },
+    { value: 'layers', label: 'Слои и цвета', icon: <IconSettings /> },
+  ] as const;
   return (
     <section
       aria-label="Общая модель по маскам КР"
       className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden"
     >
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-2 p-3">
-          {(Object.keys(siteZones) as SiteZone[]).map((value) => (
-            <Button
-              compact
-              key={value}
-              variant={zone === value ? 'primary' : 'default'}
-              aria-pressed={zone === value}
-              onClick={() => {
-                clear();
-                setLayer('both');
-                onZone(value);
-              }}
-            >
-              {siteZones[value]}
-            </Button>
-          ))}
-          <MaskLayerSelect
-            layer={layer}
-            onChange={(value) => {
-              setLayer(value);
-              setTop(null);
-            }}
+      <div className="relative isolate flex min-h-64 min-w-0 flex-1 flex-col lg:min-h-0">
+        <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-1 p-2 md:p-3">
+          <SegmentedControl
+            label="Часть здания"
+            className="pointer-events-auto bg-surface shadow-[var(--shadow-1)] max-md:hidden"
+            value={zone}
+            options={zones}
+            onChange={chooseZone}
           />
-          {site.trial && (
-            <>
-              <Button
-                compact
-                aria-pressed={trial}
-                onClick={() => {
-                  setTrial(!trial);
-                  setUnresolved(false);
-                  setTop(null);
-                }}
-              >
-                {trial ? 'Показать исходную' : 'Показать пробную'}
-              </Button>
-              {trial && (
-                <label className="flex items-center gap-1 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={unresolved}
-                    onChange={(e) => setUnresolved(e.target.checked)}
-                  />
-                  Спорные вертикали
-                </label>
-              )}
-            </>
-          )}
-          {!failed && (
-            <>
-              <Button
-                compact
-                aria-pressed={exploded}
-                disabled={!!isolated}
-                onClick={() => setExploded(!exploded)}
-              >
-                {exploded && !isolated ? 'Собрать этажи' : 'Разнести этажи'}
-              </Button>
-              <Button compact onClick={() => viewer.current?.fit()}>
-                Вписать
-              </Button>
-            </>
-          )}
+          <select
+            aria-label="Часть здания"
+            className={`${modelSelect} pointer-events-auto flex-1 md:hidden`}
+            value={zone}
+            onChange={(e) => {
+              const next = zones.find((z) => z.value === e.target.value);
+              if (next) chooseZone(next.value);
+            }}
+          >
+            {zones.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <StatusBadge tone="warning" dot={false}>
+            {probes ? 'Проба' : 'Обзор'} · вне подсчёта
+          </StatusBadge>
         </div>
-        <div className="relative h-[52dvh] min-h-64 lg:h-auto lg:min-h-0 lg:flex-1">
+        <div
+          className={
+            failed || !plan
+              ? 'relative min-h-0 flex-1'
+              : 'absolute inset-x-0 inset-y-8 z-0 md:inset-y-3'
+          }
+        >
           {!plan ? (
-            <p className="p-5 text-muted">В выбранном слое нет контуров. Выберите другой слой.</p>
+            <div className="grid h-full place-content-center justify-items-center gap-3 p-4 text-sm text-muted">
+              В выбранном слое нет контуров.
+              <Button onClick={() => setPanel('layers')}>Выбрать слой</Button>
+              {isolated && !failed && (
+                <Button variant="ghost" onClick={clear}>
+                  Назад к сборке
+                </Button>
+              )}
+            </div>
           ) : failed ? (
             <MaskPlan plan={plan} />
           ) : (
@@ -174,163 +225,200 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
               ref={host}
               role="img"
               aria-label="Объект в 3D"
-              className="absolute inset-0 cursor-grab active:cursor-grabbing"
+              className={`absolute inset-0 cursor-grab overflow-hidden active:cursor-grabbing ${
+                showLabels ? '' : '[&>[data-level-label]]:hidden'
+              }`}
             />
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 text-xs">
-          {failed && <span>WebGL недоступен. Выберите план в списке.</span>}
-          {active ? (
-            <>
-              <strong>
-                {active.label} · {formatElevation(top ?? active.top_mm)} м
-              </strong>
-              <Button compact onClick={() => onOpen(Number(active.slab_view.split('.')[0]))}>
-                Плита · {active.slab_view}
-              </Button>
-              {active.vertical_view && active.vertical_view !== active.slab_view && (
-                <Button compact onClick={() => onOpen(Number(active.vertical_view?.split('.')[0]))}>
-                  Вертикали · {active.vertical_view}
-                </Button>
-              )}
-              {!failed && !isolated && (
-                <Button compact onClick={() => setSolo(true)}>
-                  Только этот уровень
-                </Button>
-              )}
-              {!failed && (
-                <Button compact onClick={clear}>
-                  {isolated ? 'Назад к сборке' : 'Снять выбор'}
-                </Button>
-              )}
-              {active.note && !slab?.patches?.length && (
-                <span className="w-full">{active.note}</span>
-              )}
-            </>
-          ) : (
-            <span>
-              Выберите уровень в списке или на модели. Двойной щелчок — показать его отдельно.
-            </span>
-          )}
-        </div>
-      </div>
-      <aside className="shrink-0 border-l border-border bg-surface p-4 text-sm lg:w-[360px] lg:overflow-y-auto">
-        <StatusBadge tone="warning">{probes ? 'Проба' : 'Обзор'} · вне подсчёта</StatusBadge>
-        <p className="my-3 text-xs text-muted">
-          Общие оси по виду {site.reference}. Высоты условные по планам и разрезам.{' '}
-          {probes
-            ? `Неразобранные зоны показаны поверхностью. Проба ${site.trial?.sha256.slice(0, 10)}.`
-            : 'Плиты с перепадами показаны поверхностью на одной отметке.'}
-        </p>
-        {probes && (
-          <p className="mb-3 flex flex-wrap gap-2 text-xs">
-            <span className="text-success">● Добавленные опоры</span>
-            <span className="text-warning">● Утолщения</span>
-            {unresolved && <span className="text-danger">● Спорные</span>}
+        {failed && (
+          <p className="p-3 text-center text-xs text-muted">
+            WebGL недоступен. Выберите план в списке уровней.
           </p>
         )}
-        {probes && active && (
-          <div className="my-3 space-y-2 text-xs">
-            {!!candidates.length && (
-              <p>
-                Колонны: {candidates.filter((c) => c.kind === 'column').length}. Другие опоры:{' '}
-                {candidates.filter((c) => c.kind === 'vertical').length}. Спорные:{' '}
-                {candidates.filter((c) => c.kind === 'unresolved').length}.
-              </p>
-            )}
-            {!!slab?.patches?.length && (
-              <p>
-                Зоны (верх / толщина):{' '}
-                {[
-                  ...new Set(
-                    slab.patches
-                      .filter((p) => p.thickness_mm)
-                      .map((p) => `${formatElevation(p.top_mm)} м / ${p.thickness_mm} мм`),
-                  ),
-                ].join('; ')}
-              </p>
-            )}
-            {elevations.length > 1 && (
-              <div className="flex flex-wrap gap-1">
-                <span className="w-full">Показать плиту по отметке верха:</span>
-                {elevations.map((value) => (
-                  <Button
-                    compact
-                    key={value}
-                    aria-pressed={top === value}
-                    variant={top === value ? 'primary' : 'default'}
-                    onClick={() => {
-                      setTop(value);
-                      setLayer('slabs');
-                      setSolo(true);
-                    }}
-                  >
-                    {formatElevation(value)} м
-                  </Button>
-                ))}
-                {top !== null && (
-                  <Button
-                    compact
-                    onClick={() => {
+        {!failed && plan && (
+          <ModelViewTools
+            exploded={exploded && !isolated}
+            onExplode={isolated ? undefined : () => setExploded(!exploded)}
+            onBack={isolated ? clear : undefined}
+            onFit={() => viewer.current?.fit()}
+            labels={showLabels}
+            onLabels={
+              exploded && plan.explodedLabels?.length ? () => setShowLabels(!showLabels) : undefined
+            }
+          />
+        )}
+      </div>
+      <aside
+        aria-label="Параметры модели"
+        className="flex min-h-0 shrink-0 flex-col border-t border-border bg-surface text-sm max-lg:max-h-[max(9rem,calc(100%-16rem))] lg:w-80 lg:border-t-0 lg:border-l"
+      >
+        <div className="hidden border-b border-border p-3 lg:block">
+          <SegmentedControl<Panel>
+            label="Панель модели"
+            className="[&>button]:flex-1"
+            options={panels}
+            value={panel ?? 'levels'}
+            onChange={setPanel}
+          />
+        </div>
+        <div className="grid shrink-0 grid-cols-2 gap-1 p-1 lg:hidden">
+          {panels.map(({ value, label, icon }) => (
+            <Button
+              key={value}
+              variant="ghost"
+              icon={icon}
+              aria-expanded={panel === value}
+              className="aria-expanded:bg-accent-soft aria-expanded:text-accent"
+              onClick={() => setPanel(panel === value ? null : value)}
+            >
+              {label}
+              <IconChevronRight
+                className={cx('size-4', panel === value ? 'rotate-90' : '-rotate-90')}
+              />
+            </Button>
+          ))}
+        </div>
+        <div
+          ref={contents}
+          className={cx(
+            'overflow-y-auto overscroll-contain max-lg:h-[34dvh] lg:flex-1',
+            !panel && 'max-lg:hidden',
+          )}
+        >
+          {panel === 'layers' ? (
+            <div className="space-y-4 p-4">
+              {site.trial && (
+                <div>
+                  <h3 className="mb-2 font-medium">Версия модели</h3>
+                  <SegmentedControl
+                    label="Версия модели"
+                    className="bg-bg [&>button]:flex-1"
+                    options={[
+                      { value: 'trial', label: 'Пробная' },
+                      { value: 'source', label: 'Исходная' },
+                    ]}
+                    value={trial ? 'trial' : 'source'}
+                    onChange={(value) => {
+                      if (paired || top !== null) setLayer('both');
+                      setPaired(false);
+                      setTrial(value === 'trial');
+                      setUnresolved(false);
                       setTop(null);
-                      setLayer('both');
                     }}
-                  >
-                    Весь уровень
-                  </Button>
+                  />
+                </div>
+              )}
+              <div className="grid gap-2">
+                <h3 className="font-medium">Конструкции</h3>
+                <MaskLayerSelect
+                  layer={layer}
+                  onChange={(value) => {
+                    setPaired(false);
+                    setLayer(value);
+                    setTop(null);
+                  }}
+                />
+                {probes && layer !== 'slabs' && (
+                  <label className="flex min-h-8 cursor-pointer items-center gap-2 max-md:min-h-11">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-accent"
+                      checked={unresolved}
+                      onChange={(e) => setUnresolved(e.target.checked)}
+                    />
+                    Спорные вертикали
+                  </label>
                 )}
               </div>
-            )}
-            {checks
-              .flatMap((c) => c?.notes ?? [])
-              .map((text, i) => (
-                <p key={i}>{text}</p>
-              ))}
-            <div className="flex flex-wrap gap-1">
-              {[...new Set(checks.flatMap((c) => c?.pages ?? []))].map((page) => (
-                <Button compact key={page} onClick={() => onOpen(page)}>
-                  PDF {page}
-                </Button>
-              ))}
+              {!!tones.length && (
+                <div className="grid gap-2 border-t border-border pt-3">
+                  <h3 className="font-medium">Цвета на модели</h3>
+                  {tones.map((tone) => (
+                    <span className="inline-flex items-center gap-2" key={tone}>
+                      <span
+                        className="size-3 rounded-sm"
+                        style={{ backgroundColor: `var(${siteTokens[tone]})` }}
+                      />
+                      {legend[tone]}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <p className="border-t border-border pt-3 text-xs text-muted">
+                Общие оси по виду {site.reference}. Высоты условные по планам и разрезам.{' '}
+                {probes
+                  ? `Неразобранные зоны показаны поверхностью. Проба ${site.trial?.sha256.slice(0, 10)}.`
+                  : 'Плиты с перепадами показаны поверхностью на одной отметке.'}
+              </p>
             </div>
-          </div>
-        )}
-        {zone !== 'tower' && zone !== 'podium' && (
-          <p className="my-2 flex items-center gap-2 text-xs">
-            <span className="h-3 w-3 rounded-sm bg-[var(--cad-construction-masonry)]" />
-            Плиты подземной части
-          </p>
-        )}
-        {(['underground', 'podium', 'tower'] as const).map((group) => {
-          const list = rows.filter((r) => (zone === 'all' ? r.zone : zone) === group);
-          if (!list.length) return null;
-          return (
-            <div key={group}>
-              <h3 className="mt-4 mb-1 font-semibold">{siteZones[group]}</h3>
-              {list.map((r) => (
-                <button
-                  type="button"
-                  key={siteKey(r)}
-                  aria-pressed={active === r}
-                  className="flex w-full cursor-pointer justify-between gap-2 border-t border-border px-1 py-2 text-left text-xs hover:bg-accent-soft aria-pressed:bg-accent-soft aria-pressed:text-accent"
-                  onClick={() => {
-                    setKey(siteKey(r));
-                    setTop(null);
-                    setLayer('both');
-                    setSolo(!!r.separate);
+          ) : (
+            <>
+              {active && (
+                <SiteLevelDetails
+                  key={siteKey(active)}
+                  active={active}
+                  slab={slab}
+                  vertical={vertical}
+                  peer={peer}
+                  together={together}
+                  isolated={!!isolated}
+                  failed={failed}
+                  top={top}
+                  onTop={(value) => {
+                    setPaired(false);
+                    setTop(value);
+                    setLayer(value === null ? 'both' : 'slabs');
+                    setSolo(true);
                   }}
-                >
-                  <span>
-                    {r.separate && probes?.[r.slab_view]?.patches?.length
-                      ? 'Техподполье · зоны'
-                      : r.label}
-                  </span>
-                  <span className="shrink-0 tabular-nums">{formatElevation(r.top_mm)} м</span>
-                </button>
-              ))}
-            </div>
-          );
-        })}
+                  onIsolate={() => setSolo(true)}
+                  onPair={() => {
+                    setSolo(true);
+                    setTop(null);
+                    setLayer(together ? 'both' : 'slabs');
+                    setPaired(!together);
+                  }}
+                  onClear={clear}
+                  onOpen={onOpen}
+                />
+              )}
+              {!failed && !active && (
+                <p className="hidden px-4 pt-3 text-xs text-muted lg:block">
+                  Выберите уровень здесь или на модели. Двойной щелчок откроет его отдельно.
+                </p>
+              )}
+              {(['underground', 'podium', 'tower'] as const).map((group) => {
+                const list = rows.filter((r) => (zone === 'all' ? r.zone : zone) === group);
+                if (!list.length) return null;
+                return (
+                  <div key={group} className="py-2">
+                    <h3 className="px-4 py-1.5 font-semibold">{siteZones[group]}</h3>
+                    {list.map((r) => (
+                      <button
+                        type="button"
+                        key={siteKey(r)}
+                        aria-pressed={active === r}
+                        className="flex min-h-[var(--h-row)] w-full cursor-pointer items-center justify-between gap-2 px-4 py-1 text-left hover:bg-surface-muted aria-pressed:bg-accent-soft aria-pressed:text-accent"
+                        onClick={() => {
+                          setPaired(false);
+                          setKey(siteKey(r));
+                          setTop(null);
+                          setLayer('both');
+                          setSolo(!!r.separate);
+                        }}
+                      >
+                        <span>{siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}</span>
+                        <span className="shrink-0 text-xs text-muted tabular-nums">
+                          {formatElevation(r.top_mm)} м
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
       </aside>
     </section>
   );

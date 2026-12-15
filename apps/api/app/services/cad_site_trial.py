@@ -113,6 +113,7 @@ def evidence(blocks: Iterable[cad_floor_text.Block]) -> dict[str, object]:
         local = cad_floor_text._PAGE.split(body, 1)[0].replace("−", "-")
         for title in cad_floor_text._TITLE.findall(local):
             titles.setdefault(page, set()).add(title.strip().casefold())
+        grid = None
         for line in local.splitlines():
             if line.startswith("**Entities:") and re.search(
                 r"\bразрез\s+\d+\s*[-–]\s*\d+", line, re.I
@@ -121,18 +122,27 @@ def evidence(blocks: Iterable[cad_floor_text.Block]) -> dict[str, object]:
                     sections.setdefault(cad_floor_text._mm(mark), set()).add(page)
             if kind not in ("text", "table") or line.startswith(">") or len(line) > 500:
                 continue
+            heading = line.replace("**", "").lstrip("# ").strip()
+            if match := cad_floor_text._HEADER.fullmatch(heading):
+                grid = match[1]
+                continue
+            if re.match("стилобат", heading, re.I):
+                grid = None
             if re.match(r"Колонны предусмотрены сечением:", line, re.I):
                 for short, long in re.findall(r"(\d{3,4})\s*[xх×]\s*(\d{3,4})", line):
                     a, b = int(short), int(long)
                     sizes.add((min(a, b), max(a, b)))
             elif not re.search(
                 r"плиты покрытий на отм|толщина плиты (?:перекрытия|покрытия)|"
-                r"плита в уровне .*капител",
+                r"плита в уровне .*капител|плита технического подполья на отм|"
+                r"плиты перекрытия с \+?\d+го по|^наружная стена\s*[-–—]\s*толщина|"
+                r"^толщина фундаментной плиты|^отметка верха фундаментных плит|"
+                r"^-\s*-\d+[.,]\d{3} .*для плиты толщиной",
                 line,
                 re.I,
             ):
                 continue
-            notes.append({"page": page, "region": str(uid), "quote": line})
+            notes.append({"page": page, "region": str(uid), "quote": line, "grid": grid})
     return {
         "titles": {p: sorted(t) for p, t in titles.items()},
         "sizes": sorted(sizes),
@@ -154,6 +164,8 @@ async def recognition(session: AsyncSession, revision: UUID, pages: set[int]) ->
                 Sheet.page_index.in_([p - 1 for p in pages]),
                 md.ilike("%толщин%плит%"),
                 md.ilike("%колонны предусмотрены сечением%"),
+                md.ilike("%фундаментн%плит%"),
+                md.ilike("%наружная стена%толщина%"),
                 md.ilike("%разрез%entities%"),
             ),
         )

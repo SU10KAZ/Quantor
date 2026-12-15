@@ -178,7 +178,11 @@ export const createBuildingViewer = (
   ): { target: THREE.Vector3; distance: number; radius: number } | null => {
     if (plan === null) return null;
     const bounds = viewerBounds(plan, isExploded);
-    const aspect = Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight);
+    // У площадки изменение пропорций учитывает resize. Между сменой плана и
+    // ResizeObserver размеры DOM могут уже измениться, а проекция камеры ещё нет.
+    const aspect = plan.siteModel
+      ? camera.aspect
+      : Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight);
     return {
       target: new THREE.Vector3(...bounds.center),
       distance: fitDistance(bounds.radius, FOV_DEG, aspect),
@@ -211,7 +215,23 @@ export const createBuildingViewer = (
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
     renderer.setSize(width, height, false);
+    const previousAspect = camera.aspect;
     camera.aspect = width / height;
+    if (plan?.siteModel && previousAspect !== camera.aspect) {
+      // При открытии нижней панели сохраняем ракурс и относительный зум.
+      const ratio =
+        fitDistance(1, FOV_DEG, camera.aspect) / fitDistance(1, FOV_DEG, previousAspect);
+      camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
+      if (anim) {
+        anim = {
+          ...anim,
+          fromDistance: anim.fromDistance * ratio,
+          toDistance: anim.toDistance * ratio,
+        };
+      }
+      const bounds = framing(exploded);
+      if (bounds) limitCamera(bounds.distance, bounds.radius);
+    }
     camera.updateProjectionMatrix();
     requestRender();
   };
@@ -253,11 +273,10 @@ export const createBuildingViewer = (
               ? colors.masonry
               : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base ?? colors.accent);
-        if (entry.underground && part === 'slab') scratch.set(colors.masonry);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe = part === 'addition' || part === 'disputed' || part === 'thickening';
-        if (selected && !probe) scratch.copy(accentColor);
-        else if (hovered) scratch.lerp(accentColor, 0.55);
+        if (selected && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.28 : 1);
+        else if (hovered && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.18 : 0.55);
         mesh.material.color.copy(scratch);
         let opacity =
           part === 'glass'
@@ -375,7 +394,9 @@ export const createBuildingViewer = (
       disposeFloors();
       colors = nextColors;
       plan = nextPlan;
-      labels.set(nextPlan?.labels ?? []);
+      // В площадке КР проверяют также нижние грани плит и приямки.
+      controls.maxPolarAngle = nextPlan?.siteModel ? Math.PI - 0.03 : MAX_POLAR;
+      labels.set((exploded ? nextPlan?.explodedLabels : undefined) ?? nextPlan?.labels ?? []);
       if (nextPlan === null) {
         signature = '';
         requestRender();
@@ -418,6 +439,7 @@ export const createBuildingViewer = (
     setExploded: (next) => {
       if (next === exploded) return;
       exploded = next;
+      if (plan?.explodedLabels) labels.set(next ? plan.explodedLabels : plan.labels);
       const to = framing(next);
       if (to === null || entries.length === 0) return;
       limitCamera(to.distance, to.radius);

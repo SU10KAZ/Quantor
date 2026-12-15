@@ -126,7 +126,7 @@ RUN chmod a=rX ${CAD_ENGINE_HOME} ${CAD_MODEL_HOME} \
 # Код API (/app: app, alembic, pins, deploy) - последним слоем. При сборке поверх самого образа API
 # (publish.yml, без API_DEPS_IMAGE) это повтор тех же файлов поверх них.
 COPY --link --from=api-code /app/ /app/
-COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py /app/tools/cad_engine/
+COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py tools/cad_engine/monolith_site_contacts.py /app/tools/cad_engine/
 
 ENV CAD_ENGINE_PYTHON=${CAD_ENGINE_HOME}/venv/bin/python \
     CAD_ENGINE_RUNNER=${CAD_ENGINE_HOME}/runner/quantor_cad_runner.py \

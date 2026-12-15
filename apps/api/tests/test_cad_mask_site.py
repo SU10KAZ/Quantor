@@ -143,6 +143,30 @@ def test_site_evidence_does_not_use_image_summary_as_a_schedule() -> None:
     assert proof["titles"] == {2: ["план -1"]}
 
 
+def test_site_notes_keep_their_own_building_and_exclude_image_summaries() -> None:
+    quote = "- Плита технического подполья на отм. +3.500 -200мм"
+    proof = evidence(
+        [
+            (1, uuid.uuid4(), "image", quote),
+            (
+                2,
+                uuid.uuid4(),
+                "table",
+                f"##### Корпус 3 (8 этажей)\n{quote}\n"
+                "### Стилобат\nНаружная стена – толщина 300мм.",
+            ),
+            (3, uuid.uuid4(), "text", "Отметка верха фундаментных плит −6,500"),
+        ]
+    )
+    notes = proof["notes"]
+    assert isinstance(notes, list)
+    assert [(n["grid"], n["quote"]) for n in notes] == [
+        ("3", quote),
+        (None, "Наружная стена – толщина 300мм."),
+        (None, "Отметка верха фундаментных плит -6,500"),
+    ]
+
+
 def test_automatic_floor_alignment_and_missing_storey() -> None:
     rev = DocumentRevision(
         id=uuid.uuid4(), document_id=uuid.uuid4(), source_filename="p.pdf", source_sha256="b" * 64

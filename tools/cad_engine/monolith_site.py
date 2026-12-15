@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -20,6 +20,13 @@ from cad_monolith.zone_review import (
     leader_targets,
     local_heights,
     stable_zones,
+)
+from monolith_site_contacts import (
+    align_edge,
+    basement_depth,
+    foundation_depth,
+    perimeter,
+    technical_ceiling,
 )
 from monolith_view_masks import _lines_of, window
 from monolith_zones import _center
@@ -60,6 +67,11 @@ class Frame:
     mm_per_pt: float
     bounds: list[float]
     rotation: int
+
+    def visual_rect(self) -> tuple[float, float, float, float]:
+        w, h = self.size_pt
+        a, b, c, d = self.bounds
+        return w * a, h * b, w * c, h * d
 
     def project(self, shape: BaseGeometry, *, raw: bool = False) -> BaseGeometry:
         k = self.mm_per_pt / 1000
@@ -102,11 +114,13 @@ class Patch:
 
 
 def scan_slab(
-    page: pymupdf.Page, frame: Frame, slab: BaseGeometry, split: bool
+    page: pymupdf.Page,
+    frame: Frame,
+    slab: BaseGeometry,
+    split: bool,
+    common_tops: set[int] | None = None,
 ) -> tuple[list[Patch], list[tuple[int, BaseGeometry]], list[int]]:
-    w, h = frame.size_pt
-    a, b, c, d = frame.bounds
-    rect = (w * a, h * b, w * c, h * d)
+    rect = frame.visual_rect()
     lines = _lines_of(page)
     visual = frame.visual(slab)
     zones: list[Patch] = []
@@ -134,11 +148,46 @@ def scan_slab(
         targets = leader_targets(tags, circles, segments)
         gray, x, y = frame.raster(page, 2)
         review = stable_zones(gray, x, y, 2, visual, tags, targets=targets)
-        del gray
         for zone in review.zones:
             if zone.top_mm is None or any(not tags[i].top for i in zone.tags):
                 continue
             zones.append(Patch(frame.project(zone.shape), zone.top_mm, zone.thickness_mm, "fill"))
+        # Тонкие перемычки соединяют две разные зоны. Для конфликтующих
+        # подписей требуем устойчивость от общего до более крупного ядра.
+        conflicts = set()
+        if common_tops and "conflict" in review.rejected.values():
+            finer = stable_zones(gray, x, y, 2, visual, tags, kernels=(9, 17), targets=targets)
+            for zone in finer.zones:
+                if zone.top_mm not in common_tops or not all(
+                    tags[i].top and review.rejected.get(i) == "conflict" for i in zone.tags
+                ):
+                    continue
+                projected = frame.project(zone.shape)
+                if not any(z.shape.intersection(projected).area > 1e-6 for z in zones):
+                    zones.append(Patch(projected, zone.top_mm, zone.thickness_mm, "fill"))
+            conflicts = {
+                i
+                for i, reason in finer.rejected.items()
+                if reason == review.rejected.get(i) == "conflict"
+            }
+        # У оставшейся связной группы проверяем только отметку, затем
+        # восстанавливаем условный минимум из исходных подписей.
+        if common_tops and conflicts:
+            groups = stable_zones(
+                gray, x, y, 2, visual, [replace(t, thickness_mm=1) for t in tags], targets=targets
+            )
+            for zone in groups.zones:
+                if zone.top_mm not in common_tops or not all(
+                    tags[i].top and i in conflicts for i in zone.tags
+                ):
+                    continue
+                depths = {tags[i].thickness_mm for i in zone.tags}
+                projected = frame.project(zone.shape)
+                if len(depths) > 1 and not any(
+                    z.shape.intersection(projected).area > 1e-6 for z in zones
+                ):
+                    zones.append(Patch(projected, zone.top_mm, min(depths), "remainder_assumed"))
+        del gray
     heights = [(mm, line) for mm, line in local_heights(lines) if line.inside(rect)]
     frames: list[tuple[int, BaseGeometry]] = []
     if heights:
@@ -338,7 +387,13 @@ def _scan(
     if record["sheet"]["kind"] == "vertical":
         return [], [], [], scan_vertical(page, frame, record["elements"], key)
     if rings:
-        return *scan_slab(page, frame, geometry(rings), split), {}
+        shared = None
+        if (
+            record["sheet"]["kind"] == "foundation"
+            or "антресол" in record["sheet"]["title"].casefold()
+        ):
+            shared = {int(z) for z in data["text"]["sections"]}
+        return *scan_slab(page, frame, geometry(rings), split, shared), {}
     return [], [], [], {}
 
 
@@ -376,6 +431,7 @@ def _span(
     next_rows: list[dict],
     slabs: dict[str, BaseGeometry],
     originals: dict[str, list[BaseGeometry]],
+    technical: int | None = None,
 ) -> tuple[int, int] | None:
     tops = {
         p.top
@@ -383,7 +439,7 @@ def _span(
         if p.thickness and share(g, p.shape) >= 0.85
     }
     bottom = next(iter(tops)) if len(tops) == 1 else row["top_mm"]
-    ceiling = row["vertical_top_mm"]
+    ceiling = row["vertical_top_mm"] if row["vertical_top_mm"] is not None else technical
     for nxt in next_rows:
         # Несколько корпусов могут иметь один уровень. Следующий этаж не заменяет его.
         if nxt["zone"] == "tower" and nxt["top_mm"] != next_rows[0]["top_mm"]:
@@ -403,6 +459,10 @@ def _span(
             top = min(limits)
             if sum(c for z, c in contacts if z == top) >= 0.85:
                 return bottom, top
+            if _intermediate(nxt) and any(
+                min(share(g, h), share(h, g)) >= 0.85 for h in originals[key]
+            ):
+                return bottom, top
             if ceiling and bottom < ceiling:
                 return bottom, min(top, ceiling)
             return None
@@ -410,15 +470,56 @@ def _span(
             if any(min(share(g, h), share(h, g)) >= 0.85 for h in originals[key]):
                 return bottom, nxt["top_mm"]
             continue
+        if technical and _intermediate(row) and nxt["zone"] == "podium" and not _intermediate(nxt):
+            # Вне контура перекрытия сквозное сечение на следующем плане
+            # продолжается до его верха. В контуре — лишь до низа плиты.
+            through = any(
+                min(share(g, h), share(h, g)) >= 0.85
+                for h in originals.get(nxt["vertical_view"], [])
+            )
+            fraction = share(g, slabs[key])
+            if fraction <= 0.01 and through:
+                return bottom, nxt["top_mm"]
+            if fraction >= 0.75 and technical > bottom:
+                return bottom, technical
         if nxt["zone"] != "tower" or share(g, slabs[key]) > 0.01:
             break
-    if ceiling and ceiling > bottom and bottom != row["top_mm"]:
+    if ceiling and not technical and ceiling > bottom and bottom != row["top_mm"]:
         return bottom, ceiling
     return None
 
 
 def _normalize_title(s: str) -> str:
     return s.replace("–", "-").replace(" и схема вертикальных элементов кровли", " кровли")
+
+
+def _podium_remainder(
+    zones: list[Patch], top: int, depth: int, projection: BaseGeometry, others: BaseGeometry
+) -> bool:
+    """Граница гипотезы — пересечение с планом корпуса. Вне маски ничего не добавляем."""
+    seeds = [p for p in zones if p.source == "fill" and p.top == top and p.thickness == depth]
+    if not seeds or any(share(p.shape, projection) < 0.98 for p in seeds):
+        return False
+    if any(
+        p.source == "fill"
+        and (p.top, p.thickness) != (top, depth)
+        and share(p.shape, projection) > 0.02
+        for p in zones
+    ):
+        return False
+    rest = [p for p in zones if p.source == "surface" and p.top == top]
+    if len(rest) != 1:
+        return False
+    region = set_precision(projection.difference(others), 0.00001)
+    remainder = rest[0]
+    shape = remainder.shape.intersection(region)
+    if shape.area < 0.001:
+        return False
+    remainder.shape = remainder.shape.difference(region)
+    if not remainder.shape.area:
+        zones.remove(remainder)
+    zones.append(Patch(shape, top, depth, "remainder_assumed"))
+    return True
 
 
 def _unconfirmed_heights(labels: list[int], quote: str) -> list[int]:
@@ -476,9 +577,14 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
         in (pages[int(r["slab_view"].split(".")[0])]["sheet"].get("title") or "").casefold()
     }
     scan_keys.update(roofs)
+    scan_keys.update(r["slab_view"] for r in rows if _intermediate(r))
     vertical_rows = [
         r for r in rows if r["vertical_view"] and r["zone"] != "tower" and not r["separate"]
     ]
+    base_walls = [r["vertical_view"] for r in vertical_rows if r["zone"] == "underground"][:2]
+    boundary = (
+        perimeter([originals[k] for k in base_walls], text) if len(set(base_walls)) == 2 else None
+    )
     scan_keys.update(
         r["vertical_view"] for r in vertical_rows if r["vertical_view"] != r["slab_view"]
     )
@@ -517,6 +623,15 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
             raise ValueError("repeated_site_slab")
         (row,) = (r for r in rows if r["slab_view"] == key)
         slab = slabs[key]
+        if row["zone"] == "underground" and boundary and not row["separate"] and zones:
+            aligned = align_edge(slab, boundary, data["frames"][key]["mm_per_pt"])
+            if aligned.area > slab.area + 1e-6:
+                probe["notes"].append(
+                    f"Наружный край условно доведён до контура стен {', '.join(base_walls)}; "
+                    "вырезы сохранены."
+                )
+                slab = slabs[key] = aligned
+                probe["pages"].extend(int(k.split(".")[0]) for k in base_walls)
         if key in roofs:
             _coverage_note(text, row, probe, zones)
             probe["notes"].append(row["note"])
@@ -586,6 +701,98 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
                 if n not in probe["pages"]:
                     probe["pages"].append(n)
         patches[key] = partition(slab, zones, frames, row["top_mm"])
+        minimum = None
+        if sheet["kind"] == "foundation":
+            # В автоматических масках нет details.tags. Оба типа публикации
+            # сверяем с исходным PDF в границах именно этого вида.
+            frame = Frame(**data["frames"][key])
+            tags = slab_tags(_lines_of(pdf[int(number) - 1]), frame.visual_rect(), [])
+            top = row["top_mm"]
+            if tags and all(t.top and t.top.z_mm == top for t in tags):
+                minimum = foundation_depth(text, top, {t.thickness_mm for t in tags}, probe)
+        elif _intermediate(row):
+            matches = [
+                n
+                for n in text["notes"]
+                if n.get("grid") == row["grid"]
+                and "плита технического подполья на отм" in n["quote"].casefold()
+            ]
+            if (
+                len(matches) == 1
+                and all(
+                    z.thickness == row["thickness_mm"]
+                    and str(z.top) in text["sections"]
+                    and f"{z.top / 1000:+.3f}" in matches[0]["quote"].replace(",", ".")
+                    for z in zones
+                )
+                and f"{row['top_mm'] / 1000:+.3f}" in matches[0]["quote"].replace(",", ".")
+                and re.search(rf"-\s*{row['thickness_mm']}\s*мм\b", matches[0]["quote"])
+            ):
+                minimum = row["thickness_mm"]
+                probe["pages"].append(matches[0]["page"])
+                probe["notes"].append(
+                    "Перепады по заливке и разрезу. Для остатка условно принят верх из штампа."
+                )
+            else:
+                del patches[key]
+                probe["notes"].append(
+                    "Перепады технического уровня не подтверждены запиской и разрезом."
+                )
+        elif "антресол" in title:
+            probe["notes"].append(
+                "Частичное перекрытие. При общем верхе и разных толщинах в одной "
+                "заливке показана условно меньшая толщина."
+            )
+        elif row["zone"] == "underground":
+            minimum = basement_depth(title, text, row["top_mm"], zones, probe)
+            if minimum:
+                probe["notes"].append(
+                    f"Остаток перекрытия условно показан толщиной {minimum} мм по записке и плану."
+                )
+        if minimum:
+            for p in patches[key]:
+                if p.source == "surface":
+                    p.thickness = minimum
+                    p.source = "remainder_assumed"
+    ceilings = {}
+    for i, row in enumerate(rows):
+        if not _intermediate(row) or row["slab_view"] not in probes:
+            continue
+        following = [r for r in rows[i + 1 :] if not r["separate"] and not _intermediate(r)]
+        if not following or following[0]["zone"] != "podium":
+            continue
+        above = following[0]
+        roof = above["slab_view"]
+        key = row["slab_view"]
+        probe = probes[key]
+        ceiling = technical_ceiling(row, above, patches.get(roof, []), text, probe)
+        if ceiling is None or ceiling <= row["top_mm"]:
+            continue
+        ceilings[key] = ceiling
+        probe["notes"].append(
+            f"Условный верх вертикалей под плитой корпуса: {ceiling / 1000:+.3f} м. "
+            "Сквозные сечения вне плиты сверены со следующим планом."
+        )
+        if len(following) < 2 or following[1]["zone"] != "tower":
+            continue
+        towers = [
+            r
+            for r in following[1:]
+            if r["top_mm"] == following[1]["top_mm"] and r["zone"] == "tower"
+        ]
+        same = [r["slab_view"] for r in towers if r["grid"] == row["grid"]]
+        if len(same) != 1:
+            continue
+        others = union_all([slabs[r["slab_view"]] for r in towers if r["grid"] != row["grid"]])
+        depth = above["top_mm"] - ceiling
+        if _podium_remainder(patches[roof], above["top_mm"], depth, slabs[same[0]], others):
+            probes[roof]["notes"].append(
+                f"К{row['grid']}: в пределах следующего плана {same[0]} "
+                f"остаток условно показан толщиной {depth} мм. Проверить границы и капители."
+            )
+            probes[roof]["pages"] = sorted(
+                {*probes[roof]["pages"], *probe["pages"], int(same[0].split(".")[0])}
+            )
     # Один и тот же участок покрытия показан и на антресоли, и на общем
     # плане. Сохраняем нижний вид, не поднимаем его повтор до уровня пола.
     for i, r in enumerate(rows):
@@ -601,16 +808,65 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
             }
             if not shared:
                 continue
-            repeat = union_all([p.shape for p in patches[base] if p.top in shared])
+            # На плане антресоли есть и стены, и рампа под верхней плитой.
+            # Их проекция не доказывает, что верхняя плита повторяется.
+            walls = originals.get(earlier["vertical_view"], [])
+            rings = [
+                Polygon(g.exterior)
+                for g in walls
+                if isinstance(g, Polygon)
+                and g.interiors
+                and Polygon(g.exterior).area > 0.5 * slabs[k].area
+            ]
+            interior = union_all(rings) if len(rings) == 1 else Polygon()
+            repeat = union_all(
+                [p.shape for p in patches[base] if p.top in shared and p.source != "surface"]
+            )
+            if interior.area:
+                repeat = repeat.union(
+                    union_all([p.shape for p in patches[base] if p.source == "surface"]).difference(
+                        interior
+                    )
+                )
             if repeat.is_empty:
                 continue
+            transferred = []
             for z in patches[k]:
+                if z.source == "fill" and z.top in shared:
+                    # Явная подпись сильнее предположения на той же отметке.
+                    # Оставляем участок в составе нижнего плана при его изоляции.
+                    for p in patches[base]:
+                        if p.top == z.top and p.source in {"surface", "remainder_assumed"}:
+                            common = p.shape.intersection(z.shape)
+                            if not common.area:
+                                continue
+                            transferred.append(replace(z, shape=common))
+                            p.shape = p.shape.difference(z.shape)
+                            z.shape = z.shape.difference(common)
                 if z.top in shared or z.source == "surface":
-                    z.shape = set_precision(z.shape.difference(repeat), 0.00001)
+                    mask = (
+                        repeat
+                        if z.source == "surface"
+                        else union_all(
+                            [
+                                p.shape
+                                for p in patches[base]
+                                if p.top == z.top and p.source != "surface"
+                            ]
+                        )
+                    )
+                    z.shape = set_precision(z.shape.difference(mask), 0.00001)
+            patches[base] = [p for p in patches[base] if p.shape.area]
+            patches[base].extend(transferred)
             patches[k] = [p for p in patches[k] if p.shape.area]
             probes[k]["notes"].append(
                 f"Совпадающие отметки покрытия показаны один раз, на виде {base}."
             )
+            probes[base]["notes"].append(
+                f"Здесь также показаны пониженные участки покрытия с вида {k}. "
+                "При разнесении они перемещаются вместе с антресолью."
+            )
+            probes[base]["pages"].append(int(k.split(".")[0]))
             if any(p.source == "surface" and p.top in shared for p in patches[base]):
                 probes[k]["notes"].append(
                     "Совпадение на участках без толщины принято условно. Проверить границы."
@@ -674,7 +930,10 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
                 "Проверены опора, соседний вид и сечения записки."
             )
         shapes = [*originals[key], *(geometry(s["parts_m"]) for s in probe.get("supports", []))]
-        probe["spans_mm"] = [_span(g, row, patches, next_rows, slabs, originals) for g in shapes]
+        ceiling = ceilings.get(key)
+        probe["spans_mm"] = [
+            _span(g, row, patches, next_rows, slabs, originals, ceiling) for g in shapes
+        ]
     for lower, upper in pairwise(vertical_rows):
         a, b = lower["vertical_view"], upper["vertical_view"]
         if not (

@@ -25,6 +25,7 @@
 !tools/cad_engine/monolith_openings.py
 !tools/cad_engine/monolith_zones.py
 !tools/cad_engine/monolith_site.py
+!tools/cad_engine/monolith_site_contacts.py
 !tools/cad_engine/plan_review.py
 !tools/cad_engine/slab_inputs.py
 !tools/cad_engine/mask_inputs.py
