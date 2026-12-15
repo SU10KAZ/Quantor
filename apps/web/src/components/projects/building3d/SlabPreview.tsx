@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadSlabPreviewRead } from '@quantor/api-client';
+import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, StatusBadge } from '@/components/ui';
@@ -26,6 +26,7 @@ interface ISlabPreviewProps {
   floor: string | null;
   onChange: (grid: string, floor: string | null) => void;
   onOpen: (page: number) => void;
+  onCheck: (row: CadSlabFloorRead) => void;
 }
 
 export const MaskLayerSelect = ({
@@ -81,7 +82,14 @@ export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
   );
 };
 
-export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPreviewProps) => {
+export const SlabPreview = ({
+  data,
+  grid,
+  floor,
+  onChange,
+  onOpen,
+  onCheck,
+}: ISlabPreviewProps) => {
   const groups = Object.keys(data.by_grid_m3);
   const current = grid && groups.includes(grid) ? grid : (groups[0] ?? '');
   const rows = useMemo(() => data.floors.filter((row) => row.grid === current), [data, current]);
@@ -286,6 +294,11 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
           <p className="mb-3 text-xs text-muted">
             Вертикали показаны условно до низа следующей плиты. Без неё видны только контуры.
           </p>
+          <h3 className="mb-1 font-semibold">Контроль сборки</h3>
+          <p className="mb-3 text-xs text-muted">
+            Откройте PDF этажа, чтобы проверить наложение плит и вертикалей и сравнить соседние
+            планы.
+          </p>
           <table className="w-full text-right text-xs tabular-nums">
             <thead className="text-muted">
               <tr>
@@ -293,6 +306,7 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
                 <th>мм</th>
                 <th>Нетто, м²</th>
                 <th>Объём, м³</th>
+                <th>Контроль</th>
               </tr>
             </thead>
             <tbody>
@@ -313,6 +327,15 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
                   <td>{r.thickness_mm}</td>
                   <td>{fmt.format(r.area_m2)}</td>
                   <td>{fmt.format(r.volume_m3)}</td>
+                  <td>
+                    <Button
+                      compact
+                      aria-label={`Контроль сборки · этаж ${r.floor}`}
+                      onClick={() => onCheck(r)}
+                    >
+                      На PDF
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>

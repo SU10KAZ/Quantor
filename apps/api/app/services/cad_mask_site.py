@@ -6,13 +6,15 @@ import asyncio
 import hashlib
 import math
 import statistics
+from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
+from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile, MonolithSectionFile
 from app.contracts.cad_slab_preview import (
+    CadBaseSlabRead,
     CadMaskSiteRead,
     CadMaskSourceRead,
     CadMaskVerticalRead,
@@ -29,6 +31,18 @@ VERTICAL_CLASSES = frozenset({"column", "pillar", "wall", "core_candidate", "ver
 _SLABS = frozenset({"slab", "foundation"})
 _MAX_RESIDUAL_MM = 25.0
 _Axes = tuple[dict[tuple[str, str], float], dict[tuple[str, str], float]]
+
+
+@dataclass(frozen=True)
+class Projection:
+    """Переход из визуальных пунктов PDF в общие мм, до центрирования сцены."""
+
+    size_pt: tuple[float, float]
+    mm_per_pt: float
+    offset_mm: tuple[float, float]
+    common_axes: tuple[int, int] | None = None
+    residual_mm: float | None = None
+    section: MonolithSectionFile | None = None
 
 
 class SiteLayout(BaseModel):
@@ -93,7 +107,11 @@ def _align(local: _Axes, reference: _Axes) -> tuple[float, float, float]:
 
 
 def _view(
-    page: MonolithPageFile, key: str, reference: _Axes | None
+    page: MonolithPageFile,
+    key: str,
+    reference: _Axes | None,
+    projections: dict[str, Projection] | None = None,
+    section: MonolithSectionFile | None = None,
 ) -> tuple[CadSiteViewRead, _Axes, list[CadMaskVerticalRead]]:
     roi = int(key.split(".")[1])
     diag = page.diagnostics
@@ -140,6 +158,17 @@ def _view(
         raise ValueError("Масштабы корпусов не согласованы")
     axes = _anchors(page, roi, scale)
     dx, dy, residual = _align(axes, reference or axes)
+    if projections is not None:
+        projections[key] = Projection(
+            (width, height),
+            scale,
+            (dx, dy),
+            (len(axes[0].keys() & reference[0]), len(axes[1].keys() & reference[1]))
+            if reference
+            else None,
+            residual if reference else None,
+            section,
+        )
     view = CadSiteViewRead(slabs_m=[], verticals_m=[], residual_mm=residual)
     verticals = []
     for element in elements:
@@ -231,7 +260,10 @@ def layout_key(project: Project, revision_id: UUID, job_id: UUID) -> str:
 
 
 def automatic_floors(
-    raw: bytes, revision: DocumentRevision, source: CadMaskSourceRead
+    raw: bytes,
+    revision: DocumentRevision,
+    source: CadMaskSourceRead,
+    projections: dict[str, Projection] | None = None,
 ) -> CadSlabPreviewRead | None:
     """Поэтажный просмотр одной публикации. У каждого корпуса своя опорная сетка."""
     from app.services.cad_monolith_estimates import plan_rows
@@ -244,6 +276,18 @@ def automatic_floors(
         raise ValueError("Изменился состав листов")
     models = {s.page_index for s in source.sheets if s.has_mask_3d and s.has_masks}
     rows, skipped, _ = plan_rows(document, models)
+    return project_floors(document, revision, source.sha256, rows, skipped, projections)
+
+
+def project_floors(
+    document: MonolithPagesFile,
+    revision: DocumentRevision,
+    digest: str,
+    rows: list[CadBaseSlabRead],
+    skipped: dict[str, str],
+    projections: dict[str, Projection] | None = None,
+) -> CadSlabPreviewRead | None:
+    pages = {p.page: p for p in document.pages}
     excluded = {key: [reason] for key, reason in skipped.items()}
     references: dict[str, _Axes] = {}
     shapes: dict[str, list[cad_slab_preview.Part]] = {}
@@ -258,7 +302,13 @@ def automatic_floors(
         if row.view not in shapes:
             page = pages[row.page]
             try:
-                view, axes, items = _view(page, row.view, references.get(row.grid))
+                view, axes, items = _view(
+                    page,
+                    row.view,
+                    references.get(row.grid),
+                    projections,
+                    document.sections.get(row.grid),
+                )
                 (part,) = view.slabs_m
                 net = cad_slab_preview._area(part[0]) - math.fsum(
                     cad_slab_preview._area(ring) for ring in part[1:]
@@ -289,7 +339,7 @@ def automatic_floors(
     if not floors:
         return None
     return cad_slab_preview.floor_preview(
-        revision, source.sha256, source.sha256, floors, shapes, verticals, excluded
+        revision, digest, digest, floors, shapes, verticals, excluded
     )
 
 

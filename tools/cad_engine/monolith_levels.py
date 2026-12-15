@@ -53,7 +53,10 @@ def section_candidate(
 
 
 def section_levels(
-    lines: list[Line], grid: str, marks: frozenset[str]
+    lines: list[Line],
+    grid: str,
+    marks: frozenset[str],
+    singles: dict[int, Rect] | None = None,
 ) -> dict[int, tuple[Rect, Rect]]:
     """Два ряда выносок по разные стороны заголовка корпуса, над общей осью разреза."""
     titles = [s for s in lines if s.text.casefold() == f"корпус {grid}".casefold()]
@@ -113,6 +116,20 @@ def section_levels(
         u, v = sorted(boxes)
         if u[2] < mid < v[0] and abs(u[1] - v[1]) <= 0.4 * (u[3] - u[1]):
             levels[z] = u, v
+    # Одиночные подписи того же столбца годятся для показа, но не
+    # для восстановления пропущенной отметки или подтверждения высоты.
+    if singles is not None and len(levels) >= 2:
+        for z, boxes in labels.items():
+            if len(boxes) != 1:
+                continue
+            box = boxes[0]
+            side = int(box[0] > mid)
+            if all(
+                max(box[0], row[side][0]) < min(box[2], row[side][2])
+                and (box[3] < row[side][1] if z > h else box[1] > row[side][3])
+                for h, row in levels.items()
+            ):
+                singles[z] = box
     return levels
 
 
@@ -150,11 +167,14 @@ def check_sections(
     known: dict[str, dict[int, list[int]]],
     candidates: dict[int, SectionCandidate],
     read_lines: Callable[[pymupdf.Page], list[Line]],
+    grids: dict[str, set[str]] | None = None,
+    sections: dict[str, dict[str, object]] | None = None,
 ) -> dict[int, dict[str, object]]:
-    """Второй проход по тому, только если плану действительно нужна контрольная отметка."""
-    if not candidates:
+    """Один проход по тому для восстановления отметок и независимой диагностики."""
+    if not candidates and not grids:
         return {}
     matches: dict[int, list[dict[str, object]]] = {n: [] for n in candidates}
+    found: dict[str, list[dict[str, object]]] = {}
     for i in range(len(pdf)):
         if i + 1 in plans:
             continue
@@ -167,6 +187,26 @@ def check_sections(
         except (RuntimeError, ValueError):
             # Не пропускать возможный конкурирующий разрез.
             return {}
+        for grid, marks in (grids or {}).items():
+            singles: dict[int, Rect] = {}
+            paired = section_levels(lines, grid, frozenset(marks), singles)
+            if not paired:
+                continue
+            labels = {z: list(pair) for z, pair in paired.items()}
+            labels.update({z: [box] for z, box in singles.items()})
+            w, h = page.rect.width, page.rect.height
+            found.setdefault(grid, []).append(
+                {
+                    "page": i + 1,
+                    "labels": {
+                        str(z): [(a / w, b / h, c / w, d / h) for a, b, c, d in boxes]
+                        for z, boxes in labels.items()
+                        if all(
+                            0 <= a < c <= w and 0 <= b < d <= h for a, b, c, d in boxes
+                        )
+                    },
+                }
+            )
         for n, c in candidates.items():
             controls = section_levels(lines, c.grid, c.marks)
             if not controls:
@@ -184,6 +224,8 @@ def check_sections(
                     "pairs_pt": c.pairs,
                 }
             )
+    if sections is not None:
+        sections.update({g: rows[0] for g, rows in found.items() if len(rows) == 1})
     return {
         n: choices[0]
         for n, choices in matches.items()

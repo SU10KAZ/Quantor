@@ -4150,6 +4150,92 @@ export type CadFloor3dWindowRead = {
 };
 
 /**
+ * CadFloorCheckLayer
+ */
+export type CadFloorCheckLayer = {
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * Clipped
+     */
+    clipped: boolean;
+    /**
+     * Kind
+     */
+    kind: 'slab' | 'vertical' | 'slab_delta' | 'only_here' | 'only_there' | 'outside' | 'duplicate';
+    /**
+     * Polygons Norm
+     */
+    polygons_norm: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+};
+
+/**
+ * CadFloorCheckRead
+ */
+export type CadFloorCheckRead = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * Common Axes
+     */
+    common_axes: [
+        number,
+        number
+    ] | null;
+    /**
+     * Comparison
+     */
+    comparison: 'independent_view' | 'repeated_view' | 'no_neighbor';
+    current: CadSlabFloorRead;
+    /**
+     * Evidence
+     */
+    evidence?: Array<CadFloorTextRead>;
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Layers
+     */
+    layers: Array<CadFloorCheckLayer>;
+    neighbor: CadSlabFloorRead | null;
+    /**
+     * Outside Count
+     */
+    outside_count: number | null;
+    /**
+     * Residual Mm
+     */
+    residual_mm: number | null;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    section?: CadSectionCheckRead | null;
+    /**
+     * Slab Iou
+     */
+    slab_iou: number | null;
+    trial?: CadFloorTrialRead | null;
+    /**
+     * Vertical Count
+     */
+    vertical_count: number;
+    /**
+     * Vertical Iou
+     */
+    vertical_iou: number | null;
+};
+
+/**
  * CadFloorJointRead
  *
  * Капители на своей плите и вертикали до следующей плиты того же корпуса.
@@ -4207,6 +4293,163 @@ export type CadFloorJointRead = {
      * View
      */
     view: string;
+};
+
+/**
+ * CadFloorReviewCreate
+ */
+export type CadFloorReviewCreate = {
+    /**
+     * Approved
+     */
+    approved: boolean;
+    /**
+     * Candidate Sha256
+     */
+    candidate_sha256: string;
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Direction
+     */
+    direction: 'above' | 'below';
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Grid
+     */
+    grid: string;
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Previous Version
+     */
+    previous_version: number;
+    /**
+     * Publication Id
+     */
+    publication_id: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+};
+
+/**
+ * CadFloorReviewRead
+ */
+export type CadFloorReviewRead = {
+    /**
+     * Approved
+     */
+    approved: boolean;
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Decided At
+     */
+    decided_at: string;
+    /**
+     * Decided By
+     */
+    decided_by: string;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
+ * CadFloorTextRead
+ */
+export type CadFloorTextRead = {
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Kind
+     */
+    kind: 'title' | 'level_table' | 'slab_note' | 'gap';
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Quote
+     */
+    quote: string;
+    /**
+     * Region Id
+     */
+    region_id: string;
+    /**
+     * Status
+     */
+    status: 'match' | 'conflict' | 'context';
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Top Mm
+     */
+    top_mm?: number | null;
+};
+
+/**
+ * CadFloorTrialRead
+ */
+export type CadFloorTrialRead = {
+    /**
+     * Candidate Sha256
+     */
+    candidate_sha256: string | null;
+    decision?: CadFloorReviewRead | null;
+    /**
+     * Layers
+     */
+    layers: Array<CadFloorCheckLayer>;
+    /**
+     * Opposite Iou After
+     */
+    opposite_iou_after: number | null;
+    /**
+     * Opposite Iou Before
+     */
+    opposite_iou_before: number | null;
+    /**
+     * Outside Count
+     */
+    outside_count: number | null;
+    /**
+     * Outside M2
+     */
+    outside_m2: number | null;
+    /**
+     * Removed Ids
+     */
+    removed_ids: Array<string>;
+    /**
+     * Status
+     */
+    status: 'no_change' | 'shared_view' | 'conflict' | 'rejected' | 'review';
+    /**
+     * Trimmed Ids
+     */
+    trimmed_ids: Array<string>;
+    /**
+     * Vertical Iou
+     */
+    vertical_iou: number | null;
 };
 
 /**
@@ -7324,6 +7567,41 @@ export type CadScaleRead = {
      * Unassociated Numeric Labels
      */
     unassociated_numeric_labels: number;
+};
+
+/**
+ * CadSectionCheckRead
+ */
+export type CadSectionCheckRead = {
+    /**
+     * Delta Mm
+     */
+    delta_mm: number | null;
+    /**
+     * Interval Mm
+     */
+    interval_mm: number | null;
+    /**
+     * Labels Norm
+     */
+    labels_norm: Array<[
+        number,
+        number,
+        number,
+        number
+    ]>;
+    /**
+     * Observed Mm
+     */
+    observed_mm: number | null;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Status
+     */
+    status: 'paired' | 'single' | 'source' | 'mismatch' | 'unresolved';
 };
 
 /**
@@ -27992,6 +28270,95 @@ export type ReadCadBuildingMasksResponses = {
 };
 
 export type ReadCadBuildingMasksResponse = ReadCadBuildingMasksResponses[keyof ReadCadBuildingMasksResponses];
+
+export type ReadCadFloorCheckData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query: {
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Publication Id
+         */
+        publication_id: string;
+        /**
+         * Inputs Sha256
+         */
+        inputs_sha256: string;
+        /**
+         * Grid
+         */
+        grid: string;
+        /**
+         * Floor
+         */
+        floor: number;
+        /**
+         * Direction
+         */
+        direction: 'above' | 'below';
+        /**
+         * Trial
+         */
+        trial?: boolean;
+    };
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks/control';
+};
+
+export type ReadCadFloorCheckErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadFloorCheckError = ReadCadFloorCheckErrors[keyof ReadCadFloorCheckErrors];
+
+export type ReadCadFloorCheckResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadFloorCheckRead;
+};
+
+export type ReadCadFloorCheckResponse = ReadCadFloorCheckResponses[keyof ReadCadFloorCheckResponses];
+
+export type ReviewCadFloorTrialData = {
+    body: CadFloorReviewCreate;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks/control/review';
+};
+
+export type ReviewCadFloorTrialErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReviewCadFloorTrialError = ReviewCadFloorTrialErrors[keyof ReviewCadFloorTrialErrors];
+
+export type ReviewCadFloorTrialResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadFloorReviewRead;
+};
+
+export type ReviewCadFloorTrialResponse = ReviewCadFloorTrialResponses[keyof ReviewCadFloorTrialResponses];
 
 export type ListCadMonolithVolumesData = {
     body?: never;

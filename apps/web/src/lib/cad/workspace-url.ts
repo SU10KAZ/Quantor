@@ -1,4 +1,4 @@
-import type { CadJobSummaryRead, SheetRead } from '@quantor/api-client';
+import type { CadJobSummaryRead, ReadCadFloorCheckData, SheetRead } from '@quantor/api-client';
 
 import { asIndex, asUuid, type ICadSelection } from './selection';
 
@@ -29,6 +29,7 @@ export interface IWorkspaceCadTarget {
    */
   readonly side?: string | null;
   readonly mode?: 'plan' | '3d';
+  readonly control?: Omit<ReadCadFloorCheckData['query'], 'revision_id'> & { view: string };
 }
 
 /** Ссылка в рабочую область на вкладку CAD. Без ревизии - только вкладка. */
@@ -45,7 +46,51 @@ export const workspaceCadHref = (projectId: string, target: IWorkspaceCadTarget)
   }
   if (target.side) params.set('side', target.side);
   if (target.mode) params.set('mode', target.mode);
+  if (target.control && target.revision) {
+    const { grid, floor, view, inputs_sha256, direction } = target.control;
+    params.set('control', inputs_sha256);
+    params.set('publication', target.control.publication_id);
+    params.set('grid', grid);
+    params.set('level', String(floor));
+    params.set('plan', view);
+    params.set('compare', direction);
+  }
   return `/projects/${projectId}/workspace?${params.toString()}`;
+};
+
+export const parseFloorCheck = (
+  params: Pick<URLSearchParams, 'get'>,
+  revision: string | null,
+  pageIndex: number | undefined,
+): ReadCadFloorCheckData['query'] | null => {
+  const hash = params.get('control');
+  const publication = asUuid(params.get('publication'));
+  const grid = params.get('grid');
+  const level = params.get('level');
+  const view = params.get('plan');
+  if (
+    !revision ||
+    !publication ||
+    pageIndex === undefined ||
+    !hash ||
+    !/^[a-f0-9]{64}$/.test(hash) ||
+    !grid ||
+    !level ||
+    !/^-?\d+$/.test(level) ||
+    !Number.isSafeInteger(Number(level)) ||
+    !view ||
+    Number(params.get('sectionPage') ?? view.split('.')[0]) !== pageIndex + 1
+  )
+    return null;
+  return {
+    revision_id: revision,
+    publication_id: publication,
+    inputs_sha256: hash,
+    grid,
+    floor: Number(level),
+    direction: params.get('compare') === 'below' ? 'below' : 'above',
+    trial: params.get('trial') === '1',
+  };
 };
 
 /**

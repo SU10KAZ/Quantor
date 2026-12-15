@@ -467,12 +467,33 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
                     [g],
                 )
             )
+    sections: dict[str, dict[str, object]] = {}
+    if slabs is not None:
+        # Старый офлайн-комплект без cad_monolith остаётся пригоден для показа планов.
+        from importlib.util import find_spec
+
+        if find_spec("cad_monolith") is not None:
+            from monolith_levels import check_sections
+            from monolith_view_masks import _lines_of, section_grids
+
+            grids = section_grids(
+                [
+                    r
+                    for p in data["axes"]["pages"]
+                    for r in p["diagnostics"]["region_candidates"]
+                    if r.get("building_axes")
+                ]
+            )
+            check_sections(
+                doc, {p["page"] for p in pages}, {}, {}, _lines_of, grids, sections
+            )
     bundle = {
         "pdf": digest,
         "snapshot": snapshot,
         "slabs": slabs,
         "document": {
             "generator_version": "mask_inputs.v1",
+            "sections": sections,
             "pages": pages,
             "provenance": hashes,
         },

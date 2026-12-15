@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
@@ -20,22 +20,33 @@ from app.api.v1.deps import (
     require,
     require_feature,
 )
+from app.auth.context import CredentialKind
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad_ai_coordination import AiCoordinationStart, AiCoordinationStarted
 from app.contracts.cad_building3d import CadBuilding3dRead
+from app.contracts.cad_floor_check import (
+    CadFloorCheckRead,
+    CadFloorReviewCreate,
+    CadFloorReviewRead,
+)
 from app.contracts.cad_project_context import CadProjectContextRead
 from app.contracts.cad_slab_preview import (
     CadBuildingMasksRead,
     CadMonolithVolumeRead,
     CadSlabExportRequest,
 )
+from app.domain import UserKind
 from app.errors import DomainError, ErrorCode, not_found
 from app.services import (
     cad,
     cad_axis_coordination_jobs,
     cad_building3d_assembly,
+    cad_floor_check,
+    cad_floor_text,
+    cad_floor_trial,
     cad_mask_import,
+    cad_mask_site,
     cad_monolith_estimates,
     cad_project_context,
     cad_slab_export,
@@ -90,6 +101,111 @@ async def read_cad_building_masks(
     if project is None:
         raise not_found("Проект")
     return await cad_mask_import.building(session, storage, project)
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/masks/control",
+    operation_id="read_cad_floor_check",
+    summary="Контроль сборки КР на плане этажа и сравнение со смежным сечением",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_floor_check(
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    publication_id: uuid.UUID,
+    inputs_sha256: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    grid: Annotated[str, Query(min_length=1, max_length=64)],
+    floor: int,
+    direction: Literal["above", "below"],
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+    trial: bool = False,
+) -> CadFloorCheckRead:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    projections: dict[str, cad_mask_site.Projection] = {}
+    building = await cad_mask_import.building(session, storage, project, projections=projections)
+    data = building.preview
+    if (
+        not data
+        or data.revision_id != revision_id
+        or data.inputs_sha256 != inputs_sha256
+        or not any(
+            s.revision_id == revision_id and s.job_id == publication_id for s in building.sources
+        )
+    ):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите сборку КР")
+    try:
+        step: Literal[-1, 1] = 1 if direction == "above" else -1
+        report = await cad_floor_check.check(session, data, projections, grid, floor, step)
+        gap = next(
+            (
+                floor + d
+                for d in (-1, 1)
+                if not any(r.grid == grid and r.floor == floor + d for r in data.floors)
+                and any(r.grid == grid and r.floor == floor + 2 * d for r in data.floors)
+            ),
+            None,
+        )
+        report.evidence = await cad_floor_text.read(session, revision_id, report.current, gap)
+        if trial:
+            report.trial = await cad_floor_trial.simulate(
+                session, data, projections, report, step, publication_id
+            )
+            if digest := report.trial.candidate_sha256:
+                report.trial.decision = await cad_floor_trial.latest(
+                    session, context.tenant, project_id, publication_id, digest
+                )
+        return report
+    except ValueError as exc:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, str(exc)) from exc
+
+
+@router.post(
+    "/projects/{project_id}/cad/building3d/masks/control/review",
+    operation_id="review_cad_floor_trial",
+    summary="Записать инженерное решение по пробной правке без изменения масок",
+    dependencies=[require(Permission.PROJECT_UPDATE), require(Permission.DOCUMENT_READ)],
+)
+async def review_cad_floor_trial(
+    project_id: uuid.UUID,
+    body: CadFloorReviewCreate,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> CadFloorReviewRead:
+    if (
+        context.credential is not CredentialKind.SESSION
+        or context.principal.kind is not UserKind.HUMAN
+    ):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, "Требуется сеанс инженера")
+    report = await read_cad_floor_check(
+        project_id,
+        body.revision_id,
+        body.publication_id,
+        body.inputs_sha256,
+        body.grid,
+        body.floor,
+        body.direction,
+        session,
+        context,
+        storage,
+        trial=True,
+    )
+    decision = await cad_floor_trial.decide(
+        session,
+        context.tenant,
+        project_id,
+        context.principal.user_id,
+        body,
+        report.trial,
+    )
+    await session.commit()
+    return decision
 
 
 @router.get(

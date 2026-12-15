@@ -24,6 +24,7 @@ import { WorkspaceModeSwitch } from '@/components/workspace/WorkspaceModeSwitch'
 import { resolveLeftTab, resolveMode } from '@/components/workspace/cad/left-tab';
 import { CadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
 import { CadConstructionPicker } from '@/components/workspace/cad/CadConstructionPicker';
+import { useFloorCheck } from '@/components/workspace/cad/FloorCheck';
 import { CadFloor3dOverlay } from '@/components/workspace/cad/floor3d/CadFloor3dOverlay';
 import { MaskSheet3dLazy } from '@/components/workspace/cad/floor3d/MaskSheet3dLazy';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
@@ -195,6 +196,12 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const regions = useRegions(sheet?.id ?? null, null);
   const overlayRegions = useMemo(() => toOverlayRegions(regions.data?.items ?? []), [regions.data]);
   const selectedRegion = regions.data?.items.find((item) => item.id === selectedRegionId) ?? null;
+  // Ссылка на цитату открывает новую вкладку, где распознавание по умолчанию скрыто.
+  const citation = searchParams.get('citation');
+  useEffect(() => {
+    if (citation && citation === selectedRegionId)
+      useWorkspaceStore.setState({ overlayVisible: true });
+  }, [citation, selectedRegionId]);
 
   const counts = useMemo(() => countByType(regions.data?.items ?? []), [regions.data]);
 
@@ -565,6 +572,19 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const cadReadyPages = useMemo(() => readyDxfPages(pipeline.sheets), [pipeline.sheets]);
 
   const cadSelection = parseWorkspaceJob(searchParams);
+  const control = useFloorCheck({
+    projectId,
+    revision: revisionId,
+    pageIndex: sheet?.page_index,
+    params: searchParams,
+    enabled: cadOn && mode === 'cad',
+    navigate: setQuery,
+    pages,
+    goToPage,
+    camera,
+    page: viewportSheet,
+    viewport: viewportSize,
+  });
   const cad = useWorkspaceCad({
     projectId,
     revisionId,
@@ -1012,49 +1032,56 @@ const WorkspacePage = ({ params }: IPageProps) => {
               contentError={content.isError}
               projectId={projectId}
               onRetry={() => void content.refetch()}
-              top={mode === 'cad' && cad.bar ? <WorkspaceCadBar {...cad.bar} /> : null}
+              top={
+                control?.top ??
+                (mode === 'cad' && cad.bar ? <WorkspaceCadBar {...cad.bar} /> : null)
+              }
             >
               <DrawingViewport
                 backend={backend}
                 sheet={viewportSheet}
                 regions={overlayRegions}
                 hiddenTypes={hiddenTypes}
-                overlayVisible={overlayVisible}
+                overlayVisible={!control && overlayVisible}
                 selectedId={selectedRegionId}
                 onSelect={(id) => setQuery({ region: id })}
                 camera={camera}
-                tool={activeTool}
-                scaleDraft={scaleDraft}
-                measurements={overlayMeasurements}
-                tools={activeTab === 'takeoff' ? tools : null}
-                extraPainter={cad.painter}
-                pageOpacity={cad.pageOpacity}
+                tool={control && activeTool === 'scale' ? 'pointer' : activeTool}
+                scaleDraft={control ? null : scaleDraft}
+                measurements={control ? [] : overlayMeasurements}
+                tools={!control && activeTab === 'takeoff' ? tools : null}
+                extraPainter={control ? control.painter : cad.painter}
+                pageOpacity={control ? 1 : cad.pageOpacity}
                 onViewChange={(state) => setZoomPercent(Math.round(state.scale * 100))}
                 onError={setRenderError}
               />
               {viewportSheet && <DrawingScaleBadge scale={drawingScale} />}
-              {cad.capture && <CadRemarkCapture {...cad.capture} />}
-              {cad.zoneCapture && <CadZoneCapture {...cad.zoneCapture} />}
-              {cad.styleCapture && <CadStyleCapture {...cad.styleCapture} />}
-              {cad.zoneEdit && <CadZoneEdit key={cad.zoneEdit.zoneId} {...cad.zoneEdit} />}
-              {cad.zoneSplit && <CadZoneSplit key={cad.zoneSplit.zoneId} {...cad.zoneSplit} />}
-              {cad.constructionPicker && (
+              {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
+              {!control && cad.zoneCapture && <CadZoneCapture {...cad.zoneCapture} />}
+              {!control && cad.styleCapture && <CadStyleCapture {...cad.styleCapture} />}
+              {!control && cad.zoneEdit && (
+                <CadZoneEdit key={cad.zoneEdit.zoneId} {...cad.zoneEdit} />
+              )}
+              {!control && cad.zoneSplit && (
+                <CadZoneSplit key={cad.zoneSplit.zoneId} {...cad.zoneSplit} />
+              )}
+              {!control && cad.constructionPicker && (
                 <CadConstructionPicker
                   {...cad.constructionPicker}
                   disabled={activeTool === 'scale'}
                 />
               )}
-              {cad.tenderPicker && (
+              {!control && cad.tenderPicker && (
                 <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
               )}
-              {mode === 'cad' && cad.mask3d && (
+              {!control && mode === 'cad' && cad.mask3d && (
                 <MaskSheet3dLazy
                   key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
                   projectId={projectId}
                   state={cad.mask3d}
                 />
               )}
-              {mode === 'cad' && (cad.floor3d || cad.floor3dPending) && (
+              {!control && mode === 'cad' && (cad.floor3d || cad.floor3dPending) && (
                 <CadFloor3dOverlay
                   projectId={projectId}
                   params={cad.floor3d?.params ?? null}
@@ -1113,7 +1140,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 mode !== 'cad' && 'gap-[var(--s-5)] p-[var(--s-4)]',
               )}
             >
-              {mode === 'cad' ? (
+              {control ? (
+                control.side
+              ) : mode === 'cad' ? (
                 <>
                   {overlayVisible && selectedRegion && (
                     <div className="flex-none border-b border-border p-[var(--s-4)]">

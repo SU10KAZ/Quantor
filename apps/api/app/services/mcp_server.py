@@ -51,7 +51,11 @@ INSTRUCTIONS = (
     "текстовый/JSON-артефакт (scale.json, walls.json, DXF до 1 МБ), add_cad_remark — добавить "
     "замечание с рамкой bbox_pt или bbox_px (область upload), rebuild_cad_view — перестроить "
     "конструкции или повторить PDF->DXF по открытым замечаниям (область upload). Геометрию и "
-    "величины считает только движок Quantor; одобрение вида выполняет человек."
+    "величины считает только движок Quantor; одобрение вида выполняет человек. "
+    "КР: list_cad_floor_checks → inspect_cad_floor в обе стороны → trial=true для пробы "
+    "правки копии. Сравни метрики, отделяй повтор плана и исходную отметку от независимой "
+    "проверки. Сверяй evidence со штампом, таблицей отметок и запиской. Пропущенный этаж "
+    "не перескакивай. Расхождение не является ошибкой само по себе. Передай кандидата инженеру."
 )
 UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -592,6 +596,74 @@ async def _fetch_render_meta(
     if not isinstance(meta, dict):
         raise ToolInputError("Некорректный render.json у задания конструкций")
     return meta
+
+
+async def list_cad_floor_checks(caller: Caller, args: dict[str, object]) -> ToolResult:
+    project, _ = await resolve_project(caller, str(args["project"]))
+    data = await caller.get(f"/api/v1/projects/{project}/cad/building3d/masks")
+    preview = data.get("preview")
+    if not preview:
+        raise ToolInputError("Нет поэтажной сборки КР")
+    revision = preview["revision_id"]
+    source = next((s for s in data["sources"] if s["revision_id"] == revision), None)
+    if not source:
+        raise ToolInputError("Обновите сборку КР")
+    floors = [
+        {k: row[k] for k in ("grid", "floor", "view", "top_mm", "thickness_mm")}
+        for row in preview["floors"]
+    ]
+    summary = {
+        "revision_id": revision,
+        "publication_id": source["job_id"],
+        "inputs_sha256": preview["inputs_sha256"],
+        "floors": floors,
+        "excluded_count": len(preview["excluded"]),
+    }
+    return ToolResult(f"КР: {len(floors)} этажей. Диагностика, вне подсчёта.", summary)
+
+
+async def inspect_cad_floor(caller: Caller, args: dict[str, object]) -> ToolResult:
+    project, _ = await resolve_project(caller, str(args["project"]))
+    grid, floor = args["grid"], args["floor"]
+    direction, trial = args["direction"], args.get("trial", False)
+    digest = str(args["inputs_sha256"])
+    if (
+        not isinstance(grid, str)
+        or not 1 <= len(grid) <= 64
+        or type(floor) is not int
+        or direction not in ("above", "below")
+        or type(trial) is not bool
+        or not re.fullmatch("[a-f0-9]{64}", digest)
+        or args.keys() - TOOLS["inspect_cad_floor"].properties.keys()
+    ):
+        raise ToolInputError("Укажите срез, корпус, этаж, направление и булев trial")
+    query = {
+        "revision_id": _require_uuid(args, "revision_id"),
+        "publication_id": _require_uuid(args, "publication_id"),
+        "inputs_sha256": digest,
+        "grid": grid,
+        "floor": floor,
+        "direction": direction,
+        "trial": trial,
+    }
+    data = await caller.get(f"/api/v1/projects/{project}/cad/building3d/masks/control", query)
+    # Только метрики и происхождение; исходные полигоны остаются в портале.
+    for report in (data, data.get("trial")):
+        if report:
+            for layer in report["layers"]:
+                layer["visible_parts"] = len(layer.pop("polygons_norm"))
+    data["publication_id"] = query["publication_id"]
+    data["direction"] = direction
+    status = data.get("trial") or {}
+    if decision := status.get("decision"):
+        status["decision"] = {"approved": decision["approved"], "version": decision["version"]}
+    for item in data.get("evidence", []):
+        item.pop("quote", None)
+    return ToolResult(
+        f"Корпус {grid}, этаж {floor}: {data['comparison']}. "
+        f"Проба: {status.get('status', 'не запускалась')}. Решение принимает инженер.",
+        data,
+    )
 
 
 async def get_cad_pipeline(caller: Caller, args: dict[str, Any]) -> ToolResult:
@@ -1246,6 +1318,40 @@ TOOLS: dict[str, Tool] = {
             {"job_id": {"type": "string", "description": "id задания"}},
             ["job_id"],
             job_status,
+        ),
+        Tool(
+            "list_cad_floor_checks",
+            "Состав поэтажной сборки КР",
+            "Этажи, виды, ревизия, публикация и SHA для inspect_cad_floor. Область read.",
+            {"project": PROJECT_ARG},
+            ["project"],
+            list_cad_floor_checks,
+        ),
+        Tool(
+            "inspect_cad_floor",
+            "Проверка сечения КР и пробная пересборка",
+            "Сравнить планы, отметки разреза и распознанный текст; trial — один шаг на "
+            "копии и контроль доступных соседей. Без записи и приёмки. Область read.",
+            {
+                "project": PROJECT_ARG,
+                "revision_id": {"type": "string", "format": "uuid"},
+                "publication_id": {"type": "string", "format": "uuid"},
+                "inputs_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "grid": {"type": "string", "minLength": 1, "maxLength": 64},
+                "floor": {"type": "integer"},
+                "direction": {"type": "string", "enum": ["above", "below"]},
+                "trial": {"type": "boolean", "default": False},
+            },
+            [
+                "project",
+                "revision_id",
+                "publication_id",
+                "inputs_sha256",
+                "grid",
+                "floor",
+                "direction",
+            ],
+            inspect_cad_floor,
         ),
         Tool(
             "get_cad_pipeline",

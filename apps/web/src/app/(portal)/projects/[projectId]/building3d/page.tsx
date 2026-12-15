@@ -243,6 +243,39 @@ const Building3dPage = ({ params }: IPageProps) => {
                   router.replace(`${pathname}?${params.toString()}`, { scroll: false });
                 }}
                 onOpen={(page) => void openMaskPage(page)}
+                onCheck={async (row) => {
+                  const publication = masks.data?.sources.find(
+                    (s) => s.revision_id === preview.revision_id,
+                  );
+                  if (!publication) return;
+                  const position = await resolveSheetPosition(
+                    queryClient,
+                    preview.revision_id,
+                    Number(row.view.split('.')[0]) - 1,
+                  );
+                  const sameGrid = preview.floors.filter((r) => r.grid === row.grid);
+                  const above = sameGrid.find((r) => r.floor === row.floor + 1);
+                  const below = sameGrid.find((r) => r.floor === row.floor - 1);
+                  const useBelow =
+                    below && (!above || (above.view === row.view && below.view !== row.view));
+                  router.push(
+                    workspaceCadHref(projectId, {
+                      revision: preview.revision_id,
+                      position,
+                      job: null,
+                      view: null,
+                      mode: 'plan',
+                      control: {
+                        publication_id: publication.job_id,
+                        inputs_sha256: preview.inputs_sha256,
+                        grid: row.grid,
+                        floor: row.floor,
+                        view: row.view,
+                        direction: useBelow ? 'below' : 'above',
+                      },
+                    }),
+                  );
+                }}
               />
             ) : (
               <EmptyState title="Для проекта нет проверенного среза масок КР" />

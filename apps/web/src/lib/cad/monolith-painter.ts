@@ -230,7 +230,7 @@ export const normalizeMonolithPoint = (
 
 type NormBounds = readonly [number, number, number, number];
 
-interface INormalizedPolygon {
+export interface INormalizedPolygon {
   /** Кольца многоугольника в нормализованных координатах: `[u0, v0, u1, v1, ...]`. */
   readonly rings: readonly (readonly number[])[];
   /** Охват `[minU, minV, maxU, maxV]`. */
@@ -238,7 +238,7 @@ interface INormalizedPolygon {
 }
 
 interface IPreparedLayer {
-  readonly style: IMonolithLayerStyle;
+  readonly style: Pick<IMonolithLayerStyle, 'fill' | 'stroke'>;
   readonly polygons: readonly INormalizedPolygon[];
 }
 
@@ -530,10 +530,15 @@ const polygonHits = (bounds: NormBounds, placement: SheetPlacement, rects: Scree
 export const createMonolithPainter = (
   data: IMonolithPaintData,
   options: { readonly clear: boolean },
+): LayerPainter =>
+  createPlanPainter(prepareLayers(data), options, preparePlanRois(data), prepareAxesLines(data));
+
+export const createPlanPainter = (
+  layers: readonly IPreparedLayer[],
+  options: { readonly clear: boolean },
+  planRois: readonly IPreparedPlanRoi[] = [],
+  axesLines: readonly IPreparedAxisLine[] = [],
 ): LayerPainter => {
-  const layers = prepareLayers(data);
-  const planRois = preparePlanRois(data);
-  const axesLines = prepareAxesLines(data);
   const hasAnything = layers.length > 0 || planRois.length > 0 || axesLines.length > 0;
   const effectiveMargin =
     axesLines.length > 0 ? Math.max(MARGIN, AXIS_BUBBLE_MAX_RADIUS + 2) : MARGIN;

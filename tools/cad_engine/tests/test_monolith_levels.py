@@ -39,3 +39,24 @@ def test_missing_top_requires_separate_sections_and_the_right_building() -> None
     assert not confirmed_interval(c, levels, {3: [4700, 4700], 5: [11800]})
     assert not confirmed_interval(c, levels, {2: [4700], 5: [11800]})
     assert not confirmed_interval(replace(c, top=8300), levels, anchors)
+
+
+def test_unpaired_labels_only_in_a_consistent_column() -> None:
+    lines = [
+        Line("Разрез 1-1", (100, 0, 200, 10)),
+        Line("Корпус 1", (115, 15, 185, 25)),
+        Line("А/1", (10, 250, 30, 260)),
+        Line("Б/1", (140, 250, 160, 260)),
+        Line("В/1", (270, 250, 290, 260)),
+        Line("+7.200", (45, 50, 85, 60)),
+        Line("+7.200", (215, 50, 255, 60)),
+        Line("+3.600", (45, 150, 85, 160)),
+        Line("+3.600", (215, 150, 255, 160)),
+        Line("+5.400", (45, 100, 85, 110)),
+        Line("+5.100", (100, 110, 140, 120)),
+        Line("+1.800", (45, 130, 85, 140)),
+    ]
+    singles: dict[int, tuple[float, float, float, float]] = {}
+    pairs = section_levels(lines, "1", frozenset({"А/1", "Б/1", "В/1"}), singles)
+    assert set(pairs) == {3600, 7200}
+    assert singles == {5400: (45, 100, 85, 110)}

@@ -8426,6 +8426,222 @@
         "title": "CadFloor3dWindowRead",
         "type": "object"
       },
+      "CadFloorCheckLayer": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "clipped": {
+            "title": "Clipped",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "slab",
+              "vertical",
+              "slab_delta",
+              "only_here",
+              "only_there",
+              "outside",
+              "duplicate"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "polygons_norm": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Polygons Norm",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "area_m2",
+          "clipped",
+          "polygons_norm"
+        ],
+        "title": "CadFloorCheckLayer",
+        "type": "object"
+      },
+      "CadFloorCheckRead": {
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "common_axes": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Axes"
+          },
+          "comparison": {
+            "enum": [
+              "independent_view",
+              "repeated_view",
+              "no_neighbor"
+            ],
+            "title": "Comparison",
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/CadSlabFloorRead"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/CadFloorTextRead"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "inputs_sha256": {
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/CadFloorCheckLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "neighbor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSlabFloorRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outside_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside Count"
+          },
+          "residual_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Residual Mm"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSectionCheckRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slab_iou": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Iou"
+          },
+          "trial": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadFloorTrialRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vertical_count": {
+            "title": "Vertical Count",
+            "type": "integer"
+          },
+          "vertical_iou": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Iou"
+          }
+        },
+        "required": [
+          "revision_id",
+          "inputs_sha256",
+          "accepted",
+          "current",
+          "neighbor",
+          "comparison",
+          "common_axes",
+          "residual_mm",
+          "slab_iou",
+          "vertical_iou",
+          "vertical_count",
+          "outside_count",
+          "layers"
+        ],
+        "title": "CadFloorCheckRead",
+        "type": "object"
+      },
       "CadFloorJointRead": {
         "description": "Капители на своей плите и вертикали до следующей плиты того же корпуса.",
         "properties": {
@@ -8547,6 +8763,311 @@
           "upper_net_m3"
         ],
         "title": "CadFloorJointRead",
+        "type": "object"
+      },
+      "CadFloorReviewCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "candidate_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Candidate Sha256",
+            "type": "string"
+          },
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Comment",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "above",
+              "below"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "grid": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Grid",
+            "type": "string"
+          },
+          "inputs_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "previous_version": {
+            "minimum": 0.0,
+            "title": "Previous Version",
+            "type": "integer"
+          },
+          "publication_id": {
+            "format": "uuid",
+            "title": "Publication Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "publication_id",
+          "inputs_sha256",
+          "candidate_sha256",
+          "grid",
+          "floor",
+          "direction",
+          "previous_version",
+          "approved",
+          "comment"
+        ],
+        "title": "CadFloorReviewCreate",
+        "type": "object"
+      },
+      "CadFloorReviewRead": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decided_by": {
+            "format": "uuid",
+            "title": "Decided By",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "approved",
+          "comment",
+          "decided_by",
+          "decided_at"
+        ],
+        "title": "CadFloorReviewRead",
+        "type": "object"
+      },
+      "CadFloorTextRead": {
+        "properties": {
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "title",
+              "level_table",
+              "slab_note",
+              "gap"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "region_id": {
+            "format": "uuid",
+            "title": "Region Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "match",
+              "conflict",
+              "context"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "top_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Mm"
+          }
+        },
+        "required": [
+          "page",
+          "region_id",
+          "kind",
+          "status",
+          "quote",
+          "floor"
+        ],
+        "title": "CadFloorTextRead",
+        "type": "object"
+      },
+      "CadFloorTrialRead": {
+        "properties": {
+          "candidate_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Sha256"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadFloorReviewRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/CadFloorCheckLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "opposite_iou_after": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opposite Iou After"
+          },
+          "opposite_iou_before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opposite Iou Before"
+          },
+          "outside_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside Count"
+          },
+          "outside_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outside M2"
+          },
+          "removed_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "no_change",
+              "shared_view",
+              "conflict",
+              "rejected",
+              "review"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trimmed_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trimmed Ids",
+            "type": "array"
+          },
+          "vertical_iou": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Iou"
+          }
+        },
+        "required": [
+          "status",
+          "removed_ids",
+          "trimmed_ids",
+          "outside_count",
+          "outside_m2",
+          "vertical_iou",
+          "opposite_iou_before",
+          "opposite_iou_after",
+          "candidate_sha256",
+          "layers"
+        ],
+        "title": "CadFloorTrialRead",
         "type": "object"
       },
       "CadFrameRead": {
@@ -14817,6 +15338,91 @@
           "context_crop_pt"
         ],
         "title": "CadScaleRead",
+        "type": "object"
+      },
+      "CadSectionCheckRead": {
+        "properties": {
+          "delta_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Mm"
+          },
+          "interval_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Mm"
+          },
+          "labels_norm": {
+            "items": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Labels Norm",
+            "type": "array"
+          },
+          "observed_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Mm"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "paired",
+              "single",
+              "source",
+              "mismatch",
+              "unresolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "status",
+          "observed_mm",
+          "delta_mm",
+          "labels_norm",
+          "interval_mm"
+        ],
+        "title": "CadSectionCheckRead",
         "type": "object"
       },
       "CadSheetFloorTitle": {
@@ -53084,6 +53690,175 @@
           }
         },
         "summary": "Собрать поэтажный сценарий базовых плит из проверенного среза масок КР",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks/control": {
+      "get": {
+        "operationId": "read_cad_floor_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "publication_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Publication Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "inputs_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Inputs Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grid",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Grid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "floor",
+            "required": true,
+            "schema": {
+              "title": "Floor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": true,
+            "schema": {
+              "enum": [
+                "above",
+                "below"
+              ],
+              "title": "Direction",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trial",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Trial",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadFloorCheckRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Контроль сборки КР на плане этажа и сравнение со смежным сечением",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks/control/review": {
+      "post": {
+        "operationId": "review_cad_floor_trial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadFloorReviewCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadFloorReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Записать инженерное решение по пробной правке без изменения масок",
         "tags": [
           "cad-building3d"
         ]

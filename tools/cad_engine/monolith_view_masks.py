@@ -534,6 +534,16 @@ def process(
     return result, candidate, anchors
 
 
+def section_grids(views: list[View]) -> dict[str, set[str]]:
+    grids: dict[str, set[str]] = {}
+    for view in views:
+        if view.get("marker_warnings") or len(view["building_axes"]) != 1:
+            continue
+        grid = next(iter(view["building_axes"]))
+        grids.setdefault(grid, set()).update(view.get("line_confirmed_marks", []))
+    return grids
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     for name in ("pdf", "generators", "params", "masks", "axes", "exclusions", "out"):
@@ -606,13 +616,23 @@ def main() -> None:
                     "page": n,
                     "sheet": {**record["sheet"], "mode": mode},
                 }
+        grids = section_grids(
+            [
+                r
+                for p in pages.values()
+                for r in p["diagnostics"].get("region_candidates", [])
+                if r.get("building_axes")
+            ]
+        )
+        sections: dict[str, dict[str, object]] = {}
         for n, proof in check_sections(
-            pdf, set(pages), anchors, candidates, _lines_of
+            pdf, set(pages), anchors, candidates, _lines_of, grids, sections
         ).items():
             c = candidates[n]
             ev = pages[n]["diagnostics"]["plan_evidence"]
             ev["tops_mm"][str(c.floor)] = c.top
             ev.update(source="section", section=proof)
+    masks["sections"] = sections
     masks["pages"] = list(pages.values())
     args.out.write_text(
         json.dumps(masks, ensure_ascii=False, allow_nan=False, separators=(",", ":")),

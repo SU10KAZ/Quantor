@@ -42,7 +42,10 @@ class MaskSet(BaseModel):
 
 
 def _verticals(
-    raw: bytes, digest: str, preview: CadSlabPreviewRead
+    raw: bytes,
+    digest: str,
+    preview: CadSlabPreviewRead,
+    projections: dict[str, cad_mask_site.Projection] | None = None,
 ) -> dict[str, list[CadMaskVerticalRead]]:
     """Геометрия из того же неизменяемого комплекта, что и плиты; без повторов этажей."""
     if hashlib.sha256(raw).hexdigest() != digest:
@@ -62,6 +65,20 @@ def _verticals(
         rotation = page.diagnostics.rotation
         for el in page.elements:
             key = el.details.get("view")
+            if (
+                projections is not None
+                and el.element_class in ("slab", "foundation")
+                and isinstance(key, str)
+                and key in preview.shapes_m
+                and key.startswith(f"{page.page}.")
+            ):
+                alignment = slabs.views[key]
+                projections[key] = cad_mask_site.Projection(
+                    (width, height),
+                    alignment.mm_per_pt,
+                    alignment.offset_mm,
+                    section=bundle.document.sections.get(alignment.grid),
+                )
             if (
                 el.element_class not in VERTICAL_CLASSES
                 or not isinstance(key, str)
@@ -325,7 +342,11 @@ async def publish(
 
 
 async def building(
-    session: AsyncSession, storage: ObjectStorage, project: Project
+    session: AsyncSession,
+    storage: ObjectStorage,
+    project: Project,
+    *,
+    projections: dict[str, cad_mask_site.Projection] | None = None,
 ) -> CadBuildingMasksRead:
     snapshots = await session.scalars(
         select(Job)
@@ -384,13 +405,14 @@ async def building(
             try:
                 raw = await cad_monolith._read_storage_bytes(storage, result["mask_inputs_key"])
                 preview.verticals_m = await asyncio.to_thread(
-                    _verticals, raw, sources[-1].sha256, preview
+                    _verticals, raw, sources[-1].sha256, preview, projections
                 )
             except (ValueError, ObjectNotFoundError) as exc:
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
             except StorageUnavailableError as exc:
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-        if site is None and (auto or raw is not None):
+        # Контролю пары этажей не нужна отдельная схема площадки.
+        if projections is None and site is None and (auto or raw is not None):
             try:
                 site = await cad_mask_site.read_site(
                     storage, project, revision, job, sources[-1].sha256, raw
@@ -407,7 +429,7 @@ async def building(
         try:
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
             preview = await asyncio.to_thread(
-                cad_mask_site.automatic_floors, data, revision, source
+                cad_mask_site.automatic_floors, data, revision, source, projections
             )
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.

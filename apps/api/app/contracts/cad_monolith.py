@@ -344,12 +344,32 @@ class MonolithPageFile(BaseModel):
     diagnostics: MonolithDiagnosticsFile = Field(default_factory=MonolithDiagnosticsFile)
 
 
+class MonolithSectionFile(BaseModel):
+    """Рамки выносок на визуальном листе разреза; высоты в мм."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+    page: int = Field(strict=True, ge=1)
+    labels: dict[int, list[tuple[float, float, float, float]]] = Field(max_length=2048)
+
+    @model_validator(mode="after")
+    def check_labels(self) -> MonolithSectionFile:
+        for boxes in self.labels.values():
+            if not 1 <= len(boxes) <= 2 or not all(
+                0 <= a < c <= 1 and 0 <= b < d <= 1 for a, b, c, d in boxes
+            ):
+                raise ValueError("Неверные рамки отметки разреза")
+            if len(boxes) == 2 and boxes[0][2] >= boxes[1][0]:
+                raise ValueError("Нет двух независимых подписей")
+        return self
+
+
 class MonolithPagesFile(BaseModel):
     """Выходной файл `monolith_pages.json`; поле `schema` проверяется до разбора модели."""
 
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
     generator_version: str
+    sections: dict[str, MonolithSectionFile] = Field(default_factory=dict, max_length=512)
     pages: list[MonolithPageFile] = Field(default_factory=list)
 
 

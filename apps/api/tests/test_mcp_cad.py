@@ -66,6 +66,8 @@ async def test_tools_list_exposes_cad_tools_with_expected_annotations() -> None:
     assert isinstance(listed, dict)
     by_name = {t["name"]: t for t in listed["result"]["tools"]}
     for name in (
+        "list_cad_floor_checks",
+        "inspect_cad_floor",
         "get_cad_pipeline",
         "get_cad_project_context",
         "get_cad_view",
@@ -77,6 +79,29 @@ async def test_tools_list_exposes_cad_tools_with_expected_annotations() -> None:
     for name in ("add_cad_remark", "rebuild_cad_view"):
         assert name in by_name
         assert by_name[name]["annotations"]["readOnlyHint"] is False
+
+
+async def test_floor_inspection_forbids_geometry_and_propagates_access_error() -> None:
+    args = {
+        "project": PROJECT_ID,
+        "revision_id": REVISION_ID,
+        "publication_id": CONVERT_JOB_ID,
+        "inputs_sha256": DXF_SHA,
+        "grid": "1",
+        "floor": 3,
+        "direction": "below",
+        "trial": True,
+    }
+
+    def deny(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.url.path.endswith("/masks/control")
+        return httpx.Response(403, json={"detail": "Нет права"})
+
+    for invalid in ({"floor": True}, {"trial": "true"}, {"approved": True}, {"polygons": []}):
+        result, seen = await _call(deny, "inspect_cad_floor", {**args, **invalid})
+        assert not seen and result["isError"]
+    result, seen = await _call(deny, "inspect_cad_floor", args)
+    assert len(seen) == 1 and result["isError"] and "403" in result["content"][0]["text"]
 
 
 async def test_get_cad_pipeline_project_and_revision_modes() -> None:
