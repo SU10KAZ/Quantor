@@ -7784,9 +7784,13 @@ export type CadSlabFloorRead = {
      */
     holes: number;
     /**
+     * Level Source
+     */
+    level_source?: 'plan' | 'table' | 'section' | null;
+    /**
      * Section Page
      */
-    section_page: number;
+    section_page: number | null;
     /**
      * Thickness Mm
      */

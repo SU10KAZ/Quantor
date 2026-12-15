@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_slab_preview import CadSlabFloorRead, CadSlabPreviewRead
+from app.contracts.cad_slab_preview import CadMaskVerticalRead, CadSlabFloorRead, CadSlabPreviewRead
 from app.errors import DomainError, ErrorCode
 from app.models import DocumentRevision, Project
 from app.services import cad
@@ -131,6 +131,26 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
                     vertical_top_mm=None,
                 )
             )
+    return floor_preview(
+        revision,
+        bundle.snapshot,
+        hashlib.sha256(data).hexdigest(),
+        levels,
+        shapes,
+        {},
+        excluded,
+    )
+
+
+def floor_preview(
+    revision: DocumentRevision,
+    snapshot_sha: str,
+    inputs_sha: str,
+    levels: list[CadSlabFloorRead],
+    shapes: dict[str, list[Part]],
+    verticals: dict[str, list[CadMaskVerticalRead]],
+    excluded: dict[str, list[str]],
+) -> CadSlabPreviewRead:
     if not levels or len(levels) > 2000:
         raise ValueError("Недопустимое число этажей")
     levels.sort(key=lambda item: (item.grid, item.floor))
@@ -145,14 +165,14 @@ def assemble(data: bytes, revision: DocumentRevision) -> CadSlabPreviewRead:
         revision_id=revision.id,
         document_id=revision.document_id,
         filename=revision.source_filename,
-        source_sha256=bundle.pdf,
-        snapshot_sha256=bundle.snapshot,
-        inputs_sha256=hashlib.sha256(data).hexdigest(),
+        source_sha256=revision.source_sha256,
+        snapshot_sha256=snapshot_sha,
+        inputs_sha256=inputs_sha,
         mode="assumed_masks_only",
         accepted=False,
         floors=levels,
         shapes_m=shapes,
-        verticals_m={},
+        verticals_m=verticals,
         excluded=excluded,
         total_m3=math.fsum(item.volume_m3 for item in levels),
         by_grid_m3={

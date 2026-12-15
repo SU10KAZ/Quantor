@@ -12,7 +12,8 @@ class CadSlabFloorRead(BaseModel):
     grid: str
     floor: int
     view: str
-    section_page: int
+    section_page: int | None
+    level_source: Literal["plan", "table", "section"] | None = None
     top_mm: int
     thickness_mm: int
     area_m2: float

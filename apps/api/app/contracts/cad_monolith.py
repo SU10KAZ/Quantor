@@ -321,6 +321,7 @@ class MonolithDiagnosticsFile(BaseModel):
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     slab_frames: MonolithSlabFrames | None = None
     plan_evidence: MonolithPlanEvidence | None = None
+    vertical_classes: dict[str, dict[str, object]] = Field(default_factory=dict)
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(

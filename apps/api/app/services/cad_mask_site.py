@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import statistics
 from typing import Literal
 from uuid import UUID
@@ -11,7 +12,15 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
-from app.contracts.cad_slab_preview import CadMaskSiteRead, CadSiteLevelRead, CadSiteViewRead
+from app.contracts.cad_slab_preview import (
+    CadMaskSiteRead,
+    CadMaskSourceRead,
+    CadMaskVerticalRead,
+    CadSiteLevelRead,
+    CadSiteViewRead,
+    CadSlabFloorRead,
+    CadSlabPreviewRead,
+)
 from app.models import DocumentRevision, Job, Project
 from app.services import cad, cad_monolith, cad_slab_preview
 from app.storage.base import ObjectNotFoundError, ObjectStorage
@@ -85,7 +94,7 @@ def _align(local: _Axes, reference: _Axes) -> tuple[float, float, float]:
 
 def _view(
     page: MonolithPageFile, key: str, reference: _Axes | None
-) -> tuple[CadSiteViewRead, _Axes]:
+) -> tuple[CadSiteViewRead, _Axes, list[CadMaskVerticalRead]]:
     roi = int(key.split(".")[1])
     diag = page.diagnostics
     (region,) = (r for r in diag.region_candidates if r.roi == roi)
@@ -132,8 +141,9 @@ def _view(
     axes = _anchors(page, roi, scale)
     dx, dy, residual = _align(axes, reference or axes)
     view = CadSiteViewRead(slabs_m=[], verticals_m=[], residual_mm=residual)
+    verticals = []
     for element in elements:
-        target = view.slabs_m if element.element_class in _SLABS else view.verticals_m
+        parts: list[cad_slab_preview.Part] = []
         for poly in element.polygons_pt:
             if not poly:
                 raise ValueError("Нет внешнего кольца")
@@ -148,8 +158,20 @@ def _view(
                         raise ValueError("Маска за листом")
                     points.append(((u * scale + dx) / 1000, (dy - v * scale) / 1000))
                 part.append(points)
-            target.append(part)
-    return view, axes
+            parts.append(part)
+        if element.element_class in _SLABS:
+            view.slabs_m.extend(parts)
+        else:
+            view.verticals_m.extend(parts)
+            kind = element.element_class
+            if kind == "vertical":
+                suggested = diag.vertical_classes.get(element.id, {}).get("kind")
+                if isinstance(suggested, str) and suggested in VERTICAL_CLASSES:
+                    kind = suggested
+                elif suggested == "perimeter_review":
+                    continue
+            verticals.append(CadMaskVerticalRead(id=element.id, kind=kind, polygons_m=parts))
+    return view, axes, verticals
 
 
 def assemble(
@@ -170,7 +192,7 @@ def assemble(
         page = pages.get(int(key.split(".")[0]))
         if not page:
             raise ValueError("Вид из другого тома")
-        view, axes = _view(page, key, reference)
+        view, axes, _ = _view(page, key, reference)
         if reference is None:
             reference = axes
         views[key] = view
@@ -208,6 +230,84 @@ def layout_key(project: Project, revision_id: UUID, job_id: UUID) -> str:
     return f"{prefix}/{revision_id}/{job_id}.json"
 
 
+def automatic_floors(
+    raw: bytes, revision: DocumentRevision, source: CadMaskSourceRead
+) -> CadSlabPreviewRead | None:
+    """Поэтажный просмотр одной публикации. У каждого корпуса своя опорная сетка."""
+    from app.services.cad_monolith_estimates import plan_rows
+
+    if source.revision_id != revision.id or hashlib.sha256(raw).hexdigest() != source.sha256:
+        raise ValueError("Другой комплект масок")
+    document = MonolithPagesFile.model_validate_json(raw)
+    pages = {p.page: p for p in document.pages}
+    if len(pages) != len(document.pages) or sorted(pages) != [s.page_index for s in source.sheets]:
+        raise ValueError("Изменился состав листов")
+    models = {s.page_index for s in source.sheets if s.has_mask_3d and s.has_masks}
+    rows, skipped, _ = plan_rows(document, models)
+    excluded = {key: [reason] for key, reason in skipped.items()}
+    references: dict[str, _Axes] = {}
+    shapes: dict[str, list[cad_slab_preview.Part]] = {}
+    verticals: dict[str, list[CadMaskVerticalRead]] = {}
+    floors: list[CadSlabFloorRead] = []
+    for row in sorted(rows, key=lambda r: (r.grid or "", r.floor or 0)):
+        if not row.grid or not row.floor or not row.level_source:
+            excluded[row.view] = ["Нет привязки к этажу и корпусу"]
+            continue
+        if row.view in excluded:
+            continue
+        if row.view not in shapes:
+            page = pages[row.page]
+            try:
+                view, axes, items = _view(page, row.view, references.get(row.grid))
+                (part,) = view.slabs_m
+                net = cad_slab_preview._area(part[0]) - math.fsum(
+                    cad_slab_preview._area(ring) for ring in part[1:]
+                )
+                if abs(net - row.area_m2) > 1e-5 or len(part) - 1 != row.holes:
+                    raise ValueError("Проверьте площадь проекции")
+            except ValueError:
+                excluded[row.view] = ["Не удалось совместить вид по осям и проверить проекцию"]
+                continue
+            references.setdefault(row.grid, axes)
+            shapes[row.view] = view.slabs_m
+            verticals[row.view] = items
+        floors.append(
+            CadSlabFloorRead(
+                grid=row.grid,
+                floor=row.floor,
+                view=row.view,
+                section_page=row.section_page,
+                level_source=row.level_source,
+                top_mm=row.top_mm,
+                thickness_mm=row.thickness_mm,
+                area_m2=row.area_m2,
+                volume_m3=row.volume_m3,
+                holes=row.holes,
+                vertical_top_mm=None,
+            )
+        )
+    if not floors:
+        return None
+    return cad_slab_preview.floor_preview(
+        revision, source.sha256, source.sha256, floors, shapes, verticals, excluded
+    )
+
+
+async def auto_artifact(storage: ObjectStorage, job: Job, revision_id: UUID, digest: str) -> bytes:
+    name = cad_monolith.MONOLITH_PAGES_JSON
+    artifact = cad.find_artifact(job, name)
+    key = cad.artifact_storage_key(revision_id, job.id, job.attempt, name)
+    if (
+        job.payload.get("revision_id") != str(revision_id)
+        or job.payload.get("stage_mode") != "auto_masks"
+        or not artifact
+        or artifact.get("key") != key
+        or artifact.get("sha256") != digest
+    ):
+        raise ValueError("Нет масок задания")
+    return await cad_monolith._read_storage_bytes(storage, key)
+
+
 async def read_site(
     storage: ObjectStorage,
     project: Project,
@@ -226,17 +326,7 @@ async def read_site(
     if layout.pdf != revision.source_sha256 or layout.masks != digest:
         raise ValueError("Схема от другого задания")
     if snapshot is None:
-        name = cad_monolith.MONOLITH_PAGES_JSON
-        artifact = cad.find_artifact(job, name)
-        key = cad.artifact_storage_key(revision.id, job.id, job.attempt, name)
-        if (
-            job.payload.get("stage_mode") != "auto_masks"
-            or not artifact
-            or artifact.get("key") != key
-            or artifact.get("sha256") != digest
-        ):
-            raise ValueError("Нет масок задания")
-        snapshot = await cad_monolith._read_storage_bytes(storage, key)
+        snapshot = await auto_artifact(storage, job, revision.id, digest)
 
     def build(data: bytes) -> CadMaskSiteRead:
         if hashlib.sha256(data).hexdigest() != digest:

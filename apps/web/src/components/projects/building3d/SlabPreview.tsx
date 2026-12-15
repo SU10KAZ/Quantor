@@ -252,9 +252,15 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
                 <Button compact onClick={() => onOpen(Number(active.view.split('.')[0]))}>
                   Вид {active.view}
                 </Button>
-                <Button compact onClick={() => onOpen(active.section_page)}>
-                  Разрез · стр. {active.section_page}
-                </Button>
+                {active.section_page ? (
+                  <Button compact onClick={() => onOpen(active.section_page!)}>
+                    Разрез · стр. {active.section_page}
+                  </Button>
+                ) : active.level_source === 'table' ? (
+                  <span>Отметка по таблице этажей</span>
+                ) : active.level_source === 'plan' ? (
+                  <span>Отметка по марке плана</span>
+                ) : null}
                 {!single && (
                   <Button compact onClick={() => onChange(current, null)}>
                     Снять выбор
@@ -328,8 +334,8 @@ export const SlabPreview = ({ data, grid, floor, onChange, onOpen }: ISlabPrevie
             ))}
           </details>
           <p className="mt-4 text-xs text-muted">
-            Включены виды с одной сеткой, проверенным масштабом, одной толщиной и отметками по
-            разрезу. Вырезы учтены в площади нетто.
+            Включены совмещённые планы с одной сеткой, проверенным масштабом, одной толщиной и
+            подтверждёнными отметками. Вырезы учтены в площади нетто.
           </p>
           <p className="mt-2 text-xs text-muted" title={data.inputs_sha256}>
             Срез масок {data.snapshot_sha256.slice(0, 12)} · PDF {data.source_sha256.slice(0, 12)}

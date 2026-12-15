@@ -27,6 +27,7 @@ from app.services import (
     cad,
     cad_floor_joints,
     cad_mask_import,
+    cad_mask_site,
     cad_monolith,
     cad_slab_preview,
     sheet_passports,
@@ -448,6 +449,12 @@ def _plans(
     data = MonolithPagesFile.model_validate_json(raw)
     if sorted(p.page for p in data.pages) != pages:
         raise ValueError("Изменился состав листов")
+    return plan_rows(data, models)
+
+
+def plan_rows(
+    data: MonolithPagesFile, models: set[int]
+) -> tuple[list[CadBaseSlabRead], dict[str, str], list[CadBaseSlabRead]]:
     rows: list[CadBaseSlabRead] = []
     excluded: dict[str, str] = {}
     review: list[CadBaseSlabRead] = []
@@ -485,6 +492,19 @@ def _plans(
                 excluded[str(r.page)] = "Повтор этажа в корпусе"
             elif len(grid_level_pages[(r.grid, r.top_mm, round(r.area_m2, 4))]) > 1:
                 excluded[str(r.page)] = "Возможный повтор плиты на той же отметке"
+    # При инверсии или пересечении по высоте нельзя выбирать из двух планов.
+    # Исключаем обе страницы целиком, в том числе повторы типового этажа.
+    ordered = sorted(
+        (r for r in rows if r.floor is not None and r.grid and str(r.page) not in excluded),
+        key=lambda r: (r.grid, r.floor),
+    )
+    for lower_row, upper_row in itertools.pairwise(ordered):
+        if (
+            lower_row.grid == upper_row.grid
+            and lower_row.top_mm >= upper_row.top_mm - upper_row.thickness_mm
+        ):
+            for item in (lower_row, upper_row):
+                excluded[str(item.page)] = "Конфликт высот соседних плит корпуса"
     # Опорный план мог не пройти проверку осей, повторов или полной модели.
     # Разрез не должен стать единственным основанием для назначения этажа.
     anchors = {
@@ -565,13 +585,8 @@ async def estimate(
         except StorageUnavailableError as exc:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     if auto:
-        name = cad_monolith.MONOLITH_PAGES_JSON
-        artifact = cad.find_artifact(job, name)
-        key = cad.artifact_storage_key(revision.id, job.id, job.attempt, name)
-        if not artifact or artifact.get("key") != key or artifact.get("sha256") != sha:
-            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
         try:
-            raw = await cad_monolith._read_storage_bytes(storage, key)
+            raw = await cad_mask_site.auto_artifact(storage, job, revision.id, sha)
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
             rows, excluded, review_plans = await asyncio.to_thread(_plans, raw, sha, pages, models)
         except (ValueError, ObjectNotFoundError) as exc:
