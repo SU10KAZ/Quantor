@@ -43,7 +43,7 @@ const LINE_WIDTH = 2;
 const ACTIVE_LINE_WIDTH = 3.5;
 const RESOLVED_DASH = [7, 5];
 const FILL_ALPHA = 0.1;
-const BADGE_HEIGHT = 18;
+export const REMARK_BADGE_HEIGHT = 18;
 const BADGE_PAD = 5;
 const FONT = '600 12px system-ui, sans-serif';
 /** Запас отсечения на толщину штриха и плашку номера. */
@@ -112,12 +112,12 @@ const drawMark = (
   context.font = FONT;
   context.textBaseline = 'middle';
   const width = Math.ceil(context.measureText(label).width) + BADGE_PAD * 2;
-  const top = box.y - BADGE_HEIGHT < 0 ? box.y : box.y - BADGE_HEIGHT;
+  const top = box.y - REMARK_BADGE_HEIGHT < 0 ? box.y : box.y - REMARK_BADGE_HEIGHT;
   context.fillStyle = resolved ? data.colors.paper : color;
-  context.fillRect(box.x, top, width, BADGE_HEIGHT);
-  context.strokeRect(box.x, top, width, BADGE_HEIGHT);
+  context.fillRect(box.x, top, width, REMARK_BADGE_HEIGHT);
+  context.strokeRect(box.x, top, width, REMARK_BADGE_HEIGHT);
   context.fillStyle = resolved ? color : data.colors.onOpen;
-  context.fillText(label, box.x + BADGE_PAD, top + BADGE_HEIGHT / 2);
+  context.fillText(label, box.x + BADGE_PAD, top + REMARK_BADGE_HEIGHT / 2);
 };
 
 /**

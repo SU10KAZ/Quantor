@@ -86,6 +86,7 @@ vi.mock('@/lib/cad/facades-queries', () => ({
     error: null,
   }),
 }));
+vi.mock('@/lib/cad/useBuildingMasks', () => ({ useBuildingMasks: () => ({ data: undefined }) }));
 vi.mock('@/lib/cad/monolith-queries', () => ({
   useCadMonolithSheets: () => ({
     data: mocks.maskSheets.current,
@@ -590,6 +591,41 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       expect(result.current.bar).toBeNull();
     },
   );
+
+  it('рамка приёмки без DXF открывает план, привязана к странице и отключает захват после жеста', () => {
+    const sheet = {
+      id: 'm',
+      page_index: 1,
+      has_masks: true,
+      updated_at: 'v1',
+      mask_status: 'ready',
+      counts: { slab: 1 },
+      qa_notes: [],
+    };
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'auto_masks', job_id: 'm1' },
+      sheets: [sheet, { ...sheet, id: 'n', page_index: 2 }],
+    };
+    const { result, rerender } = mount({ modeParam: '3d' });
+    act(() => result.current.side.monolith?.review?.startFrame());
+    expect(result.current.mask3d).toBeNull();
+    expect(result.current.capture?.camera).toBe(camera);
+    act(() => result.current.capture?.onDrawn([421, 119, 842, 238]));
+    expect(result.current.capture).toBeNull();
+    expect(result.current.side.monolith?.review?.draft).toEqual([0.5, 0.2, 1, 0.4]);
+    expect(result.current.painter).not.toBeNull();
+    act(() => result.current.side.monolith?.review?.show(1));
+    act(() => result.current.side.monolith?.onVisibleChange(false));
+    expect(result.current.pageOpacity).toBe(1);
+    expect(result.current.painter).not.toBeNull();
+    rerender(inputs({ sheet: { id: 's1', page_index: 1, page_label: '2' } }));
+    expect(result.current.side.monolith?.review?.draft).toBeNull();
+    expect(result.current.painter).toBeNull();
+    act(() => result.current.side.monolith?.review?.startFrame());
+    expect(result.current.capture).toBeNull();
+    rerender(inputs());
+    expect(result.current.side.monolith?.review?.draft).toBeNull();
+  });
 
   it('из «Листов» можно перейти прямо в 3D масок даже без задания DXF', () => {
     mocks.maskSheets.current = {

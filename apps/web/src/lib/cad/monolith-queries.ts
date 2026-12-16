@@ -96,8 +96,8 @@ export const useCadMonolithSheetMasks = (
           },
         }),
       );
-      if (result.revision_id !== revisionId) {
-        throw new Error('Маски не относятся к выбранной ревизии');
+      if (result.revision_id !== revisionId || result.page_index !== pageIndex) {
+        throw new Error('Маски не относятся к выбранному листу');
       }
       return result;
     },

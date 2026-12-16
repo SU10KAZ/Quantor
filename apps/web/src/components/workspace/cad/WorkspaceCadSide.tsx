@@ -71,6 +71,9 @@ export const WorkspaceCadSide: FC<
   const wantedTab = sideTabProp ?? innerTab;
   const shownView = state !== 'none' && job !== null ? view : null;
   const setSideTab = (id: string) => {
+    if (id !== 'review' && monolith?.review?.drawing) monolith.review.cancelFrame();
+    if (id !== 'review' && monolith?.review?.step != null && !monolith.visible)
+      monolith.onVisibleChange(true);
     setInnerTab(id);
     onSideTabChange?.(id);
   };
@@ -84,6 +87,7 @@ export const WorkspaceCadSide: FC<
     previousMask.current = maskSheet;
     if (
       wantedTab === 'review' &&
+      !monolith?.review &&
       maskSheet?.mask_status === 'approved' &&
       previous?.id === maskSheet.id &&
       previous.mask_status !== 'approved'
@@ -91,7 +95,7 @@ export const WorkspaceCadSide: FC<
       setInnerTab('job');
       onSideTabChange?.('job');
     }
-  }, [maskSheet, wantedTab, onSideTabChange]);
+  }, [maskSheet, wantedTab, onSideTabChange, monolith?.review]);
 
   // Переход на страницу-разрез (ссылка из «Трасс») открывает «Разрезы», даже если раздел выбирали.
   const sectionsPage = sections?.pageIndex ?? null;
@@ -245,7 +249,7 @@ export const WorkspaceCadSide: FC<
           },
         ]
       : []),
-    ...(shownView
+    ...(shownView && !monolith?.review
       ? [
           {
             id: 'remarks',

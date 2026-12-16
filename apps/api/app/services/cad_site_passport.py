@@ -13,7 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.contracts.cad_floor_check import CadFloorTextRead
-from app.contracts.cad_monolith import MonolithAxisStudy, MonolithPagesFile
+from app.contracts.cad_monolith import MonolithAxesMeta, MonolithAxisStudy, MonolithPagesFile
 from app.contracts.cad_slab_preview import CadSlabFloorRead
 from app.services import cad_floor_text, cad_mask_site, cad_site_axes
 from app.services.calc.adapters.recognized import parse_stamp
@@ -111,6 +111,8 @@ class Plan(BaseModel):
     pairs: list[ViewPair] = Field(default_factory=list)
     section_page: int | None
     excluded: str | None = None
+    grid_anchors: list[int] = Field(default_factory=list)
+    grid_hold: str | None = None
 
 
 class Grid(BaseModel):
@@ -398,6 +400,157 @@ def _compare(plan: Plan, title: str, *, schedule: bool = False) -> None:
         plan.issues.append("Корпус не совпадает с сеткой")
 
 
+def qualified_axes(marks: MonolithAxesMeta, grid: str) -> bool:
+    names = marks.x_pt.keys() | marks.y_pt.keys()
+    return bool(names) and (
+        all(re.fullmatch(rf"{re.escape(grid)}[/.]\w+", n) for n in names)
+        or all(re.fullmatch(rf"\w+[/.]{re.escape(grid)}", n) for n in names)
+    )
+
+
+def ambiguous_grid(title: str, grid: str) -> bool:
+    return bool(
+        set(_GRID.findall(title)) - {grid}
+        or re.search(r"секци|корпус\w*\s*№?\s*\d+\s*(?:[,–—/+-]|\.\d|и\s*\d)", title, re.I)
+    )
+
+
+def _plain_axes(marks: MonolithAxesMeta, grid: str, k: float) -> cad_mask_site._Axes | None:
+    """Без выбора между префиксом и суффиксом по отдельной числовой оси."""
+    names = marks.x_pt.keys() | marks.y_pt.keys()
+    prefix = all(re.fullmatch(rf"{re.escape(grid)}[/.]\w+", n) for n in names)
+
+    def label(name: str) -> str:
+        return re.split(r"[/.]", name)[-1 if prefix else 0]
+
+    result: cad_mask_site._Axes = ({}, {})
+    for i, group in enumerate((marks.x_pt, marks.y_pt)):
+        sign = -1 if i or marks.rotation_deg == 90 else 1
+        result[i].update({(grid, label(n)): sign * value * k for n, value in group.items()})
+        if len(result[i]) != len(group) or len(set(result[i].values())) < 4:
+            return None
+    return result
+
+
+def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
+    """Привязка паспорта, а не разрешение на перенос контуров из другого окна."""
+    if not any(p.diagnostics.view_fallback == "unassigned_grid" for p in document.pages):
+        return
+    anchors: dict[str, dict[int, cad_mask_site._Axes]] = defaultdict(dict)
+    for p in document.pages:
+        plan = passport.plans[p.page]
+        diag = p.diagnostics
+        if (
+            plan.issues
+            or p.status != "ok"
+            or diag.view_fallback
+            or diag.line_warning
+            or len(diag.region_candidates) != 1
+            or len(plan.grids) != 1
+        ):
+            continue
+        view = diag.region_candidates[0]
+        grid = plan.grids[0]
+        axes = view.building_axes[grid]
+        scale = diag.view_scales.get(f"{view.roi}.{grid}")
+        if (
+            view.marker_warnings
+            or not qualified_axes(axes, grid)
+            or ambiguous_grid(plan.title, grid)
+            or view.axes != axes
+            or axes.rotation_deg not in (0, 90)
+            or set(view.line_confirmed_marks) != axes.x_pt.keys() | axes.y_pt.keys()
+            or not scale
+            or not scale.confirmed
+            or not scale.mm_per_pt
+            or not 0 < scale.mm_per_pt <= 100000
+            or scale.source not in ("axis_grid", "dimension_chains")
+            or scale.engine_status != "dimension_checks_passed"
+        ):
+            continue
+        if basis := _plain_axes(axes, grid, scale.mm_per_pt):
+            anchors[grid][p.page] = basis
+
+    for p in document.pages:
+        diag = p.diagnostics
+        if diag.view_fallback != "unassigned_grid":
+            continue
+        plan = passport.plans[p.page]
+        plan.grid_hold = "Нет единственной сетки с проверенным масштабом"
+        scale = p.scale
+        if (
+            p.status != "ok"
+            or plan.issues
+            or plan.grids
+            or len(diag.axis_checks) != 1
+            or not p.axes
+            or not scale
+            or not scale.confirmed
+            or scale.source != "axis_grid"
+            or scale.engine_status != "dimension_checks_passed"
+            or not scale.mm_per_pt
+            or not 0 < scale.mm_per_pt <= 100000
+            or diag.line_warning
+        ):
+            continue
+        view = diag.axis_checks[0]
+        local = view.axes
+        if (
+            not local
+            or view.marker_warnings
+            or view.building_axes
+            or local.rotation_deg != p.axes.rotation_deg
+            or local.rotation_deg not in (0, 90)
+            or local.x_pt != p.axes.x_pt
+            or local.y_pt != p.axes.y_pt
+            or set(view.line_confirmed_marks) != local.x_pt.keys() | local.y_pt.keys()
+            or any(re.search(r"[/.]", n) for n in view.line_confirmed_marks)
+        ):
+            plan.grid_hold = "Оси локальной рамки расходятся с осями листа"
+            continue
+        titles = [plan.title, *(s.quote for s in plan.stamps)]
+        if plan.schedule:
+            titles.append(plan.schedule.quote)
+        named = {g for title in titles for g in _GRID.findall(title)}
+        if not named:
+            plan.grid_hold = "Нет явной подписи корпуса"
+            continue
+        if len(named) > 1 or any(ambiguous_grid(t, next(iter(named))) for t in titles):
+            plan.grid_hold = "Неоднозначная подпись корпуса или секции"
+            continue
+        possible: dict[str, list[int]] = {}
+        conflicts = set()
+        for grid, refs in anchors.items():
+            basis = _plain_axes(local, grid, scale.mm_per_pt)
+            if not basis:
+                continue
+            for n, ref in refs.items():
+                if any(a.keys() != b.keys() for a, b in zip(basis, ref, strict=True)):
+                    continue
+                network = cad_site_axes.audit(grid, {"local": basis, "ref": ref}, {"ref": (0, 0)})
+                if network.allows("local", "ref"):
+                    possible.setdefault(grid, []).append(n)
+                else:
+                    conflicts.add(grid)
+        matches = sorted(possible)
+        if len(matches) != 1 or named != set(matches) or named & conflicts:
+            plan.grid_hold = "Нет согласия подписи корпуса и независимых опорных сеток"
+            continue
+        # Две опоры могут укладываться в допуск относительно вида, но не друг друга.
+        aligned = {str(n): anchors[matches[0]][n] for n in possible[matches[0]]}
+        if len(aligned) > 64 or any(
+            edge.issues
+            for edge in cad_site_axes.audit(
+                matches[0], aligned, {next(iter(aligned)): (0, 0)}
+            ).edges
+        ):
+            plan.grid_hold = "Опорные сетки не согласованы между собой"
+            continue
+        plan.grids = matches
+        plan.grid_anchors = sorted(possible[matches[0]])
+        plan.grid_hold = None
+
+
 def collect(
     document: MonolithPagesFile, revision: UUID, digest: str, blocks: Sequence[cad_floor_text.Block]
 ) -> Passport:
@@ -494,4 +647,5 @@ def collect(
                     continue
                 plan.issues.append("Разные названия в ведомости")
         passport.unlinked.extend(variants)
+    _bind_plain_grids(document, passport)
     return passport

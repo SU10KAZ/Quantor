@@ -13,8 +13,11 @@ import pymupdf
 from cad_monolith import line_plans
 from cad_monolith.params import Params
 from cad_monolith.plan_evidence import LEVEL, Line
+from monolith_opening_reviews import openings
+from monolith_stairs import StairPair
 from monolith_view_masks import Grid, View, window
 from shapely import Point, Polygon
+from shapely.errors import ShapelyError
 
 _DEPTH = re.compile(r"[tт]\s*=\s*(\d{2,4})\s*(?:мм)?", re.IGNORECASE)
 _ROW = re.compile(r"(\d{1,3})\s*эт(?:\.|аж)?", re.IGNORECASE)
@@ -115,12 +118,68 @@ def _levels(
     )
 
 
+def _depth_groups(
+    title: str,
+    lines: list[Line],
+    tags: dict[Line, int],
+    shapes: dict[str, list[Polygon]],
+    slab_id: str,
+    inverse: pymupdf.Matrix,
+) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """Каждая марка имеет собственную колонку Z и владельца, включая спорные."""
+    groups: list[dict[str, object]] = []
+    levels: list[dict[str, int]] = []
+    used: set[tuple[float, ...]] = set()
+    complete = len(set(tags.values())) == 1
+    for tag, depth in tags.items():
+        x, y, u, v = tag.bounds
+        point = Point(pymupdf.Point((x + u) / 2, (y + v) / 2) * inverse)
+        owners = sorted(
+            name
+            for name, parts in shapes.items()
+            if any(p.contains(point) for p in parts)
+        )
+        rows: list[dict[str, object]] = []
+        tops = _levels(title, lines, tag, rows)
+        # При конфликте заголовка всё равно оставляем исходные соседние отметки.
+        nearby = [
+            {"top_mm": s.z_mm, "bounds_pt": s.bounds}
+            for s in lines
+            if s.z_mm is not None
+            and x <= (s.bounds[0] + s.bounds[2]) / 2 <= u
+            and 0.6 * (v - y) <= y - s.bounds[1] <= 1.8 * (v - y)
+        ]
+        groups.append(
+            {
+                "bounds_pt": tag.bounds,
+                "thickness_mm": depth,
+                "owners": owners,
+                "rows": rows,
+                "nearby": nearby,
+            }
+        )
+        if owners != [slab_id] or len(nearby) != 1 or not tops:
+            complete = False
+        for row in rows:
+            bounds = row["bounds_pt"]
+            if not isinstance(bounds, tuple) or bounds in used:
+                complete = False
+            else:
+                used.add(bounds)
+        levels.append(tops)
+    if not complete or not levels or any(z != levels[0] for z in levels):
+        return groups, {}
+    return groups, levels[0]
+
+
 def checked_axes(page: pymupdf.Page, params: Params, views: list[View]) -> list[View]:
     """Восстановить пропущенный список привязок обычной сетки, не переобводя лист."""
-    from cad_monolith import page_cache
+    import math
+
     from cad_monolith.axes import PlanNotFoundError, locate_region_axes, snap_axes
 
     checked: list[View] = []
+    strokes = None
     for view in views:
         grid = view["axes"]
         if (
@@ -139,10 +198,30 @@ def checked_axes(page: pymupdf.Page, params: Params, views: list[View]) -> list[
         except PlanNotFoundError:
             checked.append(view)
             continue
+        if strokes is None:
+            # snap_axes читает только прямые штрихи. Отсечение рамкой не удлинит
+            # отрезок. Порядок PDF и расчёт самой засечки остаются у движка.
+            maximum = params.num("axis_snap_pen_max")
+            minimum = params.num("axis_snap_min_len_pt")
+            strokes = []
+            for path in page.get_cdrawings(extended=True):
+                if path["type"] != "s" or path["width"] > maximum:
+                    continue
+                segments = [
+                    ("l", pymupdf.Point(a), pymupdf.Point(b))
+                    for item in path["items"]
+                    if item[0] == "l"
+                    for a, b in [(item[1], item[2])]
+                    if math.hypot(b[0] - a[0], b[1] - a[1]) >= minimum
+                ]
+                if segments:
+                    strokes.append(
+                        {"type": "s", "width": path["width"], "items": segments}
+                    )
         matched: set[str] = set()
         xs, ys = snap_axes(
             ax,
-            page_cache.drawings(page, extended=True),
+            strokes,
             params,
             clip_pt=window(page, view["bounds_norm"]),
             matched=matched,
@@ -281,13 +360,41 @@ def bind(
     diag["view_scales"] = {f"1.{grid}": scale}
     for item in row["elements"]:
         item["details"]["roi"] = 1
+    slabs = [e for e in row["elements"] if e["class"] == "slab"]
+    if len(slabs) == 1 and len(slabs[0]["polygons_pt"]) == 1:
+        try:
+            stairs: list[StairPair] = []
+            reviews = openings(
+                page,
+                slabs[0]["polygons_pt"][0],
+                [
+                    p
+                    for e in row["elements"]
+                    if e["class"] in {"vertical", "review"}
+                    for p in e["polygons_pt"]
+                ],
+                [
+                    p
+                    for e in row["elements"]
+                    if e["class"] == "stairs"
+                    and not e["details"].get("vertical_overlap")
+                    for p in e["polygons_pt"]
+                ],
+                scale["mm_per_pt"],
+                stairs,
+            )
+            if reviews:
+                diag["opening_reviews"] = reviews
+            if stairs:
+                diag["stair_pairs"] = stairs
+        except (ValueError, RuntimeError, ShapelyError, ArithmeticError):
+            diag["opening_review_failed"] = True
     title = _title(lines, sheet.get("title") or "")
     if not title:
         diag["line_warning"] = "ambiguous_plan_title"
         return
     diag["original_title"] = sheet["title"]
     sheet["title"] = title
-    slabs = [e for e in row["elements"] if e["class"] == "slab"]
     if len(slabs) != 1 or len(slabs[0]["polygons_pt"]) != 1:
         return
     rings = slabs[0]["polygons_pt"][0]
@@ -314,18 +421,21 @@ def bind(
             return
     if not tags or len(tags) > 32 or min(tags.values()) < 10:
         return
-    tops: dict[str, int] = {}
-    rows: list[dict[str, object]] = []
-    if len(tags) == 1:
-        tag = next(iter(tags))
-        x, y, r, b = tag.bounds
-        pt = pymupdf.Point((x + r) / 2, (y + b) / 2) * page.derotation_matrix
-        if slab.contains(Point(pt)) and not any(
-            e["class"] in ("review", "zone", "unresolved_zone")
-            or e["details"].get("outside")
-            for e in row["elements"]
-        ):
-            tops = _levels(title, lines, tag, rows)
+    shapes = {
+        e["id"]: [Polygon(p[0], p[1:]) for p in e["polygons_pt"]]
+        for e in row["elements"]
+        if e["class"]
+        in {"slab", "slab_hole", "stairs", "review", "zone", "unresolved_zone"}
+    }
+    groups, tops = _depth_groups(
+        title, lines, tags, shapes, slabs[0]["id"], page.derotation_matrix
+    )
+    if any(
+        e["class"] in ("review", "zone", "unresolved_zone")
+        or e["details"].get("outside")
+        for e in row["elements"]
+    ):
+        tops = {}
     diag["plan_evidence"] = {
         "roi": 1,
         "floors": list(map(int, tops)),
@@ -334,5 +444,6 @@ def bind(
         "thickness_mm": sorted(set(tags.values())),
         "conflict": not tops,
         "labels_pt": [t.bounds for t in tags],
-        "line_rows": rows,
+        "line_rows": groups[0]["rows"] if len(groups) == 1 else [],
+        "depth_groups": groups,
     }

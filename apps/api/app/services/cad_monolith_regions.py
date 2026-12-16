@@ -587,6 +587,10 @@ def check_plan_masks(
     }.get(page.diagnostics.line_warning or "")
     if warning:
         notes.append(warning)
+    if page.diagnostics.opening_review_failed:
+        notes.append("Не удалось проверить дополнительные знаки проёмов на плане")
+    if page.diagnostics.opening_reviews:
+        notes.append("Проверьте возможные проёмы: показаны отдельно, из плиты не вычтены")
     if page.diagnostics.view_fallback:
         reason = {
             "overlapping_views": "пересекаются рамки планов",
@@ -722,4 +726,13 @@ def check_plan_masks(
         if page.sheet.kind in ("combined", "vertical") and not found & _UPRIGHTS:
             notes.append(f"{label}: не найдены вертикали")
     notes.extend(_slab_frame_notes(page))
+    if ev and ev.depth_groups and ev.conflict:
+        for group in ev.depth_groups:
+            tops = ", ".join(f"{m.top_mm / 1000:+.3f}" for m in group.nearby[:4])
+            owner = ", ".join(group.owners[:4]) or "вне контура"
+            x, y = group.bounds_pt[:2]
+            notes.append(
+                f"Марка ({x:.1f}; {y:.1f}) pt: {owner}, {group.thickness_mm} мм, "
+                f"верх {tops or 'не подтверждён'}. Проверьте границы и отметки"
+            )
     return any(classes.values()), notes

@@ -4,7 +4,7 @@ import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, use } from 'react';
+import { Suspense, use, useMemo } from 'react';
 
 import { ProjectNextStep } from '@/components/projects/ProjectSteps';
 import { TopBar } from '@/components/shell/TopBar';
@@ -18,6 +18,7 @@ import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition, useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { volumeAssembly } from '@/lib/cad/volume-assembly';
 import { useFeatures, useMeta, useProject } from '@/lib/queries';
 
 const SlabPreview = dynamic(
@@ -57,14 +58,21 @@ const Building3dPage = ({ params }: IPageProps) => {
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
   const drafts = masks.data?.drafts ?? [];
+  const assemblyGrid = searchParams.get('assembly');
+  const combined = useMemo(() => {
+    const entry = masks.data?.assemblies?.find((a) => a.grid === assemblyGrid);
+    return entry && masks.data ? volumeAssembly(entry, masks.data.sources) : undefined;
+  }, [masks.data, assemblyGrid]);
   const draftKey = searchParams.get('draft');
-  const draft = draftKey
-    ? drafts.find((item) => item.key === draftKey)
-    : masks.data?.site
-      ? undefined
-      : drafts[0];
-  const site = draft?.site ?? masks.data?.site;
-  const zone = draft ? 'all' : searchParams.get('zone');
+  const draft = combined
+    ? undefined
+    : draftKey
+      ? drafts.find((item) => item.key === draftKey)
+      : masks.data?.site
+        ? undefined
+        : drafts[0];
+  const site = combined?.site ?? draft?.site ?? masks.data?.site;
+  const zone = draft || combined ? 'all' : searchParams.get('zone');
   const showSite = Boolean(site && !(preview && searchParams.has('grid')));
   const hasSources = Boolean(masks.data?.sources.length);
   const showMasks =
@@ -109,10 +117,13 @@ const Building3dPage = ({ params }: IPageProps) => {
     page: number,
     revision = preview?.revision_id,
     mode: 'plan' | '3d' = 'plan',
+    side?: 'review',
   ) => {
     if (!revision) return;
     const position = await resolveSheetPosition(queryClient, revision, page - 1);
-    router.push(workspaceCadHref(projectId, { revision, position, job: null, view: null, mode }));
+    router.push(
+      workspaceCadHref(projectId, { revision, position, job: null, view: null, mode, side }),
+    );
   };
 
   if (access === 'hidden') {
@@ -154,7 +165,18 @@ const Building3dPage = ({ params }: IPageProps) => {
             canShowModel={!!preview || !!site || quantities}
             grid={site && preview ? (preview.floors[0]?.grid ?? '') : undefined}
             fetching={masks.isFetching}
-            onChange={(query) => router.replace(`${pathname}?${query}`, { scroll: false })}
+            onChange={(query) => {
+              const params = new URLSearchParams(query);
+              if (
+                combined &&
+                assemblyGrid &&
+                params.get('source') === 'masks' &&
+                !params.has('grid')
+              ) {
+                params.set('assembly', assemblyGrid);
+              }
+              router.replace(`${pathname}?${params}`, { scroll: false });
+            }}
             onRefresh={() => void masks.refetch()}
           />
           {!quantities && masks.isError && (
@@ -162,7 +184,38 @@ const Building3dPage = ({ params }: IPageProps) => {
               Не удалось проверить срез масок КР. Проверьте ревизию PDF или повторите расчёт.
             </p>
           )}
-          {showMasks && !showList && showSite && drafts.length > 0 && (
+          {showMasks &&
+            !showList &&
+            !searchParams.has('grid') &&
+            !!masks.data?.assemblies?.length && (
+              <label className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1 text-sm">
+                Источники
+                <select
+                  className="h-10 min-w-0 flex-1 bg-surface font-medium text-text md:max-w-md"
+                  value={assemblyGrid ?? ''}
+                  onChange={(e) => {
+                    const params = new URLSearchParams({ source: 'masks' });
+                    if (e.target.value) params.set('assembly', e.target.value);
+                    router.replace(`${pathname}?${params}`, { scroll: false });
+                  }}
+                >
+                  <option value="">Один том</option>
+                  {masks.data.assemblies.map((a) => (
+                    <option key={a.grid} value={a.grid}>
+                      Несколько томов · корпус {a.grid} · {a.levels.length} ур.
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          {showMasks &&
+            showList &&
+            Object.entries(masks.data?.assembly_holds ?? {}).map(([grid, reason]) => (
+              <p key={grid} className="px-3 py-1 text-sm text-muted">
+                Корпус {grid}: тома не связаны. {reason}
+              </p>
+            ))}
+          {showMasks && !showList && showSite && !combined && drafts.length > 0 && (
             <label className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1 text-sm">
               Сборка
               <select
@@ -193,18 +246,29 @@ const Building3dPage = ({ params }: IPageProps) => {
           ) : choosing || (showMasks && masks.isPending) ? (
             <SkeletonRows rows={6} />
           ) : showMasks ? (
-            masks.isError ? null : draftKey && !draft ? (
+            masks.isError ? null : (draftKey && !draft) || (assemblyGrid && !combined) ? (
               <EmptyState title="Сборка недоступна для текущих масок. Откройте «3D-модель»." />
             ) : showList && masks.data && hasSources ? (
               <MaskSheets
                 sources={masks.data.sources}
                 revision={searchParams.get('revision')}
                 preview={preview ?? null}
-                onOpen={(revision, page, mode) => void openMaskPage(page, revision, mode)}
+                onStairs={(grid, floor) => {
+                  const params = new URLSearchParams({
+                    source: 'masks',
+                    grid,
+                    level: String(floor),
+                    stairs: '1',
+                  });
+                  router.push(`${pathname}?${params}`);
+                }}
+                onOpen={(revision, page, mode) =>
+                  void openMaskPage(page, revision, mode, mode === 'plan' ? 'review' : undefined)
+                }
               />
             ) : showSite && site ? (
               <MaskSite
-                key={`${site.job_id}:${draft?.key ?? 'site'}:${zone ?? 'all'}`}
+                key={`${site.job_id}:${draft?.key ?? assemblyGrid ?? 'site'}:${zone ?? 'all'}`}
                 site={site}
                 draft={draft}
                 projectId={projectId}
@@ -215,7 +279,8 @@ const Building3dPage = ({ params }: IPageProps) => {
                 onZone={(value) =>
                   router.replace(`${pathname}?source=masks&zone=${value}`, { scroll: false })
                 }
-                onOpen={(page) => void openMaskPage(page, site.revision_id)}
+                origins={combined?.origins}
+                onOpen={(page, revision) => void openMaskPage(page, revision ?? site.revision_id)}
               />
             ) : preview ? (
               <SlabPreview
@@ -223,6 +288,7 @@ const Building3dPage = ({ params }: IPageProps) => {
                 data={preview}
                 grid={searchParams.get('grid')}
                 floor={searchParams.get('level')}
+                startWithStairs={searchParams.get('stairs') === '1'}
                 onChange={(grid, floor) => {
                   const params = new URLSearchParams({ source: 'masks', grid });
                   if (floor !== null) params.set('level', floor);

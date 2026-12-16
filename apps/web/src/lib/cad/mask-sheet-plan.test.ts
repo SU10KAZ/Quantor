@@ -90,4 +90,37 @@ it('отдельный этаж сохраняет высоту из сборк�
     expect(box.min.x).toBeCloseTo(-5);
     expect(box.max.x).toBeCloseTo(-2);
   }
+  data.stairs = [
+    {
+      grid: row.grid,
+      floor: row.floor,
+      view: row.view,
+      top_mm: 11950,
+      lower_m: Array.from({ length: 10 }, (_, i) => [
+        [2, i * 0.3],
+        [3, i * 0.3],
+      ]),
+      upper_m: Array.from({ length: 10 }, (_, i) => [
+        [3.2, (9 - i) * 0.3],
+        [4.2, (9 - i) * 0.3],
+      ]),
+      landing_m: [
+        [2, 2.7],
+        [4.2, 2.7],
+        [4.2, 4],
+        [2, 4],
+      ],
+      inferred: [3, 4],
+    },
+  ];
+  const solo = slabPlan(data, [row], 'stairs');
+  const flight = solo.floors[0]!;
+  const meshes = buildFloor(flight, 0)!.meshes;
+  expect([...meshes.keys()]).toEqual(['step', 'assumed']);
+  expect(flight.stairs?.[10]?.top).toBeCloseTo(flight.slabTop + 1.475);
+  expect(flight.stairs?.at(-1)?.top).toBeCloseTo(flight.wallTop + 0.2);
+  expect(meshes.get('assumed')?.geometry.getAttribute('position').count).toBe(24);
+  expect(solo.size.width).toBeCloseTo(2.2);
+  expect(slabPlan(data, [{ ...row, contact_hold: 'Нет опоры' }]).floors[0]?.stairs).toHaveLength(0);
+  expect(slabPlan(data, [{ ...row, floor: 4 }]).floors[0]?.stairs).toHaveLength(0);
 });

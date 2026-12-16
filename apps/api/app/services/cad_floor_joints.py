@@ -14,6 +14,7 @@ from app.contracts.cad_slab_preview import (
     CadJointScenarioRead,
     CadSlabPreviewRead,
 )
+from app.services import cad_floor_contact
 from app.services.cad_mask_import import MaskSet
 from app.services.cad_mask_site import VERTICAL_CLASSES, visual
 
@@ -141,6 +142,7 @@ async def automatic_prisms(
     session: AsyncSession, preview: CadSlabPreviewRead
 ) -> CadJointScenarioRead | None:
     """Без масок капителей на верхнем плане известна только призма до вычета."""
+    await cad_floor_contact.check(session, preview)
     counts = {key: [0, 0, len(preview.verticals_m.get(key, []))] for key in preview.shapes_m}
     if not any(f.vertical_top_mm is not None and counts[f.view][2] for f in preview.floors):
         return None

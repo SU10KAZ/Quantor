@@ -252,6 +252,7 @@ export interface INormalizedPolygon {
 
 interface IPreparedLayer {
   readonly kind?: string;
+  readonly dashed?: boolean;
   readonly style: Pick<IMonolithLayerStyle, 'fill' | 'stroke'>;
   readonly polygons: readonly INormalizedPolygon[];
 }
@@ -294,6 +295,8 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
   };
 
   const mixed: INormalizedPolygon[] = [];
+  const partial: INormalizedPolygon[] = [];
+  const flights: INormalizedPolygon[] = [];
   for (const element of masks.elements) {
     const layerKey = classifyMonolithLayer(element.element_class);
     if (!visibleLayers[layerKey]) continue;
@@ -330,8 +333,11 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
 
       if (rings.length > 0 && Number.isFinite(minU)) {
         const reason = element.details?.reason;
-        const bucket =
-          reason === 'mixed_overlay' || reason === 'missing_opening' ? mixed : buckets[layerKey];
+        const opening = layerKey === 'shaft_review' && element.details?.opening_review;
+        let bucket = buckets[layerKey];
+        if (opening === 'partial') bucket = partial;
+        else if (opening === 'stairs') bucket = flights;
+        else if (reason === 'mixed_overlay' || reason === 'missing_opening') bucket = mixed;
         bucket.push({
           rings,
           bounds: [minU, minV, maxU, maxV],
@@ -345,9 +351,25 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     if (style.key === 'review' && mixed.length) {
       prepared.push({ style, kind: 'mixed_overlay', polygons: mixed });
     }
+    if (style.key === 'shaft_review') {
+      if (partial.length)
+        prepared.push({
+          kind: style.key,
+          dashed: true,
+          style: { fill: 'rgba(255, 202, 40, 0.30)', stroke: '#92400e' },
+          polygons: partial,
+        });
+      if (flights.length)
+        prepared.push({
+          kind: style.key,
+          dashed: true,
+          style: { fill: 'rgba(20, 184, 166, 0.30)', stroke: '#00796b' },
+          polygons: flights,
+        });
+    }
     const polygons = buckets[style.key];
     if (polygons.length > 0) {
-      prepared.push({ style, polygons });
+      prepared.push({ style, polygons, kind: style.key });
     }
   }
   return prepared;
@@ -562,6 +584,7 @@ const differenceKinds = new Set([
   'outside',
   'duplicate',
   'mixed_overlay',
+  'shaft_review',
 ]);
 
 const indexLayer = (layer: IPreparedLayer) => {
@@ -687,6 +710,7 @@ export const createPlanPainter = (
             if (review?.mode === 'differences' && hasDifferences && !layer.difference) continue;
             context.fillStyle = layer.style.fill;
             context.strokeStyle = layer.style.stroke;
+            if (layer.dashed) context.setLineDash([6, 3]);
 
             for (const polygon of layer.candidates(placement, rects)) {
               if (!polygonHits(polygon.bounds, placement, rects)) continue;
@@ -716,6 +740,7 @@ export const createPlanPainter = (
                 context.stroke();
               }
             }
+            if (layer.dashed) context.setLineDash([]);
           }
           if (cache) context.restore();
         }

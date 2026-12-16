@@ -435,17 +435,29 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByRole('tabpanel', { name: 'Просмотр' })).toBeVisible();
   });
 
-  it('один контур: прямой переход без фильтров, черновик замечания переживает просмотр', () => {
-    const onNote = vi.fn();
+  it('один контур: прямой переход, вместо отдельной вкладки замечаний — рамка приёмки', () => {
+    const cancelFrame = vi.fn();
     const onFocusMask = vi.fn();
     const onFitMask = vi.fn();
     mount({
-      state: 'none',
-      job: null,
-      view: null,
       monolith: {
         ...MONOLITH,
-        onNote,
+        review: {
+          href: '/queue',
+          accepted: 0,
+          total: 1,
+          step: null,
+          show: vi.fn(),
+          accept: vi.fn(),
+          drawing: true,
+          draft: null,
+          startFrame: vi.fn(),
+          cancelFrame,
+          drawFrame: vi.fn(),
+          saveFrame: vi.fn(),
+          locateFrame: vi.fn(),
+          nextPage: vi.fn(),
+        },
         onFocusMask,
         onFitMask,
         latestJob: {
@@ -479,12 +491,10 @@ describe('WorkspaceCadSide', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Показать контур' }));
     expect(onFocusMask).toHaveBeenCalledWith('m-1');
     expect(onFitMask).toHaveBeenCalledWith('m-1');
-    fireEvent.click(screen.getByText('На доработку'));
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: ' Проверить край ' } });
+    expect(screen.queryByRole('tab', { name: 'Замечания' })).toBeNull();
+    expect(screen.getByText(/Обведите проблемное место/)).toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Проверка' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Отправить замечание' }));
-    expect(onNote).toHaveBeenCalledWith('Проверить край');
+    expect(cancelFrame).toHaveBeenCalledOnce();
   });
 
   it('панель монолита показывает бейджи Масштаб/Оси и слои axes/plan_roi при ненулевых счётчиках', () => {

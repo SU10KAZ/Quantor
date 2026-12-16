@@ -435,6 +435,39 @@ def _label_in_slab(
     return True
 
 
+def _line_columns(
+    page: MonolithPageFile, slab: MonolithElementFile, ev: MonolithPlanEvidence, values: list[int]
+) -> bool:
+    title = page.sheet.title or ""
+    if not ev.depth_groups:
+        return _line_levels(ev, title, values) and _label_in_slab(page, slab, ev)
+    if (
+        [g.bounds_pt for g in ev.depth_groups] != ev.labels_pt
+        or len(set(ev.labels_pt)) != len(ev.labels_pt)
+        or ev.line_rows != (ev.depth_groups[0].rows if len(ev.depth_groups) == 1 else [])
+    ):
+        return False
+    used: set[tuple[float, ...]] = set()
+    for group in ev.depth_groups:
+        column = ev.model_copy(update={"labels_pt": [group.bounds_pt], "line_rows": group.rows})
+        if (
+            group.owners != [slab.id]
+            or [group.thickness_mm] != ev.thickness_mm
+            or len(group.nearby) != 1
+            or not group.rows
+            or group.nearby[0].bounds_pt != group.rows[0].bounds_pt
+            or group.nearby[0].top_mm != group.rows[0].top_mm
+            or not _line_levels(column, title, values)
+            or not _label_in_slab(page, slab, column)
+        ):
+            return False
+        for row in group.rows:
+            if row.bounds_pt in used:
+                return False
+            used.add(row.bounds_pt)
+    return True
+
+
 def _grid_plan(
     page: MonolithPageFile,
 ) -> tuple[list[CadBaseSlabRead], list[CadBaseSlabRead], str | None]:
@@ -525,10 +558,7 @@ def _grid_plan(
     if sorted(ev.floors) != ev.floors or set(ev.tops_mm) != {str(fl) for fl in ev.floors}:
         return [], [], "Нет единой проверенной отметки"
     level_values = [ev.tops_mm[str(fl)] for fl in ev.floors]
-    if page.sheet.mode == "vector_hatch" and (
-        not _line_levels(ev, page.sheet.title or "", level_values)
-        or not _label_in_slab(page, slab, ev)
-    ):
+    if page.sheet.mode == "vector_hatch" and not _line_columns(page, slab, ev, level_values):
         return [], [], "Не подтверждены строки этажей и отметок линейного плана"
     if ev.source == "section" or ev.section is not None:
         proof = ev.section

@@ -26,6 +26,7 @@ interface ISlabPreviewProps {
   data: CadSlabPreviewRead;
   grid: string | null;
   floor: string | null;
+  startWithStairs?: boolean;
   onChange: (grid: string, floor: string | null) => void;
   onOpen: (page: number) => void;
   onCheck: (row: CadSlabFloorRead) => void;
@@ -95,6 +96,16 @@ export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
             .join(' ')}
         />
       ))}
+      {floor?.stairs?.map((step, i) => (
+        <polygon
+          key={`step-${i}`}
+          points={step.shell.map(([x, y]) => `${x},${-y}`).join(' ')}
+          fill={step.inferred ? 'var(--site-thickening)' : 'var(--site-step)'}
+          stroke="currentColor"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
     </svg>
   );
 };
@@ -103,6 +114,7 @@ export const SlabPreview = ({
   data,
   grid,
   floor,
+  startWithStairs = false,
   onChange,
   onOpen,
   onCheck,
@@ -111,10 +123,11 @@ export const SlabPreview = ({
   const current = grid && groups.includes(grid) ? grid : (groups[0] ?? '');
   const rows = useMemo(() => data.floors.filter((row) => row.grid === current), [data, current]);
   const selected = rows.find((row) => String(row.floor) === floor);
-  const [mode, setMode] = useState<'all' | 'solo' | 'plan'>('all');
+  const [mode, setMode] = useState<'all' | 'solo' | 'plan'>(startWithStairs ? 'solo' : 'all');
   const [failed, setFailed] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [layer, setLayer] = useState<MaskLayer>('both');
+  const [isolateStairs, setIsolateStairs] = useState(startWithStairs);
   const viewer = useRef<IBuildingViewer | null>(null);
   const selectedKey = useRef<string | null>(null);
   const theme = useTheme();
@@ -122,9 +135,13 @@ export const SlabPreview = ({
   const single = mode !== 'all' || failed;
   const flat = mode === 'plan' || failed;
   const isolated = single ? focus : undefined;
+  const stairs = (data.stairs ?? []).filter((s) => s.grid === current);
+  const flights = stairs.filter((s) => s.floor === focus?.floor);
+  const target = flights[0] ?? stairs[0];
+  const stairMode = isolateStairs && single && flights.length > 0;
   const plan = useMemo(
-    () => slabPlan(data, isolated ? [isolated] : rows, layer),
-    [data, rows, isolated, layer],
+    () => slabPlan(data, isolated ? [isolated] : rows, stairMode ? 'stairs' : layer),
+    [data, rows, isolated, layer, stairMode],
   );
   const change = useRef(onChange);
   useEffect(() => {
@@ -169,6 +186,7 @@ export const SlabPreview = ({
   }, [selected, exploded, single, plan, flat]);
 
   const chooseMode = (next: typeof mode) => {
+    if (next === 'all') setIsolateStairs(false);
     if (next !== 'all' && focus) onChange(current, String(focus.floor));
     setMode(next);
   };
@@ -270,8 +288,9 @@ export const SlabPreview = ({
                   Вертикали: {data.verticals_m[active.view]?.length ?? 0}
                   {active.vertical_top_mm === null && ' · только контуры'}
                 </span>
+                {active.contact_hold && <span>Высота снята. {active.contact_hold}</span>}
                 <Button variant="ghost" onClick={() => onOpen(Number(active.view.split('.')[0]))}>
-                  Вид {active.view}
+                  Сверить с PDF · {active.view}
                 </Button>
                 {active.section_page ? (
                   <Button variant="ghost" onClick={() => onOpen(active.section_page!)}>
@@ -299,8 +318,42 @@ export const SlabPreview = ({
         <aside className="shrink-0 border-l border-border bg-surface p-4 text-sm lg:w-[360px] lg:overflow-y-auto">
           <label className="mb-3 flex items-center justify-between gap-2">
             Конструкции
-            <MaskLayerSelect layer={layer} onChange={setLayer} />
+            {stairMode ? (
+              <span>Только лестницы</span>
+            ) : (
+              <MaskLayerSelect layer={layer} onChange={setLayer} />
+            )}
           </label>
+          {target && (
+            <div className="mb-3 rounded border border-border p-3 text-xs">
+              <strong>Лестницы · {stairs.length} между этажами</strong>
+              <p className="my-2">
+                Пробная форма. Подъёмы равные, жёлтым восстановлен разрыв на плане. Вырез в плите не
+                подтверждён. В объём не входят.
+              </p>
+              {stairMode && (
+                <p className="mb-2">
+                  Этажи {target.floor} → {target.floor + 1} · восстановлено линий:{' '}
+                  {flights.reduce((n, s) => n + s.inferred.length, 0)}
+                </p>
+              )}
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  if (stairMode) {
+                    setIsolateStairs(false);
+                    setLayer('both');
+                    return;
+                  }
+                  onChange(current, String(target.floor));
+                  setMode(failed ? 'plan' : 'solo');
+                  setIsolateStairs(true);
+                }}
+              >
+                {stairMode ? 'Показать этаж' : `Лестница ${target.floor} → ${target.floor + 1}`}
+              </Button>
+            </div>
+          )}
           <h2 className="font-semibold">
             Корпус {current} · {fmt.format(data.by_grid_m3[current] ?? 0)} м³
           </h2>

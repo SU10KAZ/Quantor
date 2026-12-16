@@ -305,10 +305,11 @@ def _lines_of(
     from cad_monolith.plan_evidence import Line
 
     result: list[Line] = []
+    matrix = page.rotation_matrix
     for block in page.get_text("dict", flags=0, textpage=text_page)["blocks"]:
         for line in block.get("lines", []):
             text = "".join(span["text"] for span in line["spans"]).strip()
-            rect = pymupdf.Rect(line["bbox"]) * page.rotation_matrix
+            rect = pymupdf.Rect(line["bbox"]) * matrix
             result.append(Line(text, (rect.x0, rect.y0, rect.x1, rect.y1)))
     return result
 
@@ -386,7 +387,7 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
-    from monolith_layers import dimension_edges, dimensions
+    from monolith_layers import coverage_outline, dimension_edges, dimensions
     from monolith_levels import section_candidate
     from shapely import box, union_all
 
@@ -400,8 +401,8 @@ def process(
     if any(box(*a).intersection(box(*b)).area > 0 for a, b in combinations(active, 2)):
         raise ValueError("overlapping_views")
     exclude = [window(page, bounds) for bounds in exclusions]
-    text_page = page.get_textpage(flags=0) if active else None
-    words = engine._extract_numeric_labels(page, text_page) if active else []
+    text_page = None
+    words: list[Label] = []
     items: list[dict[str, object]] = []
     counts: Counter[str] = Counter()
     evidence: dict[str, object] = {}
@@ -454,9 +455,6 @@ def process(
         else:
             # У одиночной сетки без суффиксов нет ключа корпуса.
             grids = view["building_axes"] or {"": axes}
-            clip = pymupdf.Rect(win)
-            labels = [word for word in words if (word.x, word.y) in clip]
-            printed = engine.local_printed(page, win, params)
             ticks: list[Control] | None = None
             claimed: set[str] = set()
             scales = []
@@ -470,6 +468,12 @@ def process(
                     raise ValueError("missing_axis_line")
                 # Не разбираем все штрихи тяжёлого PDF ради неполной сетки.
                 if ticks is None:
+                    if text_page is None:
+                        text_page = page.get_textpage(flags=0)
+                        words = engine._extract_numeric_labels(page, text_page)
+                    clip = pymupdf.Rect(win)
+                    labels = [word for word in words if (word.x, word.y) in clip]
+                    printed = engine.local_printed(page, win, params)
                     ticks = controls(page, win)
                 x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
                 scale, check = _plan_scale(
@@ -511,12 +515,30 @@ def process(
             bars,
             {hit["primitive"] for proof in proofs.values() for hit in proof["edges"]},
         )
-        profiles[str(view["roi"])] = {
+        view_profile: dict[str, object] = {
             "source": layers.source,
             "dimension_segments": len(bars),
             "profile": asdict(profile),
             "raster": getattr(layers, "raster_stats", {}),
         }
+        profiles[str(view["roi"])] = view_profile
+        if (
+            layers.source == "single_raster"
+            and len(layers.slab) == 1
+            and not layers.review
+            and not layers.notes
+            and not exclude
+        ):
+            suggestion = coverage_outline(
+                page,
+                win,
+                layers.slab[0],
+                layers.raster_stats.get("px_per_pt", 0),
+                profile.gray_min,
+                profile.gray_max,
+            )
+            if suggestion:
+                view_profile["coverage_outline"] = suggestion
         if layers.notes:
             raise ValueError("incomplete_layers:" + ",".join(layers.notes))
         if (
@@ -955,6 +977,12 @@ def main() -> None:
                 if r.get("building_axes")
             ]
         )
+        # section_levels требует ряд как минимум из трёх разных марок с суффиксом.
+        grids = {
+            grid: marks
+            for grid, marks in grids.items()
+            if sum(m.endswith(f"/{grid}") for m in marks) >= 3
+        }
         sections: dict[str, dict[str, object]] = {}
         for n, proof in check_sections(
             pdf, set(pages), anchors, candidates, _lines_of, grids, sections

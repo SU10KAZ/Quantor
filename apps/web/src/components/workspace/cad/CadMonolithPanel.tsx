@@ -1,10 +1,12 @@
 'use client';
 
-import type { FC } from 'react';
+import { useMemo, type FC } from 'react';
 
 import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
-import { MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
+import { reviewSteps } from '@/lib/cad/manual-mask-review';
+import { classifyMonolithLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 
+import { MaskAcceptance } from './MaskAcceptance';
 import { MaskReviewQueue } from './MaskReviewQueue';
 import type { IWorkspaceCadMonolith } from './types';
 
@@ -112,32 +114,48 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
 };
 
 /** Проверка: замечания, обход контуров и решение по листу. */
-export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string | null }> = ({
-  sheet,
-  sheetLabel,
-  visible,
-  onVisibleChange,
-  masks,
-  focusId,
-  onFocusMask,
-  onRelatedMask,
-  sourcePreview,
-  onSourcePreview,
-  onFitMask,
-  onNote,
-  masksLoading,
-  masksError,
-  updating,
-  updateError,
-  onSetStatus,
-  jobActive = false,
-  latestJob = null,
-  launching = false,
-  launchError = null,
-  onRefineWithAi,
-  onRecomputeSheet,
-}) => {
+export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string | null }> = (
+  props,
+) => {
+  const {
+    review,
+    sheet,
+    sheetLabel,
+    visible,
+    onVisibleChange,
+    masks,
+    focusId,
+    onFocusMask,
+    onRelatedMask,
+    sourcePreview,
+    onSourcePreview,
+    onFitMask,
+    masksLoading,
+    masksError,
+    updating,
+    updateError,
+    onSetStatus,
+    jobActive = false,
+    latestJob = null,
+    launching = false,
+    launchError = null,
+    onRefineWithAi,
+    onRecomputeSheet,
+  } = props;
   const badge = statusBadgeOf(sheet.mask_status);
+  const step = review?.step == null ? undefined : reviewSteps[review.step];
+  const queueMasks = useMemo(
+    () =>
+      !masks || !step
+        ? masks
+        : {
+            ...masks,
+            elements: masks.elements.filter((el) =>
+              step.layers.includes(classifyMonolithLayer(el.element_class)),
+            ),
+          },
+    [masks, step],
+  );
   const snapshot =
     latestJob?.stage_mode === 'mask_snapshot' || latestJob?.stage_mode === 'auto_masks';
   const latestJobForSheet =
@@ -163,29 +181,34 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </div>
         {sheet.title && <p className="text-muted [overflow-wrap:anywhere]">{sheet.title}</p>}
       </header>
-
-      {sheet.qa_notes.length > 0 && (
-        <div className="rounded-[var(--radius-sm)] border-l-2 border-warning bg-warning/10 p-[var(--s-4)]">
-          <strong className="text-warning">Замечания ({sheet.qa_notes.length})</strong>
-          <ul className="mt-[var(--s-2)] grid list-none gap-[var(--s-2)] p-0 [overflow-wrap:anywhere]">
-            {sheet.qa_notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </div>
+      {review && (
+        <MaskAcceptance key={`${sheet.id}:${sheet.updated_at}`} {...props} review={review} />
       )}
 
-      {sheet.has_masks && !visible && (
+      {!review &&
+        sheet.qa_notes.map((note, index) => (
+          <p key={index} className="text-warning [overflow-wrap:anywhere]">
+            {note}
+          </p>
+        ))}
+
+      {updateError && !review?.draft && (
+        <p className="m-0 text-micro text-danger" role="alert">
+          Не удалось сохранить: {updateError}
+        </p>
+      )}
+
+      {sheet.has_masks && !visible && review?.step == null && (
         <Button compact className="self-start" onClick={() => onVisibleChange(true)}>
           Показать маску КР
         </Button>
       )}
-      {snapshot && visible && masks && masks.elements.length > 0 && (
+      {snapshot && visible && queueMasks && queueMasks.elements.length > 0 && (
         <div className="grid min-w-0 gap-[var(--s-3)]">
           <strong>Проверка контуров</strong>
           <MaskReviewQueue
-            key={`${sheet.id}:${latestJob.job_id}`}
-            masks={masks}
+            key={`${sheet.id}:${latestJob.job_id}:${review?.step}`}
+            masks={queueMasks}
             focusId={focusId}
             onFocusMask={onFocusMask}
             onRelatedMask={onRelatedMask}
@@ -203,8 +226,8 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
           )}
           {sourcePreview && (
             <p className="text-warning">
-              Предпросмотр. Для правки доступна привязка к рёбрам PDF. Их номера попадут в
-              замечание. Для приёмки вернитесь к исходной маске.
+              Предпросмотр. Для правки доступна привязка к рёбрам PDF. Для приёмки вернитесь к
+              исходной маске.
             </p>
           )}
         </div>
@@ -221,13 +244,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </p>
       )}
 
-      {updateError && (
-        <p className="m-0 text-micro text-danger" role="alert">
-          Не удалось обновить статус: {updateError}
-        </p>
-      )}
-
-      {sheet.has_masks && sheet.mask_status !== 'pending' && (
+      {!review && sheet.has_masks && sheet.mask_status !== 'pending' && (
         <div className="flex flex-col gap-[var(--s-3)] border-t border-border pt-[var(--s-4)]">
           <div className="flex flex-wrap gap-[var(--s-3)]">
             {sheet.mask_status !== 'approved' && sheet.mask_status !== 'failed' && (
@@ -245,40 +262,6 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
               </Button>
             )}
           </div>
-          {snapshot && visible && masks && onNote && (
-            <details key={`${sheet.id}:${sheet.updated_at}:${focusId}`}>
-              <summary className="min-h-8 cursor-pointer content-center font-medium text-accent">
-                На доработку
-              </summary>
-              <form
-                className="mt-[var(--s-2)] grid gap-[var(--s-3)]"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const text = new FormData(event.currentTarget).get('note')?.toString().trim();
-                  if (text) onNote(text);
-                }}
-              >
-                <label className="grid gap-[var(--s-2)]">
-                  {focusId ? `Замечание к маске ${focusId}` : 'Замечание к листу'}
-                  <textarea
-                    name="note"
-                    rows={3}
-                    className="min-w-0 resize-y rounded border border-border bg-surface p-[var(--s-3)] text-text"
-                    required
-                    maxLength={400}
-                  />
-                </label>
-                <Button
-                  compact
-                  type="submit"
-                  className="justify-self-start"
-                  disabled={updating || jobActive}
-                >
-                  Отправить замечание
-                </Button>
-              </form>
-            </details>
-          )}
         </div>
       )}
 

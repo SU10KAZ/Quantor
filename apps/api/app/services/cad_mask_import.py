@@ -25,6 +25,7 @@ from app.errors import DomainError, ErrorCode
 from app.models import CadMonolithSheet, DocumentRevision, Job, Project, Sheet
 from app.services import (
     cad,
+    cad_floor_contact,
     cad_mask_site,
     cad_monolith,
     cad_site_drafts,
@@ -446,38 +447,72 @@ async def building(
                 continue
             except StorageUnavailableError as exc:
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-    # Приоритет у среза с привязками. Для автоматической сборки берём один
-    # актуальный том, без склейки одинаковых номеров этажей разных ревизий.
+    from app.services import cad_volume_assembly
+
+    # Полистовой контроль остаётся на своей публикации. Межтомовый обзор
+    # строится отдельно и только на полном наборе актуальных авторазборов.
+    volumes: list[cad_volume_assembly.Volume] = []
+    combine = (
+        projections is None
+        and plans is None
+        and preview is None
+        and 2 <= len(automatic) == len(sources) <= 16
+    )
+    budget = 128 * 1024 * 1024
+    automatic_preview = False
     for job, revision, source in automatic:
-        if preview is not None:
+        if preview is not None and not combine:
             break
         # Не переносим привязки из тома, в котором не собрался ни один этаж.
         frames: dict[str, cad_mask_site.Projection] = {}
         checks: dict[str, cad_mask_site.PlanCheck] = {}
         try:
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
-            preview = await asyncio.to_thread(
+            budget -= len(data)
+            if budget < 0:
+                combine = False
+                volumes.clear()
+            candidate = await asyncio.to_thread(
                 cad_mask_site.automatic_floors,
                 data,
                 revision,
                 source,
                 frames if projections is not None else None,
                 checks if plans is not None else None,
+                volumes if combine else None,
             )
-            if preview is not None:
+            if candidate is not None and preview is None:
+                preview = candidate
+                automatic_preview = True
                 if projections is not None:
                     projections.update(frames)
                 if plans is not None:
                     plans.update(checks)
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.
-            preview = None
+            combine = False
         except StorageUnavailableError as exc:
+            if preview is not None:
+                combine = False
+                break
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-    return CadBuildingMasksRead(
+    building_masks = CadBuildingMasksRead(
         project_id=project.id,
         sources=sources,
         preview=preview,
         site=site,
         drafts=sorted(drafts, key=lambda d: (d.isolated, d.title)),
     )
+    if combine and len(volumes) == len(automatic):
+        assemblies, building_masks.assembly_holds = await asyncio.to_thread(
+            cad_volume_assembly.assemble, volumes
+        )
+        for assembly in assemblies:
+            await cad_floor_contact.check(session, assembly)
+            if reason := cad_volume_assembly.contact_hold(assembly):
+                building_masks.assembly_holds[assembly.grid] = reason
+            else:
+                building_masks.assemblies.append(assembly)
+    if automatic_preview and preview is not None:
+        await cad_floor_contact.check(session, preview)
+    return building_masks

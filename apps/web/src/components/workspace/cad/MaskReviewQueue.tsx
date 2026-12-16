@@ -190,7 +190,11 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
         <p className="text-xs text-muted [overflow-wrap:anywhere]">
           {selected.details?.opening_review === 'location_confirmed'
             ? 'Расположение проёма подтверждено.'
-            : 'Возможный проём.'}{' '}
+            : selected.details?.opening_review === 'stairs'
+              ? 'Показана зона двух маршей. Границу выреза уточните по плану плиты.'
+              : selected.details?.opening_review === 'partial'
+                ? 'Знак проёма с разрывом рамки. Проверьте границы.'
+                : 'Возможный проём.'}{' '}
           Не вычтен из плиты.
           {Array.isArray(notes) &&
             ` Подписи внутри контура: ${notes.filter((s) => typeof s === 'string').join(' · ')}`}

@@ -27,6 +27,7 @@ import { CadConstructionPicker } from '@/components/workspace/cad/CadConstructio
 import { useFloorCheck } from '@/components/workspace/cad/FloorCheck';
 import { CadFloor3dOverlay } from '@/components/workspace/cad/floor3d/CadFloor3dOverlay';
 import { MaskSheet3dLazy } from '@/components/workspace/cad/floor3d/MaskSheet3dLazy';
+import { MaskFramePopover } from '@/components/workspace/cad/MaskFramePopover';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
@@ -608,6 +609,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
 
   // Кнопка «Разметить автоматически» в разделе «Зоны» - из того же конвейера, второго хука нет.
   const sideZones = cad.side.zones ?? null;
+  const mask = cad.side.monolith;
   const { sheet: pipelineSheet, startAutoZones, startingZones, zonesError } = pipeline;
   const autoZones = useMemo(
     () => autoZonesOf({ sheet: pipelineSheet, startAutoZones, startingZones, zonesError }),
@@ -1054,6 +1056,26 @@ const WorkspacePage = ({ params }: IPageProps) => {
               />
               {viewportSheet && <DrawingScaleBadge scale={drawingScale} />}
               {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
+              {viewportSheet && mask?.review?.draft && (
+                <MaskFramePopover
+                  key={`${mask.sheet.id}:${mask.sheet.updated_at}`}
+                  camera={camera}
+                  page={viewportSheet}
+                  rect={mask.review.draft}
+                  number={(mask.sheet.review_frames?.length ?? 0) + 1}
+                  busy={mask.updating || !!mask.jobActive}
+                  error={mask.updateError}
+                  hidden={
+                    mode !== 'cad' ||
+                    !!control ||
+                    !!cad.mask3d ||
+                    !!cad.floor3d ||
+                    !!cad.floor3dPending
+                  }
+                  onSave={mask.review.saveFrame}
+                  onCancel={mask.review.cancelFrame}
+                />
+              )}
               {!control && cad.zoneCapture && <CadZoneCapture {...cad.zoneCapture} />}
               {!control && cad.styleCapture && <CadStyleCapture {...cad.styleCapture} />}
               {!control && cad.zoneEdit && (

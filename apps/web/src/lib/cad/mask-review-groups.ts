@@ -13,7 +13,11 @@ function cause(el: Element): [ReviewPriority, string] {
   if (hasLocalGap(el)) return [2, 'Зазор у капители'];
   if (d?.state === 'ambiguous_intersection') return [2, 'Пересечение зон'];
   if (el.element_class === 'unresolved_zone') return [2, 'Спорная толщина'];
-  if (el.element_class === 'shaft_review') return [3, 'Возможный проём'];
+  if (el.element_class === 'shaft_review') {
+    if (d?.opening_review === 'stairs') return [3, 'Проверить вырез у лестницы'];
+    if (d?.opening_review === 'partial') return [3, 'Знак проёма с неполной рамкой'];
+    return [3, 'Возможный проём'];
+  }
   if (d?.reason === 'missing_opening') return [3, 'Возможный пропуск проёма'];
   if (d?.reason === 'small_ring') return [3, 'Малое внутреннее кольцо'];
   if (d?.reason === 'narrow_gap') return [3, 'Узкий вырез или разрыв'];

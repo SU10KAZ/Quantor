@@ -1049,7 +1049,7 @@ async def test_auto_masks_line_view_without_region_reaches_floor_control(
 ) -> None:
     from sqlalchemy import text
 
-    from tests.test_cad_fresh_masks import _fresh
+    from tests.test_cad_fresh_masks import _control_grid, _fresh
 
     await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
     settings = monolith_settings(monolith_tools, tmp_path).model_copy(
@@ -1061,17 +1061,8 @@ async def test_auto_masks_line_view_without_region_reaches_floor_control(
         supports_axes_only=True,
         supports_plan_regions=True,
     )
-    page = _fresh(1, 2, 3).model_dump(by_alias=True)
-    page["totals"] = {e["class"]: {"n": 1} for e in page["elements"]}
-    original = {**page, "diagnostics": {"rotation": 0, "page_size_pt": [140, 120]}}
-    (monolith_tools / "run_monolith.py").write_text(
-        STUB.replace("if args.pages:", f"pages[0] = {original!r}\nif args.pages:"),
-        encoding="utf-8",
-    )
     script = tmp_path / "line.py"
-    script.write_text(
-        f"page = {page!r}\n"
-        + """
+    adapter = """
 import hashlib, json, pathlib, sys
 def path(flag):
     return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
@@ -1084,20 +1075,111 @@ params = json.loads(path('--params').read_bytes())
 canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(',',':'))
 data['params'] = {'sha256': hashlib.sha256(canonical.encode()).hexdigest()}
 path('--out').write_text(json.dumps(data))
-""",
-        encoding="utf-8",
-    )
+"""
+
+    def install(
+        first: int, count: int, right: float = 0.9, *, move: float = 0, scale: float = 100
+    ) -> None:
+        source = _fresh(1, first, count)
+        _control_grid(source)
+        assert source.scale
+        source.scale.mm_per_pt = source.diagnostics.view_scales["1.8"].mm_per_pt = scale
+        source.elements[0].polygons_pt[0][0][1][0] += move
+        source.diagnostics.region_candidates[0].bounds_norm[2] = right
+        page = source.model_dump(by_alias=True)
+        page["totals"] = {e["class"]: {"n": 1} for e in page["elements"]}
+        original = {
+            **page,
+            "elements": [{**e, "details": {}} for e in page["elements"]],
+            "diagnostics": {"rotation": 0, "page_size_pt": [140, 120]},
+        }
+        for record in (original, page):
+            record["elements"].append(
+                {
+                    "id": "stair",
+                    "class": "stairs",
+                    "details": {} if record is original else {"roi": 1},
+                    "polygons_pt": [[[[50, 20], [60, 20], [60, 40], [50, 40], [50, 20]]]],
+                }
+            )
+        page["diagnostics"]["opening_reviews"] = [
+            {
+                "kind": "stairs",
+                "strong_sides": 0,
+                "witnesses": 2,
+                "ring_pt": [[50, 20], [74, 20], [74, 40], [50, 40], [50, 20]],
+            }
+        ]
+        (monolith_tools / "run_monolith.py").write_text(
+            STUB.replace("if args.pages:", f"pages[0] = {original!r}\nif args.pages:"),
+            encoding="utf-8",
+        )
+        script.write_text(f"page = {page!r}\n" + adapter, encoding="utf-8")
+
+    install(2, 3)
     monkeypatch.setattr(monolith_handler, "_VIEW_MASKS_SCRIPT", script)
     async with build_api(make_context(), settings=settings) as api:
         project, revision = await _upload(api, BROKEN_PDF)
         base = _base_url(project, revision)
-        queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks"})
+        with monkeypatch.context() as legacy:
+            legacy.setattr(monolith_handler, "_line_pages", lambda *_: {})
+            queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks"})
+            old = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert old.status is JobStatus.SUCCEEDED, old.error_message
+        before = (await api.get(f"{base}/sheets/1/masks")).json()
+        assert not before["region_grids"]
+        first_sheet = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        edit = await api.patch(
+            f"{base}/sheets/1",
+            json={
+                "mask_status": "needs_review",
+                "qa_notes": ["Проверить отверстие"],
+                "expected_updated_at": first_sheet["updated_at"],
+            },
+        )
+        assert edit.is_success
+        frame = {
+            "snapshot_id": str(old.id),
+            "bbox_norm": [0.1, 0.2, 0.5, 0.6],
+            "comment": "Нет отверстия у оси А",
+            "edge_ids": ["1:10:0:1"],
+        }
+        comment = {
+            "mask_status": "needs_review",
+            "expected_updated_at": edit.json()["updated_at"],
+            "add_frame": frame,
+        }
+        marked = await api.patch(f"{base}/sheets/1", json=comment)
+        assert marked.is_success, marked.text
+        assert (await api.patch(f"{base}/sheets/1", json=comment)).status_code == 409
+        queued = await api.post(
+            f"{base}/jobs", json={"stage_mode": "auto_masks", "previous_job_id": str(old.id)}
+        )
         job = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert job.status is JobStatus.SUCCEEDED, job.error_message
         result = cad_service.result_of(job)
+        assert result["polygons_sha256"] == cad_service.result_of(old)["polygons_sha256"]
+        assert result["binding_sha256"]["1"] != result["polygons_sha256"]["1"]
+        updated = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        assert updated["mask_status"] == "needs_review"
+        assert "Проверить отверстие" in updated["qa_notes"]
+        assert updated["review_frames"] == [{**frame, "resolved": False}]
+        comment["expected_updated_at"] = updated["updated_at"]
+        assert (await api.patch(f"{base}/sheets/1", json=comment)).status_code == 409
         assert result["line_view_pages"] == [1] and "region_axis_pages" not in result
         masks = (await api.get(f"{base}/sheets/1/masks")).json()
         assert masks["region_grids"][0]["mm_per_pt"] == 100
+        assert updated["counts"]["shaft_review"] == 1
+        assert len(masks["elements"]) == len(before["elements"]) + 1
+        extra = masks["elements"][-1]
+        assert extra["element_class"] == "shaft_review" and extra["area_m2"] is None
+        assert extra["details"]["accepted"] is False
+        assert extra["details"]["opening_review"] == "stairs"
+        overlay_key = next(k for k in fake_storage.objects if k.endswith(".openings.json"))
+        raw_overlay = fake_storage.objects[overlay_key]
+        fake_storage.objects[overlay_key] += b" "
+        assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
+        fake_storage.objects[overlay_key] = raw_overlay
         url = f"/api/v1/projects/{project}/cad/building3d/masks"
         preview = (await api.get(url)).json()["preview"]
         assert preview and not preview["accepted"]
@@ -1111,6 +1193,67 @@ path('--out').write_text(json.dumps(data))
         shell, hole = slab["polygons_norm"][0]
         assert any(p == pytest.approx([10 / 140, 10 / 120]) for p in shell)
         assert any(p == pytest.approx([20 / 140, 20 / 120]) for p in hole)
+
+        # Повторный запуск не должен заменить уже перенесённую рамку другой.
+        install(2, 3, 0.92)
+        refresh = {"stage_mode": "auto_masks", "previous_job_id": str(job.id)}
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert failed.status is JobStatus.FAILED and "маски или привязка" in (
+            failed.error_message or ""
+        )
+        assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
+        key = next(k for k in fake_storage.objects if k.endswith(".binding.json"))
+        raw = fake_storage.objects[key]
+        fake_storage.objects[key] = raw + b" "
+        assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
+        install(2, 3)
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert failed.status is JobStatus.FAILED
+        fake_storage.objects[key] = raw
+        assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
+        fake_storage.objects[overlay_key] += b" "
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert failed.status is JobStatus.FAILED and "знаки проёмов" in (failed.error_message or "")
+        fake_storage.objects[overlay_key] = raw_overlay
+        assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
+        original_key = key.removesuffix(".binding.json")
+        original_raw = fake_storage.objects[original_key]
+        for move, scale, corrupt in [(1, 100, False), (0, 101, False), (0, 100, True)]:
+            install(2, 3, move=move, scale=scale)
+            if corrupt:
+                fake_storage.objects[original_key] += b" "
+                assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
+            queued = await api.post(f"{base}/jobs", json=refresh)
+            failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+            assert failed.status is JobStatus.FAILED
+            fake_storage.objects[original_key] = original_raw
+            assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
+
+        # Второй том имеет тот же номер листа и собственный PDF.
+        install(5, 1)
+        upload = await api.post(
+            f"/api/v1/projects/{project}/uploads",
+            files={"file": ("Другой.pdf", BROKEN_PDF + b"\n", "application/pdf")},
+        )
+        second = upload.json()["revision"]["id"]
+        queued = await api.post(
+            f"{_base_url(project, second)}/jobs", json={"stage_mode": "auto_masks"}
+        )
+        other = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert other.status is JobStatus.SUCCEEDED, other.error_message
+        response = (await api.get(url)).json()
+        assert not response["assembly_holds"]
+        (assembly,) = response["assemblies"]
+        assert [f["vertical_top_mm"] for f in assembly["levels"]] == [8800, 11800, 14800, None]
+        assert {v["revision_id"] for v in assembly["views"].values()} == {revision, second}
+        assert {v["view"] for v in assembly["views"].values()} == {"1.1"}
+        for v in assembly["views"].values():
+            assert v["pdf_turn"] == -90
+            x, y = v["geometry"]["slabs_m"][0][0][0]
+            assert (x, y) == pytest.approx((11, -1))
 
 
 @pytest.mark.parametrize(

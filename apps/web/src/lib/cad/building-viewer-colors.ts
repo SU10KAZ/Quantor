@@ -58,6 +58,8 @@ export const readBuildingViewerColors = (): IBuildingViewerColors => {
     masonry: token('--cad-construction-masonry'),
     monolith: token('--cad-construction-monolith'),
     glass: token('--cad-layer-9'),
+    step: token('--site-step'),
+    assumed: token('--site-thickening'),
     addition: token('--success'),
     disputed: token('--danger'),
     thickening: token('--warning'),

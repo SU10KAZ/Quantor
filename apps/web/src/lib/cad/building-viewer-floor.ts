@@ -7,6 +7,7 @@ import {
   mergeWalls,
   type SceneFloor,
 } from './building-viewer-geometry';
+import { stairSurface } from './stair-preview';
 
 /** Меши одного этажа просмотрщика объекта: плита, слитые стены по материалам, окна, объём. */
 
@@ -97,6 +98,16 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
       const mesh = makeMesh(slab, spec.key);
       if (spec.surfaceOnly) mesh.material.side = THREE.DoubleSide;
       meshes.set(tone, mesh);
+    }
+  }
+  if (spec.stairs?.length) {
+    for (const inferred of [false, true]) {
+      const geometry = stairSurface(spec.stairs.filter((s) => !!s.inferred === inferred));
+      if (!geometry) continue;
+      const mesh = makeMesh(geometry, spec.key);
+      mesh.material.vertexColors = true;
+      mesh.material.side = THREE.DoubleSide;
+      meshes.set(inferred ? 'assumed' : 'step', mesh);
     }
   }
   if (spec.intervalTop !== undefined && spec.intervalTop > spec.slabTop) {

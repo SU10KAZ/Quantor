@@ -14,8 +14,8 @@ import { readCadPaintColors } from '@/lib/cad/paint-colors';
 import { isRouteJob } from '@/lib/cad/mep-jobs';
 import { useMepLayerVisibility } from '@/lib/cad/mep-layers';
 import { mergeRoutePaint } from '@/lib/cad/mep-routes';
-import type { BboxPt, IRemarkBinding } from '@/lib/cad/remarks';
-import { composePainters, createRemarksPainter } from '@/lib/cad/remarks-painter';
+import { bboxPtToNormalized, type BboxPt, type IRemarkBinding } from '@/lib/cad/remarks';
+import { composePainters, createRemarksPainter, type IRemarkMark } from '@/lib/cad/remarks-painter';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import { useStoredNumber } from '@/lib/cad/useStoredNumber';
 import { createConstructionsPainter } from '@/lib/cad/constructions-painter';
@@ -340,10 +340,10 @@ export const useWorkspaceCad = ({
   );
   // Конструкции всегда относятся к виду листа, даже когда выбраны трассы.
   const wallsBinding = useMemo(() => remarkBindingOf(params, diagnostics), [params, diagnostics]);
-  const remarks = useWorkspaceCadRemarks({ binding, pageSize, camera, viewportSize, active });
+  const viewRemarks = useWorkspaceCadRemarks({ binding, pageSize, camera, viewportSize, active });
 
   // Открытые замечания показанного вида; пока список не прочитан - `null`, и решения заблокированы.
-  const remarkStore = remarks.remarks?.store ?? null;
+  const remarkStore = viewRemarks.remarks?.store ?? null;
   const openRemarks =
     remarkStore !== null && !remarkStore.loading && remarkStore.loadError === null
       ? remarkStore.remarks.filter((item) => item.status === 'open').length
@@ -359,6 +359,7 @@ export const useWorkspaceCad = ({
     revisionId,
     pageIndex,
     load: loadOverlay,
+    onOpenPlan: () => setView3d(false),
     onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
     onFit: (rect) => {
       if (!page) return;
@@ -375,6 +376,39 @@ export const useWorkspaceCad = ({
       );
     },
   });
+
+  // Рамка приёмки относится к листу PDF целиком, даже когда у листа нет DXF.
+  const review = enabled ? monolithState.side?.review : undefined;
+  const pdfOnly = active && review?.step != null && !monolithState.side?.visible;
+  const frames = monolithState.side?.sheet.review_frames;
+  const draft = review?.draft;
+  const frameMarks = useMemo<IRemarkMark[]>(() => {
+    if (!active || page?.pageIndex !== pageIndex) return [];
+    if (pdfOnly)
+      return draft
+        ? [{ rect: draft, number: (frames?.length ?? 0) + 1, id: 'draft', status: 'open' }]
+        : [];
+    const marks: IRemarkMark[] = (frames ?? []).map((frame, index) => ({
+      rect: frame.bbox_norm,
+      number: index + 1,
+      id: `frame:${index}`,
+      status: frame.resolved ? 'resolved' : 'open',
+    }));
+    if (draft) marks.push({ rect: draft, number: marks.length + 1, id: 'draft', status: 'open' });
+    return marks;
+  }, [active, page?.pageIndex, pageIndex, pdfOnly, frames, draft]);
+  const remarks = review
+    ? {
+        marks: frameMarks,
+        activeId: draft ? 'draft' : null,
+        capturing: review.drawing && active && !view3d && page?.pageIndex === pageIndex,
+        onDrawn: (box: BboxPt) => {
+          if (pageSize) review.drawFrame(bboxPtToNormalized(box, pageSize));
+        },
+        layers: null,
+        remarks: null,
+      }
+    : viewRemarks;
 
   // --- зоны листа: помещения и двери ---
   const zonesState = useWorkspaceCadZones({
@@ -585,42 +619,50 @@ export const useWorkspaceCad = ({
     ],
   );
 
-  const painter = useMemo<LayerPainter | null>(
-    () =>
-      composePainters(
-        cadPainter,
-        monolithPainter,
-        constructionsPainter,
-        zonesPainter,
-        remarks.marks.length > 0
-          ? createRemarksPainter(
-              { marks: remarks.marks, colors: colors.remarks, activeId: remarks.activeId },
-              {
-                clear:
-                  cadPainter === null &&
-                  monolithPainter === null &&
-                  constructionsPainter === null &&
-                  zonesPainter === null,
-              },
-            )
-          : null,
-        sectionsPainter,
-        facadesPainter,
-        tenderPainter,
-      ),
-    [
+  const painter = useMemo<LayerPainter | null>(() => {
+    if (pdfOnly) {
+      return frameMarks.length
+        ? createRemarksPainter(
+            { marks: frameMarks, colors: colors.remarks, activeId: 'draft' },
+            { clear: true },
+          )
+        : null;
+    }
+    return composePainters(
       cadPainter,
       monolithPainter,
       constructionsPainter,
       zonesPainter,
+      remarks.marks.length > 0
+        ? createRemarksPainter(
+            { marks: remarks.marks, colors: colors.remarks, activeId: remarks.activeId },
+            {
+              clear:
+                cadPainter === null &&
+                monolithPainter === null &&
+                constructionsPainter === null &&
+                zonesPainter === null,
+            },
+          )
+        : null,
       sectionsPainter,
       facadesPainter,
       tenderPainter,
-      remarks.marks,
-      remarks.activeId,
-      colors.remarks,
-    ],
-  );
+    );
+  }, [
+    pdfOnly,
+    frameMarks,
+    cadPainter,
+    monolithPainter,
+    constructionsPainter,
+    zonesPainter,
+    sectionsPainter,
+    facadesPainter,
+    tenderPainter,
+    remarks.marks,
+    remarks.activeId,
+    colors.remarks,
+  ]);
 
   // Задание выбрано (из списка или только что создано): рабочая область встаёт на его лист.
   const openJob = (
@@ -708,7 +750,10 @@ export const useWorkspaceCad = ({
             ? null
             : {
                 mode: view3d ? '3d' : 'plan',
-                onModeChange: (next) => setView3d(next === '3d'),
+                onModeChange: (next) => {
+                  if (next === '3d' && review?.drawing) review.cancelFrame();
+                  setView3d(next === '3d');
+                },
                 source,
                 onSourceChange: setSource3d,
               },
@@ -857,7 +902,7 @@ export const useWorkspaceCad = ({
   return {
     opened,
     painter,
-    pageOpacity: render.pdfOpacity,
+    pageOpacity: pdfOnly || review?.drawing || draft ? 1 : render.pdfOpacity,
     capture:
       remarks.capturing && pageSize ? { camera, page: pageSize, onDrawn: remarks.onDrawn } : null,
     left,
@@ -868,7 +913,7 @@ export const useWorkspaceCad = ({
     zoneEdit: zonesState.edit,
     zoneSplit: zonesState.split,
     constructionPicker: constructionsState.picker,
-    tenderPicker: tender.picker,
+    tenderPicker: remarks.capturing ? null : tender.picker,
     floor3d,
     mask3d,
     openMask3d: maskSheet

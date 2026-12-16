@@ -9,7 +9,7 @@ import statistics
 from contextlib import suppress
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +33,9 @@ from app.contracts.cad_slab_preview import (
 from app.models import DocumentRevision, Job, Project
 from app.services import cad, cad_monolith, cad_slab_preview
 from app.storage.base import ObjectNotFoundError, ObjectStorage
+
+if TYPE_CHECKING:
+    from app.services.cad_volume_assembly import Volume
 
 VERTICAL_CLASSES = frozenset({"column", "pillar", "wall", "core_candidate", "vertical"})
 _SLABS = frozenset({"slab", "foundation"})
@@ -377,6 +380,7 @@ def automatic_floors(
     source: CadMaskSourceRead,
     projections: dict[str, Projection] | None = None,
     plans: dict[str, PlanCheck] | None = None,
+    volumes: list[Volume] | None = None,
 ) -> CadSlabPreviewRead | None:
     """Поэтажный просмотр одной публикации. У каждого корпуса своя опорная сетка."""
     from app.services.cad_monolith_estimates import plan_rows
@@ -391,7 +395,15 @@ def automatic_floors(
     if plans is not None:
         collect_plans(document, plans)
     rows, skipped, _ = plan_rows(document, models)
-    return project_floors(document, revision, source.sha256, rows, skipped, projections)
+    preview = project_floors(document, revision, source.sha256, rows, skipped, projections)
+    if volumes is not None:
+        from app.services import cad_site_auto
+        from app.services.cad_volume_assembly import Volume
+
+        with suppress(ValueError):
+            draft = cad_site_auto.build(document, revision.id, source.job_id, source.sha256)
+            volumes.append(Volume(source.job_id, preview, pages, draft))
+    return preview
 
 
 def project_floors(
@@ -402,7 +414,7 @@ def project_floors(
     skipped: dict[str, str],
     projections: dict[str, Projection] | None = None,
 ) -> CadSlabPreviewRead | None:
-    from app.services import cad_site_axes, cad_site_passport
+    from app.services import cad_site_axes, cad_site_passport, cad_stairs
 
     pages = {p.page: p for p in document.pages}
     excluded = {key: [reason] for key, reason in skipped.items()}
@@ -498,6 +510,7 @@ def project_floors(
         )
         if not network.allows(lo.view, hi.view):
             lo.vertical_top_mm = None
+    cad_stairs.project(preview, pages, frames)
     return preview
 
 

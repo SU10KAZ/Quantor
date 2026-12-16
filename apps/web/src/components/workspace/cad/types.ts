@@ -38,6 +38,7 @@ import type { IVorSource } from '@/lib/cad/vor-queries';
 import type { StyleClass, StyleSample } from '@/lib/cad/style-profile';
 import type { ParkingType, ZoneKind } from '@/lib/cad/zones';
 import type { Camera, CameraState, Viewport } from '@/lib/viewer/camera';
+import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
 /** Замечания вида: всё, что нужно разделу «Замечания» (тот же, что был на странице CAD). */
 export interface IWorkspaceCadRemarks {
@@ -497,13 +498,30 @@ export interface IWorkspaceCadMonolith {
   /** Ошибка сохранения статуса проверки; `null` - нет. */
   readonly updateError: string | null;
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
+  readonly review?: {
+    readonly href: string;
+    readonly stairsHref?: string;
+    readonly next?: number;
+    readonly accepted: number;
+    readonly total: number;
+    readonly step: number | null;
+    readonly show: (index: number | null) => void;
+    readonly accept: () => void;
+    readonly drawing: boolean;
+    readonly draft: NormalizedRect | null;
+    readonly startFrame: () => void;
+    readonly cancelFrame: () => void;
+    readonly drawFrame: (rect: NormalizedRect) => void;
+    readonly saveFrame: (comment: string) => void;
+    readonly locateFrame: (rect: NormalizedRect) => void;
+    readonly nextPage: () => void;
+  };
   readonly focusId?: string;
   readonly onFocusMask?: (id: string) => void;
   readonly sourcePreview?: boolean;
   readonly onSourcePreview?: (enabled: boolean) => void;
   readonly onRelatedMask?: (target: MaskLink) => void;
   readonly onFitMask?: (id: string) => void;
-  readonly onNote?: (text: string) => void;
   /** Задание обработки монолита в очереди или выполняется. */
   readonly jobActive?: boolean;
   /** Последнее задание монолита ревизии; `null` — не запускалось. */

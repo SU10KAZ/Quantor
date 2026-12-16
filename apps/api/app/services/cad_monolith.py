@@ -10,17 +10,18 @@ import math
 import re
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import (
     CadMonolithAxesRead,
+    CadMonolithFrameRead,
     CadMonolithJobRead,
     CadMonolithMaskElementRead,
     CadMonolithPipelineStagesRead,
@@ -33,6 +34,7 @@ from app.contracts.cad_monolith import (
     CadMonolithSheetUpdate,
     CadMonolithStageStatusRead,
     MonolithAxesMeta,
+    MonolithOpeningReview,
     MonolithPageFile,
     MonolithPagesFile,
     MonolithStageMode,
@@ -58,6 +60,7 @@ _VERSION_RE: Final = re.compile(r"^[A-Za-z0-9._-]{1,48}$")
 _KNOWN_SHEET_KINDS: Final = frozenset({"vertical", "horizontal", "foundation", "combined"})
 _ACCEPTED_SCALE_SOURCES: Final = frozenset({"dimension_chains", "axis_grid"})
 _ACCEPTED_SCALE_STATUS: Final = "dimension_checks_passed"
+_OPENINGS = TypeAdapter(list[MonolithOpeningReview])
 
 _StageStatus = Literal["not_started", "running", "ready", "needs_review", "frozen"]
 
@@ -507,6 +510,8 @@ class _PreparedPage:
     has_mask_elements: bool
     mask_key: str | None
     mask_bytes: bytes | None
+    binding_bytes: bytes | None
+    opening_bytes: bytes | None
 
 
 def _has_existing_masks(existing: CadMonolithSheet) -> bool:
@@ -530,6 +535,47 @@ async def _read_stored_payload_or_none(
         return None
 
 
+@dataclass
+class MaskProtection:
+    original: dict[int, str]
+    edited: set[int]
+    bindings: dict[str, str] = field(default_factory=dict)
+    openings: dict[str, str] = field(default_factory=dict)
+    previous_openings: dict[str, str] = field(default_factory=dict)
+
+
+def _previous_layout(
+    payload: _StoredMasksPayload, page: MonolithPageFile, region: MonolithPageFile | None
+) -> bytes | None:
+    """Воспроизвести строго прежний формат; не округлять и не сортировать геометрию."""
+    diag = page.diagnostics
+    if region and diag.axis_checks:
+        original = payload.model_copy(update={"region_grids": _region_grids(region)})
+    elif (
+        region is None
+        and page.sheet.mode == "vector_hatch"
+        and len(diag.region_candidates) == len(diag.view_scales) == 1
+        and diag.region_candidates[0].axes == page.axes
+        and page.axes
+        and page.scale
+        and list(diag.view_scales.values()) == [page.scale]
+    ):
+        elements = []
+        for el in payload.elements:
+            details = el.details.copy()
+            if details.pop("roi", None) != 1 or details.get("view") != f"{page.page}.1":
+                return None
+            if el.element_class in {"slab_hole", "stairs", "review"}:
+                details.pop("view")
+            elements.append(el.model_copy(update={"details": details}))
+        original = payload.model_copy(
+            update={"elements": elements, "plan_regions_norm": [], "region_grids": []}
+        )
+    else:
+        return None
+    return original.model_dump_json().encode()
+
+
 async def check_auto_publication(
     session: AsyncSession,
     job: Job,
@@ -537,7 +583,7 @@ async def check_auto_publication(
     document: MonolithPagesFile,
     model_pages: list[int],
     notes: dict[int, list[str]],
-) -> dict[int, str]:
+) -> MaskProtection:
     """Под блокировкой ревизии сверить базу перезапуска, вернуть защищённые SHA масок."""
     await session.get(DocumentRevision, revision.id, with_for_update=True)
     await _check_current_revision(session, revision)
@@ -555,13 +601,15 @@ async def check_auto_publication(
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Листы изменились во время авторазбора")
     if not rows and not job.payload.get("previous_job_id"):
-        return {}
+        return MaskProtection({}, set())
     previous = await published_masks(session, job)
     if not previous or not previous.finished_at:
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Нет предыдущего авторазбора")
     result = cad_service.current_result(previous)
     protected = _int_pages(result.get("model_pages"))
     hashes = result.get("polygons_sha256")
+    bindings = result.get("binding_sha256", {})
+    previous_openings = result.get("opening_reviews_sha256", {})
     if (
         result.get("input_sha256") != revision.source_sha256
         or result.get("processed_pages") != [row.page_index for row in rows]
@@ -569,7 +617,19 @@ async def check_auto_publication(
         or not protected
         or not protected.issubset(model_pages)
         or not isinstance(hashes, dict)
-        or any(str(n) not in hashes for n in protected)
+        or any(
+            not isinstance(hashes.get(str(n)), str) or not _SHA256_RE.fullmatch(hashes[str(n)])
+            for n in protected
+        )
+        or not isinstance(bindings, dict)
+        or not bindings.keys() <= {str(n) for n in protected}
+        or any(not isinstance(v, str) or not _SHA256_RE.fullmatch(v) for v in bindings.values())
+        or not isinstance(previous_openings, dict)
+        or not previous_openings.keys() <= {str(row.page_index) for row in rows}
+        or any(
+            not isinstance(v, str) or not _SHA256_RE.fullmatch(v)
+            for v in previous_openings.values()
+        )
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Новый разбор не покрывает прежние листы")
     edited = _int_pages(job.payload.get("edited_pages"))
@@ -579,7 +639,12 @@ async def check_auto_publication(
             notes[n] = list(dict.fromkeys([*row.qa_notes, *notes.get(n, [])]))
         elif n not in notes:
             notes[n] = []
-    return {n: hashes[str(n)] for n in protected}
+    return MaskProtection(
+        {n: hashes[str(n)] for n in protected},
+        edited,
+        dict(bindings),
+        previous_openings=previous_openings,
+    )
 
 
 async def publish_pages(
@@ -597,7 +662,7 @@ async def publish_pages(
     axes_only: bool = False,
     region_contexts: Mapping[int, SheetRegionContext] | None = None,
     region_document: MonolithPagesFile | None = None,
-    protected_masks: dict[int, str] | None = None,
+    protected_masks: MaskProtection | None = None,
 ) -> tuple[int, dict[int, str]]:
     """Сохранить маски листов в MinIO и атомарно сделать upsert строк `cad_monolith_sheets`.
 
@@ -608,7 +673,8 @@ async def publish_pages(
     """
     existing_by_page: dict[int, CadMonolithSheet] = {}
     local_pages = {p.page: p for p in region_document.pages} if region_document else {}
-    if document.pages and (axes_only or region_contexts):
+    protected = protected_masks.original if protected_masks else {}
+    if document.pages and (axes_only or region_contexts or protected):
         page_nums = [p.page for p in document.pages]
         existing_rows = (
             await session.scalars(
@@ -729,6 +795,8 @@ async def publish_pages(
 
         mask_key: str | None = None
         mask_bytes: bytes | None = None
+        binding_bytes = None
+        payload = None
         if should_store_payload:
             payload = _StoredMasksPayload(
                 page_size_pt=page_size_pt,
@@ -753,18 +821,49 @@ async def publish_pages(
             )
             mask_bytes = raw_json
 
-        if (
-            protected_masks
-            and page_index in protected_masks
-            and (
-                mask_bytes is None
-                or hashlib.sha256(mask_bytes).hexdigest() != protected_masks[page_index]
-            )
-        ):
-            raise DomainError(
-                ErrorCode.CAD_RESULT_NOT_READY,
-                f"Изменились маски или привязка листа {page_index}. Сохранён прежний комплект",
-            )
+        if protected_masks and page_index in protected:
+            expected = protected[page_index]
+            binding = protected_masks.bindings.get(str(page_index))
+            digest = hashlib.sha256(mask_bytes).hexdigest() if mask_bytes else None
+            if digest != expected and payload and digest:
+                # Отдельная привязка для просмотра. Исходный полистовой формат
+                # сохраняем, только если его SHA воспроизведён.
+                binding_bytes = mask_bytes
+                mask_bytes = _previous_layout(payload, page_item, local_pages.get(page_index))
+                protected_masks.bindings[str(page_index)] = digest
+            if (
+                not mask_bytes
+                or hashlib.sha256(mask_bytes).hexdigest() != expected
+                or (binding is not None and digest != binding)
+            ):
+                raise DomainError(
+                    ErrorCode.CAD_RESULT_NOT_READY,
+                    f"Изменились маски или привязка листа {page_index}. Сохранён прежний комплект",
+                )
+            previous_key = initial_keys.get(page_index)
+            try:
+                if (
+                    not previous_key
+                    or await _read_storage_bytes(storage, previous_key) != mask_bytes
+                ):
+                    raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Повреждён исходный лист")
+                if (
+                    binding
+                    and await _read_storage_bytes(storage, previous_key + ".binding.json")
+                    != binding_bytes
+                ):
+                    raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Повреждена привязка листа")
+                previous_overlay = protected_masks.previous_openings.get(str(page_index))
+                if previous_overlay:
+                    overlay_bytes = await _read_storage_bytes(
+                        storage, previous_key + ".openings.json"
+                    )
+                    if hashlib.sha256(overlay_bytes).hexdigest() != previous_overlay:
+                        raise DomainError(
+                            ErrorCode.CAD_RESULT_NOT_READY, "Повреждены знаки проёмов"
+                        )
+            except ObjectNotFoundError as exc:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Нет исходной маски") from exc
 
         sheet_kind = normalize_sheet_kind(page_item.sheet.kind)
         extraction_mode = normalize_extraction_mode(page_item.sheet.mode, sheet_kind)
@@ -791,6 +890,11 @@ async def publish_pages(
             if (axes_only or not mask_elements)
             else {cls_name: int(total.n) for cls_name, total in page_item.totals.items()}
         )
+        opening_bytes = None
+        reviews = page_item.diagnostics.opening_reviews
+        if reviews and protected_masks and mask_bytes:
+            opening_bytes = _OPENINGS.dump_json(reviews)
+            counts["shaft_review"] = len(reviews)
         areas_m2 = (
             {}
             if (axes_only or not mask_elements)
@@ -814,6 +918,8 @@ async def publish_pages(
                 has_mask_elements=bool(mask_elements),
                 mask_key=mask_key,
                 mask_bytes=mask_bytes,
+                binding_bytes=binding_bytes,
+                opening_bytes=opening_bytes,
             )
         )
 
@@ -830,8 +936,31 @@ async def publish_pages(
                     original_filename=f"p{item.page_index:04d}.json",
                 )
                 uploaded_keys.append(stored.key)
+                if item.page_index in protected and stored.sha256 != protected[item.page_index]:
+                    raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA маски")
                 stored_keys[item.page_index] = stored.key
                 polygons_sha256[item.page_index] = stored.sha256
+                if item.binding_bytes is not None and protected_masks:
+                    supplement = await storage.put_bytes(
+                        item.mask_key + ".binding.json",
+                        item.binding_bytes,
+                        content_type="application/json",
+                        original_filename=f"p{item.page_index:04d}.binding.json",
+                    )
+                    uploaded_keys.append(supplement.key)
+                    if supplement.sha256 != protected_masks.bindings[str(item.page_index)]:
+                        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA привязки")
+                if item.opening_bytes and protected_masks:
+                    overlay = await storage.put_bytes(
+                        item.mask_key + ".openings.json",
+                        item.opening_bytes,
+                        content_type="application/json",
+                        original_filename=f"p{item.page_index:04d}.openings.json",
+                    )
+                    uploaded_keys.append(overlay.key)
+                    if overlay.sha256 != hashlib.sha256(item.opening_bytes).hexdigest():
+                        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA проёмов")
+                    protected_masks.openings[str(item.page_index)] = overlay.sha256
 
         now = datetime.now(UTC)
         async with session.begin_nested():
@@ -855,7 +984,7 @@ async def publish_pages(
                     )
                 ).one_or_none()
 
-                if (axes_only or region_contexts) and (
+                if (axes_only or region_contexts or protected) and (
                     (existing is None) != (item.page_index not in initial_keys)
                     or (
                         existing is not None
@@ -948,6 +1077,17 @@ async def publish_pages(
                     )
                     else "needs_review"
                 )
+                if existing and protected_masks and item.page_index in protected_masks.edited:
+                    if existing.mask_status == "needs_review":
+                        computed_status = "needs_review"
+                    elif (
+                        existing.mask_status == "ready"
+                        and item.page_index in protected
+                        and protected_masks.previous_openings.get(str(item.page_index))
+                        == protected_masks.openings.get(str(item.page_index))
+                        and set(page_notes or []) <= set(existing.qa_notes)
+                    ):
+                        computed_status = "ready"
                 if existing is not None:
                     mask_status = (
                         "approved"
@@ -1032,6 +1172,7 @@ def sheet_to_read(
         has_plan_region=has_plan_region,
         ai_reviewed=ai_reviewed,
         qa_notes=list(row.qa_notes),
+        review_frames=[CadMonolithFrameRead.model_validate(f) for f in row.review_frames or []],
         updated_at=row.updated_at,
     )
 
@@ -1454,8 +1595,48 @@ async def read_sheet_masks(
     )
     if sheet is None or not sheet.polygons_storage_key:
         raise not_found("Маски листа монолита")
+    latest = await latest_job(
+        session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+    )
+    publication = await published_masks(session, latest)
+    result = cad_service.current_result(publication) if publication else {}
+    binding = result.get("binding_sha256", {}).get(str(page_index))
+    openings = result.get("opening_reviews_sha256", {}).get(str(page_index))
+    candidates: list[MonolithOpeningReview] = []
     try:
         raw = await _read_storage_bytes(storage, sheet.polygons_storage_key)
+        if (
+            (binding or openings)
+            and publication
+            and (
+                sheet.polygons_storage_key
+                != masks_storage_key(
+                    workspace_id,
+                    project_id,
+                    revision_id,
+                    publication.id,
+                    publication.attempt,
+                    page_index,
+                )
+                or hashlib.sha256(raw).hexdigest() != result["polygons_sha256"][str(page_index)]
+            )
+        ):
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменился исходный лист")
+        if binding:
+            raw = await _read_storage_bytes(storage, sheet.polygons_storage_key + ".binding.json")
+            if hashlib.sha256(raw).hexdigest() != binding:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменилась привязка листа")
+        if openings:
+            overlay = await _read_storage_bytes(
+                storage, sheet.polygons_storage_key + ".openings.json"
+            )
+            if hashlib.sha256(overlay).hexdigest() != openings:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменились знаки проёмов")
+            candidates = _OPENINGS.validate_json(overlay)
+            if len(candidates) != sheet.counts.get("shaft_review"):
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте число проёмов")
+    except ValidationError as exc:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте знаки проёмов") from exc
     except ObjectNotFoundError as exc:
         raise not_found("Маски листа монолита") from exc
     try:
@@ -1464,6 +1645,23 @@ async def read_sheet_masks(
         raise DomainError(
             ErrorCode.VALIDATION_FAILED, "Повреждённый JSON масок листа монолита"
         ) from exc
+    # В ответе — слой проверки, а не новые элементы исходной маски или слагаемые площади.
+    for candidate in candidates:
+        digest = hashlib.sha256(candidate.model_dump_json().encode()).hexdigest()
+        payload.elements.append(
+            CadMonolithMaskElementRead(
+                id=f"opening-review-{digest[:16]}",
+                element_class="shaft_review",
+                polygons_pt=[[[list(p) for p in candidate.ring_pt]]],
+                details={
+                    "view": f"{page_index}.1",
+                    "opening_review": candidate.kind,
+                    "strong_sides": candidate.strong_sides,
+                    "witnesses": candidate.witnesses,
+                    "accepted": False,
+                },
+            )
+        )
     return CadMonolithSheetMasksRead(
         revision_id=sheet.revision_id,
         page_index=sheet.page_index,
@@ -1516,6 +1714,21 @@ async def update_sheet(
             ErrorCode.VALIDATION_FAILED,
             "Нельзя принять маску листа без готовых полигонов или при ошибке распознавания",
         )
+    if frame := body.add_frame:
+        if not _row_has_masks(sheet) or sheet.mask_status == "approved":
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте маску для проверки")
+        if frame.snapshot_id:
+            current = await latest_job(
+                session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+            )
+            publication = await published_masks(session, current)
+            if publication is None or publication.id != frame.snapshot_id:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Публикация масок изменилась")
+        if any(not edge.startswith(f"{page_index}:") for edge in frame.edge_ids):
+            raise DomainError(ErrorCode.VALIDATION_FAILED, "Рёбра относятся к другому листу")
+        sheet.review_frames = [*sheet.review_frames, frame.model_dump(mode="json")]
+    elif body.mask_status == "approved" and sheet.review_frames:
+        sheet.review_frames = [dict(f, resolved=True) for f in sheet.review_frames]
     sheet.mask_status = body.mask_status
     if body.qa_notes is not None:
         sheet.qa_notes = list(body.qa_notes)

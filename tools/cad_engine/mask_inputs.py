@@ -11,7 +11,7 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NotRequired, TypeAlias, TypedDict
+from typing import NamedTuple, NotRequired, TypeAlias, TypedDict
 
 import pymupdf as fitz
 from shapely import Geometry, LineString, Point, Polygon, box, union_all
@@ -45,8 +45,121 @@ class OpeningSign(TypedDict):
     witnesses: int
 
 
+Edges: TypeAlias = dict[tuple[int, float], list[tuple[float, float, float]]]
+
+
+class OpeningLines(NamedTuple):
+    edges: Edges
+    joints: dict[tuple[float, float, float], set[tuple[float, float]]]
+
+
+def opening_lines(page: fitz.Page, *, solid_only: bool) -> OpeningLines:
+    """Один проход по исходным штрихам для знаков и лестничных маршей."""
+    # Ключ ребра — направление и постоянная координата в исходных pt PDF.
+    edges: Edges = defaultdict(list)
+    joints: dict[tuple[float, float, float], set[tuple[float, float]]] = defaultdict(
+        set
+    )
+    for path in page.get_cdrawings():
+        if path["type"] != "s" or not path["width"]:
+            continue
+        if solid_only and (
+            path.get("dashes") != "[] 0" or path.get("stroke_opacity", 1) != 1
+        ):
+            continue
+        width = round(path["width"], 3)
+        if width <= 0:
+            continue
+        for item in path["items"]:
+            if solid_only and item[0] in {"re", "qu"}:
+                if item[0] == "qu":
+                    # PyMuPDF сворачивает замкнутые полилинии в Quad. Не
+                    # подменяем наклонную или скошенную рамку её габаритом.
+                    a0, a1, a2, a3 = item[1]
+                    xs = {round(p[0], 2) for p in (a0, a1, a2, a3)}
+                    ys = {round(p[1], 2) for p in (a0, a1, a2, a3)}
+                    if (
+                        len(xs) != 2
+                        or len(ys) != 2
+                        or any(
+                            (s[0] == t[0]) == (s[1] == t[1])
+                            for s, t in itertools.pairwise((a0, a1, a3, a2, a0))
+                        )
+                    ):
+                        continue
+                    x0, x1 = sorted(xs)
+                    y0, y1 = sorted(ys)
+                else:
+                    x0, y0, x1, y1 = (round(v, 2) for v in item[1])
+                for pos in (y0, y1):
+                    edges[0, pos].append((x0, x1, width))
+                for pos in (x0, x1):
+                    edges[1, pos].append((y0, y1, width))
+                continue
+            if item[0] != "l":
+                continue
+            start, end = [(round(x, 2), round(y, 2)) for x, y in item[1:]]
+            if start[0] == end[0] or start[1] == end[1]:
+                k = int(start[0] == end[0])
+                lo, hi = sorted((start[k], end[k]))
+                edges[k, start[1 - k]].append((lo, hi, width))
+            else:
+                joints[*start, width].add(end)
+                joints[*end, width].add(start)
+    for spans in edges.values():
+        spans.sort()
+    return OpeningLines(edges, joints)
+
+
+def _outset(
+    edges: Edges,
+    axis: int,
+    pos: float,
+    lo: float,
+    hi: float,
+    direction: int,
+    pen: float,
+) -> Polygon | None:
+    """Уступ наружу: один разрыв, две полки от его концов и ребро между ними."""
+    parts: list[tuple[float, float]] = []
+    for a, b, width in edges.get((axis, pos), []):
+        if width <= pen or b <= lo or a >= hi:
+            continue
+        if parts and a <= parts[-1][1]:
+            parts[-1] = parts[-1][0], max(parts[-1][1], b)
+        else:
+            parts.append((a, b))
+    if len(parts) != 2 or parts[0][0] > lo or parts[1][1] < hi:
+        return None
+    left, right = parts[0][1], parts[1][0]
+
+    def ledges(t: float) -> set[float]:
+        return {
+            end
+            for a, b, width in edges.get((1 - axis, t), [])
+            for start, end in [(a, b) if direction > 0 else (b, a)]
+            if width > pen and start == pos and 0 < abs(end - pos) < (right - left)
+        }
+
+    offsets = ledges(left) & ledges(right)
+    if len(offsets) != 1:
+        return None
+    outer = offsets.pop()
+    if not any(
+        a == left and b == right and width > pen
+        for a, b, width in edges.get((axis, outer), [])
+    ):
+        return None
+    return box(left, pos, right, outer) if axis == 0 else box(pos, left, outer, right)
+
+
 def extra_openings(
-    page: fitz.Page, draft: Shape, verticals: list[Shape], known: list[list[float]]
+    page: fitz.Page,
+    draft: Shape,
+    verticals: list[Shape],
+    known: list[list[float]],
+    *,
+    solid_lines: OpeningLines | None = None,
 ) -> list[OpeningSign]:
     """Ломаный знак от угла к углу, включая узкие и смежные части одного проёма.
 
@@ -58,37 +171,19 @@ def extra_openings(
         return []
     plate = Polygon(draft[0], draft[1:]).buffer(0.03)
     walls = union_all([Polygon(p[0], p[1:]) for p in verticals])
-    prior = union_all([box(*bounds) for bounds in known])
-    # Ключ ребра — направление и постоянная координата в исходных pt PDF.
-    edges: dict[tuple[int, float], list[tuple[float, float, float]]] = defaultdict(list)
-    joints: dict[tuple[float, float, float], list[tuple[float, float]]] = defaultdict(
-        list
-    )
-    for path in page.get_cdrawings():
-        if path["type"] != "s" or not path["width"]:
-            continue
-        width = round(path["width"], 3)
-        for item in path["items"]:
-            if item[0] != "l":
-                continue
-            start, end = [(round(x, 2), round(y, 2)) for x, y in item[1:]]
-            if start[0] == end[0] or start[1] == end[1]:
-                k = int(start[0] == end[0])
-                lo, hi = sorted((start[k], end[k]))
-                edges[k, start[1 - k]].append((lo, hi, width))
-            else:
-                joints[*start, width].append(end)
-                joints[*end, width].append(start)
+    prior = union_all([box(a, b, c, d) for a, b, c, d in known])
+    solid_only = solid_lines is not None
+    edges, joints = solid_lines or opening_lines(page, solid_only=False)
 
     def covered(k: int, t: float, lo: float, hi: float, pen: float) -> bool:
         end = lo
-        for a, b, w in sorted(edges.get((k, t), [])):
+        for a, b, w in edges.get((k, t), []):
             if w >= pen and a <= end + 0.03:
                 end = max(end, b)
         return end >= hi - 0.03
 
     strokes: dict[tuple[float, float, float, float], tuple[float, float, float]] = {}
-    witnesses: Counter[float] = Counter()
+    witnesses: dict[float, set[int]] = defaultdict(set)
     for (x, y, w), ends in joints.items():
         if len(ends) != 2:
             continue
@@ -103,14 +198,15 @@ def extra_openings(
         if bounds in strokes:
             continue
         strokes[bounds] = (x, y, w)
-        if any(
-            all(abs(i - j) < 0.05 for i, j in zip(bounds, r, strict=True))
-            for r in known
-        ):
-            witnesses[w] += 1
+        if solid_only and len(strokes) > 2048:
+            raise ValueError("opening_budget")
+        for index, r in enumerate(known):
+            if all(abs(i - j) < 0.05 for i, j in zip(bounds, r, strict=True)):
+                witnesses[w].add(index)
+                break
     extra: list[OpeningSign] = []
     for bounds, (x, y, w) in sorted(strokes.items()):
-        if witnesses[w] < 2:
+        if len(witnesses[w]) < 2:
             continue
         a, b, c, d = bounds
         sides = [(0, b, a, c), (1, c, b, d), (0, d, a, c), (1, a, b, d)]
@@ -118,7 +214,8 @@ def extra_openings(
         if strong < 2:
             continue
         shape = box(*bounds)
-        if strong == 2 and not all(covered(*s, w) for s in sides):
+        complete = all(covered(*s, w) for s in sides)
+        if (strong == 2 or solid_only) and not complete:
             # Ступенчатый проём: рамка захватила бы участок плиты за уступом.
             segments = []
             for (axis, t), spans in edges.items():
@@ -135,6 +232,8 @@ def extra_openings(
                         else [(t, left), (t, right)]
                     )
                     segments.append(LineString(points))
+                    if solid_only and len(segments) > 512:
+                        raise ValueError("opening_budget")
             faces = [
                 poly
                 for poly in polygonize(union_all(segments))
@@ -142,9 +241,27 @@ def extra_openings(
                 and not poly.interiors
                 and poly.contains(Point(x, y))
             ]
-            if len(faces) != 1:
+            if len(faces) == 1:
+                shape = faces[0]
+            elif strong == 2 or faces:
                 continue
-            shape = faces[0]
+            elif solid_only:
+                for side, direction in zip(sides, (-1, 1, 1, -1), strict=True):
+                    if covered(*side, w):
+                        continue
+                    step = _outset(edges, *side, direction, w)
+                    if (
+                        step is not None
+                        and plate.covers(step)
+                        and step.intersection(walls).area <= 0.00001 * step.area
+                        and not step.intersection(prior).area
+                    ):
+                        expanded = shape.union(step)
+                        if isinstance(expanded, Polygon):
+                            shape = expanded
+        start, end = sorted(joints[x, y, w])
+        if solid_only and not shape.covers(LineString([start, (x, y), end])):
+            continue
         if (
             not plate.covers(shape)
             or shape.intersection(walls).area > 0.01 * shape.area
@@ -158,9 +275,11 @@ def extra_openings(
                 "ring": [list(point) for point in shape.exterior.coords],
                 "elbow": [x, y],
                 "state": "review",
-                "reasons": ["linework_symbol"],
+                "reasons": ["linework_symbol"]
+                if complete or len(shape.exterior.coords) > 5
+                else ["linework_symbol", "incomplete_frame"],
                 "strong_sides": strong,
-                "witnesses": witnesses[w],
+                "witnesses": len(witnesses[w]),
             }
         )
     return extra
@@ -206,7 +325,8 @@ class OpeningPlan(TypedDict):
 
 def opening_plans(doc: fitz.Document) -> Iterator[OpeningPlan]:
     """Планы с легендой и марками отверстий в текстовом слое того же PDF."""
-    for page in doc:
+    for index in range(len(doc)):
+        page = doc[index]
         text = page.get_text()
         if "Отверстие в перекрытии" not in text or "Марка отверстия" not in text:
             continue
@@ -414,7 +534,8 @@ class Sheet:
         self.origin: dict[str, object] = {}
 
     def add(self, kind: str, parts: list[Shape], **details: object) -> None:
-        a, b, c, d, e, f = self.inverse
+        m = self.inverse
+        a, b, c, d, e, f = m.a, m.b, m.c, m.d, m.e, m.f
         polygons: list[Shape] = []
         for part in parts:
             geom = Polygon(part[0], part[1:])

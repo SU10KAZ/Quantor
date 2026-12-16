@@ -313,6 +313,34 @@ describe('monolithAxisLines', () => {
 });
 
 describe('createMonolithPainter', () => {
+  it('отделяет зоны маршей и неполные рамки от вычтенных проёмов', () => {
+    const data = sampleMasks(0);
+    const marks = ['symbol', 'partial', 'stairs'].map((opening_review) => ({
+      id: opening_review,
+      element_class: 'shaft_review',
+      polygons_pt: data.elements[1]?.polygons_pt ?? [],
+      details: { opening_review, accepted: false },
+      area_m2: null,
+    }));
+    const masks = { ...data, elements: [...data.elements, ...marks] };
+    const make = (visible: boolean) =>
+      createMonolithPainter(
+        { masks, visibleLayers: { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, shaft_review: visible } },
+        { clear: true },
+      );
+    const mock = mockContext();
+    withMaskReview(make(true), { mode: 'differences', thin: false }).paint(
+      mock.context,
+      PLACEMENT,
+      1,
+      null,
+    );
+    expect(new Set(mock.fillStyles).size).toBe(3);
+    expect(mock.setLineDash.mock.calls.filter(([dash]) => dash.length)).toHaveLength(2);
+    expect(mock.setLineDash).toHaveBeenLastCalledWith([]);
+    expect(make(false).hasDifferences).toBe(false);
+  });
+
   it('рисует полигон с отверстиями через fill("evenodd") в порядке slab -> slab_hole -> column', () => {
     const mock = mockContext();
     const painter = createMonolithPainter(

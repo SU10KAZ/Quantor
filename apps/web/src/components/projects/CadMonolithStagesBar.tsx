@@ -109,7 +109,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
           className="text-accent underline"
           href={`/projects/${projectId}/building3d?source=masks&list=1&revision=${revisionId}`}
         >
-          Открыть листы, 3D и замечания
+          Приёмка КР · сверить листы с PDF и 3D
         </Link>
         {automatic && data.published_job_id && (
           <>

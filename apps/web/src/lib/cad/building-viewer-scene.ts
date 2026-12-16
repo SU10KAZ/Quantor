@@ -263,6 +263,7 @@ export const createBuildingViewer = (
         scratch.set(base ?? colors.accent);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe =
+          (!plan?.siteModel && (part === 'step' || part === 'assumed')) ||
           part === 'addition' ||
           part === 'disputed' ||
           part === 'thickening' ||
@@ -402,7 +403,10 @@ export const createBuildingViewer = (
         requestRender();
         return;
       }
-      const next = JSON.stringify(nextPlan.floors.map((spec) => spec.key).sort());
+      const next = JSON.stringify([
+        nextPlan.floors.map((spec) => spec.key).sort(),
+        nextPlan.startDirection,
+      ]);
       if (next !== signature) factor = exploded ? 1 : 0;
       groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
       attachCalc();
@@ -411,7 +415,9 @@ export const createBuildingViewer = (
       // Камера вписывается только при смене набора этажей: обновление данных вид не сбрасывает.
       if (next !== signature) {
         signature = next;
-        fit(START_DIRECTION);
+        fit(
+          nextPlan.startDirection ? new THREE.Vector3(...nextPlan.startDirection) : START_DIRECTION,
+        );
       }
     },
     setColors: (nextColors) => {

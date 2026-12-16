@@ -1,6 +1,11 @@
 'use client';
 
-import type { CadDraftHeightsRead, CadMaskSiteRead, CadSiteDraftRead } from '@quantor/api-client';
+import type {
+  CadDraftHeightsRead,
+  CadMaskSiteRead,
+  CadSiteDraftRead,
+  CadVolumeViewRead,
+} from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, cx, SegmentedControl, StatusBadge } from '@/components/ui';
@@ -37,7 +42,8 @@ interface IMaskSiteProps {
   heights?: CadDraftHeightsRead;
   zone: SiteZone;
   onZone: (zone: SiteZone) => void;
-  onOpen: (page: number) => void;
+  origins?: ReadonlyMap<string, CadVolumeViewRead>;
+  onOpen: (page: number, revision?: string) => void;
 }
 
 const legend: Record<SiteTone, string> = {
@@ -74,6 +80,7 @@ export const MaskSite = ({
   heights,
   zone,
   onZone,
+  origins,
   onOpen,
 }: IMaskSiteProps) => {
   const site = useMemo(() => withDraftHeights(original, heights), [original, heights]);
@@ -273,6 +280,10 @@ export const MaskSite = ({
                 </label>
               )}
             </div>
+          ) : origins ? (
+            <span className="text-xs text-muted">
+              Межтомовая проба · выберите уровень для сверки с исходным PDF
+            </span>
           ) : draft ? (
             <span className="text-xs text-muted">
               {draft.isolated ? 'Виды показаны отдельно' : 'Выберите уровень для сверки с PDF'}
@@ -489,7 +500,12 @@ export const MaskSite = ({
                     setPaired(!together);
                   }}
                   onClear={clear}
-                  onOpen={onOpen}
+                  onOpen={(page) => {
+                    if (!origins) return onOpen(page);
+                    const origin = origins.get(active.slab_view);
+                    if (origin && Number(origin.view.split('.')[0]) === page)
+                      onOpen(page, origin.revision_id);
+                  }}
                 />
               )}
               {active && draft && projectId && heights && activeHeight && (

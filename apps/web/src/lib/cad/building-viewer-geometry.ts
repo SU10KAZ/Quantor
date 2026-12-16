@@ -10,6 +10,7 @@ import {
   type Point2,
 } from './building3d-geometry';
 import type { SlabTone } from './building-viewer-colors';
+import type { IViewerStep } from './stair-preview';
 
 /**
  * Просмотрщик объекта (страница «3D: общий вид объекта»): чистая геометрия без DOM и без рендерера.
@@ -107,6 +108,7 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
     Partial<Pick<CadBuilding3dFloorRead, 'floor_height_mm'>>;
   /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
   readonly maskVerticals?: readonly IViewerLevel[];
+  readonly stairs?: readonly IViewerStep[];
   /** Только индикатор промежутка между планами, не высота конструкций. */
   readonly intervalTop?: number;
   readonly hideSlab?: boolean;
@@ -114,6 +116,7 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
   readonly surfaceOnly?: boolean;
 };
 export type ScenePlan = Omit<IViewerPlan, 'floors'> & {
+  readonly startDirection?: readonly [number, number, number];
   /** Площадка КР: палитра по зонам и осмотр нижних граней. */
   readonly siteModel?: boolean;
   readonly floors: readonly SceneFloor[];

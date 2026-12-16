@@ -11,9 +11,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cad_worker import monolith_handler as worker
 from app.cad_worker.handler import CadError
 from app.cad_worker.site_benchmark import benchmark
-from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
+from app.contracts.cad_monolith import (
+    MonolithDepthGroup,
+    MonolithElementFile,
+    MonolithOpeningReview,
+    MonolithPageFile,
+    MonolithPagesFile,
+    MonolithStairPair,
+)
 from app.models import DocumentRevision
-from app.services import cad_floor_joints, cad_mask_site, cad_monolith_estimates, cad_site_auto
+from app.services import (
+    cad_floor_contact,
+    cad_floor_joints,
+    cad_mask_site,
+    cad_monolith_estimates,
+    cad_site_auto,
+    cad_site_passport,
+    cad_volume_assembly,
+)
 from app.services.cad_monolith_regions import SheetRegionContext, check_plan_masks
 
 
@@ -92,6 +107,185 @@ def _fresh(page: int, first: int, count: int) -> MonolithPageFile:
 
 def _document(*pages: MonolithPageFile) -> MonolithPagesFile:
     return MonolithPagesFile(generator_version="synthetic", pages=list(pages))
+
+
+def _control_grid(page: MonolithPageFile) -> None:
+    region = page.diagnostics.region_candidates[0]
+    for axes in (page.axes, region.axes, region.building_axes["8"]):
+        assert axes
+        axes.x_pt["8/4"] = 105
+        axes.y_pt["8/D"] = 55
+    region.line_confirmed_marks.extend(["8/4", "8/D"])
+
+
+def test_plain_grid_requires_identity_and_control_axes() -> None:
+    ref = _fresh(1, 1, 1)
+    _control_grid(ref)
+    other = _fresh(2, 2, 1)
+    _control_grid(other)
+    diag = other.diagnostics
+    diag.view_fallback = "unassigned_grid"
+    local = diag.region_candidates.pop()
+    diag.axis_checks = [local]
+    local.building_axes.clear()
+    diag.view_scales.clear()
+    for axes in (local.axes, other.axes):
+        assert axes
+        axes.x_pt = {n[2:]: x + 3 for n, x in axes.x_pt.items()}
+        axes.y_pt = {n[2:]: y for n, y in axes.y_pt.items()}
+    local.line_confirmed_marks = [n[2:] for n in local.line_confirmed_marks]
+
+    def passport() -> cad_site_passport.Plan:
+        return cad_site_passport.collect(_document(ref, other), uuid4(), "b" * 64, ()).plans[2]
+
+    assert not passport().grids
+    other.sheet.title = "Корпус 8. Технический этаж на отм. +6,000"
+    assert passport().grid_anchors == [1] and passport().grids == ["8"]
+    assert cad_site_passport.collect(_document(ref, other), uuid4(), "b" * 64, ()).intermediate(
+        "8", 5000, 7000
+    ) == [2]
+    for title in ("Корпус №8 и 9", "Корпус 8, 9", "Корпус 8.1", "Корпус 8 секция 3"):
+        other.sheet.title = title
+        assert not passport().grids
+    other.sheet.title = "Корпус 8"
+    ref.sheet.title = "Корпус 9"
+    assert not passport().grids
+    ref.sheet.title = "Корпус 8"
+    assert diag.view_fallback == "unassigned_grid" and not local.building_axes
+    assert local.axes and other.axes
+    other.axes.x_pt["4"] = local.axes.x_pt["4"] = 108.26
+    assert not passport().grids
+
+
+def test_multiple_columns_must_agree_and_never_share_a_row() -> None:
+    page = _fresh(1, 3, 1)
+    ev = page.diagnostics.plan_evidence
+    assert ev and check_plan_masks(page, None)[0]
+    ev.labels_pt.append((80, 80, 100, 90))
+    for i, bounds in enumerate(ev.labels_pt):
+        mark = {"top_mm": 9000, "bounds_pt": [58 + 20 * i, 68, 82 + 20 * i, 78]}
+        ev.depth_groups.append(
+            MonolithDepthGroup.model_validate(
+                {
+                    "bounds_pt": bounds,
+                    "thickness_mm": 200,
+                    "owners": ["slab"],
+                    "rows": [{**mark, "labels": []}],
+                    "nearby": [mark],
+                }
+            )
+        )
+    ev.line_rows = []
+    assert len(cad_monolith_estimates.plan_rows(_document(page), {1})[0]) == 1
+    second = ev.depth_groups[1]
+    second.nearby[0].top_mm += 10
+    assert not cad_monolith_estimates.plan_rows(_document(page), {1})[0]
+    second.nearby[0].top_mm -= 10
+    second.owners.append("stairs")
+    assert not cad_monolith_estimates.plan_rows(_document(page), {1})[0]
+    second.owners.pop()
+    second.bounds_pt = ev.labels_pt[1] = (65, 80, 82, 90)
+    second.rows = ev.depth_groups[0].rows
+    second.nearby = ev.depth_groups[0].nearby
+    assert not cad_monolith_estimates.plan_rows(_document(page), {1})[0]
+
+
+def _volume(
+    floor: int, delta: float = 0, *, grid: str = "8", shift: float = 0
+) -> cad_volume_assembly.Volume:
+    page = _fresh(1, floor, 1)
+    _control_grid(page)
+    region = page.diagnostics.region_candidates[0]
+    for axes in (page.axes, region.axes, region.building_axes["8"]):
+        assert axes
+        axes.x_pt["8/4"] += delta
+        axes.x_pt = {grid + n[1:]: x + shift for n, x in axes.x_pt.items()}
+        axes.y_pt = {grid + n[1:]: y for n, y in axes.y_pt.items()}
+    region.building_axes = {grid: region.building_axes["8"]}
+    region.line_confirmed_marks = [grid + n[1:] for n in region.line_confirmed_marks]
+    page.diagnostics.view_scales = {f"1.{grid}": page.diagnostics.view_scales["1.8"]}
+    assert check_plan_masks(page, None)[0]
+    doc = _document(page)
+    revision = DocumentRevision(
+        id=uuid4(), document_id=uuid4(), source_filename="p.pdf", source_sha256=uuid4().hex * 2
+    )
+    digest, job = uuid4().hex * 2, uuid4()
+    rows, skipped, _ = cad_monolith_estimates.plan_rows(doc, {1})
+    preview = cad_mask_site.project_floors(doc, revision, digest, rows, skipped)
+    draft = cad_site_auto.build(doc, revision.id, job, digest)
+    assert preview and draft.scenes
+    return cad_volume_assembly.Volume(job, preview, {1: page}, draft)
+
+
+def test_volume_projection_keeps_independent_grids_and_pdf_origins() -> None:
+    low, high = _volume(2), _volume(3, shift=2)
+    other = [_volume(f, grid="9") for f in (2, 3)]
+    scenes, holds = cad_volume_assembly.assemble([*other, high, low])
+    assert not holds and [s.grid for s in scenes] == ["8", "9"]
+    first, second = scenes
+    assert not first.views.keys() & second.views.keys()
+    view = first.views[first.levels[1].view]
+    assert view.job_id == high.job and view.offset_mm == pytest.approx((200, 0))
+    x, y = view.geometry.slabs_m[0][0][0]
+    assert (x, y) == pytest.approx((11.2, -1))
+    assert view.pdf_turn == -90
+    u = (1000 * x - view.offset_mm[0]) / view.mm_per_pt
+    v = (view.offset_mm[1] - 1000 * y) / view.mm_per_pt
+    assert (v, view.size_pt[0] - u) == pytest.approx((10, 10))
+    high.draft.scenes["8"].levels[0].thickness_mm = 250
+    scenes, holds = cad_volume_assembly.assemble([low, high, *other])
+    assert [s.grid for s in scenes] == ["9"] and set(holds) == {"8"}
+
+
+def test_different_publications_can_have_the_same_local_page() -> None:
+    lower, upper = _volume(2), _volume(3)
+    scenes, holds = cad_volume_assembly.assemble([upper, lower])
+    assert not holds and len(scenes) == 1
+    scene = scenes[0]
+    assert [r.vertical_top_mm for r in scene.levels] == [8800, None]
+    assert len(scene.views) == 2 and all(v.view == "1.1" for v in scene.views.values())
+    assert lower.preview and lower.preview.floors[0].vertical_top_mm is None
+    assert not cad_volume_assembly.assemble([lower, _volume(2)])[0]
+    assert not cad_volume_assembly.assemble([lower, _volume(4)])[0]
+    assert not cad_volume_assembly.assemble([lower, _volume(3, 0.26)])[0]
+    extra = _volume(6)
+    special = extra.draft.passport.plans[1]
+    special.special = ["technical"]
+    special.marks_mm = [7500]
+    assert not cad_volume_assembly.assemble([lower, upper, extra])[0]
+    upper.draft.scenes["8"].views["1.1"].slabs_m.clear()
+    assert not cad_volume_assembly.assemble([lower, upper])[0]
+    other = _volume(3)
+    other.draft.scenes["8"].job_id = uuid4()
+    assert not cad_volume_assembly.assemble([lower, other])[0]
+    other = _volume(3)
+    other.draft.passport.grids["8"].declared = [3]
+    lower.draft.passport.grids["8"].declared = [4]
+    assert not cad_volume_assembly.assemble([lower, other])[0]
+
+
+def test_selector_binds_identity_and_rejects_duplicate_or_invalid_pages(tmp_path: Path) -> None:
+    path = tmp_path / "selection.json"
+    data = {
+        "schema": "cad_monolith.selection.v1",
+        "generator_version": "v",
+        "pdf_sha256": "a",
+        "params_sha256": "b",
+        "pages": [1, 4],
+    }
+    path.write_text(json.dumps(data))
+    assert worker._selected_plans(path, "a", "b", "v") == [1, 4]
+    for change in (
+        {"pdf_sha256": "x"},
+        {"params_sha256": "x"},
+        {"pages": [1, 1]},
+        {"pages": [True]},
+        {"pages": [4, 1]},
+        {"pages": [0]},
+    ):
+        path.write_text(json.dumps({**data, **change}))
+        with pytest.raises(CadError):
+            worker._selected_plans(path, "a", "b", "v")
 
 
 def test_fresh_projection_survives_publication(tmp_path: Path) -> None:
@@ -202,6 +396,108 @@ def test_preview_and_scene_hold_the_same_interval(cause: str) -> None:
     assert [r.vertical_top_mm for r in draft.scenes["8"].levels] == [5800, None, None]
 
 
+async def test_stair_uses_grid_rotation_and_linked_slab_tops(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    page = _fresh(1, 2, 2)
+    page.elements.append(
+        MonolithElementFile(
+            id="steps",
+            element_class="stairs",
+            details={"roi": 1},
+            polygons_pt=[[[[65, 30], [77, 30], [77, 57], [65, 57], [65, 30]]]],
+        )
+    )
+    page.diagnostics.opening_reviews.append(
+        MonolithOpeningReview(
+            kind="stairs",
+            strong_sides=0,
+            witnesses=2,
+            ring_pt=[(50, 30), (77, 30), (77, 57), (50, 57), (50, 30)],
+        )
+    )
+    page.diagnostics.stair_pairs.append(
+        MonolithStairPair(
+            axis=1,
+            lower_span_pt=(50, 62),
+            upper_span_pt=(65, 77),
+            lower_pt=list(range(57, 29, -3)),
+            upper_pt=list(range(30, 58, 3)),
+            inferred=[3, 4],
+            back_pt=18,
+        )
+    )
+    assert check_plan_masks(page, None)[0]
+    doc = _document(page)
+    revision = DocumentRevision(
+        id=uuid4(), document_id=uuid4(), source_filename="p.pdf", source_sha256="b" * 64
+    )
+    rows, skipped, _ = cad_monolith_estimates.plan_rows(doc, {1})
+    preview = cad_mask_site.project_floors(doc, revision, "c" * 64, rows, skipped)
+    assert preview
+    await cad_floor_contact.check(db_session, preview)
+    (stair,) = preview.stairs
+    assert (stair.floor, stair.top_mm, stair.accepted) == (2, 9000, False)
+    assert stair.lower_m[0][0] == pytest.approx((6.3, -5))
+    assert stair.upper_m[-1][1] == pytest.approx((6.3, -7.7))
+    assert stair.landing_m[-1] == pytest.approx((10.2, -5))
+    assert preview.floors[0].vertical_top_mm == 8800
+    preview.shapes_m["1.1"][0].append(preview.verticals_m["1.1"][0].polygons_m[0][0][::-1])
+    await cad_floor_contact.check(db_session, preview)
+    assert not preview.stairs and preview.floors[0].contact_hold
+
+
+async def test_contact_on_both_plates_including_holes(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    scenes, holds = cad_volume_assembly.assemble([_volume(f) for f in (2, 3, 4)])
+    assert not holds
+    (scene,) = scenes
+    low, middle, high = scene.levels
+    upper = scene.views[middle.view].geometry
+    lower = scene.views[low.view].geometry
+    column = lower.verticals_m[0][0]
+    # Вырез в плите 3 повторяет след колонны этажа 2. Вертикаль 3 смещена.
+    upper.slabs_m[0].append(column[::-1])
+    upper.verticals_m[0][0] = [(x + 1, y) for x, y in column]
+    await cad_floor_contact.check(db_session, scene)
+    assert low.vertical_top_mm is None and low.contact_hold
+    assert "Плита этажа 3, след 1: нет пересечения" in low.contact_hold
+    assert middle.vertical_top_mm == high.top_mm - high.thickness_mm
+    assert not cad_volume_assembly.contact_hold(scene)
+    # Нельзя вернуть высоту после отказа при повторной проверке.
+    upper.slabs_m[0].pop()
+    upper.verticals_m.append([[(x + 100, y) for x, y in column]])
+    await cad_floor_contact.check(db_session, scene)
+    assert [level.vertical_top_mm for level in scene.levels] == [None, None, None]
+    assert "Плита этажа 3, след 2" in (cad_volume_assembly.contact_hold(scene) or "")
+
+
+async def test_contact_buffer_is_not_a_substitute_for_support(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    scenes, _ = cad_volume_assembly.assemble([_volume(2), _volume(3)])
+    (scene,) = scenes
+    low, high = scene.levels
+    for level in scene.levels:
+        scene.views[level.view].geometry.slabs_m = [[[(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]]]
+    for x, right, reason in [
+        (-0.024, 1, None),
+        (-0.026, 1, "более 25 мм"),
+        (-0.020, 0, "нет пересечения"),
+        (-0.020, -0.010, "нет пересечения"),
+        (0.5, 0.5, "нет корректных"),
+    ]:
+        trial = scene.model_copy(deep=True)
+        trial.views[low.view].geometry.verticals_m = [
+            [[(x, 0.5), (right, 0.5), (right, 1), (x, 1), (x, 0.5)]]
+        ]
+        await cad_floor_contact.check(db_session, trial)
+        row = trial.levels[0]
+        if reason:
+            assert row.vertical_top_mm is None and reason in (row.contact_hold or "")
+        else:
+            assert row.vertical_top_mm == high.top_mm - high.thickness_mm
+            assert not row.contact_hold
+
+
 async def test_prisms_do_not_restore_a_held_interval(db_session: AsyncSession) -> None:
     await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
     page = _fresh(1, 1, 3)
@@ -218,6 +514,11 @@ async def test_prisms_do_not_restore_a_held_interval(db_session: AsyncSession) -
     assert result and result.floors[0].gross_m3 == pytest.approx(0.7)
     assert result.floors[1].upper_view is None
     assert result.floors[1].gap_mm is result.floors[1].gross_m3 is None
+    view = preview.floors[0].view
+    preview.verticals_m[view][0].polygons_m = [[preview.shapes_m[view][0][1]]]
+    assert await cad_floor_joints.automatic_prisms(db_session, preview) is None
+    assert preview.floors[0].contact_hold and preview.floors[0].vertical_top_mm is None
+    assert not preview.floors[1].contact_hold
 
 
 def test_axis_supplement_cannot_move_a_grid() -> None:

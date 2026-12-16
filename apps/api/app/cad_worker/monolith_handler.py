@@ -65,6 +65,7 @@ from app.services.cad_monolith_regions import (
     check_plan_masks,
     filter_page_elements_by_regions,
     load_revision_region_contexts,
+    normalize_point_from_mediabox,
     select_monolith_plan_pages,
 )
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
@@ -415,6 +416,24 @@ def _prepare_axis_scale_argv(
         "--out-dir",
         str(target_dir),
     ]
+
+
+def _selected_plans(path: Path, pdf: str, params: str, version: str) -> list[int]:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет списка планов КР")
+    data = _read_json_file(path)
+    pages = data.get("pages")
+    if (
+        data.get("schema") != "cad_monolith.selection.v1"
+        or data.get("pdf_sha256") != pdf
+        or data.get("params_sha256") != params
+        or data.get("generator_version") != version
+        or not isinstance(pages, list)
+        or any(type(n) is not int or n < 1 for n in pages)
+        or sorted(set(pages)) != pages
+    ):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверный список планов КР")
+    return pages
 
 
 def _collect_axis_scale_files(target_dir: Path, existing_pages: set[int]) -> dict[int, Path]:
@@ -908,7 +927,13 @@ def _check_line_view(page: MonolithPageFile, original: MonolithPageFile) -> None
         )
     ):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Изменился исходный линейный план")
-    if not diag.region_candidates and not diag.view_scales and not diag.plan_evidence:
+    if not (
+        diag.region_candidates
+        or diag.view_scales
+        or diag.plan_evidence
+        or diag.opening_reviews
+        or diag.stair_pairs
+    ):
         return
     if len(diag.region_candidates) != 1:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначный линейный вид")
@@ -930,6 +955,52 @@ def _check_line_view(page: MonolithPageFile, original: MonolithPageFile) -> None
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Сетка не совпадает с линейным планом")
     if diag.view_scales != {f"1.{grid}": original.scale} or diag.view_fallback:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Масштаб не совпадает с линейным планом")
+    if diag.stair_pairs:
+        zones = [m for m in diag.opening_reviews if m.kind == "stairs"]
+        if len(diag.stair_pairs) > len(zones):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет парных маршей на плане")
+        for pair in diag.stair_pairs:
+            for across in (*pair.lower_span_pt, *pair.upper_span_pt):
+                for along in (pair.lower_pt[0], pair.upper_pt[-1], pair.back_pt):
+                    u, v = normalize_point_from_mediabox(
+                        *pair.point(along, across), diag.page_size_pt, diag.rotation
+                    )
+                    if not (x <= u <= right and y <= v <= bottom):
+                        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Лестница за рамкой плана")
+            matches = [
+                zone
+                for zone in zones
+                if min(p[1 - pair.axis] for p in zone.ring_pt)
+                == min(pair.lower_span_pt[0], pair.upper_span_pt[0])
+                and max(p[1 - pair.axis] for p in zone.ring_pt)
+                == max(pair.lower_span_pt[1], pair.upper_span_pt[1])
+                and min(p[pair.axis] for p in zone.ring_pt)
+                < pair.upper_pt[len(pair.upper_pt) // 2]
+                < max(p[pair.axis] for p in zone.ring_pt)
+            ]
+            if len(matches) != 1:
+                raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначная зона лестницы")
+            zones.remove(matches[0])
+    if diag.opening_reviews:
+        slabs = [e for e in page.elements if e.element_class == "slab"]
+        if (
+            len(slabs) != 1
+            or len(slabs[0].polygons_pt) != 1
+            or diag.opening_review_failed
+            or len({tuple(m.ring_pt) for m in diag.opening_reviews}) != len(diag.opening_reviews)
+        ):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначный источник проёмов")
+        holes = slabs[0].polygons_pt[0][1:]
+        for mark in diag.opening_reviews:
+            if mark.kind == "stairs":
+                if not any(e.element_class == "stairs" for e in page.elements):
+                    raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет лестничного марша")
+            elif mark.witnesses > len(holes):
+                raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет опорных знаков проёмов")
+            for a, b in mark.ring_pt:
+                u, v = normalize_point_from_mediabox(a, b, diag.page_size_pt, diag.rotation)
+                if not (x <= u <= right and y <= v <= bottom):
+                    raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Знак проёма за рамкой плана")
 
 
 def _sync_auto_masks(out_dir: Path, document: MonolithPagesFile) -> dict[str, object]:
@@ -1061,12 +1132,28 @@ async def execute_cad_monolith(
                 raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "Требуется поиск осей КР")
             scan_dir = attempt_dir / "scan"
             scan_dir.mkdir(mode=0o700)
-            outcome = await _run_while_owned(
-                session,
-                job,
-                owner,
-                attempt,
-                _argv(
+            selector = _axis_scale_script_path()
+            root = cad_pins.generators_root(settings)
+            selection = scan_dir / "selection.json"
+            fast_scan = bool(
+                selector and root and (root / "cad_monolith/cad_monolith/pipeline.py").is_file()
+            )
+            if fast_scan:
+                scan_argv = [
+                    settings.cad_engine_python.strip(),
+                    "-I",
+                    str(selector),
+                    "--pdf",
+                    str(pdf),
+                    "--params",
+                    str(params_file),
+                    "--generators-root",
+                    str(root),
+                    "--select-plans",
+                    str(selection),
+                ]
+            else:
+                scan_argv = _argv(
                     settings,
                     source=pdf,
                     params=params_file,
@@ -1074,7 +1161,13 @@ async def execute_cad_monolith(
                     pages=None,
                     stage_mode="axes_only",
                     supports_axes_only=True,
-                ),
+                )
+            outcome = await _run_while_owned(
+                session,
+                job,
+                owner,
+                attempt,
+                scan_argv,
                 limit_seconds=float(settings.cad_total_timeout_seconds),
                 poll_interval=settings.worker_heartbeat_interval_seconds,
                 memory_limit_mb=settings.cad_max_memory_mb,
@@ -1084,8 +1177,13 @@ async def execute_cad_monolith(
             code, output = outcome
             if code != 0:
                 raise _generator_failure(code, output)
-            _, scan = _verified_output(scan_dir, None, job.payload.get("generator_version"))
-            effective_pages = sorted(p.page for p in scan.pages)
+            if fast_scan:
+                effective_pages = _selected_plans(
+                    selection, revision.source_sha256, params.sha256, params.generator_version
+                )
+            else:
+                _, scan = _verified_output(scan_dir, None, job.payload.get("generator_version"))
+                effective_pages = sorted(p.page for p in scan.pages)
             finish_phase("scan_axes")
             if not effective_pages:
                 raise CadError(ErrorCode.CAD_ENGINE_FAILED, "В PDF не найдены планы конструкций КР")
@@ -1703,6 +1801,10 @@ async def execute_cad_monolith(
             extra_qa_notes = extra_qa_notes or {}
             force_needs_review = {p.page for p in document.pages}
             for page in document.pages:
+                if (
+                    page.diagnostics.opening_reviews or page.diagnostics.stair_pairs
+                ) and page.page not in linear:
+                    raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет линейной привязки проёмов")
                 has_model, notes = check_plan_masks(page, region_contexts.get(page.page))
                 if has_model:
                     model_pages.append(page.page)
@@ -1822,6 +1924,10 @@ async def execute_cad_monolith(
     }
     if stage_mode == "auto_masks":
         result["model_pages"] = sorted(model_pages)
+        if protected_masks and protected_masks.bindings:
+            result["binding_sha256"] = protected_masks.bindings
+        if protected_masks and protected_masks.openings:
+            result["opening_reviews_sha256"] = protected_masks.openings
         # У линейных планов нет Region и отдельного файла monolith_region_axes.
         result["line_view_pages"] = sorted(
             p.page
@@ -1832,7 +1938,7 @@ async def execute_cad_monolith(
             and not p.diagnostics.line_warning
             and (ev := p.diagnostics.plan_evidence)
             and not ev.conflict
-            and ev.line_rows
+            and (ev.line_rows or ev.depth_groups)
         )
         result["legacy_view_pages"] = job.payload.get("legacy_view_pages", [])
     if axes_execution is not None:

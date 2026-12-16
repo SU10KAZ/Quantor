@@ -30,7 +30,7 @@ export const BuildingSections = ({
         ]
       : []),
     { key: 'monolith', label: 'Объёмы монолита', query: 'source=monolith' },
-    { key: 'list', label: 'Листы КР', query: 'source=masks&list=1' },
+    { key: 'list', label: 'Приёмка КР', query: 'source=masks&list=1' },
     { key: 'sheets', label: 'Конструкции по листам', query: 'source=sheets' },
   ];
   return (

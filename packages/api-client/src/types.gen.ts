@@ -2211,6 +2211,16 @@ export type CadBuilding3dWindowRead = {
  */
 export type CadBuildingMasksRead = {
     /**
+     * Assemblies
+     */
+    assemblies?: Array<CadVolumeAssemblyRead>;
+    /**
+     * Assembly Holds
+     */
+    assembly_holds?: {
+        [key: string]: string;
+    };
+    /**
      * Draft Heights
      */
     draft_heights?: {
@@ -5562,6 +5572,66 @@ export type CadMonolithAxesRead = {
 };
 
 /**
+ * CadMonolithFrame
+ *
+ * Рамка на видимой странице PDF, доли от левого верхнего угла.
+ */
+export type CadMonolithFrame = {
+    /**
+     * Bbox Norm
+     */
+    bbox_norm: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Edge Ids
+     */
+    edge_ids?: Array<string>;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id?: string | null;
+};
+
+/**
+ * CadMonolithFrameRead
+ */
+export type CadMonolithFrameRead = {
+    /**
+     * Bbox Norm
+     */
+    bbox_norm: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Edge Ids
+     */
+    edge_ids?: Array<string>;
+    /**
+     * Resolved
+     */
+    resolved?: boolean;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id?: string | null;
+};
+
+/**
  * CadMonolithJobCreate
  *
  * Постановка задания `cad_monolith`: подмножество страниц (1-based) и принудительный запуск.
@@ -5972,6 +6042,10 @@ export type CadMonolithSheetRead = {
      */
     qa_notes: Array<string>;
     /**
+     * Review Frames
+     */
+    review_frames?: Array<CadMonolithFrameRead>;
+    /**
      * Revision Id
      */
     revision_id: string;
@@ -5999,6 +6073,7 @@ export type CadMonolithSheetRead = {
  * Обновление статуса проверки и замечаний по листу монолита.
  */
 export type CadMonolithSheetUpdate = {
+    add_frame?: CadMonolithFrame | null;
     /**
      * Expected Updated At
      */
@@ -8426,6 +8501,10 @@ export type CadSlabFloorRead = {
      */
     area_m2: number;
     /**
+     * Contact Hold
+     */
+    contact_hold?: string | null;
+    /**
      * Floor
      */
     floor: number;
@@ -8529,6 +8608,10 @@ export type CadSlabPreviewRead = {
      */
     source_sha256: string;
     /**
+     * Stairs
+     */
+    stairs?: Array<CadStairRead>;
+    /**
      * Total M3
      */
     total_m3: number;
@@ -8570,6 +8653,71 @@ export type CadStageRead = {
      * Total
      */
     total: number | null;
+};
+
+/**
+ * CadStairRead
+ *
+ * Условные поверхности между этажами. Не задают вырез или толщину марша.
+ */
+export type CadStairRead = {
+    /**
+     * Accepted
+     */
+    accepted?: false;
+    /**
+     * Floor
+     */
+    floor: number;
+    /**
+     * Grid
+     */
+    grid: string;
+    /**
+     * Inferred
+     */
+    inferred: Array<number>;
+    /**
+     * Landing M
+     */
+    landing_m: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Lower M
+     */
+    lower_m: Array<[
+        [
+            number,
+            number
+        ],
+        [
+            number,
+            number
+        ]
+    ]>;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * Upper M
+     */
+    upper_m: Array<[
+        [
+            number,
+            number
+        ],
+        [
+            number,
+            number
+        ]
+    ]>;
+    /**
+     * View
+     */
+    view: string;
 };
 
 /**
@@ -9101,6 +9249,87 @@ export type CadViewRead = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadVolumeAssemblyRead
+ *
+ * Межтомовая проба. Ключи видов включают публикацию, номера листов локальны.
+ */
+export type CadVolumeAssemblyRead = {
+    /**
+     * Accepted
+     */
+    accepted?: false;
+    /**
+     * Grid
+     */
+    grid: string;
+    /**
+     * Levels
+     */
+    levels: Array<CadSlabFloorRead>;
+    /**
+     * Reference
+     */
+    reference: string;
+    /**
+     * Views
+     */
+    views: {
+        [key: string]: CadVolumeViewRead;
+    };
+};
+
+/**
+ * CadVolumeViewRead
+ *
+ * Ключ вида в исходном томе и его проекция на общие оси.
+ */
+export type CadVolumeViewRead = {
+    geometry: CadSiteViewRead;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Masks Sha256
+     */
+    masks_sha256: string;
+    /**
+     * Mm Per Pt
+     */
+    mm_per_pt: number;
+    /**
+     * Offset Mm
+     */
+    offset_mm: [
+        number,
+        number
+    ];
+    /**
+     * Pdf Sha256
+     */
+    pdf_sha256: string;
+    /**
+     * Pdf Turn
+     */
+    pdf_turn: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Size Pt
+     */
+    size_pt: [
+        number,
+        number
+    ];
+    /**
+     * View
+     */
+    view: string;
 };
 
 /**

@@ -4236,6 +4236,20 @@
       },
       "CadBuildingMasksRead": {
         "properties": {
+          "assemblies": {
+            "items": {
+              "$ref": "#/components/schemas/CadVolumeAssemblyRead"
+            },
+            "title": "Assemblies",
+            "type": "array"
+          },
+          "assembly_holds": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Assembly Holds",
+            "type": "object"
+          },
           "draft_heights": {
             "additionalProperties": {
               "$ref": "#/components/schemas/CadDraftHeightsRead"
@@ -11482,6 +11496,148 @@
         "title": "CadMonolithAxesRead",
         "type": "object"
       },
+      "CadMonolithFrame": {
+        "additionalProperties": false,
+        "description": "Рамка на видимой странице PDF, доли от левого верхнего угла.",
+        "properties": {
+          "bbox_norm": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            ],
+            "title": "Bbox Norm",
+            "type": "array"
+          },
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Comment",
+            "type": "string"
+          },
+          "edge_ids": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^\\d+:\\d+:\\d+:\\d+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Edge Ids",
+            "type": "array"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          }
+        },
+        "required": [
+          "bbox_norm",
+          "comment"
+        ],
+        "title": "CadMonolithFrame",
+        "type": "object"
+      },
+      "CadMonolithFrameRead": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox_norm": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            ],
+            "title": "Bbox Norm",
+            "type": "array"
+          },
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Comment",
+            "type": "string"
+          },
+          "edge_ids": {
+            "items": {
+              "maxLength": 80,
+              "pattern": "^\\d+:\\d+:\\d+:\\d+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Edge Ids",
+            "type": "array"
+          },
+          "resolved": {
+            "default": false,
+            "title": "Resolved",
+            "type": "boolean"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          }
+        },
+        "required": [
+          "bbox_norm",
+          "comment"
+        ],
+        "title": "CadMonolithFrameRead",
+        "type": "object"
+      },
       "CadMonolithJobCreate": {
         "additionalProperties": false,
         "description": "Постановка задания `cad_monolith`: подмножество страниц (1-based) и принудительный запуск.",
@@ -12238,6 +12394,13 @@
             "title": "Qa Notes",
             "type": "array"
           },
+          "review_frames": {
+            "items": {
+              "$ref": "#/components/schemas/CadMonolithFrameRead"
+            },
+            "title": "Review Frames",
+            "type": "array"
+          },
           "revision_id": {
             "format": "uuid",
             "title": "Revision Id",
@@ -12291,6 +12454,16 @@
       "CadMonolithSheetUpdate": {
         "description": "Обновление статуса проверки и замечаний по листу монолита.",
         "properties": {
+          "add_frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadMonolithFrame"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expected_updated_at": {
             "anyOf": [
               {
@@ -17025,6 +17198,17 @@
             "title": "Area M2",
             "type": "number"
           },
+          "contact_hold": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Hold"
+          },
           "floor": {
             "title": "Floor",
             "type": "integer"
@@ -17195,6 +17379,13 @@
             "title": "Source Sha256",
             "type": "string"
           },
+          "stairs": {
+            "items": {
+              "$ref": "#/components/schemas/CadStairRead"
+            },
+            "title": "Stairs",
+            "type": "array"
+          },
           "total_m3": {
             "title": "Total M3",
             "type": "number"
@@ -17303,6 +17494,143 @@
           "detail"
         ],
         "title": "CadStageRead",
+        "type": "object"
+      },
+      "CadStairRead": {
+        "description": "Условные поверхности между этажами. Не задают вырез или толщину марша.",
+        "properties": {
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "floor": {
+            "title": "Floor",
+            "type": "integer"
+          },
+          "grid": {
+            "title": "Grid",
+            "type": "string"
+          },
+          "inferred": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Inferred",
+            "type": "array"
+          },
+          "landing_m": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Landing M",
+            "type": "array"
+          },
+          "lower_m": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Lower M",
+            "type": "array"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "upper_m": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Upper M",
+            "type": "array"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grid",
+          "floor",
+          "view",
+          "top_mm",
+          "lower_m",
+          "upper_m",
+          "landing_m",
+          "inferred"
+        ],
+        "title": "CadStairRead",
         "type": "object"
       },
       "CadStyleHatchSignature": {
@@ -18354,6 +18682,127 @@
           "dxf_entities"
         ],
         "title": "CadViewRead",
+        "type": "object"
+      },
+      "CadVolumeAssemblyRead": {
+        "description": "Межтомовая проба. Ключи видов включают публикацию, номера листов локальны.",
+        "properties": {
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "grid": {
+            "title": "Grid",
+            "type": "string"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/CadSlabFloorRead"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "views": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadVolumeViewRead"
+            },
+            "title": "Views",
+            "type": "object"
+          }
+        },
+        "required": [
+          "grid",
+          "reference",
+          "views",
+          "levels"
+        ],
+        "title": "CadVolumeAssemblyRead",
+        "type": "object"
+      },
+      "CadVolumeViewRead": {
+        "description": "Ключ вида в исходном томе и его проекция на общие оси.",
+        "properties": {
+          "geometry": {
+            "$ref": "#/components/schemas/CadSiteViewRead"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "mm_per_pt": {
+            "title": "Mm Per Pt",
+            "type": "number"
+          },
+          "offset_mm": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Offset Mm",
+            "type": "array"
+          },
+          "pdf_sha256": {
+            "title": "Pdf Sha256",
+            "type": "string"
+          },
+          "pdf_turn": {
+            "title": "Pdf Turn",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "size_pt": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Size Pt",
+            "type": "array"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "job_id",
+          "masks_sha256",
+          "pdf_sha256",
+          "view",
+          "offset_mm",
+          "mm_per_pt",
+          "pdf_turn",
+          "size_pt",
+          "geometry"
+        ],
+        "title": "CadVolumeViewRead",
         "type": "object"
       },
       "CadVorCoverageGroupRead": {

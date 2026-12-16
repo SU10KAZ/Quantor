@@ -11,10 +11,11 @@ from cad_monolith.dimension_ticks import Control
 from cad_monolith.params import load_params
 from cad_monolith.plan_evidence import Line
 from monolith_axis_scale import Label
-from monolith_layers import Dimension, dimension_edges, dimensions
-from monolith_line_views import _levels, _title, cached_frame
+from monolith_layers import Dimension, coverage_outline, dimension_edges, dimensions
+from monolith_line_views import _depth_groups, _levels, _title, cached_frame
 from monolith_view_masks import Grid, ScaleError, _check_edges, _plan_scale, process
 from outline_control import fixture
+from outline_coverage import measure
 from shapely import Polygon, box
 from site_ortho import Render, reverse_edges
 
@@ -51,6 +52,65 @@ def test_title_and_numbered_rows_are_independent_sources() -> None:
         Line("3 эт.", labels[1].bounds),
     )
     assert not _levels(title, [*column, *labels], tag, [])
+
+
+def test_depth_groups_retain_competing_z_and_rotated_owners() -> None:
+    title = "План несущих конструкций 3 этажа на отм. +8,200"
+    tags = {Line("t=200", (20, 60, 40, 70)): 200, Line("t=200", (60, 60, 80, 70)): 200}
+    lines = [Line("+8,200", (19, 48, 41, 58)), Line("+8,200", (59, 48, 81, 58))]
+    matrix = pymupdf.Matrix(0, -1, 1, 0, 0, 100)
+    parts = {"s": [box(50, 10, 90, 90)]}
+    groups, tops = _depth_groups(title, lines, tags, parts, "s", matrix)
+    assert tops == {"3": 8200} and [g["owners"] for g in groups] == [["s"], ["s"]]
+    parts["stairs"] = [box(60, 25, 70, 35)]
+    groups, tops = _depth_groups(title, lines, tags, parts, "s", matrix)
+    assert not tops and groups[1]["owners"] == ["s", "stairs"]
+    lines[1] = Line("+8,300", lines[1].bounds)
+    groups, tops = _depth_groups(title, lines, tags, parts, "s", matrix)
+    assert not tops and groups[1]["nearby"] == [
+        {"top_mm": 8300, "bounds_pt": lines[1].bounds}
+    ]
+
+
+def test_fractional_coverage_proposes_a_ring_without_moving_the_mask() -> None:
+    result = measure(2, 150, 3, load_params(None))
+    raw, fit = result["mask"], result["review"]
+    assert isinstance(raw, dict) and isinstance(fit, dict)
+    assert result["suggested"] and result["holes"] == 1
+    assert fit["p95"] < 0.5 < raw["p95"]
+    assert fit["hole_iou"] > raw["hole_iou"]
+
+
+@pytest.mark.parametrize(
+    "defect", ["native", "resampled", "corner", "stroke", "binary"]
+)
+def test_coverage_needs_clean_native_pixels_and_matching_corners(defect: str) -> None:
+    pixels = np.full((40, 40), 255, dtype=np.uint8)
+    pixels[8:32, 8:32] = 221
+    if defect != "binary":
+        pixels[8:32, 8] = 238
+    if defect == "corner":
+        pixels[8, 8] = 221
+    if defect == "stroke":
+        pixels[17, 8] = 30
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=40, height=40)
+        image = pymupdf.Pixmap(pymupdf.csGRAY, 40, 40, pixels.tobytes(), False)
+        page.insert_image(page.rect, pixmap=image)
+        fit = coverage_outline(
+            page,
+            (0, 0, 40, 40),
+            box(8, 8, 32, 32),
+            2 if defect == "resampled" else 1,
+            200,
+            230,
+        )
+    if defect == "native":
+        assert fit and fit["accepted"] is False
+        assert isinstance(fit["rings_pt"], list)
+        assert Polygon(fit["rings_pt"][0]).bounds == (8.5, 8, 32, 32)
+    else:
+        assert fit is None
 
 
 def test_scale_cache_bound_to_pdf_and_cli(tmp_path: Path) -> None:

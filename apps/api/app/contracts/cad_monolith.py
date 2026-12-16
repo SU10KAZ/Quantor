@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime
+from itertools import pairwise
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -251,14 +252,31 @@ class MonolithSectionProof(BaseModel):
     )
 
 
-class MonolithLineRow(BaseModel):
-    """Видимые pt: подпись отметки и соседние номера этажей одной строки."""
+class MonolithLineMark(BaseModel):
+    """Подпись отметки в видимых pt."""
 
     model_config = ConfigDict(allow_inf_nan=False)
 
     top_mm: int = Field(strict=True, ge=-999999, le=999999)
     bounds_pt: tuple[float, float, float, float]
+
+
+class MonolithLineRow(MonolithLineMark):
+    """Отметка и соседние номера этажей одной строки."""
+
     labels: list[tuple[int, tuple[float, float, float, float]]]
+
+
+class MonolithDepthGroup(BaseModel):
+    """Локальный столбец над конкретной маркой толщины, даже при конфликте."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    bounds_pt: tuple[float, float, float, float]
+    thickness_mm: int = Field(strict=True, ge=10, le=9999)
+    owners: list[str]
+    rows: list[MonolithLineRow] = Field(max_length=64)
+    nearby: list[MonolithLineMark]
 
 
 class MonolithPlanEvidence(BaseModel):
@@ -278,6 +296,9 @@ class MonolithPlanEvidence(BaseModel):
     )
     line_rows: list[MonolithLineRow] = Field(
         default_factory=list, max_length=64, exclude_if=lambda v: not v
+    )
+    depth_groups: list[MonolithDepthGroup] = Field(
+        default_factory=list, max_length=32, exclude_if=lambda v: not v
     )
 
     @field_validator("floors", mode="before")
@@ -345,6 +366,63 @@ class MonolithAxisStudy(BaseModel):
     candidate_mm_per_pt: float | None = Field(gt=0, le=500)
 
 
+class MonolithOpeningReview(BaseModel):
+    """Поисковый контур на линейном плане. Не внутреннее кольцо плиты."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    kind: Literal["symbol", "partial", "stairs"]
+    ring_pt: list[tuple[float, float]] = Field(min_length=5, max_length=128)
+    strong_sides: int = Field(strict=True, ge=0, le=4)
+    witnesses: int = Field(strict=True, ge=2)
+
+    @model_validator(mode="after")
+    def check_ring(self) -> MonolithOpeningReview:
+        ring = self.ring_pt
+        if (
+            ring[0] != ring[-1]
+            or len(set(ring)) != len(ring) - 1
+            or any((x == u) == (y == v) for (x, y), (u, v) in pairwise(ring))
+            or (self.kind == "stairs" and (self.strong_sides or self.witnesses != 2))
+            or (self.kind != "stairs" and self.strong_sides < 2)
+        ):
+            raise ValueError("Недостоверный знак проёма")
+        return self
+
+
+class MonolithStairPair(BaseModel):
+    """Рёбра в направлении подъёма; восстановленные позиции только в нижнем марше."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    axis: Literal[0, 1]
+    lower_span_pt: tuple[float, float]
+    upper_span_pt: tuple[float, float]
+    lower_pt: list[float] = Field(min_length=6, max_length=32)
+    upper_pt: list[float] = Field(min_length=6, max_length=32)
+    inferred: list[int] = Field(min_length=1, max_length=19)
+    back_pt: float
+
+    @model_validator(mode="after")
+    def check_pair(self) -> MonolithStairPair:
+        low, high = self.lower_pt, self.upper_pt
+        left, right = sorted((self.lower_span_pt, self.upper_span_pt))
+        sign = 1 if low[-1] > low[0] else -1
+        if (
+            len(low) != len(high)
+            or not left[0] < left[1] <= right[0] < right[1]
+            or any((b - a) * sign <= 0 for row in (low, high[::-1]) for a, b in pairwise(row))
+            or any((self.back_pt - t) * sign <= 0 for t in (low[-1], high[0]))
+            or not 1 <= self.inferred[0] <= self.inferred[-1] < len(low) - 1
+            or self.inferred != list(range(self.inferred[0], self.inferred[-1] + 1))
+        ):
+            raise ValueError("Несогласованные марши лестницы")
+        return self
+
+    def point(self, along: float, across: float) -> tuple[float, float]:
+        return (along, across) if self.axis == 0 else (across, along)
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -361,6 +439,13 @@ class MonolithDiagnosticsFile(BaseModel):
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     slab_frames: MonolithSlabFrames | None = None
     plan_evidence: MonolithPlanEvidence | None = None
+    opening_reviews: list[MonolithOpeningReview] = Field(
+        default_factory=list, max_length=256, exclude_if=lambda v: not v
+    )
+    opening_review_failed: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
+    stair_pairs: list[MonolithStairPair] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda v: not v
+    )
     vertical_classes: dict[str, dict[str, object]] = Field(default_factory=dict)
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
     window_pt: list[float] | None = None
@@ -458,6 +543,35 @@ class CadMonolithJobRead(BaseModel):
     finished_at: datetime | None
 
 
+_FrameCoord = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
+class CadMonolithFrame(BaseModel):
+    """Рамка на видимой странице PDF, доли от левого верхнего угла."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    bbox_norm: tuple[_FrameCoord, _FrameCoord, _FrameCoord, _FrameCoord]
+    comment: str = Field(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")
+    snapshot_id: UUID | None = None
+    edge_ids: list[Annotated[str, Field(pattern=r"^\d+:\d+:\d+:\d+$", max_length=80)]] = Field(
+        default_factory=list, max_length=64
+    )
+
+    @model_validator(mode="after")
+    def check_frame(self) -> CadMonolithFrame:
+        x0, y0, x1, y1 = self.bbox_norm
+        if x0 >= x1 or y0 >= y1:
+            raise ValueError("Отметьте прямоугольную область на листе")
+        if self.edge_ids and not self.snapshot_id:
+            raise ValueError("Для рёбер PDF нужна публикация масок")
+        return self
+
+
+class CadMonolithFrameRead(CadMonolithFrame):
+    resolved: bool = False
+
+
 class CadMonolithSheetRead(BaseModel):
     """Статус конструктива и маскирования монолита по одному листу ревизии."""
 
@@ -479,6 +593,7 @@ class CadMonolithSheetRead(BaseModel):
     has_plan_region: bool = False
     ai_reviewed: bool = False
     qa_notes: list[str]
+    review_frames: list[CadMonolithFrameRead] = Field(default_factory=list)
     updated_at: datetime
 
 
@@ -593,3 +708,14 @@ class CadMonolithSheetUpdate(BaseModel):
     mask_status: Literal["ready", "needs_review", "approved"]
     expected_updated_at: datetime | None = None
     qa_notes: list[str] | None = None
+    add_frame: CadMonolithFrame | None = None
+
+    @model_validator(mode="after")
+    def check_comment(self) -> CadMonolithSheetUpdate:
+        if self.add_frame and (
+            self.mask_status != "needs_review"
+            or self.expected_updated_at is None
+            or self.qa_notes is not None
+        ):
+            raise ValueError("Укажите версию листа и статус «На проверке» без замены QA")
+        return self

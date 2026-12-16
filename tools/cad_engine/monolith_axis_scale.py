@@ -502,6 +502,37 @@ def compute_scales_for_pdf(
     }
 
 
+def select_plans(pdf: Path, root: Path, params_path: Path | None, target: Path) -> None:
+    """Ровно предикат extract_pages(pages=None), без преждевременного построения осей."""
+    sys.path.insert(0, str(root / "cad_monolith"))
+    import pymupdf
+    from cad_monolith.params import load_params
+    from cad_monolith.pipeline import sheet_kind
+    from cad_monolith.version import GENERATOR_VERSION
+
+    params = load_params(params_path)
+    with pdf.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    with pymupdf.open(pdf) as doc:
+        pages = [
+            i + 1
+            for i, page in enumerate(doc)
+            if sheet_kind(page, params)[0] is not None
+        ]
+    target.write_text(
+        json.dumps(
+            {
+                "schema": "cad_monolith.selection.v1",
+                "generator_version": GENERATOR_VERSION,
+                "pdf_sha256": digest,
+                "params_sha256": params.sha256,
+                "pages": pages,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description="Расчёт scale.json по сетке осей КР")
@@ -509,8 +540,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--generators-root", type=Path, required=True)
     parser.add_argument("--pages", type=int, nargs="+", default=None)
     parser.add_argument("--params", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, required=True)
+    outputs = parser.add_mutually_exclusive_group(required=True)
+    outputs.add_argument("--out-dir", type=Path)
+    outputs.add_argument("--select-plans", type=Path)
     ns = parser.parse_args(argv)
+    if ns.select_plans:
+        if ns.pages:
+            parser.error("--select-plans требует весь PDF")
+        select_plans(ns.pdf, ns.generators_root, ns.params, ns.select_plans)
+        return 0
     summary = compute_scales_for_pdf(
         pdf_path=ns.pdf,
         generators_root=ns.generators_root,

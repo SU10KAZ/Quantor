@@ -345,6 +345,57 @@ async def test_patch_sheet_status_and_qa_notes(
         assert invalid.status_code == 422
 
 
+async def test_frame_comments_are_scoped_to_sheet_and_survive_reopening(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    project, revision = await _seed_revision(db_session)
+    for page in (1, 2):
+        db_session.add(
+            CadMonolithSheet(
+                workspace_id=DEV_WORKSPACE_ID,
+                project_id=project.id,
+                revision_id=revision.id,
+                page_index=page,
+                sheet_kind="combined",
+                extraction_mode="vector_hatch",
+                counts={"slab": 1},
+                polygons_storage_key=f"cad/monolith/{revision.id}/p{page}.json",
+                qa_notes=["Диагностика"],
+            )
+        )
+    await db_session.commit()
+    url = _url(project.id, revision.id, "/sheets")
+    async with build_api(make_context(), settings=FLAG_ON) as api:
+        version = (await api.get(url)).json()["sheets"][0]["updated_at"]
+        body = {"mask_status": "needs_review", "expected_updated_at": version}
+        frame = {"bbox_norm": [0, 0.15, 1, 0.9], "comment": "  Пропущен проём  "}
+        for invalid in (
+            {"comment": "  "},
+            {"bbox_norm": [0, 0, 0, 1]},
+            {"bbox_norm": [0, 0, 1, 1.1]},
+            {"bbox_norm": [True, 0, 1, 1]},
+            {"resolved": True},
+        ):
+            request = {**body, "add_frame": {**frame, **invalid}}
+            assert (await api.patch(f"{url}/1", json=request)).status_code == 422
+        for text in ("  Пропущен проём  ", "Проверить край"):
+            request = {**body, "add_frame": {**frame, "comment": text}}
+            result = await api.patch(f"{url}/1", json=request)
+            assert result.is_success, result.text
+            body["expected_updated_at"] = result.json()["updated_at"]
+        first, second = (await api.get(url)).json()["sheets"]
+        assert not second["review_frames"]
+        assert first["qa_notes"] == ["Диагностика"]
+        frames = first["review_frames"]
+        assert [f["comment"] for f in frames] == ["Пропущен проём", "Проверить край"]
+        assert not any(f["resolved"] for f in frames)
+        for status in ("approved", "needs_review"):
+            result = await api.patch(f"{url}/1", json={**body, "mask_status": status})
+            assert result.is_success
+            body["expected_updated_at"] = result.json()["updated_at"]
+            assert result.json()["review_frames"] == [dict(f, resolved=True) for f in frames]
+
+
 async def test_viewer_reads_but_cannot_patch_and_foreign_workspace_is_404(
     db_session: AsyncSession,
     fake_storage: FakeObjectStorage,

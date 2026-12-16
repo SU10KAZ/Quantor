@@ -68,6 +68,9 @@ class CadMonolithSheet(TimestampMixin, Base):
     qa_notes: Mapped[list[str]] = mapped_column(
         pg.JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list
     )
+    review_frames: Mapped[list[dict[str, object]]] = mapped_column(
+        pg.JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list
+    )
 
     __table_args__ = (
         UniqueConstraint(
@@ -98,4 +101,5 @@ class CadMonolithSheet(TimestampMixin, Base):
         CheckConstraint("jsonb_typeof(counts) = 'object'", name="counts_is_object"),
         CheckConstraint("jsonb_typeof(areas_m2) = 'object'", name="areas_m2_is_object"),
         CheckConstraint("jsonb_typeof(qa_notes) = 'array'", name="qa_notes_is_array"),
+        CheckConstraint("jsonb_typeof(review_frames) = 'array'", name="review_frames_is_array"),
     )

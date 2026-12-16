@@ -98,6 +98,7 @@ COPY tools/cad_engine/site_pair_publication.py tools/cad_engine/site_cut.py tool
 COPY tools/cad_engine/site_audit.py tools/cad_engine/site_audit_text.py tools/cad_engine/site_register.py tools/cad_engine/site_ortho.py tools/cad_engine/site_elevation.py /app/tools/cad_engine/
 COPY tools/cad_engine/site_audit.html /app/tools/cad_engine/
 COPY tools/cad_engine/monolith_layers.py tools/cad_engine/monolith_line_views.py /app/tools/cad_engine/
+COPY tools/cad_engine/mask_inputs.py tools/cad_engine/monolith_opening_reviews.py tools/cad_engine/monolith_stairs.py /app/tools/cad_engine/
 COPY tools/cad_engine/site_repair.py tools/cad_engine/site_witness.py /app/tools/cad_engine/
 
 # Генераторы CAD из репозитория движка (закреплены в pins.json, раздел generators): `cad_mep` (трассы

@@ -22,12 +22,27 @@ class CadSlabFloorRead(BaseModel):
     holes: int
     # Только для показа: низ следующей плиты того же корпуса, без пропуска этажа.
     vertical_top_mm: int | None
+    contact_hold: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class CadMaskVerticalRead(BaseModel):
     id: str
     kind: str
     polygons_m: list[list[list[tuple[float, float]]]]
+
+
+class CadStairRead(BaseModel):
+    """Условные поверхности между этажами. Не задают вырез или толщину марша."""
+
+    grid: str
+    floor: int
+    view: str
+    top_mm: int
+    lower_m: list[tuple[tuple[float, float], tuple[float, float]]]
+    upper_m: list[tuple[tuple[float, float], tuple[float, float]]]
+    landing_m: list[tuple[float, float]]
+    inferred: list[int]
+    accepted: Literal[False] = False
 
 
 class CadSlabPreviewRead(BaseModel):
@@ -43,6 +58,7 @@ class CadSlabPreviewRead(BaseModel):
     # Вид → части плиты → внешнее кольцо и отверстия → точки в метрах от осей корпуса.
     shapes_m: dict[str, list[list[list[tuple[float, float]]]]]
     verticals_m: dict[str, list[CadMaskVerticalRead]]
+    stairs: list[CadStairRead] = Field(default_factory=list, exclude_if=lambda v: not v)
     excluded: dict[str, list[str]]
     by_grid_m3: dict[str, float]
     total_m3: float
@@ -133,6 +149,31 @@ class CadSiteDraftRead(BaseModel):
     site: CadMaskSiteRead
 
 
+class CadVolumeViewRead(BaseModel):
+    """Ключ вида в исходном томе и его проекция на общие оси."""
+
+    revision_id: UUID
+    job_id: UUID
+    masks_sha256: str
+    pdf_sha256: str
+    view: str
+    offset_mm: tuple[float, float]
+    mm_per_pt: float
+    pdf_turn: int
+    size_pt: tuple[float, float]
+    geometry: CadSiteViewRead
+
+
+class CadVolumeAssemblyRead(BaseModel):
+    """Межтомовая проба. Ключи видов включают публикацию, номера листов локальны."""
+
+    grid: str
+    reference: str
+    views: dict[str, CadVolumeViewRead]
+    levels: list[CadSlabFloorRead]
+    accepted: Literal[False] = False
+
+
 class CadBuildingMasksRead(BaseModel):
     project_id: UUID
     sources: list[CadMaskSourceRead]
@@ -140,6 +181,8 @@ class CadBuildingMasksRead(BaseModel):
     site: CadMaskSiteRead | None = None
     drafts: list[CadSiteDraftRead] = Field(default_factory=list)
     draft_heights: dict[str, CadDraftHeightsRead] = Field(default_factory=dict)
+    assemblies: list[CadVolumeAssemblyRead] = Field(default_factory=list)
+    assembly_holds: dict[str, str] = Field(default_factory=dict)
 
 
 class CadMonolithVolumeRead(BaseModel):
