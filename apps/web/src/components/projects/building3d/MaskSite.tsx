@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadMaskSiteRead, CadSiteDraftRead } from '@quantor/api-client';
+import type { CadDraftHeightsRead, CadMaskSiteRead, CadSiteDraftRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, cx, SegmentedControl, StatusBadge } from '@/components/ui';
@@ -9,6 +9,7 @@ import { formatElevation } from '@/lib/cad/building3d-geometry';
 import { readSiteColors, siteTokens, type SiteTone } from '@/lib/cad/building-viewer-colors';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
 import {
+  hasHeightEstimate,
   inZone,
   sharedSlab,
   siteKey,
@@ -16,18 +17,22 @@ import {
   sitePlan,
   siteZones,
   unconfirmedIntervals,
+  withDraftHeights,
   type SiteZone,
 } from '@/lib/cad/mask-site';
 import type { MaskLayer } from '@/lib/cad/slab-preview';
 import { useTheme } from '@/lib/theme';
 
 import { modelSelect, ModelViewTools } from './ModelViewTools';
+import { DraftHeightEditor } from './DraftHeightEditor';
 import { SiteLevelDetails } from './SiteLevelDetails';
 import { MaskLayerSelect, MaskPlan } from './SlabPreview';
 
 interface IMaskSiteProps {
   site: CadMaskSiteRead;
   draft?: CadSiteDraftRead;
+  projectId?: string;
+  heights?: CadDraftHeightsRead;
   zone: SiteZone;
   onZone: (zone: SiteZone) => void;
   onOpen: (page: number) => void;
@@ -41,6 +46,8 @@ const legend: Record<SiteTone, string> = {
   monolith: 'Стены и колонны',
   addition: 'Добавленные опоры',
   disputed: 'Спорные вертикали',
+  estimate: 'Гипотеза до следующей плиты',
+  edited: 'Высота задана вручную',
   thickening: 'Утолщения',
   assumed: 'Условная толщина или отметка',
   surface: 'Без толщины',
@@ -58,7 +65,16 @@ const zones = (Object.keys(siteZones) as SiteZone[]).map((value) => ({
 }));
 type Panel = 'levels' | 'layers';
 
-export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) => {
+export const MaskSite = ({
+  site: original,
+  draft,
+  projectId,
+  heights,
+  zone,
+  onZone,
+  onOpen,
+}: IMaskSiteProps) => {
+  const site = useMemo(() => withDraftHeights(original, heights), [original, heights]);
   const [panel, setPanel] = useState<Panel | null>(null);
   const contents = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<MaskLayer>('both');
@@ -68,10 +84,24 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
   const [trial, setTrial] = useState(!!site.trial);
   const [unresolved, setUnresolved] = useState(false);
   const [markIntervals, setMarkIntervals] = useState(true);
-  const intervals = useMemo(
-    () => (draft && !draft.isolated ? unconfirmedIntervals(site) : undefined),
-    [draft, site],
-  );
+  const [estimates, setEstimates] = useState(true);
+  const { intervals, candidates } = useMemo(() => {
+    const gaps = draft && !draft.isolated ? unconfirmedIntervals(site) : undefined;
+    const candidates = new Set<string>();
+    for (const row of site.levels) {
+      const k = siteKey(row);
+      const state = heights?.levels[k];
+      if (!state || !row.vertical_view) continue;
+      const count = Object.keys(state.parts_mm).length;
+      const total = site.views[row.vertical_view]?.verticals_m.length ?? 0;
+      if (count === total) gaps?.delete(k);
+      if (hasHeightEstimate(state) && count < total) {
+        candidates.add(k);
+        if (estimates) gaps?.delete(k);
+      }
+    }
+    return { intervals: gaps, candidates };
+  }, [draft, site, heights, estimates]);
   const [top, setTop] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [exploded, setExploded] = useState(false);
@@ -101,8 +131,23 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
         unresolved,
         top,
         markIntervals ? intervals : undefined,
+        heights,
+        estimates,
       ),
-    [site, zone, layer, isolated, trial, unresolved, top, peerKey, markIntervals, intervals],
+    [
+      site,
+      zone,
+      layer,
+      isolated,
+      trial,
+      unresolved,
+      top,
+      peerKey,
+      markIntervals,
+      intervals,
+      heights,
+      estimates,
+    ],
   );
   const probes = trial ? site.trial?.views : undefined;
   const tones = useMemo(() => {
@@ -119,6 +164,7 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
     active?.vertical_view && (zone === 'all' || zone === (active.vertical_zone ?? active.zone))
       ? probes?.[active.vertical_view]
       : undefined;
+  const activeHeight = active && heights?.levels[siteKey(active)];
   useEffect(() => {
     if (contents.current) contents.current.scrollTop = 0;
   }, [panel, key]);
@@ -186,16 +232,33 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
     >
       <div className="relative isolate flex min-h-64 min-w-0 flex-1 flex-col lg:min-h-0">
         <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-1 p-2 md:p-3">
-          {intervals?.size && !isolated && layer === 'both' ? (
-            <label className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded bg-surface/90 px-2 py-1 text-xs">
-              <input
-                type="checkbox"
-                className="accent-[var(--site-disputed)]"
-                checked={markIntervals}
-                onChange={(e) => setMarkIntervals(e.target.checked)}
-              />
-              Без высоты стен · {intervals.size}
-            </label>
+          {draft &&
+          layer !== 'slabs' &&
+          (candidates.size || (intervals?.size && !isolated && layer === 'both')) ? (
+            <div className="pointer-events-auto flex flex-wrap gap-1">
+              {candidates.size > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 rounded bg-surface/90 px-2 py-1 text-xs">
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--site-thickening)]"
+                    checked={estimates}
+                    onChange={(e) => setEstimates(e.target.checked)}
+                  />
+                  Пробные высоты · {candidates.size}
+                </label>
+              )}
+              {!!intervals?.size && !isolated && layer === 'both' && (
+                <label className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded bg-surface/90 px-2 py-1 text-xs">
+                  <input
+                    type="checkbox"
+                    className="accent-[var(--site-disputed)]"
+                    checked={markIntervals}
+                    onChange={(e) => setMarkIntervals(e.target.checked)}
+                  />
+                  Без высоты стен · {intervals.size}
+                </label>
+              )}
+            </div>
           ) : draft ? (
             <span className="text-xs text-muted">
               {draft.isolated ? 'Виды показаны отдельно' : 'Выберите уровень для сверки с PDF'}
@@ -415,6 +478,24 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
                   onOpen={onOpen}
                 />
               )}
+              {active && draft && projectId && heights && activeHeight && (
+                <DraftHeightEditor
+                  key={`${siteKey(active)}:${heights.inputs_sha256}:${heights.version}`}
+                  projectId={projectId}
+                  draft={draft}
+                  row={active}
+                  heights={heights}
+                  state={activeHeight}
+                  onRebuild={() => setLayer('both')}
+                />
+              )}
+              {estimates && candidates.size > 0 && layer !== 'slabs' && !active && (
+                <p className="px-4 pt-3 text-xs text-muted">
+                  <span className="mr-1 inline-block size-2 rounded-sm bg-[var(--site-thickening)]" />
+                  Оранжевые стены — гипотеза до следующей плиты. Проверьте промежуточные покрытия на
+                  PDF.
+                </p>
+              )}
               {!failed && !active && (
                 <p className="hidden px-4 pt-3 text-xs text-muted lg:block">
                   Выберите уровень здесь или на модели. Двойной щелчок откроет его отдельно.
@@ -435,31 +516,48 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
                     <h3 className="px-4 py-1.5 font-semibold">
                       {draft ? draft.title : siteZones[group]}
                     </h3>
-                    {list.map((r) => (
-                      <button
-                        type="button"
-                        key={siteKey(r)}
-                        aria-pressed={active === r}
-                        className="flex min-h-[var(--h-row)] w-full cursor-pointer items-center justify-between gap-2 px-4 py-1 text-left hover:bg-surface-muted aria-pressed:bg-accent-soft aria-pressed:text-accent"
-                        onClick={() => {
-                          setPaired(false);
-                          setKey(siteKey(r));
-                          setTop(null);
-                          setLayer('both');
-                          setSolo(!!r.separate);
-                        }}
-                      >
-                        <span>
-                          {siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}
-                          {intervals?.has(siteKey(r)) && (
-                            <span className="block text-xs text-warning">Высота на проверке</span>
-                          )}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted tabular-nums">
-                          {formatElevation(r.top_mm)} м
-                        </span>
-                      </button>
-                    ))}
+                    {list.map((r) => {
+                      const status = heights?.levels[siteKey(r)];
+                      const changed = status && Object.keys(status.parts_mm).length;
+                      return (
+                        <button
+                          type="button"
+                          key={siteKey(r)}
+                          aria-pressed={active === r}
+                          className="flex min-h-[var(--h-row)] w-full cursor-pointer items-center justify-between gap-2 px-4 py-1 text-left hover:bg-surface-muted aria-pressed:bg-accent-soft aria-pressed:text-accent"
+                          onClick={() => {
+                            setPaired(false);
+                            setKey(siteKey(r));
+                            setTop(null);
+                            setLayer('both');
+                            setSolo(!!r.separate);
+                          }}
+                        >
+                          <span>
+                            {siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}
+                            {status?.can_undo && (
+                              <span className="block text-xs text-success">
+                                {changed ? `Задано по контурам: ${changed}` : 'Есть правка'}
+                              </span>
+                            )}
+                            {candidates.has(siteKey(r)) && estimates ? (
+                              <span className="block text-xs text-warning">
+                                Пробная высота · {status?.suggested_mm} мм
+                              </span>
+                            ) : (
+                              intervals?.has(siteKey(r)) && (
+                                <span className="block text-xs text-warning">
+                                  Высота на проверке
+                                </span>
+                              )
+                            )}
+                          </span>
+                          <span className="shrink-0 text-xs text-muted tabular-nums">
+                            {formatElevation(r.top_mm)} м
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 );
               })}

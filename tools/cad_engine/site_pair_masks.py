@@ -208,6 +208,16 @@ def _rotated_samples(
     return result
 
 
+def _side_slab(primary: Polygon, other: Polygon, region: BaseGeometry) -> bool:
+    """Крупная самостоятельная заливка на том же плане — для сверки, не часть башни."""
+    return (
+        region.contains_properly(other)
+        and other.area > 0.1 * primary.area
+        and not primary.convex_hull.covers(other)
+        and primary.disjoint(other)
+    )
+
+
 def _view(
     page: pymupdf.Page,
     src: Source,
@@ -313,6 +323,8 @@ def _view(
                     "parts_m": parts(frame.project(p, raw=True)),
                     "inside_hull": hull.covers(p),
                     "complete": region.contains_properly(p),
+                    "separate_slab": anchor is not None
+                    and _side_slab(plates[0], p, region),
                     "labels": paired_depths(page_words, p, page.rotation),
                 }
                 for p in others

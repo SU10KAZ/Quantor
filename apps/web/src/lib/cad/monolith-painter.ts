@@ -25,6 +25,7 @@ export type MonolithLayerKey =
   | 'plan_roi'
   | 'slab'
   | 'slab_hole'
+  | 'shaft_review'
   | 'wall'
   | 'column'
   | 'other'
@@ -42,6 +43,14 @@ export interface IMonolithLayerStyle {
   readonly stroke: string;
   readonly swatch: string;
 }
+
+export const OPENING_REVIEW_LAYER = {
+  key: 'shaft_review',
+  label: 'Возможные проёмы',
+  fill: 'rgba(255, 202, 40, 0.55)',
+  stroke: '#a16207',
+  swatch: '#d99a00',
+} as const;
 
 /**
  * Порядок отрисовки слоёв: координатная база и область плана, затем плиты снизу, проёмы, стены и колонны поверх.
@@ -75,6 +84,7 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
     stroke: '#ea580c',
     swatch: '#ea580c',
   },
+  OPENING_REVIEW_LAYER,
   {
     key: 'wall',
     label: 'Стены',
@@ -145,6 +155,7 @@ export const DEFAULT_MONOLITH_VISIBLE_LAYERS: Readonly<Record<MonolithLayerKey, 
   plan_roi: true,
   slab: true,
   slab_hole: true,
+  shaft_review: true,
   wall: true,
   column: true,
   vertical: true,
@@ -175,6 +186,7 @@ export const classifyMonolithLayer = (elementClass: string): MonolithLayerKey =>
   const normalized = elementClass.trim().toLowerCase();
   switch (normalized) {
     case 'vertical':
+    case 'shaft_review':
     case 'zone':
     case 'unresolved_zone':
     case 'capital':
@@ -184,7 +196,6 @@ export const classifyMonolithLayer = (elementClass: string): MonolithLayerKey =>
       return 'wall';
     case 'frame':
     case 'stairs':
-    case 'shaft_review':
     case 'perimeter_review':
     case 'review':
       return 'review';
@@ -267,6 +278,7 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     plan_roi: [],
     slab: [],
     slab_hole: [],
+    shaft_review: [],
     wall: [],
     column: [],
     vertical: [],

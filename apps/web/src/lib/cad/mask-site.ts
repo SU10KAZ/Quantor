@@ -1,4 +1,10 @@
-import type { CadMaskSiteRead, CadSiteLevelRead, CadSitePatchRead } from '@quantor/api-client';
+import type {
+  CadDraftHeightsRead,
+  CadDraftLevelHeightRead,
+  CadMaskSiteRead,
+  CadSiteLevelRead,
+  CadSitePatchRead,
+} from '@quantor/api-client';
 
 import type { Point2 } from './building3d-geometry';
 import type { SlabTone } from './building-viewer-colors';
@@ -63,6 +69,29 @@ export const sharedSlab = (site: CadMaskSiteRead, active: CadSiteLevelRead) => {
   return peers.length === 1 ? peers[0] : undefined;
 };
 
+/** Общий план может повторяться, а поправки относятся к конкретной отметке. */
+export const withDraftHeights = (
+  site: CadMaskSiteRead,
+  heights?: CadDraftHeightsRead,
+): CadMaskSiteRead => {
+  if (!heights) return site;
+  return {
+    ...site,
+    levels: site.levels.map((row) => {
+      const state = heights.levels[siteKey(row)];
+      if (!state) return row;
+      return {
+        ...row,
+        thickness_mm: state.thickness_mm,
+        vertical_top_mm: state.height_mm === null ? null : row.top_mm + state.height_mm,
+      };
+    }),
+  };
+};
+
+export const hasHeightEstimate = (state?: CadDraftLevelHeightRead) =>
+  !!state?.thickness_mm && state.height_mm === null && !!state.suggested_mm;
+
 /** Границы визуальной подсказки, без присвоения высоты стенам и колоннам. */
 export const unconfirmedIntervals = (site: CadMaskSiteRead) => {
   const intervals = new Map<string, number>();
@@ -95,6 +124,8 @@ export const sitePlan = (
   unresolved = false,
   isolatedTop: number | null = null,
   intervals?: ReadonlyMap<string, number>,
+  heights?: CadDraftHeightsRead,
+  estimates = false,
 ): ScenePlan | null => {
   const probes = trial ? site.trial?.views : undefined;
   const rows = site.levels.flatMap((r) => {
@@ -137,12 +168,22 @@ export const sitePlan = (
       (zone === 'all' || (r.vertical_zone ?? r.zone) === zone)
         ? (site.views[r.vertical_view]?.verticals_m ?? [])
         : [];
-    const walls = original.map((part, i) => ({
-      part,
-      span: supports?.spans_mm?.[i],
-      extra: false,
-      disputed: false,
-    }));
+    const state = heights?.levels[siteKey(r)];
+    const guess = estimates && hasHeightEstimate(state) ? state?.suggested_mm : null;
+    const walls = original.map((part, i) => {
+      const manual = state?.parts_mm[String(i)] ?? (state?.manual ? state.height_mm : null);
+      const depth = manual ?? guess;
+      const span: [number, number] | null | undefined = depth
+        ? [r.top_mm, r.top_mm + depth]
+        : supports?.spans_mm?.[i];
+      return {
+        part,
+        span,
+        probe: manual ? ('edited' as const) : guess ? ('estimate' as const) : undefined,
+        extra: false,
+        disputed: false,
+      };
+    });
     if (original.length)
       supports?.supports?.forEach((item, i) => {
         if (item.kind === 'unresolved' && !unresolved) return;
@@ -150,6 +191,7 @@ export const sitePlan = (
           walls.push({
             part,
             span: supports.spans_mm?.[original.length + i],
+            probe: undefined,
             extra: true,
             disputed: item.kind === 'unresolved',
           });
@@ -201,13 +243,15 @@ export const sitePlan = (
       depth: depth === null ? null : depth / 1000,
       tone,
     }));
-    const maskVerticals = walls.map(({ part: [shell, ...holes], span, extra, disputed }) => ({
-      shell: ring(shell ?? []),
-      holes: holes.map(ring),
-      top: span ? (span[1] - zCenterMm) / 1000 : wallTop,
-      ...(span ? { depth: (span[1] - span[0]) / 1000 } : {}),
-      ...(extra ? { probe: disputed ? ('disputed' as const) : ('addition' as const) } : {}),
-    }));
+    const maskVerticals = walls.map(
+      ({ part: [shell, ...holes], span, extra, disputed, probe }) => ({
+        shell: ring(shell ?? []),
+        holes: holes.map(ring),
+        top: span ? (span[1] - zCenterMm) / 1000 : wallTop,
+        ...(span ? { depth: (span[1] - span[0]) / 1000 } : {}),
+        probe: extra ? (disputed ? ('disputed' as const) : ('addition' as const)) : probe,
+      }),
+    );
     const title =
       r.zone === 'tower' && r.grid
         ? `К${r.grid}`

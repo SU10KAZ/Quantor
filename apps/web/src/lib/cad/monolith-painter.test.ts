@@ -213,6 +213,9 @@ describe('classifyMonolithLayer', () => {
     expect(classifyMonolithLayer('slab')).toBe('slab');
     expect(classifyMonolithLayer('foundation')).toBe('slab');
     expect(classifyMonolithLayer('slab_hole')).toBe('slab_hole');
+    expect(classifyMonolithLayer('shaft_review')).toBe('shaft_review');
+    expect(DEFAULT_MONOLITH_VISIBLE_LAYERS.shaft_review).toBe(true);
+    expect(classifyMonolithLayer('side_slab')).toBe('slab');
     expect(classifyMonolithLayer('opening')).toBe('slab_hole');
     expect(classifyMonolithLayer('column')).toBe('column');
     expect(classifyMonolithLayer('pillar')).toBe('column');

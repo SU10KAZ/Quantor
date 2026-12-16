@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.contracts.cad_draft_heights import CadDraftHeightEvidence, CadDraftHeightsRead
 from app.contracts.cad_monolith import CadMonolithSheetRead
 
 
@@ -75,6 +76,9 @@ class CadSiteLevelRead(BaseModel):
     thickness_mm: int | None = Field(gt=0, le=10000)
     vertical_top_mm: int | None = Field(ge=-1000000, le=1000000)
     note: str = Field(max_length=256)
+    height_evidence: CadDraftHeightEvidence | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class CadSitePatchRead(BaseModel):
@@ -135,6 +139,7 @@ class CadBuildingMasksRead(BaseModel):
     preview: CadSlabPreviewRead | None
     site: CadMaskSiteRead | None = None
     drafts: list[CadSiteDraftRead] = Field(default_factory=list)
+    draft_heights: dict[str, CadDraftHeightsRead] = Field(default_factory=dict)
 
 
 class CadMonolithVolumeRead(BaseModel):

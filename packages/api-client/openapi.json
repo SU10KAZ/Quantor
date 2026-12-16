@@ -4236,6 +4236,13 @@
       },
       "CadBuildingMasksRead": {
         "properties": {
+          "draft_heights": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadDraftHeightsRead"
+            },
+            "title": "Draft Heights",
+            "type": "object"
+          },
           "drafts": {
             "items": {
               "$ref": "#/components/schemas/CadSiteDraftRead"
@@ -5733,6 +5740,271 @@
           "sheets_idle"
         ],
         "title": "CadDocumentSummaryRead",
+        "type": "object"
+      },
+      "CadDraftHeightEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "apply",
+              "undo"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "height_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Mm"
+          },
+          "inputs_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "level": {
+            "pattern": "^[1-9]\\d{0,5}\\.[1-9]\\d{0,2}:-?\\d{1,7}$",
+            "title": "Level",
+            "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 10000,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "previous_version": {
+            "minimum": 0.0,
+            "title": "Previous Version",
+            "type": "integer"
+          },
+          "source": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Source",
+            "type": "string"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          }
+        },
+        "required": [
+          "job_id",
+          "inputs_sha256",
+          "previous_version",
+          "level",
+          "action"
+        ],
+        "title": "CadDraftHeightEdit",
+        "type": "object"
+      },
+      "CadDraftHeightEvidence": {
+        "description": "Проверка двух отметок по ведомости и разрезу конкретного интервала.",
+        "properties": {
+          "clear_mm": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Clear Mm",
+            "type": "array"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "next_top_mm": {
+            "title": "Next Top Mm",
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "next_top_mm",
+          "matched",
+          "clear_mm",
+          "pages",
+          "notes"
+        ],
+        "title": "CadDraftHeightEvidence",
+        "type": "object"
+      },
+      "CadDraftHeightsRead": {
+        "properties": {
+          "inputs_sha256": {
+            "title": "Inputs Sha256",
+            "type": "string"
+          },
+          "levels": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadDraftLevelHeightRead"
+            },
+            "title": "Levels",
+            "type": "object"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputs_sha256",
+          "version",
+          "levels"
+        ],
+        "title": "CadDraftHeightsRead",
+        "type": "object"
+      },
+      "CadDraftLevelHeightRead": {
+        "properties": {
+          "can_undo": {
+            "title": "Can Undo",
+            "type": "boolean"
+          },
+          "height_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Mm"
+          },
+          "manual": {
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "next_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Label"
+          },
+          "next_thickness_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Thickness Mm"
+          },
+          "next_top_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Top Mm"
+          },
+          "parts_mm": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Parts Mm",
+            "type": "object"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "suggested_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Mm"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          }
+        },
+        "required": [
+          "thickness_mm",
+          "height_mm",
+          "manual",
+          "parts_mm",
+          "next_label",
+          "next_top_mm",
+          "next_thickness_mm",
+          "suggested_mm",
+          "can_undo",
+          "source"
+        ],
+        "title": "CadDraftLevelHeightRead",
         "type": "object"
       },
       "CadEngineStateRead": {
@@ -15950,6 +16222,16 @@
               }
             ],
             "title": "Grid"
+          },
+          "height_evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadDraftHeightEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "label": {
             "maxLength": 100,
@@ -54302,6 +54584,59 @@
           }
         },
         "summary": "Записать инженерное решение по пробной правке без изменения масок",
+        "tags": [
+          "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks/heights": {
+      "post": {
+        "operationId": "edit_cad_draft_heights",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadDraftHeightEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadDraftHeightsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Перестроить высоты пробной сборки или отменить правку уровня",
         "tags": [
           "cad-building3d"
         ]

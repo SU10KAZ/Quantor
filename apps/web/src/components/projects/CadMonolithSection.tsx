@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 import { Button, cx, Skeleton, StatusBadge, type BadgeTone } from '@/components/ui';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
+import { OPENING_REVIEW_LAYER } from '@/lib/cad/monolith-painter';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import {
   isMonolithJobActive,
@@ -27,7 +28,7 @@ export interface ICadMonolithSectionProps {
   readonly revisionId: string;
 }
 
-type MaskLayerKey = 'slab' | 'slab_hole' | 'wall' | 'column' | 'other';
+type MaskLayerKey = 'slab' | 'slab_hole' | 'shaft_review' | 'wall' | 'column' | 'other';
 
 interface IMaskLayerStyle {
   readonly key: MaskLayerKey;
@@ -52,6 +53,7 @@ const MASK_LAYERS: readonly IMaskLayerStyle[] = [
     stroke: '#ea580c',
     swatch: '#ea580c',
   },
+  OPENING_REVIEW_LAYER,
   {
     key: 'wall',
     label: 'Стены / ядра',
@@ -75,20 +77,13 @@ const MASK_LAYERS: readonly IMaskLayerStyle[] = [
   },
 ];
 
-const MASK_LAYER_BY_KEY: Readonly<Record<MaskLayerKey, IMaskLayerStyle>> = {
-  slab: MASK_LAYERS[0]!,
-  slab_hole: MASK_LAYERS[1]!,
-  wall: MASK_LAYERS[2]!,
-  column: MASK_LAYERS[3]!,
-  other: MASK_LAYERS[4]!,
-};
-
 const CANVAS_WIDTH = 640;
 const CANVAS_HEIGHT = 420;
 const CANVAS_PADDING = 16;
 
 export const classifyMaskLayer = (elementClass: string): MaskLayerKey => {
   const normalized = elementClass.trim().toLowerCase();
+  if (normalized === 'shaft_review') return normalized;
   if (normalized === 'slab_hole' || normalized.includes('hole') || normalized.includes('opening')) {
     return 'slab_hole';
   }
@@ -240,6 +235,8 @@ const ELEMENT_CLASS_LABELS: Readonly<Record<string, string>> = {
   slab: 'Плиты',
   foundation: 'Фундамент',
   slab_hole: 'Проёмы',
+  side_slab: 'Соседние части плит',
+  shaft_review: 'Возможные проёмы',
   column: 'Колонны',
   pillar: 'Пилоны',
   wall: 'Стены',
@@ -408,6 +405,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
   const [visibleLayers, setVisibleLayers] = useState<Readonly<Record<MaskLayerKey, boolean>>>({
     slab: true,
     slab_hole: true,
+    shaft_review: true,
     wall: true,
     column: true,
     other: true,
@@ -417,6 +415,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
     const counts: Record<MaskLayerKey, number> = {
       slab: 0,
       slab_hole: 0,
+      shaft_review: 0,
       wall: 0,
       column: 0,
       other: 0,
@@ -516,29 +515,29 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
       {masksQuery.data && (
         <>
           <div className="mb-[var(--s-3)] flex flex-wrap items-center gap-[var(--s-3)]">
-            {MASK_LAYERS.filter((layer) => layer.key !== 'other' || layerCounts.other > 0).map(
-              (layer) => (
-                <label
-                  key={layer.key}
-                  className="inline-flex cursor-pointer items-center gap-[var(--s-2)] text-xs text-text select-none"
-                >
-                  <input
-                    type="checkbox"
-                    checked={visibleLayers[layer.key]}
-                    onChange={() => toggleLayer(layer.key)}
-                    className="accent-accent"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-[10px] w-[10px] rounded-[2px]"
-                    style={{ backgroundColor: MASK_LAYER_BY_KEY[layer.key].swatch }}
-                  />
-                  <span>
-                    {layer.label} ({layerCounts[layer.key]})
-                  </span>
-                </label>
-              ),
-            )}
+            {MASK_LAYERS.filter(({ key }) =>
+              key === 'other' || key === 'shaft_review' ? layerCounts[key] > 0 : true,
+            ).map((layer) => (
+              <label
+                key={layer.key}
+                className="inline-flex cursor-pointer items-center gap-[var(--s-2)] text-xs text-text select-none"
+              >
+                <input
+                  type="checkbox"
+                  checked={visibleLayers[layer.key]}
+                  onChange={() => toggleLayer(layer.key)}
+                  className="accent-accent"
+                />
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-[10px] w-[10px] rounded-[2px]"
+                  style={{ backgroundColor: layer.swatch }}
+                />
+                <span>
+                  {layer.label} ({layerCounts[layer.key]})
+                </span>
+              </label>
+            ))}
           </div>
 
           <canvas

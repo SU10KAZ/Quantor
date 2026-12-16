@@ -5,14 +5,17 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import re
+import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NotRequired, TypeAlias, TypedDict
 
 import pymupdf as fitz
-from shapely import Geometry, Point, Polygon, union_all
+from shapely import Geometry, LineString, Point, Polygon, box, union_all
+from shapely.ops import polygonize
 
 Shape: TypeAlias = list[list[list[float]]]
 
@@ -30,6 +33,257 @@ def check(ok: bool, key: str) -> None:
 def rect(box: list[float]) -> Shape:
     x, y, u, v = box
     return [[[x, y], [u, y], [u, v], [x, v], [x, y]]]
+
+
+class OpeningSign(TypedDict):
+    bounds: list[float]
+    ring: list[list[float]]
+    elbow: list[float]
+    state: str
+    reasons: list[str]
+    strong_sides: int
+    witnesses: int
+
+
+def extra_openings(
+    page: fitz.Page, draft: Shape, verticals: list[Shape], known: list[list[float]]
+) -> list[OpeningSign]:
+    """Ломаный знак от угла к углу, включая узкие и смежные части одного проёма.
+
+    Ищем на листе тот же штрих, что и у ранее найденных знаков. Одна сторона
+    может прерываться дверью, общая граница рядом стоящих знаков бывает тонкой.
+    Добавляем лишь маски на проверку, не меняя кольца плиты.
+    """
+    if len(known) < 2:
+        return []
+    plate = Polygon(draft[0], draft[1:]).buffer(0.03)
+    walls = union_all([Polygon(p[0], p[1:]) for p in verticals])
+    prior = union_all([box(*bounds) for bounds in known])
+    # Ключ ребра — направление и постоянная координата в исходных pt PDF.
+    edges: dict[tuple[int, float], list[tuple[float, float, float]]] = defaultdict(list)
+    joints: dict[tuple[float, float, float], list[tuple[float, float]]] = defaultdict(
+        list
+    )
+    for path in page.get_cdrawings():
+        if path["type"] != "s" or not path["width"]:
+            continue
+        width = round(path["width"], 3)
+        for item in path["items"]:
+            if item[0] != "l":
+                continue
+            start, end = [(round(x, 2), round(y, 2)) for x, y in item[1:]]
+            if start[0] == end[0] or start[1] == end[1]:
+                k = int(start[0] == end[0])
+                lo, hi = sorted((start[k], end[k]))
+                edges[k, start[1 - k]].append((lo, hi, width))
+            else:
+                joints[*start, width].append(end)
+                joints[*end, width].append(start)
+
+    def covered(k: int, t: float, lo: float, hi: float, pen: float) -> bool:
+        end = lo
+        for a, b, w in sorted(edges.get((k, t), [])):
+            if w >= pen and a <= end + 0.03:
+                end = max(end, b)
+        return end >= hi - 0.03
+
+    strokes: dict[tuple[float, float, float, float], tuple[float, float, float]] = {}
+    witnesses: Counter[float] = Counter()
+    for (x, y, w), ends in joints.items():
+        if len(ends) != 2:
+            continue
+        (a, b), (c, d) = sorted(ends)
+        if min(c - a, abs(b - d)) < 6 * w:
+            continue
+        # Угол знака расположен вблизи одного из двух других углов рамки.
+        u, v = (x - a) / (c - a), (y - d) / (b - d)
+        if not (0 < u < 1 and 0 < v < 1 and (max(u, v) < 0.42 or min(u, v) > 0.58)):
+            continue
+        bounds = (a, min(b, d), c, max(b, d))
+        if bounds in strokes:
+            continue
+        strokes[bounds] = (x, y, w)
+        if any(
+            all(abs(i - j) < 0.05 for i, j in zip(bounds, r, strict=True))
+            for r in known
+        ):
+            witnesses[w] += 1
+    extra: list[OpeningSign] = []
+    for bounds, (x, y, w) in sorted(strokes.items()):
+        if witnesses[w] < 2:
+            continue
+        a, b, c, d = bounds
+        sides = [(0, b, a, c), (1, c, b, d), (0, d, a, c), (1, a, b, d)]
+        strong = sum(covered(*s, w * 1.25) for s in sides)
+        if strong < 2:
+            continue
+        shape = box(*bounds)
+        if strong == 2 and not all(covered(*s, w) for s in sides):
+            # Ступенчатый проём: рамка захватила бы участок плиты за уступом.
+            segments = []
+            for (axis, t), spans in edges.items():
+                if not bounds[1 - axis] <= t <= bounds[3 - axis]:
+                    continue
+                for start_pt, end_pt, pen in spans:
+                    left = max(start_pt, bounds[axis])
+                    right = min(end_pt, bounds[axis + 2])
+                    if pen <= w or left >= right:
+                        continue
+                    points = (
+                        [(left, t), (right, t)]
+                        if axis == 0
+                        else [(t, left), (t, right)]
+                    )
+                    segments.append(LineString(points))
+            faces = [
+                poly
+                for poly in polygonize(union_all(segments))
+                if poly.bounds == bounds
+                and not poly.interiors
+                and poly.contains(Point(x, y))
+            ]
+            if len(faces) != 1:
+                continue
+            shape = faces[0]
+        if (
+            not plate.covers(shape)
+            or shape.intersection(walls).area > 0.01 * shape.area
+            or shape.intersection(prior).area > 0.01 * shape.area
+        ):
+            continue
+        prior = prior.union(shape)
+        extra.append(
+            {
+                "bounds": list(bounds),
+                "ring": [list(point) for point in shape.exterior.coords],
+                "elbow": [x, y],
+                "state": "review",
+                "reasons": ["linework_symbol"],
+                "strong_sides": strong,
+                "witnesses": witnesses[w],
+            }
+        )
+    return extra
+
+
+def _floors(text: str) -> set[int]:
+    match = re.fullmatch(r"(\d{1,3})(?:\s*(-|–|и)\s*(\d{1,3}))?", text)
+    if not match:
+        return set()
+    start = int(match[1])
+    end = int(match[3] or start)
+    if not 0 < start <= end:
+        return set()
+    return {start, end} if match[2] == "и" else set(range(start, end + 1))
+
+
+def _axis_shift(
+    source: dict[str, float], centers: dict[str, list[float]], mm_per_pt: float
+) -> float | None:
+    # Дополнительный фрагмент на том же листе может повторять часть осей.
+    # Перенос задают только однозначные марки, остальные проверяют его.
+    offsets = [
+        [v - origin for v in centers[name]]
+        for name, origin in source.items()
+        if centers.get(name)
+    ]
+    anchors = [row[0] for row in offsets if len(row) == 1]
+    if len(anchors) < 3 or mm_per_pt <= 0:
+        return None
+    shift = statistics.median(anchors)
+    if any(sum(abs(v - shift) * mm_per_pt <= 25 for v in row) != 1 for row in offsets):
+        return None
+    return shift
+
+
+class OpeningPlan(TypedDict):
+    page: int
+    grid: str
+    floors: set[int]
+    axes: dict[str, list[float]]
+    tags: list[tuple[str, float, float]]
+
+
+def opening_plans(doc: fitz.Document) -> Iterator[OpeningPlan]:
+    """Планы с легендой и марками отверстий в текстовом слое того же PDF."""
+    for page in doc:
+        text = page.get_text()
+        if "Отверстие в перекрытии" not in text or "Марка отверстия" not in text:
+            continue
+        titles = re.findall(r"(?m)^Корпус (\w+)\. План ([^\n]+?) этаж", text)
+        if len(titles) != 1 or page.rotation not in (0, 90):
+            continue
+        grid, title = titles[0]
+        floors = _floors(title)
+        if not floors:
+            continue
+        matrix = page.rotation_matrix
+        # Подложка осевой марки: центр квадрата, а не центр асимметричной надписи.
+        markers = [
+            rect
+            for path in page.get_cdrawings()
+            if path["type"] == "f"
+            and (rect := fitz.Rect(path["rect"]) * matrix)
+            and 0.97 * rect.width <= rect.height <= 1.03 * rect.width
+        ]
+        axes: dict[str, list[float]] = defaultdict(list)
+        tags = []
+        for word in page.get_text("words"):
+            label = word[4]
+            bounds = fitz.Rect(*word[:4]) * matrix
+            center = (bounds.tl + bounds.br) / 2
+            if label.startswith(grid + "/"):
+                name = label[len(grid) + 1 :]
+                for marker in markers:
+                    if (
+                        center in marker
+                        and bounds.height < marker.height < 4 * bounds.height
+                    ):
+                        point = (marker.tl + marker.br) / 2
+                        axes[name].append(point.y if name.isdecimal() else point.x)
+            elif re.fullmatch(r"[А-Яа-я][А-Яа-я0-9.+]{0,12}", label):
+                tags.append((label, center.x, center.y))
+        yield OpeningPlan(
+            page=page.number + 1, grid=grid, floors=floors, axes=axes, tags=tags
+        )
+
+
+def opening_notes(
+    plans: list[OpeningPlan],
+    title: str,
+    grid: str,
+    axes_x: dict[str, float],
+    axes_y: dict[str, float],
+    mm_per_pt: float,
+    elements: list[dict[str, object]],
+) -> None:
+    """Только свидетельства для просмотра. Подпись не определяет границы выреза."""
+    match = re.search(r"несущих конструкций (.+?) этаж", title)
+    floors = _floors(match[1]) if match else set()
+    if (
+        not floors
+        or not all(k.isdecimal() for k in axes_x)
+        or any(k.isdecimal() for k in axes_y)
+    ):
+        return
+    for plan in plans:
+        if plan["grid"] != grid or floors.isdisjoint(plan["floors"]):
+            continue
+        dx = _axis_shift(axes_y, plan["axes"], mm_per_pt)
+        dy = _axis_shift(axes_x, plan["axes"], mm_per_pt)
+        if dx is None or dy is None:
+            continue
+        labels = [(s, Point(x - dx, y - dy)) for s, x, y in plan["tags"]]
+        for element in elements:
+            parts, details = element["polygons_pt"], element["details"]
+            if element["class"] != "shaft_review" or not isinstance(parts, list):
+                continue
+            shape = Polygon(parts[0][0], parts[0][1:])
+            hits = sorted({s for s, point in labels if shape.contains(point)})
+            if isinstance(details, dict) and hits:
+                details.setdefault("opening_notes", []).append(
+                    f"PDF {plan['page']}: {', '.join(hits)}"
+                )
 
 
 class Tag(TypedDict):
@@ -137,6 +391,17 @@ def partition(zones: list[Zone], tags: list[Tag], labels: list[Label]) -> list[Z
     return result
 
 
+class SnapshotPage(TypedDict):
+    page: int
+    status: str
+    sheet: dict[str, str]
+    elements: list[dict[str, object]]
+    totals: dict[str, dict[str, int]]
+    axes: dict[str, object]
+    scale: dict[str, object]
+    diagnostics: dict[str, object]
+
+
 class Sheet:
     def __init__(self, source: fitz.Page, visual: bool) -> None:
         self.page = source.number + 1
@@ -178,7 +443,7 @@ class Sheet:
         regions: list[object],
         fits: dict[str, float],
         buildings: list[str],
-    ) -> dict[str, object]:
+    ) -> SnapshotPage:
         scale = next(iter(fits.values())) if len(regions) == len(fits) == 1 else None
         return {
             "page": self.page,
@@ -370,6 +635,7 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
             and data["vertical"]["scales"] == hashes["scales"],
             "grid",
         )
+        references = list(opening_plans(doc))
         for page, marks in data["marks"]["records"].items():
             n = int(page)
             s = Sheet(doc[n - 1], False)
@@ -427,6 +693,20 @@ def prepare(manifest: Path, pdf: Path, output: Path) -> None:
             for i, m in enumerate(marks["shafts"]):
                 if m["state"] != "candidate" and i not in (alt.get("ids") or []):
                     s.add("shaft_review", [rect(m["bounds"])], index=i, diagnostics=m)
+            known = [list(Polygon(ring).bounds) for ring in draft[1:]]
+            known.extend(m["bounds"] for m in marks["shafts"])
+            for hit in extra_openings(doc[n - 1], draft, vert["vertical"], known):
+                s.add("shaft_review", [[hit["ring"]]], diagnostics=hit)
+            if grid["orientation"] == 90 and not s.rotation:
+                opening_notes(
+                    references,
+                    data["levels"]["titles"][page]["title"],
+                    g,
+                    grid["x"],
+                    grid["y"],
+                    fit["mm_per_pdf_point_fitted"],
+                    s.elements,
+                )
             for box in marks["stairs"]:
                 s.add("stairs", [rect(box)])
             conflicts: dict[tuple[int, ...], list[Shape]] = {}

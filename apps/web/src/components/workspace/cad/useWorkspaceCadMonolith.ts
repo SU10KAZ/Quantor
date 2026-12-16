@@ -141,6 +141,7 @@ export const useWorkspaceCadMonolith = ({
       plan_roi: 0,
       slab: 0,
       slab_hole: 0,
+      shaft_review: 0,
       wall: 0,
       column: 0,
       vertical: 0,

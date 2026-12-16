@@ -1,7 +1,7 @@
-import type { CadMaskSiteRead, CadSiteLevelRead } from '@quantor/api-client';
+import type { CadDraftHeightsRead, CadMaskSiteRead, CadSiteLevelRead } from '@quantor/api-client';
 import { expect, it } from 'vitest';
 
-import { sharedSlab, siteKey, sitePlan, unconfirmedIntervals } from './mask-site';
+import { sharedSlab, siteKey, sitePlan, unconfirmedIntervals, withDraftHeights } from './mask-site';
 import { extrudeLevels } from './building-viewer-geometry';
 import { buildFloor } from './building-viewer-floor';
 
@@ -73,6 +73,64 @@ it('показывает спорный интервал отдельно от �
     sitePlan(data, 'all', 'both', siteKey(lower), false, false, null, gaps)?.floors[0]?.intervalTop,
   ).toBeUndefined();
   expect(unconfirmedIntervals({ ...site, levels: [lower, { ...upper, grid: '2' }] }).size).toBe(0);
+});
+
+it('разводит ручную и пробную высоту повторного плана, не меняет невыбранные следы', () => {
+  const lower = { ...row, zone: 'tower' as const, vertical_zone: null, vertical_top_mm: null };
+  const upper = { ...lower, top_mm: 3000, thickness_mm: 200 };
+  const view = site.views['6.1']!;
+  const original = {
+    ...site,
+    levels: [lower, upper],
+    views: {
+      ...site.views,
+      '6.1': { ...view, verticals_m: [...view.verticals_m, ...view.verticals_m] },
+    },
+  };
+  const heights: CadDraftHeightsRead = {
+    version: 1,
+    inputs_sha256: 'a'.repeat(64),
+    levels: {
+      [siteKey(lower)]: {
+        thickness_mm: 250,
+        height_mm: null,
+        parts_mm: { '1': 1500 },
+        manual: false,
+        next_label: 'Этаж 2',
+        next_top_mm: 3000,
+        next_thickness_mm: 200,
+        suggested_mm: 2950,
+        can_undo: true,
+        source: '',
+      },
+    },
+  };
+  const data = withDraftHeights(original, heights);
+  const plan = sitePlan(data, 'all', 'both', null, true, false, null, undefined, heights, true)!;
+  const [a, b] = plan.floors;
+  expect(a!.maskVerticals?.map((x) => [x.probe, x.depth])).toEqual([
+    ['estimate', 2.95],
+    ['edited', 1.5],
+  ]);
+  expect(b!.maskVerticals?.every((x) => !x.depth && !x.probe)).toBe(true);
+  expect(a!.slabTop - a!.slabBottom).toBeCloseTo(0.25);
+  expect(original.levels[0]!.thickness_mm).toBeNull();
+  const geometry = buildFloor(a!, 0)!.meshes.get('edited')!.geometry;
+  geometry.computeBoundingBox();
+  expect(geometry.boundingBox!.max.y - geometry.boundingBox!.min.y).toBeCloseTo(1.5);
+  const solo = sitePlan(
+    data,
+    'all',
+    'both',
+    siteKey(lower),
+    true,
+    false,
+    null,
+    undefined,
+    heights,
+    false,
+  )!;
+  expect(solo.floors[0]!.maskVerticals?.map((x) => x.depth)).toEqual([undefined, 1.5]);
 });
 
 it('показывает перекрытие один раз и отделяет надземные стены от подземного уровня', () => {

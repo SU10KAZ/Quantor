@@ -29,7 +29,9 @@ const NUM = `${TD} text-right`;
 const CLASS_ORDER: readonly string[] = [
   'foundation',
   'slab',
+  'side_slab',
   'slab_hole',
+  'shaft_review',
   'wall',
   'core',
   'column',
@@ -39,6 +41,7 @@ const CLASS_ORDER: readonly string[] = [
 const CLASS_LABELS: Readonly<Record<string, string>> = {
   foundation: 'Фундамент',
   slab: 'Плиты',
+  side_slab: 'Соседние части плит',
   slab_hole: 'Проёмы в плите',
   wall: 'Стены',
   core: 'Ядра',

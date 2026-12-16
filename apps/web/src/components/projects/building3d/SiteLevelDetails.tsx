@@ -44,8 +44,9 @@ export const SiteLevelDetails = ({
   const candidates = vertical?.supports ?? [];
   const patches = slab?.patches?.filter((p) => p.thickness_mm !== null) ?? [];
   const elevations = [...new Set(patches.map((p) => p.top_mm))].sort((a, b) => a - b);
-  const pages = [...new Set(checks.flatMap((c) => c?.pages ?? []))];
-  const notes = [...new Set(checks.flatMap((c) => c?.notes ?? []))];
+  const sources = [...checks, active.height_evidence];
+  const pages = [...new Set(sources.flatMap((c) => c?.pages ?? []))];
+  const notes = [...new Set(sources.flatMap((c) => c?.notes ?? []))];
   const pdfLink =
     'flex min-h-[var(--h-ctl)] cursor-pointer items-center gap-1 text-accent hover:underline';
   return (
@@ -120,7 +121,10 @@ export const SiteLevelDetails = ({
         </p>
       )}
       {active.note && (draft || (!slab?.patches?.length && !vertical?.spans_mm?.some(Boolean))) && (
-        <p className="text-xs text-muted">{active.note}</p>
+        <p className="text-xs text-muted">
+          {draft && 'Исходная проверка: '}
+          {active.note}
+        </p>
       )}
       {!!(candidates.length || elevations.length || notes.length || pages.length) && (
         <details className="space-y-2 text-xs">

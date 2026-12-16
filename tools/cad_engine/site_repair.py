@@ -18,6 +18,7 @@ from site_audit import _details, _scene, _sections
 from site_contacts_check import Page, check
 from site_elevation import Storey
 from site_layers import zones
+from site_pair_publication import publication
 from site_register import Register
 from site_trials import _index
 from site_witness import (
@@ -547,7 +548,7 @@ def _reason(item: dict) -> str:
         "edge": "Выход за край или в вырез не доказывает ошибку опирания.",
         "vertical_match": "Совпадение следов не разрешает заполнить вырез.",
         "unresolved": "Назначение выреза не доказано. Контур сохранён.",
-        "island": "Нет отдельной парной марки для присоединения заливки.",
+        "island": "Принадлежность заливки основной плите не доказана.",
         "pdf_only": "Цвет не доказывает принадлежность заливки плите.",
         "projection_only": "Нет полного подтверждения белой подложки марки.",
         "no_thickness": "Нет единой местной толщины. Сохранена поверхность.",
@@ -596,6 +597,10 @@ def main() -> None:
         )
         with pymupdf.open(pdfs[book["pdf"]]) as pdf:
             result = repair(book, pdf, data, out)
+        if "pairs" in data.get("pair_scenes", {}):
+            payload = _encode(publication(data, book["inputs"]))
+            (out / "publication.json").write_bytes(payload)
+            result["publication_sha256"] = hashlib.sha256(payload).hexdigest()
         for n in book["pages"]:
             if not n.isdecimal():
                 raise ValueError("invalid_page")

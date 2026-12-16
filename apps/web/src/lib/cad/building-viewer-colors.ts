@@ -18,6 +18,8 @@ export const siteTokens = {
   monolith: '--site-wall',
   addition: '--site-addition',
   disputed: '--site-disputed',
+  estimate: '--site-thickening',
+  edited: '--site-addition',
   thickening: '--site-thickening',
   surface: '--site-surface',
   assumed: '--site-assumed',
@@ -29,7 +31,10 @@ export const siteTokens = {
   mezzanine: '--site-mezzanine',
 } as const;
 export type SiteTone = keyof typeof siteTokens;
-export type SlabTone = Exclude<SiteTone, 'monolith' | 'addition' | 'disputed'>;
+export type SlabTone = Exclude<
+  SiteTone,
+  'monolith' | 'addition' | 'disputed' | 'estimate' | 'edited'
+>;
 const FALLBACK_COLOR = 'gray';
 
 /** Цвета только из токенов темы: плита, кладка и монолит - как в 3D этажа. */

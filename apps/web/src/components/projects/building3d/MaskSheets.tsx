@@ -64,6 +64,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
           <option value="unresolved_zone">Спорные зоны</option>
           <option value="capital">Капители</option>
           <option value="shaft_review">Возможные проёмы</option>
+          <option value="side_slab">Соседние части плит</option>
           <option value="stairs">Лестницы</option>
         </select>
         <span>
@@ -116,15 +117,10 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
                 )}
               </p>
               <p>
+                {count('shaft_review') > 0 && `Возможные проёмы: ${count('shaft_review')} · `}
+                {count('side_slab') > 0 && `Соседние части плит: ${count('side_slab')} · `}
                 Зоны: {count('zone')} · Капители: {count('capital')} · Спорные:{' '}
-                {count(
-                  'review',
-                  'unresolved_zone',
-                  'stairs',
-                  'frame',
-                  'shaft_review',
-                  'perimeter_review',
-                )}
+                {count('review', 'unresolved_zone', 'stairs', 'frame', 'perimeter_review')}
               </p>
             </div>
             <Button

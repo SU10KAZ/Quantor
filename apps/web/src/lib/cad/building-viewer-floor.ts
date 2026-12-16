@@ -20,6 +20,8 @@ export type Part =
   | 'glassCandidate'
   | 'volume'
   | 'interval'
+  | 'estimate'
+  | 'edited'
   | 'addition'
   | 'disputed';
 
@@ -107,7 +109,7 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   }
   if (spec.maskVerticals?.length) {
     const height = spec.wallTop - spec.slabTop;
-    for (const kind of ['monolith', 'addition', 'disputed'] as const) {
+    for (const kind of ['monolith', 'addition', 'disputed', 'estimate', 'edited'] as const) {
       const levels = spec.maskVerticals.filter((level) => (level.probe ?? 'monolith') === kind);
       if (!levels.length) continue;
       const geometry = extrudeLevels(levels, height > 0 ? height : null);

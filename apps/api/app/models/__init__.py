@@ -8,6 +8,7 @@ from app.models.building_model import BuildingModelVersion, ModelPart, ModelStor
 from app.models.cad_ai_memory import CadReviewMemory, CadStyleMemory
 from app.models.cad_construction import CadConstructionProps, CadSheetLevels
 from app.models.cad_decision import CadDecision
+from app.models.cad_draft_height import CadDraftHeight
 from app.models.cad_facade_view import CadFacadeView
 from app.models.cad_finish_template import CadFinishTemplate
 from app.models.cad_floor_review import CadFloorReview
@@ -67,6 +68,7 @@ __all__ = [
     "BuildingModelVersion",
     "CadConstructionProps",
     "CadDecision",
+    "CadDraftHeight",
     "CadFacadeView",
     "CadFinishTemplate",
     "CadFloorReview",

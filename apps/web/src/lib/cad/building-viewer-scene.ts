@@ -276,7 +276,12 @@ export const createBuildingViewer = (
                 : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base ?? colors.accent);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
-        const probe = part === 'addition' || part === 'disputed' || part === 'thickening';
+        const probe =
+          part === 'addition' ||
+          part === 'disputed' ||
+          part === 'thickening' ||
+          part === 'estimate' ||
+          part === 'edited';
         if (selected && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.28 : 1);
         else if (hovered && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.18 : 0.55);
         mesh.material.color.copy(scratch);
@@ -287,6 +292,7 @@ export const createBuildingViewer = (
               ? GLASS_CANDIDATE_OPACITY
               : 1;
         if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
+        else if (part === 'estimate') opacity = dimmed ? 0.2 : selected || hovered ? 0.85 : 0.58;
         else if (part === 'volume')
           opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
         else if (dimmed) opacity = Math.min(opacity, 0.3);

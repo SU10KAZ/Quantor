@@ -248,6 +248,16 @@ def _scene(
         for i, component in enumerate(evidence.get("other_contours", [])):
             if not component["inside_hull"]:
                 book.checks["outside_scope"] += 1
+                if component.get("separate_slab"):
+                    shape = back(geometry(component["parts_m"]), origin, book.sheet(n))
+                    book.layer(key, "held", shape)
+                    book.add(
+                        key,
+                        "island",
+                        "Соседняя секция: проверить отдельно, не переносить толщину",
+                        shape.bounds,
+                        target=f"part/{i}",
+                    )
                 continue
             shape = back(geometry(component["parts_m"]), origin, book.sheet(n))
             book.layer(key, "held", shape)

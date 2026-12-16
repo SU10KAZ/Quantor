@@ -52,6 +52,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   const selected = items[at];
   const links = selected ? maskLinks(selected) : [];
   const reason = selected?.details?.reason;
+  const notes = selected?.details?.opening_notes;
   const choose = (id: string) => {
     onFocusMask?.(id);
     onFitMask?.(id);
@@ -143,6 +144,16 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       </div>
       {typeof reason === 'string' && Object.hasOwn(reasons, reason) && (
         <span>{reasons[reason]}</span>
+      )}
+      {selected?.element_class === 'shaft_review' && (
+        <p className="text-xs text-muted [overflow-wrap:anywhere]">
+          {selected.details?.opening_review === 'location_confirmed'
+            ? 'Расположение проёма подтверждено.'
+            : 'Возможный проём.'}{' '}
+          Не вычтен из плиты.
+          {Array.isArray(notes) &&
+            ` Подписи внутри контура: ${notes.filter((s) => typeof s === 'string').join(' · ')}`}
+        </p>
       )}
       {selected?.details?.state === 'ambiguous_intersection' && (
         <span className="text-warning">Пересечение соседних зон. Толщина не назначена.</span>

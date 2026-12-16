@@ -25,6 +25,7 @@ from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad_ai_coordination import AiCoordinationStart, AiCoordinationStarted
 from app.contracts.cad_building3d import CadBuilding3dRead
+from app.contracts.cad_draft_heights import CadDraftHeightEdit, CadDraftHeightsRead
 from app.contracts.cad_floor_check import (
     CadFloorCheckRead,
     CadFloorReviewCreate,
@@ -42,6 +43,7 @@ from app.services import (
     cad,
     cad_axis_coordination_jobs,
     cad_building3d_assembly,
+    cad_draft_heights,
     cad_floor_check,
     cad_floor_sections,
     cad_floor_text,
@@ -101,7 +103,40 @@ async def read_cad_building_masks(
     )
     if project is None:
         raise not_found("Проект")
-    return await cad_mask_import.building(session, storage, project)
+    building = await cad_mask_import.building(session, storage, project)
+    for draft in building.drafts:
+        building.draft_heights[draft.key] = await cad_draft_heights.read(session, project, draft)
+    return building
+
+
+@router.post(
+    "/projects/{project_id}/cad/building3d/masks/heights",
+    operation_id="edit_cad_draft_heights",
+    summary="Перестроить высоты пробной сборки или отменить правку уровня",
+    dependencies=[require(Permission.PROJECT_UPDATE), require(Permission.DOCUMENT_READ)],
+)
+async def edit_cad_draft_heights(
+    project_id: uuid.UUID,
+    body: CadDraftHeightEdit,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> CadDraftHeightsRead:
+    if (
+        context.credential is not CredentialKind.SESSION
+        or context.principal.kind is not UserKind.HUMAN
+    ):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, "Требуется сеанс инженера")
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    result = await cad_draft_heights.edit(
+        session, storage, project, context.principal.user_id, body
+    )
+    await session.commit()
+    return result
 
 
 @router.get(

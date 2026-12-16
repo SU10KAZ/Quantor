@@ -61,7 +61,7 @@ export interface IViewerLevel {
   readonly top: number;
   /** Перепад в пробе КР: null — только поверхность; отсутствие — толщина этажа. */
   readonly depth?: number | null;
-  readonly probe?: 'addition' | 'disputed' | 'thickening';
+  readonly probe?: 'addition' | 'disputed' | 'thickening' | 'estimate' | 'edited';
   readonly tone?: SlabTone;
 }
 

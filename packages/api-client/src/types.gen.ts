@@ -2211,6 +2211,12 @@ export type CadBuilding3dWindowRead = {
  */
 export type CadBuildingMasksRead = {
     /**
+     * Draft Heights
+     */
+    draft_heights?: {
+        [key: string]: CadDraftHeightsRead;
+    };
+    /**
      * Drafts
      */
     drafts?: Array<CadSiteDraftRead>;
@@ -2923,6 +2929,144 @@ export type CadDocumentSummaryRead = {
      * Sheets Total
      */
     sheets_total: number;
+};
+
+/**
+ * CadDraftHeightEdit
+ */
+export type CadDraftHeightEdit = {
+    /**
+     * Action
+     */
+    action: 'apply' | 'undo';
+    /**
+     * Height Mm
+     */
+    height_mm?: number | null;
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Level
+     */
+    level: string;
+    /**
+     * Parts
+     */
+    parts?: Array<number> | null;
+    /**
+     * Previous Version
+     */
+    previous_version: number;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+};
+
+/**
+ * CadDraftHeightEvidence
+ *
+ * Проверка двух отметок по ведомости и разрезу конкретного интервала.
+ */
+export type CadDraftHeightEvidence = {
+    /**
+     * Clear Mm
+     */
+    clear_mm: Array<number>;
+    /**
+     * Matched
+     */
+    matched: boolean;
+    /**
+     * Next Top Mm
+     */
+    next_top_mm: number;
+    /**
+     * Notes
+     */
+    notes: Array<string>;
+    /**
+     * Pages
+     */
+    pages: Array<number>;
+};
+
+/**
+ * CadDraftHeightsRead
+ */
+export type CadDraftHeightsRead = {
+    /**
+     * Inputs Sha256
+     */
+    inputs_sha256: string;
+    /**
+     * Levels
+     */
+    levels: {
+        [key: string]: CadDraftLevelHeightRead;
+    };
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
+ * CadDraftLevelHeightRead
+ */
+export type CadDraftLevelHeightRead = {
+    /**
+     * Can Undo
+     */
+    can_undo: boolean;
+    /**
+     * Height Mm
+     */
+    height_mm: number | null;
+    /**
+     * Manual
+     */
+    manual: boolean;
+    /**
+     * Next Label
+     */
+    next_label: string | null;
+    /**
+     * Next Thickness Mm
+     */
+    next_thickness_mm: number | null;
+    /**
+     * Next Top Mm
+     */
+    next_top_mm: number | null;
+    /**
+     * Parts Mm
+     */
+    parts_mm: {
+        [key: string]: number;
+    };
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Suggested Mm
+     */
+    suggested_mm: number | null;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number | null;
 };
 
 /**
@@ -7868,6 +8012,7 @@ export type CadSiteLevelRead = {
      * Grid
      */
     grid: string | null;
+    height_evidence?: CadDraftHeightEvidence | null;
     /**
      * Label
      */
@@ -28582,6 +28727,36 @@ export type ReviewCadFloorTrialResponses = {
 };
 
 export type ReviewCadFloorTrialResponse = ReviewCadFloorTrialResponses[keyof ReviewCadFloorTrialResponses];
+
+export type EditCadDraftHeightsData = {
+    body: CadDraftHeightEdit;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks/heights';
+};
+
+export type EditCadDraftHeightsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type EditCadDraftHeightsError = EditCadDraftHeightsErrors[keyof EditCadDraftHeightsErrors];
+
+export type EditCadDraftHeightsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadDraftHeightsRead;
+};
+
+export type EditCadDraftHeightsResponse = EditCadDraftHeightsResponses[keyof EditCadDraftHeightsResponses];
 
 export type ListCadMonolithVolumesData = {
     body?: never;

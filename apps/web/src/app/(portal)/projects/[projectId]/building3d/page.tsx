@@ -207,6 +207,8 @@ const Building3dPage = ({ params }: IPageProps) => {
                 key={`${site.job_id}:${draft?.key ?? 'site'}:${zone ?? 'all'}`}
                 site={site}
                 draft={draft}
+                projectId={projectId}
+                heights={draft ? masks.data?.draft_heights?.[draft.key] : undefined}
                 zone={
                   zone === 'underground' || zone === 'podium' || zone === 'tower' ? zone : 'all'
                 }

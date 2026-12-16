@@ -12,9 +12,56 @@ from site_pair_masks import (
     _cutouts,
     _parity,
     _placement,
+    _side_slab,
     _thickness,
     _wall_marks,
 )
+from site_pair_publication import Caption, side_levels, side_masks
+
+
+def test_side_slab_requires_schedule_and_own_mark_and_keeps_raw_holes() -> None:
+    src: Source = {
+        "page": 2,
+        "size_pt": (500, 300),
+        "bounds": [0, 0, 1, 1],
+        "rotation": 90,
+        "mm_per_pt": 20,
+        "offset_mm": (0, 5000),
+        "residual_mm": 0,
+        "role": "slab",
+        "marks": [3000, 6000],
+    }
+    title = "Плиты на отм. +3,000 и +6,000"
+    schedule: Caption = {"page": 1, "target": 2, "quote": title}
+    assert side_levels(src, title, schedule, [(6000, 200)]) == {3000: None, 6000: 200}
+    assert not side_levels(src, title, None, [])
+    assert not side_levels(src, "Плита +3,000", schedule, [])
+    assert side_levels(src, title, schedule, [(6000, 200), (6000, 250)])[6000] is None
+    part = {
+        "parts_m": [
+            [
+                list(box(0, 0, 5, 5).exterior.coords),
+                list(box(1, 1, 2, 2).exterior.coords),
+            ]
+        ],
+        "inside_hull": False,
+        "complete": True,
+        "separate_slab": True,
+        "labels": [(6000, 200)],
+    }
+    (mask,) = side_masks("2.1", src, {"other_contours": [part]})
+    assert mask["id"] == "2.1:side:1"
+    outer, hole = mask["polygons_pt"][0]
+    assert (250, 500) in outer and (200, 450) in hole
+
+
+def test_side_slab_is_not_a_void_or_clipped_fragment() -> None:
+    region = box(-1, -1, 21, 21)
+    primary = box(0, 0, 10, 10) - box(1, 1, 8, 8)
+    assert _side_slab(primary, box(0, 10.1, 20, 20), region)
+    assert not _side_slab(primary, box(2, 2, 7, 7), region)
+    assert not _side_slab(primary, box(0, 11, 20, 22), region)
+    assert not _side_slab(primary, box(11, 11, 12, 12), region)
 
 
 def test_touching_loop_and_hole_keep_pdf_even_odd_semantics() -> None:
