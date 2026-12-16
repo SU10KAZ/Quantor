@@ -56,8 +56,15 @@ const Building3dPage = ({ params }: IPageProps) => {
   const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
-  const site = masks.data?.site;
-  const zone = searchParams.get('zone');
+  const drafts = masks.data?.drafts ?? [];
+  const draftKey = searchParams.get('draft');
+  const draft = draftKey
+    ? drafts.find((item) => item.key === draftKey)
+    : masks.data?.site
+      ? undefined
+      : drafts[0];
+  const site = draft?.site ?? masks.data?.site;
+  const zone = draft ? 'all' : searchParams.get('zone');
   const showSite = Boolean(site && !(preview && searchParams.has('grid')));
   const hasSources = Boolean(masks.data?.sources.length);
   const showMasks =
@@ -155,6 +162,28 @@ const Building3dPage = ({ params }: IPageProps) => {
               Не удалось проверить срез масок КР. Проверьте ревизию PDF или повторите расчёт.
             </p>
           )}
+          {showMasks && !showList && showSite && drafts.length > 0 && (
+            <label className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1 text-sm">
+              Сборка
+              <select
+                className="h-10 min-w-0 flex-1 bg-surface font-medium text-text md:max-w-md"
+                value={draft?.key ?? ''}
+                onChange={(e) =>
+                  router.replace(
+                    `${pathname}?source=masks${e.target.value ? `&draft=${e.target.value}` : ''}`,
+                    { scroll: false },
+                  )
+                }
+              >
+                {masks.data?.site && <option value="">Общая модель</option>}
+                {drafts.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {quantities ? (
             <MonolithVolumes
               key={projectId}
@@ -164,7 +193,9 @@ const Building3dPage = ({ params }: IPageProps) => {
           ) : choosing || (showMasks && masks.isPending) ? (
             <SkeletonRows rows={6} />
           ) : showMasks ? (
-            masks.isError ? null : showList && masks.data && hasSources ? (
+            masks.isError ? null : draftKey && !draft ? (
+              <EmptyState title="Сборка недоступна для текущих масок. Откройте «3D-модель»." />
+            ) : showList && masks.data && hasSources ? (
               <MaskSheets
                 sources={masks.data.sources}
                 revision={searchParams.get('revision')}
@@ -173,8 +204,9 @@ const Building3dPage = ({ params }: IPageProps) => {
               />
             ) : showSite && site ? (
               <MaskSite
-                key={`${site.job_id}:${zone ?? 'all'}`}
+                key={`${site.job_id}:${draft?.key ?? 'site'}:${zone ?? 'all'}`}
                 site={site}
+                draft={draft}
                 zone={
                   zone === 'underground' || zone === 'podium' || zone === 'tower' ? zone : 'all'
                 }

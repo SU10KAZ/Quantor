@@ -188,6 +188,53 @@ def _lines_of(page: pymupdf.Page) -> list[Line]:
     return result
 
 
+_SLAB_TITLE = re.compile(
+    r"^схема расположения (фундаментных плит|плит(?:ы)? (?:перекрыти[яй]|покрыти[яй]))\b",
+    re.IGNORECASE,
+)
+
+
+def slab_title(text: str) -> tuple[str, str] | None:
+    """Запасной заголовок из PDF для уже отобранного плана. Штамп бывает усечён."""
+    titles: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if re.match(
+            r"^(ведомость (?:графической|рабочих|листов|чертежей)|"
+            r"схема расположения вертикальных|план вертикальных)\b",
+            line,
+            re.IGNORECASE,
+        ):
+            return None
+        if match := _SLAB_TITLE.match(line):
+            titles[line] = (
+                "foundation" if match[1].lower().startswith("фунд") else "horizontal"
+            )
+    if not titles:
+        return None
+    title = max(titles, key=len)
+    if (
+        len(title) > 250
+        or title.count("(") != title.count(")")
+        or not all(title.startswith(t) for t in titles)
+    ):
+        return None
+    if titles[title] == "horizontal" and not re.search(
+        r"\bотм\.\s*[+−-]\d{1,3}[.,]\d{3}(?!\d)", title, re.IGNORECASE
+    ):
+        return None
+    return titles[title], title
+
+
+def composite_marks(text: str) -> bool:
+    """Повторяемые серии — подсказка о формате осей, не подтверждение сетки."""
+    families: dict[tuple[str, str], set[str]] = {}
+    for word in text.split():
+        if match := re.fullmatch(r"([А-ЯA-Z]{1,3}/?)([0-9]{1,3})([₀-₉]{1,3})", word):
+            families.setdefault((match[1], match[3]), set()).add(match[2])
+    return sum(len(numbers) >= 3 for numbers in families.values()) >= 2
+
+
 def process(
     pdf: pymupdf.Document,
     page: pymupdf.Page,
@@ -554,6 +601,7 @@ def main() -> None:
         str(Path(__file__).resolve().parent),
         str(args.generators / "cad_monolith"),
     ]
+    import monolith_axis_series as series
     import pymupdf
     from cad_monolith import line_plans
     from cad_monolith.params import load_params
@@ -586,6 +634,17 @@ def main() -> None:
                 raise ValueError("different_page_geometry")
             if line_plans.is_line_plan(page):
                 continue
+            sheet = record["sheet"]
+            original = pages[n]
+            fallback = None
+            if (
+                not sheet["kind"]
+                and original["status"] == "sheet_kind_unknown"
+                and not original["elements"]
+            ):
+                fallback = slab_title(page.get_text())
+                if fallback:
+                    sheet = {**sheet, "kind": fallback[0], "title": fallback[1]}
             try:
                 updated, candidate, known = process(
                     pdf,
@@ -593,14 +652,65 @@ def main() -> None:
                     params,
                     diag["region_candidates"],
                     exclusions[str(n)],
-                    record["sheet"]["kind"],
-                    empty_sheet=not pages[n]["elements"]
-                    and pages[n]["status"] in ("no_plan", "scale_unconfirmed"),
-                    title=str(record["sheet"].get("title") or ""),
+                    sheet["kind"],
+                    empty_sheet=fallback is not None
+                    or (
+                        not original["elements"]
+                        and original["status"] in ("no_plan", "scale_unconfirmed")
+                    ),
+                    title=str(sheet.get("title") or ""),
                     legacy=n in args.legacy_pages,
                 )
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
-                pages[n]["diagnostics"]["view_fallback"] = str(error)[:100]
+                reason = str(error)[:100]
+                if (
+                    reason == "no_view_masks"
+                    and not original["elements"]
+                    and composite_marks(page.get_text())
+                ):
+                    reason = "composite_axis_marks"
+                    # Лист без классификации мог не получить геометрию в первом проходе.
+                    # Размеры и поворот axes уже сверены с этой страницей PDF выше.
+                    original["diagnostics"].update(
+                        rotation=diag["rotation"], page_size_pt=diag["page_size_pt"]
+                    )
+                    regions = series.split_columns(
+                        page,
+                        [
+                            (v["roi"], v["bounds_norm"])
+                            for v in diag["region_candidates"]
+                        ],
+                    )
+                    printed = [
+                        int(m[1])
+                        for m in re.finditer(
+                            params.text("printed_scale_regex"), page.get_text()
+                        )
+                    ]
+                    regions = series.exclusive_columns(page, regions, printed)
+                    windows = [window(page, bounds) for _, bounds in regions]
+                    original["diagnostics"]["axis_series"] = [
+                        {
+                            "roi": roi,
+                            "bounds_norm": bounds,
+                            "title": heading,
+                            "series": [asdict(s) for s in found],
+                            "candidate_mm_per_pt": series.scale_candidate(
+                                found, printed
+                            ),
+                        }
+                        for (roi, bounds), found, heading in zip(
+                            regions,
+                            series.inspect(page, windows),
+                            series.headings(page, windows),
+                            strict=True,
+                        )
+                        if found
+                    ]
+                original["diagnostics"]["view_fallback"] = reason
+                if fallback:
+                    original["sheet"].update(kind=fallback[0], title=fallback[1])
+                    original["status"] = "no_plan"
             else:
                 if candidate is not None:
                     candidates[n] = candidate
@@ -614,7 +724,7 @@ def main() -> None:
                 pages[n] = {
                     **updated,
                     "page": n,
-                    "sheet": {**record["sheet"], "mode": mode},
+                    "sheet": {**sheet, "mode": mode},
                 }
         grids = section_grids(
             [

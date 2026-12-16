@@ -91,6 +91,11 @@ ENV CAD_ENGINE_HOME=/opt/cad-engine \
 # Runner и pins лежат рядом: runner читает pins.json из своего каталога.
 COPY tools/cad_engine/quantor_cad_runner.py tools/cad_engine/pins.json ${CAD_ENGINE_HOME}/runner/
 COPY tools/cad_engine/plan_review.py tools/cad_engine/slab_inputs.py tools/cad_engine/mask_inputs.py ${CAD_ENGINE_HOME}/runner/
+COPY tools/cad_engine/site_contacts_check.py ${CAD_ENGINE_HOME}/runner/
+COPY tools/cad_engine/site_pair_masks.py tools/cad_engine/site_contacts_check.py tools/cad_engine/site_sections.py tools/cad_engine/site_layers.py tools/cad_engine/site_trials.py /app/tools/cad_engine/
+COPY tools/cad_engine/site_audit.py tools/cad_engine/site_audit_text.py tools/cad_engine/site_register.py tools/cad_engine/site_ortho.py tools/cad_engine/site_elevation.py /app/tools/cad_engine/
+COPY tools/cad_engine/site_audit.html /app/tools/cad_engine/
+COPY tools/cad_engine/site_repair.py tools/cad_engine/site_witness.py /app/tools/cad_engine/
 
 # Генераторы CAD из репозитория движка (закреплены в pins.json, раздел generators): `cad_mep` (трассы
 # и зоны, ADR-0036 п. 8) и `cad_walls` (конструкции кладки и монолита, ADR-0038; 3D DXF, ADR-0039).
@@ -126,7 +131,7 @@ RUN chmod a=rX ${CAD_ENGINE_HOME} ${CAD_MODEL_HOME} \
 # Код API (/app: app, alembic, pins, deploy) - последним слоем. При сборке поверх самого образа API
 # (publish.yml, без API_DEPS_IMAGE) это повтор тех же файлов поверх них.
 COPY --link --from=api-code /app/ /app/
-COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py tools/cad_engine/monolith_site_contacts.py /app/tools/cad_engine/
+COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_axis_series.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py tools/cad_engine/monolith_site_contacts.py /app/tools/cad_engine/
 
 ENV CAD_ENGINE_PYTHON=${CAD_ENGINE_HOME}/venv/bin/python \
     CAD_ENGINE_RUNNER=${CAD_ENGINE_HOME}/runner/quantor_cad_runner.py \

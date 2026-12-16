@@ -1,0 +1,496 @@
+"""Паспорт одной ревизии КР до сборки. Свидетельство не создаёт геометрию."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+from collections.abc import Sequence
+from itertools import combinations
+from statistics import median
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from app.contracts.cad_floor_check import CadFloorTextRead
+from app.contracts.cad_monolith import MonolithAxisStudy, MonolithPagesFile
+from app.contracts.cad_slab_preview import CadSlabFloorRead
+from app.services import cad_floor_text, cad_mask_site
+from app.services.calc.adapters.recognized import parse_stamp
+
+_NUMBER = r"([+−-]?\d{1,3})\s*(?:-?\s*(?:го|й|ый|ой|м))?"
+_FLOORS = re.compile(
+    rf"(?<![\w.,+−-]){_NUMBER}(?:\s*(по|и|[-–—])\s*{_NUMBER})?"
+    r"\s*этаж(?:а|ей|и|е|ах|ом)?\b",
+    re.I,
+)
+_LEVEL = re.compile(r"[+−-]\d{1,3}[.,]\d{3}(?!\d)")
+_GRID = re.compile(r"\bкорпус\s*№?\s*(\d{1,3})\b", re.I)
+_COUNT = re.compile(
+    r"\b(корпус|секция)\s*№?\s*(\d{1,3}(?:\s*,\s*\d{1,3})*)\s*"
+    r"(?:\(|[-–—])\s*(\d{1,3})\s*-?\s*(?:эт\.|этаж(?:а|ей|ное|ный)?\b)",
+    re.I,
+)
+_SCHEDULE = re.compile(r"^\|\s*лист\s*\|\s*наименование(?: листа)?\s*\|", re.I)
+_ENTRY = re.compile(r"^\|\s*(\d{1,4})\s*\|\s*([^|]{1,500})\|")
+_SIZE = re.compile(r"(?<![\d.,хx×])(\d{3,4})\s*[xх×]\s*(\d{3,4})(?!\d|[.,]\d|\s*[хx×])", re.I)
+_SPECIAL = {
+    "technical": (
+        r"\bтех(?:ническ\w*|\.)\s*(?:этаж|пространств|подполь|чердак)|трассировки коммуникаций"
+    ),
+    "mezzanine": r"антресол",
+    "foundation": r"фундаментн\w* плит",
+    "roof": r"кровл|покрыти",
+    "podium": r"стилобат",
+    "parking": r"паркинг|автостоянк",
+    "fragment": r"фрагмент|часть\s*№?\s*\d",
+}
+
+
+def floors(title: str) -> list[int]:
+    """Различаем диапазон, перечисление и подвал; «над этажом» — не номер плиты."""
+    matches = list(_FLOORS.finditer(title))
+    if len(matches) != 1:
+        return []
+    prefix = title[: matches[0].start()]
+    if re.search(r"\bнад\s*$|\d\s*(?:[,;–—-]|и)\s*$|[−-]\s*$", prefix, re.I):
+        return []
+    a, join, b = matches[0].groups()
+    lo, hi = int(a.replace("−", "-")), int((b or a).replace("−", "-"))
+    if lo * hi <= 0 or (join and hi <= lo) or hi - lo >= 64:
+        return []
+    return [lo, hi] if join and join.casefold() == "и" else list(range(lo, hi + 1))
+
+
+class Citation(BaseModel):
+    page: int
+    region: UUID
+    quote: str
+
+
+class Declaration(Citation):
+    scope: str
+    count: int
+
+
+class ColumnList(Citation):
+    sizes_mm: list[tuple[int, int]]
+
+
+class Entry(Citation):
+    code: str
+    sheet: str
+    target: int | None = None
+    floors: list[int]
+
+
+class ViewPair(BaseModel):
+    """Гипотеза соответствия видов, не назначение отметки бетонирования."""
+
+    floor: int
+    mark_mm: int
+    slab_roi: int
+    vertical_roi: int
+    residual_mm: float | None
+    slab_to_vertical_mm: tuple[float, float] | None
+
+
+class Plan(BaseModel):
+    title: str
+    kind: str | None
+    grids: list[str]
+    floors: list[int]
+    marks_mm: list[int]
+    thickness_mm: list[int]
+    special: list[str]
+    stamps: list[Citation] = Field(default_factory=list)
+    schedule: Entry | None = None
+    issues: list[str] = Field(default_factory=list)
+    axes: list[MonolithAxisStudy]
+    separate_roofs: dict[int, int] = Field(default_factory=dict)
+    pairs: list[ViewPair] = Field(default_factory=list)
+    section_page: int | None
+    excluded: str | None = None
+
+
+class Grid(BaseModel):
+    declared: list[int] = Field(default_factory=list)
+    plans: dict[int, list[int]] = Field(default_factory=dict)
+    built: dict[int, str] = Field(default_factory=dict)
+    tops_mm: dict[int, int] = Field(default_factory=dict)
+    thickness_mm: dict[int, int] = Field(default_factory=dict)
+    missing: list[int] = Field(default_factory=list)
+    gaps: list[int] = Field(default_factory=list)
+    issues: list[str] = Field(default_factory=list)
+
+
+class Passport(BaseModel):
+    pdf_revision: UUID
+    masks_sha256: str
+    plans: dict[int, Plan]
+    declarations: list[Declaration] = Field(default_factory=list)
+    column_lists: list[ColumnList] = Field(default_factory=list)
+    unlinked: list[Entry] = Field(default_factory=list)
+    sections: list[Entry] = Field(default_factory=list)
+    grids: dict[str, Grid] = Field(default_factory=dict)
+    checks: dict[int, list[CadFloorTextRead]] = Field(default_factory=dict)
+    blocked_links: dict[str, list[int]] = Field(default_factory=dict)
+
+    def intermediate(self, grid: str, bottom: int, top: int) -> list[int]:
+        return [
+            n
+            for n, plan in self.plans.items()
+            if grid in plan.grids
+            and ("technical" in plan.special or "mezzanine" in plan.special)
+            and any(bottom < z < top for z in plan.marks_mm)
+        ]
+
+    def reconcile(self, rows: list[CadSlabFloorRead], excluded: dict[int, str]) -> None:
+        for n, plan in self.plans.items():
+            plan.excluded = excluded.get(n)
+            if len(plan.grids) == 1:
+                grid = self.grids.setdefault(plan.grids[0], Grid())
+                for floor in plan.floors:
+                    grid.plans.setdefault(floor, []).append(n)
+        for row in rows:
+            if int(row.view.split(".")[0]) not in excluded:
+                grid = self.grids[row.grid]
+                grid.built[row.floor] = row.view
+                grid.tops_mm[row.floor] = row.top_mm
+                grid.thickness_mm[row.floor] = row.thickness_mm
+        for key, grid in self.grids.items():
+            grid.declared = sorted(
+                {d.count for d in self.declarations if d.scope == f"корпус {key}"}
+            )
+            grid.missing = sorted(grid.plans.keys() - grid.built.keys())
+            positive = [n for n in grid.plans if n > 0]
+            if len(grid.declared) > 1:
+                grid.issues.append("Разная этажность в документации")
+            elif grid.declared and positive and max(positive) > grid.declared[0]:
+                grid.issues.append("Номер этажа выше заявленной этажности")
+            # Гипотеза для поиска планов, не список подтверждённых этажей.
+            if len(grid.declared) == 1:
+                grid.gaps = sorted(set(range(1, grid.declared[0] + 1)) - grid.plans.keys())
+            elif positive:
+                grid.gaps = sorted(set(range(min(positive), max(positive))) - grid.plans.keys())
+
+
+def _text(passport: Passport, block: cad_floor_text.Block, code: str | None) -> list[Entry]:
+    page, rid, _, body = block
+    entries = []
+    table = False
+    for raw in body.splitlines():
+        line = raw.replace("**", "").strip()
+        if not line.startswith("|"):
+            table = False
+        if not line or line.startswith(">") or len(line) > 2048 or "http" in line.casefold():
+            continue
+        if _SCHEDULE.match(line):
+            table = True
+        elif table and code and (entry := _ENTRY.match(line)):
+            title = entry[2].strip()
+            if re.match(
+                r"^(?:схема расположения|план|плита|фрагмент|схема вертикальных|разрезы?)\b",
+                title,
+                re.I,
+            ):
+                entries.append(
+                    Entry(
+                        page=page,
+                        region=rid,
+                        quote=title,
+                        code=code,
+                        sheet=entry[1],
+                        floors=floors(title),
+                    )
+                )
+        for match in _COUNT.finditer(line):
+            if int(match[3]) and not re.search(
+                r"корпус\s*\d+\s*[-–—]\s*$", line[: match.start()], re.I
+            ):
+                passport.declarations.append(
+                    Declaration(
+                        page=page,
+                        region=rid,
+                        quote=match[0],
+                        scope=f"{match[1].casefold()} {match[2].replace(' ', '')}",
+                        count=int(match[3]),
+                    )
+                )
+        if re.search(r"\b(?:колонн?ы|пилоны)\b", line, re.I) and "сечени" in line.casefold():
+            for clause in re.split(r"(?<=\.)\s+", line):
+                if re.search(r"сварн|труб|металл|стальн", clause, re.I):
+                    continue
+                sizes = [(int(x), int(y)) for x, y in _SIZE.findall(clause)]
+                if sizes and "мм" in clause.casefold() and re.search(r"колон|пилон", clause, re.I):
+                    passport.column_lists.append(
+                        ColumnList(page=page, region=rid, quote=clause, sizes_mm=sizes)
+                    )
+    return entries
+
+
+def _marks(title: str) -> list[int]:
+    return [cad_floor_text._mm(s.replace("−", "-")) for s in _LEVEL.findall(title)]
+
+
+def _translation(
+    a: MonolithAxisStudy,
+    b: MonolithAxisStudy,
+    *,
+    within: MonolithAxisStudy | None = None,
+    fixed_mm: tuple[float, float] | None = None,
+) -> tuple[tuple[float, float], float] | None:
+    """Общие серии. Для проверки секции — только её оси и уже вычисленный перенос."""
+    ka, kb = a.candidate_mm_per_pt, b.candidate_mm_per_pt
+    if not ka or not kb:
+        return None
+    equations: list[tuple[float, float, list[float], str]] = []
+    for source in a.series:
+        for target in b.series:
+            if (source.family, source.suffix) != (target.family, target.suffix):
+                continue
+            keys = source.positions.keys() & target.positions.keys()
+            if within is not None:
+                keys.intersection_update(
+                    key
+                    for series in within.series
+                    if (series.family, series.suffix) == (source.family, source.suffix)
+                    for key in series.positions
+                )
+            if not keys:
+                continue
+            if abs(math.remainder(source.angle - target.angle, 180)) > 0.1:
+                return None
+            sign = 1 if abs(source.angle - target.angle) < 90 else -1
+            offsets = [sign * target.positions[k] * kb - source.positions[k] * ka for k in keys]
+            angle = math.radians(source.angle)
+            equations.append((math.cos(angle), math.sin(angle), offsets, source.suffix))
+    eligible = [e for e in equations if len(e[2]) >= 3]
+    for (x, y, d, first), (u, v, t, second) in combinations(eligible, 2):
+        det = x * v - y * u
+        if first != second or abs(det) < math.sqrt(0.5):
+            continue
+        if fixed_mm is not None:
+            dx, dy = fixed_mm
+        else:
+            dx = (v * median(d) - y * median(t)) / det
+            dy = (x * median(t) - u * median(d)) / det
+        worst = max(abs(i * dx + j * dy - z) for i, j, ds, _ in equations for z in ds)
+        if worst <= cad_mask_site._MAX_RESIDUAL_MM:
+            return (round(dx, 6), round(dy, 6)), round(worst, 3)
+    return None
+
+
+def _separate_roofs(plan: Plan, entry: Entry) -> dict[int, int]:
+    """Дополнительный вид покрытия вне перечня перекрытий; не терять его отметку."""
+    if not re.search(r"\bплит[ыа]?\s+перекрыти[яй]\b", entry.quote, re.I) or re.search(
+        r"покрыти|кровл|секци|фрагмент|антресол|чердак", entry.quote, re.I
+    ):
+        return {}
+    expected = _marks(entry.quote)
+    if len(expected) != 1 or len(entry.floors) != 1 or len(plan.axes) != 3:
+        return {}
+    roofs = [
+        v
+        for v in plan.axes
+        if re.fullmatch(
+            r"Схема расположения плиты покрытия на отм\.\s*[+−-]\d{1,3}[.,]\d{3}",
+            v.title or "",
+            re.I,
+        )
+    ]
+    if len(roofs) != 1:
+        return {}
+    roof = roofs[0]
+    z = _marks(roof.title or "")[0]
+    if z <= expected[0]:
+        return {}
+    left, top, right, bottom = roof.bounds_norm
+    others = [v for v in plan.axes if v.roi != roof.roi]
+    if len(others) != 2 or any(
+        max(left, x) < min(right, u) and max(top, y) < min(bottom, v)
+        for x, y, u, v in (a.bounds_norm for a in others)
+    ):
+        return {}
+    if not any(
+        "перекрыти" in (v.title or "").casefold() and _marks(v.title or "") == expected
+        for v in others
+    ):
+        return {}
+    return {roof.roi: z}
+
+
+def _pairs(plan: Plan, entry: Entry) -> list[ViewPair]:
+    """Только полный перечень PDF и независимая ведомость того же листа."""
+    if not entry.floors or not plan.axes or plan.issues:
+        return []
+    slabs: dict[int, MonolithAxisStudy] = {}
+    walls: dict[int, MonolithAxisStudy] = {}
+    for view in plan.axes:
+        if view.roi in plan.separate_roofs:
+            continue
+        title = (view.title or "").casefold()
+        if not title or re.search(r"секци|технич|тех\.|фрагмент|часть|…|\.\.\.|,$", title):
+            return []
+        if "вертикальн" in title and "плит" not in title:
+            numbers = floors(title)
+            if not numbers or walls.keys() & set(numbers):
+                return []
+            walls.update(dict.fromkeys(numbers, view))
+        elif "плит" in title and "перекрыти" in title and "вертикальн" not in title:
+            values = _marks(title)
+            if not values or values != sorted(set(values)) or slabs.keys() & set(values):
+                return []
+            slabs.update(dict.fromkeys(values, view))
+        else:
+            return []
+    if sorted(walls) != entry.floors or len(slabs) != len(walls):
+        return []
+    expected = _marks(entry.quote)
+    if expected != sorted(slabs) and not (
+        re.search(r"\.\.\.|…", entry.quote) and expected == [min(slabs), max(slabs)]
+    ):
+        return []
+    pairs = []
+    for floor, z in zip(entry.floors, sorted(slabs), strict=True):
+        transform = _translation(slabs[z], walls[floor])
+        pairs.append(
+            ViewPair(
+                floor=floor,
+                mark_mm=z,
+                slab_roi=slabs[z].roi,
+                vertical_roi=walls[floor].roi,
+                residual_mm=transform[1] if transform else None,
+                slab_to_vertical_mm=transform[0] if transform else None,
+            )
+        )
+    return pairs
+
+
+def _compare(plan: Plan, title: str, *, schedule: bool = False) -> None:
+    other = floors(title)
+    observed = set(plan.floors)
+    marks = set(plan.marks_mm)
+    if schedule:
+        for view in plan.axes:
+            if view.roi in plan.separate_roofs:
+                continue
+            heading = view.title or ""
+            if re.search(r"\(секция\s+\d+\)", heading, re.I):
+                for clause in re.split(r"\(секция\s+[\d–—-]+\)", heading, flags=re.I):
+                    observed.update(floors(clause))
+            else:
+                observed.update(floors(heading))
+            marks.update(_marks(view.title or ""))
+    if observed and other and observed != set(other):
+        plan.issues.append("Расходятся номера этажей")
+    expected = _marks(title)
+    if (
+        marks
+        and expected
+        and set(expected) != marks
+        and not (re.search(r"\.\.\.|…", title) and expected == [min(marks), max(marks)])
+    ):
+        plan.issues.append("Расходятся отметки")
+    buildings = set(_GRID.findall(title))
+    if len(plan.grids) == len(buildings) == 1 and buildings != set(plan.grids):
+        plan.issues.append("Корпус не совпадает с сеткой")
+
+
+def collect(
+    document: MonolithPagesFile, revision: UUID, digest: str, blocks: Sequence[cad_floor_text.Block]
+) -> Passport:
+    passport = Passport(pdf_revision=revision, masks_sha256=digest, plans={})
+    for page in document.pages:
+        diag = page.diagnostics
+        title = " ".join((page.sheet.title or "").split())
+        ev = diag.plan_evidence
+        thickness = set(ev.thickness_mm if ev else [])
+        if diag.slab_frames:
+            thickness.update(f.thickness_mm for f in diag.slab_frames.frames)
+        for element in page.elements:
+            mm = element.details.get("mm")
+            if element.element_class == "depth_label" and type(mm) is int and 10 <= mm <= 9999:
+                thickness.add(mm)
+        plan = Plan(
+            title=title,
+            kind=page.sheet.kind,
+            grids=sorted({g for v in diag.region_candidates for g in v.building_axes}),
+            floors=floors(title),
+            marks_mm=_marks(title),
+            thickness_mm=sorted(thickness),
+            special=[k for k, pattern in _SPECIAL.items() if re.search(pattern, title, re.I)],
+            axes=diag.axis_series,
+            section_page=ev.section.page if ev and ev.section else None,
+        )
+        if ev and ev.floors and len(plan.grids) == 1:
+            if plan.floors and plan.floors != ev.floors:
+                plan.issues.append("Этажи заголовка не совпадают с таблицей")
+            elif not plan.floors and not re.search(r"\bнад\b", title, re.I):
+                plan.floors = ev.floors
+        passport.plans[page.page] = plan
+
+    targets: dict[tuple[str, str], set[int]] = defaultdict(set)
+    keys: dict[int, set[tuple[str, str]]] = defaultdict(set)
+    entries: dict[tuple[str, str], list[Entry]] = defaultdict(list)
+    names: dict[int, set[str]] = defaultdict(set)
+    seen: set[tuple[int, str]] = set()
+    for n, rid, kind, raw in blocks:
+        body = cad_floor_text._PAGE.split(raw, maxsplit=1)[0]
+        stamp = parse_stamp(body)
+        code = stamp.code.value if stamp and stamp.code else None
+        if code and stamp and stamp.sheet:
+            key = code, stamp.sheet.value
+            targets[key].add(n)
+            keys[n].add(key)
+        name = stamp.name.value.strip(" |") if stamp and stamp.name else ""
+        if name:
+            names[n].add(name)
+        if stamp and n in passport.plans:
+            note = " | ".join(
+                x for x in (code, stamp.sheet.value if stamp.sheet else "", name) if x
+            )
+            if note and (n, note) not in seen:
+                seen.add((n, note))
+                plan = passport.plans[n]
+                plan.stamps.append(Citation(page=n, region=rid, quote=note))
+                _compare(plan, name)
+        if kind in ("text", "table"):
+            for entry in _text(passport, (n, rid, kind, body), code):
+                entries[entry.code, entry.sheet].append(entry)
+
+    for key, variants in entries.items():
+        candidates = targets[key]
+        # Нумерация записки и графической части может начинаться с 1 дважды.
+        # Различаем только при совпадении явного имени раздела и перезапуске нумерации.
+        start = variants[0].page
+        if (
+            len(candidates) > 1
+            and keys[start] == {(key[0], "1")}
+            and len(names[start]) == 1
+            and all(v.page == start for v in variants)
+            and all(n < start or names[n] == names[start] for n in candidates)
+        ):
+            candidates = {n for n in candidates if n >= start}
+        if len(candidates) == 1:
+            n = next(iter(candidates))
+            if (
+                len(keys[n]) == 1
+                and len({v.quote for v in variants}) == 1
+                and re.match(r"^разрезы?\s", variants[0].quote, re.I)
+            ):
+                passport.sections.append(variants[0].model_copy(update={"target": n}))
+                continue
+            if n in passport.plans and len(keys[n]) == 1:
+                plan = passport.plans[n]
+                if len({v.quote for v in variants}) == 1:
+                    entry = variants[0]
+                    entry.target = n
+                    plan.schedule = entry
+                    plan.separate_roofs = _separate_roofs(plan, entry)
+                    _compare(plan, entry.quote, schedule=True)
+                    plan.pairs = _pairs(plan, entry)
+                    continue
+                plan.issues.append("Разные названия в ведомости")
+        passport.unlinked.extend(variants)
+    return passport

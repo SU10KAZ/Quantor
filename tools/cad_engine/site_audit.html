@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:">
+<title>Quantor · Сверка с PDF</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#153342;background:#edf2f5;font:14px/1.45 system-ui,sans-serif;display:grid;grid-template-columns:355px 1fr;height:100dvh}
+aside{background:white;padding:18px;overflow:auto;min-width:0}main{min-width:0;min-height:0;display:grid;grid-template-rows:auto 1fr auto}
+strong{display:block;color:#07695e}h2{font-size:21px;margin:6px 0 12px}button,select{cursor:pointer;border:1px solid #c9d6dd;color:inherit;background:white;padding:8px;font:inherit;border-radius:7px;min-width:0}
+button:disabled{opacity:.4}button:hover,select:hover{border-color:teal}select{width:100%;margin-bottom:6px}button.accent{background:#086a60;color:white}
+.tools,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tools{padding:9px 13px;background:#fff;border-left:1px solid #dfe7ea}
+#summary,small{font-size:12px;color:#57707c}#summary{padding:5px 0 12px}#issue{background:#edf5f5;padding:11px;border-radius:8px;margin:10px 0;overflow-wrap:anywhere}
+#issue[data-type=conflict]{background:#ffedef}#issue[data-type=gap]{background:#fff3dd}
+svg{width:100%;height:100%;touch-action:none;cursor:grab}svg:active{cursor:grabbing}details{margin-top:12px}summary{cursor:pointer;font-weight:600}
+#refs{font-size:13px;overflow-wrap:anywhere}p{margin:8px 0}#page{flex:1}#marker{pointer-events:none}
+#decision{overflow-wrap:anywhere;margin-bottom:10px}#decision button{margin:2px 4px 2px 0}#cycle{color:#07695e;background:#f1faf8}
+@media(max-width:720px){body{grid-template-columns:1fr;grid-template-rows:51% 49%}aside{grid-row:2;padding:10px}main{grid-row:1}h2{display:none}.tools{padding:5px 8px;gap:4px}button,select{padding:6px}small{font-size:11px}}
+</style>
+<aside>
+<strong id="stage">QUANTOR · ЭТАП 3/5 · ЗАВЕРШЕНО 3 ИЗ 5</strong>
+<h2>Сверка с чертежами</h2>
+<select id="volume" aria-label="Том"></select>
+<div id="summary"></div>
+<select id="cycle" aria-label="Результат пересборки" hidden></select>
+<select id="view" aria-label="Чертёж и вид"></select>
+<select id="filter" aria-label="Вид расхождения"></select>
+<div class="row"><button id="prev" aria-label="Назад">←</button><span id="counter"></span><button id="next" aria-label="Вперёд">→</button><button class="accent" id="model" hidden>Показать в 3D</button></div>
+<div id="issue"></div>
+<div id="decision"></div>
+<div id="metrics"></div>
+<details open><summary>Источники и текст</summary><div id="refs"></div></details>
+<details><summary>Контекст тома</summary><div id="context"></div></details>
+<p><small>Пробная модель. Штрихи и заливки дают признаки для проверки. На разрезе — только высоты и толщины в полосе марок. Выход следа за край не доказывает ошибку опирания.</small></p>
+</aside>
+<main>
+<div class="tools"><strong id="page"></strong><a id="original" hidden target="_blank" rel="noopener">PDF ↗</a>
+<label><input id="overlay" type="checkbox" checked>Проекция</label>
+<button id="focus">Участок</button><button id="full">Лист</button><button id="less">−</button><button id="more">+</button></div>
+<svg id="paper" xmlns="http://www.w3.org/2000/svg" aria-label="Проекция на исходный PDF"><image id="scan" preserveAspectRatio="none"/><g id="layers"></g><g id="marker"></g></svg>
+<div class="tools"><b style="color:#0664ae">Плита</b> · <b style="color:#00765c">Вертикали</b> · <b style="color:#ac5e00">Отложено</b> · <b style="color:#b51344">Проверить</b></div>
+</main>
+<script id="payload" type="application/json">__REGISTER__</script>
+<script>
+"use strict";
+const cases=JSON.parse(document.getElementById("payload").textContent).cases;
+const outcomes={corrected:"Исправлено в пробе",withdrawn:"Связь снята",explained:"Подложки подписей",added:"Новые сигналы",rejected:"Проба отклонена",held:"Оставлено на проверку"};
+const $=id=>document.getElementById(id), svg=$("paper"), v=$("view"), volume=$("volume"), filter=$("filter");
+const codes={source_only:"Маска без проекции",model_only:"Проекция вне маски",pdf_only:"Заливка PDF вне модели",projection_only:"Белый участок внутри модели",outside_view:"За рамкой",weak_edge:"Слабое совпадение границы",passport:"Противоречие в паспорте",chain_conflict:"Разные размерные цепочки",chain_plan:"Цепочка и плита",edge:"Выход следа за край",detached:"След вне плиты",unassigned:"Отложенный контур",no_model:"Нет модели",no_height:"Нет высоты вертикали",no_thickness:"Нет толщины",no_section:"Нет опоры на разрезе",missing_plan:"Не собран план",missing_floor:"Пропуск в серии",fragment:"Нет общей сетки",partial_depth:"Поверхность без толщины",island:"Отдельная заливка",vertical_match:"Вырез и вертикаль",unresolved:"Назначение выреза",level_role:"Назначение уровня",section_top:"Верх по разрезу",section_bottom:"Низ по разрезу",section_scope:"Привязка разреза",schedule_count:"Ведомость колонн и пилонов",schedule_scope:"Охват ведомости",ocr_conflict:"Текст и модель",partition:"Разбиение плиты",overlap:"Наложение",height:"Высота связи",conflict:"Противоречие признаков"};
+codes.hole_count="Изменилось число вырезов";
+const types={conflict:"Противоречия",gap:"Недостаточно данных",review:"На проверку"};
+const colors={slab:"#076cbe",vertical:"#007f62",patch:"#068775",outside:"#dc164f",held:"#d77c00"};
+const labels={section:"Разрез",document:"Паспорт",schedule:"Ведомость",volume:"Том",fragment:"Фрагмент",detail:"Отдельный вид",local:"Участки",roof:"Покрытие",pairs:"План",declaration:"Записка"};
+const title=key=>`PDF ${book.views[key].page} · ${labels[key.split(/[:/]/)[0]]||"Сетка"} ${key.split(":").at(-1)}`;
+let book,items=[],index=0,selection,bounds,drag,records=[],before=false;
+function text(el,msg){const p=document.createElement("p");p.textContent=msg;el.append(p)}
+function shape(parent,tag,attrs){
+ const node=document.createElementNS(svg.namespaceURI,tag);
+ for(const [name,value] of Object.entries(attrs))node.setAttribute(name,value);
+ parent.append(node);return node
+}
+function setBox(b){
+ bounds=b;const [x,y,a,c]=b;
+ svg.setAttribute("viewBox",[x,y,a-x,c-y].join(" "))
+}
+function zoom(f){
+ const [x,y,a,b]=bounds,w=(a-x)*f,h=(b-y)*f;
+ if(Math.min(w,h)<1||Math.max(w,h)>20000)return;
+ setBox([(x+a-w)/2,(y+b-h)/2,(x+a+w)/2,(y+b+h)/2])
+}
+function focus(){
+ const b=selection.issue?.bounds_pt;
+ if(!b){setBox(selection.view.bounds_pt);return}
+ const [x,y,a,c]=b, pad=Math.max(40,Math.max(a-x,c-y)*.35);
+ setBox([x-pad,y-pad,a+pad,c+pad])
+}
+function display(){
+ const issue=items[index],decision=book.repair?.decisions[issue?.id],change=book.repair?.changes[decision?.change];
+ const key=issue?.view||v.value||Object.keys(book.views)[0],view=book.views[key];
+ const page=book.pages[view.page],data=view.data;
+ selection={issue,key,view,volume:volume.value};
+ $("counter").textContent=items.length?`${index+1} из ${items.length}`:"Нет записей";
+ $("prev").disabled=$("next").disabled=items.length<2;
+ $("page").textContent=title(key)+(before?" · до пересборки":"");
+ $("original").hidden=!book.original;
+ if(book.original)$("original").href=book.original+"#page="+view.page;
+ const img=$("scan");
+ img.setAttribute("width",page.size_pt[0]);img.setAttribute("height",page.size_pt[1]);img.setAttribute("href",page.image);
+ $("layers").replaceChildren();$("marker").replaceChildren();
+ const previous=change?.rule==="floor"&&key===change.view?[]:change?.before_layers[key];
+ for(const layer of (before&&previous?previous:book.layers[key])){
+  for(const part of layer.parts){
+   const path=part.map(ring=>"M"+ring.join("L")+"Z").join("");
+   shape($("layers"),"path",{d:path,stroke:colors[layer.kind],fill:colors[layer.kind],"stroke-width":.85,"fill-rule":"evenodd","fill-opacity":.2,"vector-effect":"non-scaling-stroke"})
+  }
+ }
+ for(const [x,y] of data.marks||[])shape($("layers"),"rect",{x:x-2,y:y-2,width:35,height:16,fill:"none",stroke:"#00765c","stroke-width":2});
+ if(issue?.bounds_pt){
+  const [x,y,a,b]=issue.bounds_pt;
+  shape($("marker"),"rect",{x:x-1,y:y-1,width:a-x+2,height:b-y+2,stroke:"#e10049","stroke-width":2,fill:"#f20047","fill-opacity":.08,"vector-effect":"non-scaling-stroke"})
+ }
+ const el=$("issue");el.dataset.type=issue?.priority||"";el.replaceChildren();
+ const head=document.createElement("strong");head.textContent=issue?(codes[issue.code]||issue.code):"Обзор исходного вида";el.append(head);
+ if(issue)text(el,issue.detail);
+ const tops=issue?.levels_mm||view.levels_mm;
+ if(tops.length)text(el,`Отметки, мм: ${tops.length>8?`${tops[0]} … ${tops.at(-1)} (${tops.length})`:tops.join(", ")}`);
+ if(issue)text(el,`${types[issue.priority]} · ${issue.target||key}`);
+ if(issue?.model_bounds_m){
+  const [x,y,a,b]=issue.model_bounds_m;
+  const info=document.createElement("small");
+  info.textContent=`Центр рамки в модели: X ${((x+a)/2).toFixed(2)} · Y ${((y+b)/2).toFixed(2)} м`;
+  el.append(info)
+ }
+ const decisionBox=$("decision");decisionBox.replaceChildren();
+ if(book.repair&&issue){
+   const label=document.createElement("strong");
+   label.textContent=outcomes[decision?.status||"added"];decisionBox.append(label);
+   if(decision&&(change?.detail||decision.detail)!==issue.detail)text(decisionBox,change?.detail||decision.detail);
+   const evidence=decision?.evidence;
+   if(evidence?.inside){
+     for(const [x,y,a,b] of [...evidence.inside,...evidence.other_positions]){
+       shape($("marker"),"rect",{x:x-2,y:y-2,width:a-x+4,height:b-y+4,stroke:"#e10049","stroke-width":2,fill:"none","vector-effect":"non-scaling-stroke"})
+     }
+   }
+   if(evidence?.other_fills){
+     for(const part of evidence.other_fills)text(decisionBox,`Другая заливка: ${part.top_mm} / ${part.thickness_mm} мм.`);
+   }
+   if(change){
+     const c=change.rechecked;
+     text(decisionBox,`Проверено видов: ${c.plan_views} · новых сигналов: ${change.added.length} · ${(change.elapsed_ms/1000).toFixed(2)} с. Соседние контуры без изменений.`);
+     if(change.errors_mm)text(decisionBox,`Невязка осей до ${Math.max(...Object.values(change.errors_mm)).toFixed(2)} мм.`);
+     if(previous){
+       const toggle=document.createElement("button");toggle.textContent=before?"После пересборки":"До пересборки";
+       toggle.onclick=()=>{before=!before;display()};decisionBox.append(toggle);
+     }
+     if(change.proof){
+       const roof=document.createElement("button");roof.textContent="Покрытие на PDF";
+       roof.onclick=()=>{
+         const p=change.proof,image=book.pages[p.page];
+         selection={issue:p,view:{page:p.page}};
+         img.setAttribute("href",image.image);img.setAttribute("width",image.size_pt[0]);img.setAttribute("height",image.size_pt[1]);
+         $("layers").replaceChildren();$("marker").replaceChildren();$("page").textContent=`PDF ${p.page} · ${p.title}`;
+         $("original").href=book.original+"#page="+p.page;
+         $("refs").replaceChildren();$("metrics").replaceChildren();
+         for(const ref of [p.schedule,p.section])text($("refs"),`PDF ${ref.page} · ${ref.quote}`);
+         const [a,b,x,y]=p.bounds_pt;setBox([a-150,b-150,x+150,y+150]);
+         roof.textContent="К исходному сигналу";roof.onclick=display
+       };decisionBox.append(roof);
+     }
+     if(change.added.length){
+       const next=document.createElement("button");next.textContent="Новые сигналы";
+       next.onclick=()=>{$("cycle").value="added";changeViewSet();index=items.findIndex(i=>i.id===change.added[0]);display()};decisionBox.append(next)
+     }
+   }
+ }
+ const metrics=$("metrics");metrics.replaceChildren();
+ for(const role of ["slab","vertical"]){
+  const m=data[role];if(m)text(metrics,`${role==="slab"?"Плита":"Вертикали"}: ${m.parts} · контраст в ${m.edge_hits} из ${m.samples} проб`)
+ }
+ if(data.profiles)text(metrics,`Высотных профилей: ${data.profiles.length}. Линия сечения в плане не назначена.`);
+ $("refs").replaceChildren();
+ for(const t of data.titles||[])text($("refs"),t);
+ const refs=book.sources[view.page]||[];
+ for(const ref of refs)text($("refs"),`PDF ${ref.page} · ${ref.quote}`);
+ if(!refs.length)text($("refs"),"Нет привязанной цитаты OCR. Проверка по исходному PDF.");
+ text($("refs"),`SHA-256: ${book.pdf}`);
+ focus();
+ $("model").disabled=true;
+ if(parent!==window)parent.postMessage({type:"audit-select",volume:volume.value,key,id:issue?.id},"*")
+}
+function changeFilter(){
+ items=records.filter(i=>(!v.value||i.view===v.value)&&(!filter.value||"type:"+i.priority===filter.value||i.code===filter.value));
+ index=0;before=false;display()
+}
+function changeView(){
+ const rows=records.filter(i=>!v.value||i.view===v.value);
+ filter.replaceChildren(new Option(`Все записи · ${rows.length}`,""));
+ for(const [key,name] of Object.entries(types)){
+  const n=rows.filter(i=>i.priority===key).length;if(n)filter.add(new Option(`${name} · ${n}`,"type:"+key))
+ }
+ for(const key of [...new Set(rows.map(i=>i.code))].sort()){
+  filter.add(new Option(`${codes[key]||key} · ${rows.filter(i=>i.code===key).length}`,key))
+ }
+ changeFilter()
+}
+function changeViewSet(key=""){
+ const mode=$("cycle").value,repair=book.repair;
+ records=book.issues;
+ if(mode){
+   const history=Object.entries(repair.decisions).flatMap(([id,d])=>{
+     if(!d.original)return [];
+     const ch=repair.changes[d.change],orig=d.original;
+     return [{...orig,view:book.views[orig.view]?orig.view:ch.view}]
+   });
+   records=[...history,...records].filter(i=>(repair.decisions[i.id]?.status||"added")===mode);
+ }
+ v.replaceChildren(new Option("Все чертежи",""));
+ for(const id of Object.keys(book.views).sort((a,b)=>book.views[a].page-book.views[b].page))if(!mode||records.some(i=>i.view===id))v.add(new Option(title(id),id));
+ if(book.views[key])v.value=key;
+ changeView()
+}
+function changeVolume(key=""){
+ book=cases[volume.value];
+ const cycle=$("cycle"),r=book.repair;cycle.hidden=!r;cycle.replaceChildren(new Option("После пересборки · все открытые",""));
+ $("summary").textContent=`Видов планов: ${book.checks.plan_views||0} · разрезов: ${book.checks.sections||0} · записей: ${book.issues.length}`;
+ if(r){
+   $("stage").textContent="QUANTOR · ЭТАП 4/5 · ЗАВЕРШЕНО 4 ИЗ 5";
+   $("summary").textContent=`Записей: ${r.before} → ${r.after} · изменений модели: ${r.changes.length}`;
+   for(const [id,label] of Object.entries(outcomes)){
+     const count=id==="added"?r.added.length:r.counts[id];if(count)cycle.add(new Option(`${label} · ${count}`,id))
+   }
+ }
+ $("context").replaceChildren();
+ for(const rows of Object.values(book.context))for(const r of rows)text($("context"),`PDF ${r.page} · ${r.quote}`);
+ changeViewSet(key)
+}
+$("cycle").onchange=()=>changeViewSet();
+for(const [id,b] of Object.entries(cases))volume.add(new Option(`Том ${id} · ${b.pdf.slice(0,12)}`,id));
+volume.onchange=()=>changeVolume();v.onchange=changeView;filter.onchange=changeFilter;
+$("prev").onclick=()=>{index=(index+items.length-1)%items.length;before=false;display()};
+$("next").onclick=()=>{index=(index+1)%items.length;before=false;display()};
+$("full").onclick=()=>setBox([0,0,...book.pages[selection.view.page].size_pt]);$("focus").onclick=focus;
+$("overlay").onchange=()=>{$("layers").style.display=$("overlay").checked?"":"none"};
+$("more").onclick=()=>zoom(.68);$("less").onclick=()=>zoom(1/.68);
+svg.onwheel=e=>{e.preventDefault();zoom(e.deltaY>0?1.18:1/1.18)};
+svg.onpointerdown=e=>{svg.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,...bounds,svg.getScreenCTM().a]};
+svg.onpointermove=e=>{if(!drag)return;const [x,y,a,b,c,d,k]=drag,u=(x-e.clientX)/k,t=(y-e.clientY)/k;setBox([a+u,b+t,c+u,d+t])};
+svg.onlostpointercapture=()=>{drag=null};
+window.addEventListener("message",e=>{
+ if(e.source!==parent||parent===window)return;
+ const m=e.data;
+ if(m.type==="audit-open"&&cases[m.volume]){
+  for(const option of volume.options)if(m.names?.[option.value])option.text=m.names[option.value];
+  volume.value=m.volume;changeVolume(m.key)
+ }
+ if(m.type==="audit-link"){$("model").hidden=!m.enabled;$("model").disabled=!m.enabled}
+});
+$("model").onclick=()=>parent.postMessage({type:"audit-show"},"*");
+changeVolume();
+</script>
+</html>

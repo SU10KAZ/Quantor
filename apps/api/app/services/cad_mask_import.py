@@ -23,7 +23,15 @@ from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import CadMonolithSheet, DocumentRevision, Job, Project, Sheet
-from app.services import cad, cad_mask_site, cad_monolith, cad_slab_preview, feature_flags, jobs
+from app.services import (
+    cad,
+    cad_mask_site,
+    cad_monolith,
+    cad_site_drafts,
+    cad_slab_preview,
+    feature_flags,
+    jobs,
+)
 from app.services.cad_mask_site import VERTICAL_CLASSES as VERTICAL_CLASSES
 from app.services.cad_mask_site import visual as _visual
 from app.services.cad_monolith_regions import SheetRegionContext
@@ -364,6 +372,7 @@ async def building(
         .order_by(Job.created_at.desc(), Job.id.desc())
     )
     sources: list[CadMaskSourceRead] = []
+    drafts = []
     seen: set[UUID] = set()
     preview = None
     site = None
@@ -400,6 +409,17 @@ async def building(
                 sheets=sheets.sheets,
             )
         )
+        if projections is None:
+            try:
+                drafts.extend(
+                    await cad_site_drafts.read(
+                        storage, project, revision.source_sha256, sources[-1]
+                    )
+                )
+            except (ValueError, ObjectNotFoundError):
+                pass  # Необязательная проба не блокирует исходные маски.
+            except StorageUnavailableError as exc:
+                raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
         sha = None if auto else result.get("slabs_sha256")
         if auto and automatic is None and result.get("region_supported_pages"):
             automatic = job, revision, sources[-1]
@@ -440,4 +460,10 @@ async def building(
             preview = None
         except StorageUnavailableError as exc:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
-    return CadBuildingMasksRead(project_id=project.id, sources=sources, preview=preview, site=site)
+    return CadBuildingMasksRead(
+        project_id=project.id,
+        sources=sources,
+        preview=preview,
+        site=site,
+        drafts=sorted(drafts, key=lambda d: (d.isolated, d.title)),
+    )

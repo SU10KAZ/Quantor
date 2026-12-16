@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from monolith_zones import _center
 from shapely import union_all
 from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 
 if TYPE_CHECKING:
+    from cad_monolith.plan_evidence import Line, Rect
     from monolith_site import Patch
 
 
@@ -17,11 +20,113 @@ def _mm(mark: str) -> int:
     return int(mark.replace(",", "").replace(".", ""))
 
 
+def section_marks(lines: list[Line], plan: Rect | None = None) -> dict[str, set[int]]:
+    """Локальные отметки под заголовком сечения. Не смешивать соседние узлы."""
+    headings = [
+        (m[1], line)
+        for line in lines
+        if (not plan or not line.overlaps(plan))
+        and (m := re.fullmatch(r"Сечение\s+([\w.]+)\s*[-–—]\s*\1", line.text, re.IGNORECASE))
+    ]
+    if not headings or len(headings) * len(lines) > 2_000_000:
+        return {}
+    found: dict[str, set[int]] = {}
+    for line in lines:
+        mark = line.z_mm
+        if mark is None or (plan and line.overlaps(plan)):
+            continue
+        x, y = _center(line)
+        candidates = []
+        for name, heading in headings:
+            u, v = _center(heading)
+            height = heading.bounds[3] - heading.bounds[1]
+            if abs(x - u) < height * 7 and 0 < y - v < height * 12:
+                candidates.append(name)
+        if len(candidates) == 1:
+            found.setdefault(candidates[0], set()).add(mark)
+    return {k: v for k, v in found.items() if sum(n == k for n, _ in headings) == 1}
+
+
+def paired_detail(lines: list[Line], plan: Rect, bounds: Rect) -> str | None:
+    """Парные ссылки на сечение по сторонам одной рамки, в координатах PDF."""
+    left, top, right, bottom = bounds
+    labels = [s for s in lines if s.inside(plan) and re.fullmatch(r"по \d+\.\d+", s.text)]
+    if len(labels) > 512:
+        return None
+    pairs = []
+    for label in labels:
+        x, y = _center(label)
+        if not (top < y < bottom and 0 < left - x < right - left):
+            continue
+        for other in labels:
+            u, v = _center(other)
+            if (
+                other.text == label.text
+                and abs(y - v) < 1
+                and top < v < bottom
+                and 0 < u - right < right - left
+            ):
+                pairs.append(label.text.split()[1])
+                if len(pairs) > 1:
+                    return None
+    return pairs[0] if len(pairs) == 1 else None
+
+
+def technical_islands(
+    zones: list[Patch], verticals: list[BaseGeometry], sections: dict[str, set[int]], probe: dict
+) -> None:
+    """Отдельный остаток под штриховкой колонны может принадлежать местной заливке."""
+    for rest in list(zones):
+        if rest.source != "remainder_assumed" or not rest.thickness:
+            continue
+        islands = [rest.shape] if isinstance(rest.shape, Polygon) else list(rest.shape.geoms)
+        if len(islands) * len(verticals) > 500_000:
+            continue
+        for island in islands:
+            if not isinstance(island, Polygon) or island.interiors:
+                continue
+            matches = [
+                g
+                for g in verticals
+                if g.intersects(island)
+                and g.intersection(island).area >= 0.9 * max(g.area, island.area)
+            ]
+            if len(matches) != 1:
+                continue
+            band = island.buffer(0.25).difference(island)
+            neighbors = [z for z in zones if z.source == "fill" and z.shape.intersects(band)]
+            if len(neighbors) != 1:
+                continue
+            owner = neighbors[0]
+            if (
+                owner.top == rest.top
+                or owner.thickness != rest.thickness
+                or band.intersection(owner.shape).area < 0.6 * band.area
+            ):
+                continue
+            names = [
+                name
+                for name, marks in sections.items()
+                if marks == {owner.top, owner.top - rest.thickness}
+            ]
+            if len(names) != 1:
+                continue
+            rest.shape = rest.shape.difference(island)
+            zones.append(replace(rest, shape=island, top=owner.top))
+            note = (
+                f"Под штриховкой опоры условно продолжена заливка {owner.top / 1000:+.3f} м "
+                f"по сечению {names[0]} и записке."
+            )
+            if note not in probe["notes"]:
+                probe["notes"].append(note)
+    zones[:] = [z for z in zones if z.shape.area]
+
+
 def foundation_depth(text: dict, top: int, labels: set[int], probe: dict) -> int | None:
     """Минимальная общая часть плиты. Не интерполируем приямки или границы утолщений."""
     levels = set()
     bottoms = set()
-    schedule = set()
+    schedule: set[int] = set()
     pages = set()
     for note in text["notes"]:
         q = note["quote"].casefold()
@@ -56,7 +161,7 @@ def perimeter(walls: list[list[BaseGeometry]], text: dict) -> tuple[BaseGeometry
     widths = {
         int(m[1])
         for n in text["notes"]
-        if (m := re.match(r"Наружная стена\s*[-–—]\s*толщина\s*(\d+)мм", n["quote"], re.I))
+        if (m := re.match(r"Наружная стена\s*[-–—]\s*толщина\s*(\d+)мм", n["quote"], re.IGNORECASE))
     }
     if len(widths) != 1 or len(walls) != 2:
         return None
@@ -150,7 +255,7 @@ def basement_depth(title: str, text: dict, top: int, zones: list[Patch], probe: 
     m = re.fullmatch(r"план плиты перекрытия над -(\d+)-?м этажом", title)
     if not m or not text["sections"].get(str(top)):
         return None
-    sizes = set()
+    sizes: set[int] = set()
     pages = set()
     for note in text["notes"]:
         q = note["quote"].casefold()

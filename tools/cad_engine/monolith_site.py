@@ -25,8 +25,11 @@ from monolith_site_contacts import (
     align_edge,
     basement_depth,
     foundation_depth,
+    paired_detail,
     perimeter,
+    section_marks,
     technical_ceiling,
+    technical_islands,
 )
 from monolith_view_masks import _lines_of, window
 from monolith_zones import _center
@@ -119,6 +122,8 @@ def scan_slab(
     slab: BaseGeometry,
     split: bool,
     common_tops: set[int] | None = None,
+    *,
+    long_frames: bool = False,
 ) -> tuple[list[Patch], list[tuple[int, BaseGeometry]], list[int]]:
     rect = frame.visual_rect()
     lines = _lines_of(page)
@@ -197,6 +202,8 @@ def scan_slab(
         for mm, line in heights:
             u, v = _center(line)
             box = dashed_frame(horizontal, vertical, u - x, v - y, frame.mm_per_pt)
+            if box is None and long_frames:
+                box = dashed_frame(horizontal, vertical, u - x, v - y, frame.mm_per_pt, 7000)
             if box is None:
                 continue
             boundary = frame.project(translate(box, x, y))
@@ -299,7 +306,7 @@ def supports(
     continuations: list[BaseGeometry],
     barriers: dict[str, BaseGeometry] | None = None,
 ) -> list[dict[str, object]]:
-    result = []
+    result: list[dict[str, object]] = []
     for uid, g in source.items():
         if any(share(g, other) > 0.01 for other in original) or any(
             share(g, other) > 0.01 for key, other in source.items() if key != uid
@@ -393,12 +400,261 @@ def _scan(
             or "антресол" in record["sheet"]["title"].casefold()
         ):
             shared = {int(z) for z in data["text"]["sections"]}
-        return *scan_slab(page, frame, geometry(rings), split, shared), {}
+        extended = (
+            split
+            and any(
+                r["slab_view"] == key and r["zone"] == "underground" and not r["separate"]
+                for r in data["site"]["levels"]
+            )
+            and any("покрытия подземной" in t for t in data["text"]["titles"].get(str(number), []))
+        )
+        return *scan_slab(page, frame, geometry(rings), split, shared, long_frames=extended), {}
     return [], [], [], {}
+
+
+def _long_cap(
+    pdf: pymupdf.Document,
+    data: dict,
+    key: str,
+    top: int,
+    mm: int,
+    shape: BaseGeometry,
+    zones: list[Patch],
+) -> tuple[int, str, set[int]] | None:
+    """За пределами обычного поиска нужна явная ссылка на узел и толщина из записки."""
+    number = int(key.split(".")[0])
+    text = data["text"]
+    notes = [
+        n
+        for n in text["notes"]
+        if "в уровне пола +1-го этажа" in n["quote"].casefold()
+        and "капителями) толщиной" in n["quote"].casefold()
+    ]
+    if (
+        not notes
+        or not text["sections"].get(str(top))
+        or any(_unconfirmed_heights([mm], n["quote"]) for n in notes)
+    ):
+        return None
+    band = shape.buffer(0.25).difference(shape)
+    owners = [z for z in zones if share(band, z.shape) > 0.01]
+    if not owners or any(z.source != "fill" or z.top != top or not z.thickness for z in owners):
+        return None
+    frame = Frame(**data["frames"][key])
+    lines = _lines_of(pdf[number - 1])
+    rect = frame.visual_rect()
+    detail = paired_detail(lines, rect, frame.visual(shape).bounds)
+    if not detail:
+        return None
+    sheets = [
+        m[1] for line in lines if (m := re.search(r"Сечения показаны на листе\s+(\d+)$", line.text))
+    ]
+    titles = [
+        line.text.casefold().removeprefix("план ")
+        for line in lines
+        if line.inside(rect) and line.text.casefold().startswith("план плиты покрытия подземной")
+    ]
+    if len(sheets) != 1 or len(titles) != 1:
+        return None
+    pages = [int(p) for p, names in text["titles"].items() if names == ["сечения " + titles[0]]]
+    if len(pages) != 1 or not 1 <= pages[0] <= len(pdf) or pages[0] == number:
+        return None
+    page = pdf[pages[0] - 1]
+    cuts = _lines_of(page)
+    if not any(
+        line.text == sheets[0]
+        and line.bounds[0] > page.rect.width * 0.8
+        and line.bounds[1] > page.rect.height * 0.8
+        for line in cuts
+    ):
+        return None
+    marks = section_marks(cuts).get(detail, set())
+    if not {top, top - mm} <= marks or any(
+        not z.thickness or top - z.thickness not in marks for z in owners
+    ):
+        return None
+    return pages[0], detail, {n["page"] for n in notes}
+
+
+def _site_partition(
+    pdf: pymupdf.Document,
+    data: dict,
+    row: dict,
+    slab: BaseGeometry,
+    zones: list[Patch],
+    frames: list[tuple[int, BaseGeometry]],
+    probe: dict,
+) -> list[Patch]:
+    checked = []
+    details = []
+    extended = 0
+    for mm, shape in frames:
+        x, y, u, v = shape.bounds
+        if max(u - x, v - y) > 6.00001:
+            extended += 1
+            if extended > 32:
+                raise ValueError("site_detail_budget")
+            proof = _long_cap(pdf, data, row["slab_view"], row["top_mm"], mm, shape, zones)
+            if proof is None:
+                continue
+            details.append((shape, proof))
+        checked.append((mm, shape))
+    result = partition(slab, zones, checked, row["top_mm"])
+    for shape, (page, detail, sources) in details:
+        snapped = set_precision(shape, 0.00001)
+        if any(z.source == "frame" and z.shape.equals(snapped) for z in result):
+            probe["pages"] = sorted({*probe["pages"], page, *sources})
+            probe["notes"].append(f"Удлинённая капитель: сечение {detail}, PDF {page}.")
+    return result
 
 
 def _intermediate(row: dict) -> bool:
     return row["zone"] == "podium" and row["slab_view"] == row["vertical_view"]
+
+
+def _column_grid(
+    g: BaseGeometry, towers: dict[str, BaseGeometry], technical: dict[str, BaseGeometry]
+) -> str | None:
+    """Между корпусами — стилобат. Границу и перекрытие проекций не угадываем."""
+    if not towers or towers.keys() != technical.keys():
+        return None
+    owners = [
+        grid
+        for grid, tower in towers.items()
+        if share(g, tower) > 0.01 or share(g, technical[grid]) > 0.01
+    ]
+    if not owners:
+        return "podium"
+    if len(owners) == 1:
+        grid = owners[0]
+        if share(g, towers[grid]) >= 0.85 and share(g, technical[grid]) >= 0.85:
+            return grid
+    return None
+
+
+def _outline_sizes(
+    g: BaseGeometry, sizes: set[tuple[int, int]], scale: float
+) -> set[tuple[int, int]]:
+    """Внешняя кромка толстого штриха. Только фильтр класса, не замена контура номиналом."""
+    if not isinstance(g, Polygon) or g.interiors:
+        return set()
+    rect = g.minimum_rotated_rectangle
+    if not isinstance(rect, Polygon) or g.area < 0.93 * rect.area:
+        return set()
+    lengths = [math.dist(a, b) * 1000 for a, b in pairwise(rect.exterior.coords)]
+    short, long = min(lengths), max(lengths)
+    return {
+        (a, b)
+        for a, b in sizes
+        if -0.25 * scale <= short - a <= min(1.5 * scale, 100, a * 0.2)
+        and -0.25 * scale <= long - b <= min(1.5 * scale, 100, b * 0.2)
+    }
+
+
+def _column_trace(
+    g: BaseGeometry, traces: list[BaseGeometry], notes: list[dict], scale: float, peer_scale: float
+) -> float | None:
+    if not notes or len({n["group"] for n in notes}) != len(notes):
+        return None
+    sizes = {(a, b) for n in notes for a, b in n["sizes"]}
+    possible = _outline_sizes(g, sizes, scale)
+    if not possible:
+        return None
+    matches = [
+        (h, score)
+        for h in traces
+        if g.intersects(h) and (score := min(share(g, h), share(h, g))) >= 0.92
+    ]
+    if len(matches) != 1:
+        return None
+    h, score = matches[0]
+    if g.centroid.distance(h.centroid) > 0.03 or not _outline_sizes(h, possible, peer_scale):
+        return None
+    return score
+
+
+def _podium_columns(
+    pdf: pymupdf.Document,
+    data: dict,
+    row: dict,
+    following: list[dict],
+    slabs: dict[str, BaseGeometry],
+    probe: dict,
+) -> None:
+    """Поворот или смена сечения: на плане покрытия ищем след именно верхней колонны."""
+    key, peer = row["vertical_view"], row["slab_view"]
+    text = data["text"]
+    number, base = key.split(".")[0], peer.split(".")[0]
+    if (
+        row.get("vertical_zone") != "podium"
+        or row["zone"] != "underground"
+        or base == number
+        or not text.get("column_notes")
+        or not text["sections"].get(str(row["top_mm"]))
+        or not any(
+            "вертикальных элементов +1-го этажа" in t for t in text["titles"].get(number, [])
+        )
+        or not any("покрытия подземной" in t for t in text["titles"].get(base, []))
+    ):
+        return
+    tower_rows = [r for r in following if r["zone"] == "tower"]
+    if not tower_rows:
+        return
+    first = [r for r in tower_rows if r["top_mm"] == tower_rows[0]["top_mm"]]
+    middle = [r for r in following if _intermediate(r) and r["top_mm"] < first[0]["top_mm"]]
+    if any(not r["grid"] for r in first + middle):
+        return
+    towers = {
+        r["grid"]: union_all([Polygon(p.exterior) for p in polygons(slabs[r["slab_view"]])])
+        for r in first
+    }
+    technical = {r["grid"]: slabs[r["slab_view"]] for r in middle}
+    if (
+        len(towers) != len(first)
+        or len(technical) != len(middle)
+        or towers.keys() != technical.keys()
+    ):
+        return
+    sources = [key, peer, *(r["slab_view"] for r in first + middle)]
+    for view in sources:
+        residual = data["site"]["views"][view]["residual_mm"]
+        if residual is None or residual > 10:
+            return
+    candidates = [
+        s
+        for s in probe["supports"]
+        if s["kind"] == "unresolved" and s["below"] >= 0.85 and s["above"] >= 0.85
+    ]
+    if not candidates:
+        return
+    frame = Frame(**data["frames"][peer])
+    page = pdf[int(base) - 1]
+    flags: list[str] = []
+    raw = _vertical_tiles(pdf, page, window(page, frame.bounds), frame.mm_per_pt, flags)
+    if flags or len(candidates) * len(raw) > 1_000_000:
+        return
+    traces = [frame.project(h, raw=True) for h in raw]
+    added: Counter[str] = Counter()
+    pages = {int(k.split(".")[0]) for k in sources}
+    for item in candidates:
+        g = geometry(item["parts_m"])
+        grid = _column_grid(g, towers, technical)
+        if grid is None:
+            continue
+        notes = [n for n in text["column_notes"] if n["grid"] == grid]
+        score = _column_trace(g, traces, notes, data["frames"][key]["mm_per_pt"], frame.mm_per_pt)
+        if score is None:
+            continue
+        item.update(kind="column", peer=peer, overlap=score)
+        added["стилобат" if grid == "podium" else f"К{grid}"] += 1
+        pages.update(p for n in notes for p in (n["heading_page"], n["page"]))
+    if added:
+        probe["pages"] = sorted({*probe["pages"], *pages, *text["sections"][str(row["top_mm"])]})
+        counts = ", ".join(f"{name}: {count}" for name, count in sorted(added.items()))
+        probe["notes"].append(
+            f"Колонны по следам покрытия {peer} и сечениям надземной части ({counts}). "
+            "Совпадение в плане не подтверждает высоту и передачу нагрузки."
+        )
 
 
 def _adjacent(
@@ -410,7 +666,7 @@ def _adjacent(
     """До первого основного плана. Через технический уровень — только в свободной проекции."""
     peers = {}
     barriers = {}
-    blocked = []
+    blocked: list[BaseGeometry] = []
     for row in rows:
         key = row["vertical_view"]
         if not key:
@@ -525,7 +781,7 @@ def _podium_remainder(
 def _unconfirmed_heights(labels: list[int], quote: str) -> list[int]:
     # В одной строке могут стоять «+5.350», «450 и 750мм» и «-300,350мм».
     # К рамкам относится только перечень толщин капителей, в том числе без пробела до мм.
-    match = re.search(r"капител[^;|]*?толщиной\s+([\d,\sи]+)мм\b", quote, re.I)
+    match = re.search(r"капител[^;|]*?толщиной\s+([\d,\sи]+)мм\b", quote, re.IGNORECASE)
     sizes = {int(n) for n in re.findall(r"\d+", match[1])} if match else set()
     return sorted(set(labels) - sizes)
 
@@ -700,7 +956,7 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
             for n in text["sections"].get(str(z.top), []):
                 if n not in probe["pages"]:
                     probe["pages"].append(n)
-        patches[key] = partition(slab, zones, frames, row["top_mm"])
+        patches[key] = _site_partition(pdf, data, row, slab, zones, frames, probe)
         minimum = None
         if sheet["kind"] == "foundation":
             # В автоматических масках нет details.tags. Оба типа публикации
@@ -754,6 +1010,16 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
                 if p.source == "surface":
                     p.thickness = minimum
                     p.source = "remainder_assumed"
+            if _intermediate(row):
+                lines = _lines_of(pdf[int(number) - 1])
+                rect = Frame(**data["frames"][key]).visual_rect()
+                cuts = section_marks(lines, rect)
+                linked = {
+                    name: marks
+                    for name, marks in cuts.items()
+                    if sum(line.inside(rect) and line.text == name for line in lines) == 2
+                }
+                technical_islands(patches[key], originals[key], linked, probe)
     ceilings = {}
     for i, row in enumerate(rows):
         if not _intermediate(row) or row["slab_view"] not in probes:
@@ -929,6 +1195,8 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
                 f"Повторная обводка PDF: {len(reviewed[key])}. "
                 "Проверены опора, соседний вид и сечения записки."
             )
+            if row["slab_view"] in patches:
+                _podium_columns(pdf, data, row, next_rows, slabs, probe)
         shapes = [*originals[key], *(geometry(s["parts_m"]) for s in probe.get("supports", []))]
         ceiling = ceilings.get(key)
         probe["spans_mm"] = [
@@ -968,9 +1236,9 @@ def build(pdf: pymupdf.Document, records: list[dict], data: dict) -> dict[str, d
             "Вне плиты антресоли проверено продолжение вертикалей по следующей схеме."
         )
     for row in vertical_rows:
-        probe = probes.get(row["vertical_view"])
-        if probe and (missing := probe.get("spans_mm", []).count(None)):
-            probe["notes"].append(
+        vertical = probes.get(row["vertical_view"])
+        if vertical and (missing := vertical.get("spans_mm", []).count(None)):
+            vertical["notes"].append(
                 f"Без индивидуальной высоты: {missing} (включая спорные). "
                 "Показаны по общей схеме или только следом."
             )

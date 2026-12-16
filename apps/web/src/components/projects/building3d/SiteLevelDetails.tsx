@@ -9,6 +9,7 @@ import { modelSelect } from './ModelViewTools';
 
 interface ISiteLevelDetailsProps {
   active: CadSiteLevelRead;
+  draft?: boolean;
   slab?: CadSiteProbeRead;
   vertical?: CadSiteProbeRead;
   peer?: CadSiteLevelRead;
@@ -25,6 +26,7 @@ interface ISiteLevelDetailsProps {
 
 export const SiteLevelDetails = ({
   active,
+  draft,
   slab,
   vertical,
   peer,
@@ -112,7 +114,12 @@ export const SiteLevelDetails = ({
           </button>
         )}
       </div>
-      {active.note && !slab?.patches?.length && !vertical?.spans_mm?.some(Boolean) && (
+      {draft && (
+        <p className="text-xs text-muted">
+          Откройте лист по ссылке выше, чтобы оставить замечание к контуру.
+        </p>
+      )}
+      {active.note && (draft || (!slab?.patches?.length && !vertical?.spans_mm?.some(Boolean))) && (
         <p className="text-xs text-muted">{active.note}</p>
       )}
       {!!(candidates.length || elevations.length || notes.length || pages.length) && (

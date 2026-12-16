@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadMaskSiteRead } from '@quantor/api-client';
+import type { CadMaskSiteRead, CadSiteDraftRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button, cx, SegmentedControl, StatusBadge } from '@/components/ui';
@@ -26,6 +26,7 @@ import { MaskLayerSelect, MaskPlan } from './SlabPreview';
 
 interface IMaskSiteProps {
   site: CadMaskSiteRead;
+  draft?: CadSiteDraftRead;
   zone: SiteZone;
   onZone: (zone: SiteZone) => void;
   onOpen: (page: number) => void;
@@ -56,7 +57,7 @@ const zones = (Object.keys(siteZones) as SiteZone[]).map((value) => ({
 }));
 type Panel = 'levels' | 'layers';
 
-export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
+export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) => {
   const [panel, setPanel] = useState<Panel | null>(null);
   const contents = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<MaskLayer>('both');
@@ -73,12 +74,15 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
   const viewer = useRef<IBuildingViewer | null>(null);
   const selected = useRef<string | null>(null);
   const rows = site.levels.filter((r) => inZone(r, zone));
-  const active = rows.find((r) => siteKey(r) === key) ?? (failed ? rows[0] : undefined);
+  const active =
+    rows.find((r) => siteKey(r) === key) ?? (failed || draft?.isolated ? rows[0] : undefined);
   const peer =
     trial && active && !failed && zone !== 'podium' ? sharedSlab(site, active) : undefined;
   const together = !!peer && paired;
   const isolated =
-    active && (solo || failed || active.separate) ? `${active.slab_view}:${active.top_mm}` : null;
+    active && (draft?.isolated || solo || failed || active.separate)
+      ? `${active.slab_view}:${active.top_mm}`
+      : null;
   const peerKey = together ? `${peer.slab_view}:${peer.top_mm}` : null;
   const plan = useMemo(
     () =>
@@ -175,30 +179,38 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
     >
       <div className="relative isolate flex min-h-64 min-w-0 flex-1 flex-col lg:min-h-0">
         <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-1 p-2 md:p-3">
-          <SegmentedControl
-            label="Часть здания"
-            className="pointer-events-auto bg-surface shadow-[var(--shadow-1)] max-md:hidden"
-            value={zone}
-            options={zones}
-            onChange={chooseZone}
-          />
-          <select
-            aria-label="Часть здания"
-            className={`${modelSelect} pointer-events-auto flex-1 md:hidden`}
-            value={zone}
-            onChange={(e) => {
-              const next = zones.find((z) => z.value === e.target.value);
-              if (next) chooseZone(next.value);
-            }}
-          >
-            {zones.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          {draft ? (
+            <span className="text-xs text-muted">
+              {draft.isolated ? 'Виды показаны отдельно' : 'Выберите уровень для сверки с PDF'}
+            </span>
+          ) : (
+            <>
+              <SegmentedControl
+                label="Часть здания"
+                className="pointer-events-auto bg-surface shadow-[var(--shadow-1)] max-md:hidden"
+                value={zone}
+                options={zones}
+                onChange={chooseZone}
+              />
+              <select
+                aria-label="Часть здания"
+                className={`${modelSelect} pointer-events-auto flex-1 md:hidden`}
+                value={zone}
+                onChange={(e) => {
+                  const next = zones.find((z) => z.value === e.target.value);
+                  if (next) chooseZone(next.value);
+                }}
+              >
+                {zones.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <StatusBadge tone="warning" dot={false}>
-            {probes ? 'Проба' : 'Обзор'} · вне подсчёта
+            {draft || probes ? 'Проба' : 'Обзор'} · вне подсчёта
           </StatusBadge>
         </div>
         <div
@@ -212,7 +224,7 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
             <div className="grid h-full place-content-center justify-items-center gap-3 p-4 text-sm text-muted">
               В выбранном слое нет контуров.
               <Button onClick={() => setPanel('layers')}>Выбрать слой</Button>
-              {isolated && !failed && (
+              {isolated && !failed && !draft?.isolated && (
                 <Button variant="ghost" onClick={clear}>
                   Назад к сборке
                 </Button>
@@ -240,7 +252,7 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
           <ModelViewTools
             exploded={exploded && !isolated}
             onExplode={isolated ? undefined : () => setExploded(!exploded)}
-            onBack={isolated ? clear : undefined}
+            onBack={isolated && !draft?.isolated ? clear : undefined}
             onFit={() => viewer.current?.fit()}
             labels={showLabels}
             onLabels={
@@ -288,7 +300,7 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
         >
           {panel === 'layers' ? (
             <div className="space-y-4 p-4">
-              {site.trial && (
+              {site.trial && !draft && (
                 <div>
                   <h3 className="mb-2 font-medium">Версия модели</h3>
                   <SegmentedControl
@@ -319,7 +331,7 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
                     setTop(null);
                   }}
                 />
-                {probes && layer !== 'slabs' && (
+                {probes && !draft && layer !== 'slabs' && (
                   <label className="flex min-h-8 cursor-pointer items-center gap-2 max-md:min-h-11">
                     <input
                       type="checkbox"
@@ -346,10 +358,13 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
                 </div>
               )}
               <p className="border-t border-border pt-3 text-xs text-muted">
-                Общие оси по виду {site.reference}. Высоты условные по планам и разрезам.{' '}
-                {probes
-                  ? `Неразобранные зоны показаны поверхностью. Проба ${site.trial?.sha256.slice(0, 10)}.`
-                  : 'Плиты с перепадами показаны поверхностью на одной отметке.'}
+                {draft?.isolated ? 'Без общей привязки.' : `Общие оси по виду ${site.reference}.`}{' '}
+                Высоты условные по планам и разрезам.{' '}
+                {draft
+                  ? 'Для замечания выберите уровень и откройте лист плиты или вертикалей.'
+                  : probes
+                    ? `Неразобранные зоны показаны поверхностью. Проба ${site.trial?.sha256.slice(0, 10)}.`
+                    : 'Плиты с перепадами показаны поверхностью на одной отметке.'}
               </p>
             </div>
           ) : (
@@ -358,6 +373,7 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
                 <SiteLevelDetails
                   key={siteKey(active)}
                   active={active}
+                  draft={!!draft}
                   slab={slab}
                   vertical={vertical}
                   peer={peer}
@@ -392,7 +408,9 @@ export const MaskSite = ({ site, zone, onZone, onOpen }: IMaskSiteProps) => {
                 if (!list.length) return null;
                 return (
                   <div key={group} className="py-2">
-                    <h3 className="px-4 py-1.5 font-semibold">{siteZones[group]}</h3>
+                    <h3 className="px-4 py-1.5 font-semibold">
+                      {draft ? draft.title : siteZones[group]}
+                    </h3>
                     {list.map((r) => (
                       <button
                         type="button"

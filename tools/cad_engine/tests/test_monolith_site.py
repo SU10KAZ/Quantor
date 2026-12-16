@@ -3,11 +3,16 @@
 from unittest.mock import patch
 
 import pymupdf
+from cad_monolith.plan_evidence import Line
 from monolith_site import (
     Frame,
     Patch,
     _adjacent,
+    _column_grid,
+    _column_trace,
+    _podium_columns,
     _podium_remainder,
+    _site_partition,
     _span,
     _unconfirmed_heights,
     build,
@@ -20,12 +25,116 @@ from monolith_site_contacts import (
     align_edge,
     basement_depth,
     foundation_depth,
+    paired_detail,
     perimeter,
+    section_marks,
     technical_ceiling,
+    technical_islands,
 )
 from shapely import union_all
 from shapely.affinity import translate
 from shapely.geometry import box
+from shapely.geometry.base import BaseGeometry
+
+
+def test_long_frame_requires_sheet_number_local_section_and_consistent_notes() -> None:
+    slab = box(0, -10, 10, 0)
+    cap = box(3, -9, 6, -2.5)
+    title = "плиты покрытия подземной части"
+    plan = [
+        Line("План " + title, (5, 2, 95, 10)),
+        Line("Сечения показаны на листе 08", (5, 94, 95, 99)),
+        Line("по 2.4", (15, 60, 25, 65)),
+        Line("по 2.4", (65, 60, 75, 65)),
+    ]
+    cuts = [
+        Line("Сечение 2.4–2.4", (10, 2, 70, 10)),
+        Line("-0.200", (20, 20, 40, 25)),
+        Line("-0.450", (20, 30, 40, 35)),
+        Line("-0.700", (20, 40, 40, 45)),
+        Line("08", (85, 90, 95, 95)),
+    ]
+    quote = "Плита в уровне пола +1-го этажа с утолщениями (капителями) толщиной 500мм -250мм"
+    notes = [{"page": 3, "quote": quote}]
+    data = {
+        "frames": {"1.1": vars(Frame((100, 100), (0, 0), 100, [0, 0, 1, 1], 0))},
+        "text": {"sections": {"-200": [4]}, "titles": {"2": ["сечения " + title]}, "notes": notes},
+    }
+
+    def trial() -> list[Patch]:
+        with pymupdf.open() as pdf, patch("monolith_site._lines_of", side_effect=[plan, cuts]):
+            pdf.new_page(width=100, height=100)
+            pdf.new_page(width=100, height=100)
+            return _site_partition(
+                pdf,
+                data,
+                {"slab_view": "1.1", "top_mm": -200},
+                slab,
+                [Patch(slab, -200, 250, "fill")],
+                [(500, cap)],
+                {"notes": [], "pages": []},
+            )
+
+    result = trial()
+    assert result[0].source == "frame" and result[0].shape.equals(cap)
+    assert sum(z.shape.area for z in result) == slab.area
+    stamp = cuts.pop()
+    assert len(trial()) == 1
+    cuts.append(stamp)
+    cuts[3] = Line("-0.750", cuts[3].bounds)
+    assert len(trial()) == 1
+    cuts[3] = Line("-0.700", cuts[3].bounds)
+    notes.append({"page": 5, "quote": quote.replace("500мм", "550мм")})
+    assert len(trial()) == 1
+
+
+def test_frame_requires_a_unique_pair_straddling_it_on_this_plan() -> None:
+    rect = (0, 0, 100, 100)
+    frame = (20, 20, 50, 90)
+    left = Line("по 2.4", (5, 65, 15, 70))
+    right = Line("по 2.4", (55, 65, 65, 70))
+    assert paired_detail([left, right], rect, frame) == "2.4"
+    assert paired_detail([left, right], (0, 0, 60, 100), frame) is None
+    assert paired_detail([left, Line("по 2.5", right.bounds)], rect, frame) is None
+    assert paired_detail([left, right, Line("по 2.4", (66, 65, 72, 70))], rect, frame) is None
+
+
+def test_sections_do_not_mix_neighboring_marks_or_duplicate_titles() -> None:
+    title = Line("Сечение т3- т3", (10, 0, 50, 10))
+    lines = [
+        title,
+        Line("Сечение т4- т4", (110, 0, 150, 10)),
+        Line("+3.100", (20, 40, 40, 50)),
+        Line("+2.900", (20, 60, 40, 70)),
+        Line("+2.750", (70, 60, 90, 70)),
+        Line("+2.600", (120, 60, 140, 70)),
+    ]
+    assert section_marks(lines) == {"т3": {3100, 2900}, "т4": {2600}}
+    assert "т3" not in section_marks([*lines, title])
+
+
+def test_technical_column_uses_local_top_only_with_section_and_unambiguous_fill() -> None:
+    column = box(1, 0, 2, 1)
+    slab = box(0, 0, 4, 4).difference(box(3, 2, 3.5, 3))
+    rest = Patch(column, 3200, 200, "remainder_assumed")
+    fill = Patch(slab.difference(column), 3100, 200, "fill")
+    zones = [fill, rest]
+    cuts = {"т3": {3100, 2900}}
+    technical_islands(zones, [column], {"т3": {3100, 2800}}, {})
+    technical_islands(zones, [translate(column, 0.3)], cuts, {})
+    assert rest.top == 3200 and rest.shape.equals(column)
+    part = box(2, 0, 3, 1)
+    split = [
+        Patch(fill.shape.difference(part), 3100, 200, "fill"),
+        Patch(part, 3200, 200, "fill"),
+        rest,
+    ]
+    technical_islands(split, [column], cuts, {})
+    assert rest.shape.equals(column)
+    technical_islands(zones, [column], cuts, {"notes": []})
+    assert [(z.top, z.source) for z in zones] == [(3100, "fill"), (3100, "remainder_assumed")]
+    assert union_all([z.shape for z in zones]).equals(slab)
+    assert sum(z.shape.area for z in zones) == slab.area
 
 
 def test_local_height_schedule_is_not_a_slab_or_level_number() -> None:
@@ -73,7 +182,7 @@ def test_foundation_minimum_requires_corresponding_section_and_bottom_schedule()
         )
     ]
     text = {"notes": notes, "sections": {"-7000": [2], "-7500": [2]}}
-    probe = {"pages": [], "notes": []}
+    probe: dict[str, list] = {"pages": [], "notes": []}
     assert foundation_depth(text, -7000, {500, 800}, probe) == 500
     assert foundation_depth(text, -7000, {500}, probe) is None
     assert (
@@ -99,7 +208,7 @@ def test_basement_schedule_excludes_caps_and_other_storeys() -> None:
         ],
     }
     zones = [Patch(box(0, 0, 2, 2), -7000, d, "fill") for d in (250, 300)]
-    probe = {"pages": []}
+    probe: dict[str, list[int]] = {"pages": []}
     assert basement_depth(title, text, -7000, zones, probe) == 250
     assert basement_depth(title, text, -7000, zones[:1], probe) is None
     assert basement_depth(title.replace("-3", "-1"), text, -7000, zones, probe) is None
@@ -172,7 +281,9 @@ def test_shared_roof_keeps_a_distinct_slab_in_the_same_projection() -> None:
         "overrides": {},
         "text": {"titles": {"1": ["план"], "2": ["план"]}, "sections": {}},
     }
-    scans = [
+    scans: list[
+        tuple[list[Patch], list[tuple[int, BaseGeometry]], list[int], dict[str, BaseGeometry]]
+    ] = [
         ([Patch(lower, -2000, 350, "fill")], [], [], {}),
         ([Patch(repeated, -2000, 350, "fill"), Patch(upper, -500, 250, "fill")], [], [], {}),
     ]
@@ -222,6 +333,89 @@ def test_outside_grid_is_not_enough_to_add_a_column() -> None:
     ]:
         (item,) = supports({"a": col}, [], {"3.1": [col]}, below, above, [[400, 900]], 40, through)
         assert item["kind"] == expected
+
+
+def test_column_scope_requires_consistent_projection_on_both_levels() -> None:
+    g = box(1, 1, 1.4, 1.9)
+    tower = box(0, 0, 2, 2)
+    outside = translate(tower, 4)
+    assert _column_grid(g, {"1": tower}, {"1": tower}) == "1"
+    assert _column_grid(g, {"1": outside}, {"1": outside}) == "podium"
+    assert _column_grid(g, {"1": tower}, {"1": outside}) is None
+    assert _column_grid(g, {"1": tower}, {}) is None
+    both = {"1": tower, "2": tower}
+    assert _column_grid(g, both, both) is None
+    partial = {"1": box(1.2, 0, 2, 2)}
+    assert _column_grid(g, partial, partial) is None
+
+
+def test_podium_trace_requires_one_solid_outline_and_a_shared_scheduled_size() -> None:
+    g = box(0, 0, 0.44, 0.94)
+    note = {"group": "фасадных", "sizes": [[400, 900]]}
+    assert _column_trace(g, [g], [note], 50, 50) == 1
+    assert _column_trace(g, [g, g], [note], 50, 50) is None
+    assert _column_trace(g, [g], [note, note], 50, 50) is None
+    assert _column_trace(g, [g], [], 50, 50) is None
+    assert _column_trace(g, [g], [note], 50, 20) is None
+    assert _column_trace(g, [translate(g, 0, 0.04)], [note], 50, 50) is None
+    assert _column_trace(g, [box(0, 0, 0.94, 0.44)], [note], 50, 50) is None
+    hole = g.difference(box(0.1, 0.1, 0.2, 0.2))
+    assert _column_trace(g, [hole], [note], 50, 50) is None
+
+
+def test_podium_turn_uses_cover_trace_without_changing_original_or_weak_contacts() -> None:
+    slab = box(0, -10, 10, 0)
+    g = box(1, -3, 1.4, -2.1)
+    lower = box(0.75, -2.75, 1.65, -2.35)
+    row = {
+        "zone": "underground",
+        "vertical_zone": "podium",
+        "slab_view": "1.1",
+        "vertical_view": "2.1",
+        "top_mm": -200,
+    }
+    following = [
+        {"zone": "podium", "grid": "1", "top_mm": 4200, "slab_view": "3.1", "vertical_view": "3.1"},
+        {"zone": "tower", "grid": "1", "top_mm": 9200, "slab_view": "4.1"},
+    ]
+    frame = Frame((200, 200), (0, 0), 50, [0, 0, 1, 1], 0)
+    tower = box(5, -9, 9, -1)
+    slabs = {"1.1": slab, "3.1": tower, "4.1": tower}
+    note = {"heading_page": 5, "page": 6, "grid": "1", "group": "фасадных", "sizes": [[400, 900]]}
+    data = {
+        "site": {"views": {k: {"residual_mm": 2} for k in [*slabs, "2.1"]}},
+        "frames": {"1.1": vars(frame), "2.1": vars(frame)},
+        "text": {
+            "titles": {
+                "1": ["план покрытия подземной части"],
+                "2": ["схема вертикальных элементов +1-го этажа"],
+            },
+            "sections": {"-200": [7]},
+            "column_notes": [note],
+        },
+    }
+
+    def trial(below: BaseGeometry = slab, above: BaseGeometry = slab) -> dict:
+        found = supports({"a": g}, [], {"0.1": [lower]}, below, above, [], 50, [])
+        assert found[0]["kind"] == "unresolved"
+        probe = {"supports": found, "notes": [], "pages": []}
+        with (
+            pymupdf.open() as pdf,
+            patch("monolith_site._vertical_tiles", return_value=[frame.visual(g)]),
+        ):
+            pdf.new_page(width=200, height=200)
+            _podium_columns(pdf, data, row, following, slabs, probe)
+        return probe
+
+    assert trial()["supports"][0]["kind"] == "unresolved"
+    note["grid"] = "podium"
+    assert trial(above=tower)["supports"][0]["kind"] == "unresolved"
+    assert trial(below=tower)["supports"][0]["kind"] == "unresolved"
+    result = trial()
+    (added,) = result["supports"]
+    assert added["kind"] == "column" and added["peer"] == "1.1"
+    assert geometry(added["parts_m"]).equals(g)
+    assert result["pages"] == [1, 2, 3, 4, 5, 6, 7]
 
 
 def test_local_height_replaces_only_its_footprint() -> None:

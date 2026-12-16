@@ -309,6 +309,26 @@ class MonolithPlanEvidence(BaseModel):
         return cleaned
 
 
+class MonolithAxisSeries(BaseModel):
+    """Проекции центров на нормаль к штриху. Числа не задают масштаб листа."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+    family: str = Field(min_length=1, max_length=4)
+    suffix: str = Field(min_length=1, max_length=3)
+    angle: float = Field(ge=0, le=180)
+    positions: dict[str, float] = Field(min_length=3, max_length=128)
+    controls: list[tuple[float, float, int]] = Field(max_length=4096)
+
+
+class MonolithAxisStudy(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    roi: int = Field(ge=1, le=64)
+    bounds_norm: tuple[float, float, float, float]
+    title: str | None = Field(default=None, max_length=500)
+    series: list[MonolithAxisSeries] = Field(min_length=1, max_length=512)
+    candidate_mm_per_pt: float | None = Field(gt=0, le=500)
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -318,6 +338,7 @@ class MonolithDiagnosticsFile(BaseModel):
     rotation: int = 0
     line_warning: str | None = None
     view_fallback: str | None = None
+    axis_series: list[MonolithAxisStudy] = Field(default_factory=list, max_length=64)
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     slab_frames: MonolithSlabFrames | None = None
     plan_evidence: MonolithPlanEvidence | None = None

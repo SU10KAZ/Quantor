@@ -120,11 +120,21 @@ class CadMaskSiteRead(BaseModel):
     trial: CadSiteTrialRead | None = None
 
 
+class CadSiteDraftRead(BaseModel):
+    """Независимая сетка или набор видов без общей привязки."""
+
+    key: str = Field(pattern=r"^[a-z0-9-]{1,64}$")
+    title: str = Field(min_length=1, max_length=100)
+    isolated: bool
+    site: CadMaskSiteRead
+
+
 class CadBuildingMasksRead(BaseModel):
     project_id: UUID
     sources: list[CadMaskSourceRead]
     preview: CadSlabPreviewRead | None
     site: CadMaskSiteRead | None = None
+    drafts: list[CadSiteDraftRead] = Field(default_factory=list)
 
 
 class CadMonolithVolumeRead(BaseModel):

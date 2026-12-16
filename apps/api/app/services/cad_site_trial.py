@@ -103,13 +103,66 @@ async def read(
     return TrialFile.model_validate_json(raw).bind(site, layout)
 
 
+_COLUMN_LIST = re.compile(
+    r"Размеры (фасадных|внутренних) колонн:\s*"
+    r"\d{3,4}\s*[xх×]\s*\d{3,4}(?:(?:\s*,\s*|\s+и\s+)\d{3,4}\s*[xх×]\s*\d{3,4})*\s*мм\.?",
+    re.I,
+)
+
+
+def _column_notes(blocks: Iterable[cad_floor_text.Block]) -> list[dict[str, object]]:
+    """Перечни надземной части. Заголовок может остаться на предыдущей странице."""
+    notes: list[dict[str, object]] = []
+    scope: tuple[str, int] | None = None
+    vertical = False
+    for page, uid, kind, body in blocks:
+        if kind not in ("text", "table"):
+            continue
+        if scope and page - scope[1] not in (0, 1):
+            scope = None
+        for raw in cad_floor_text._PAGE.split(body, 1)[0].splitlines():
+            if len(raw) > 500 or raw.lstrip().startswith(">"):
+                continue
+            line = raw.replace("**", "").strip()
+            heading = line.lstrip("# ").rstrip(":").casefold()
+            if match := cad_floor_text._HEADER.fullmatch(heading):
+                scope = (match[1], page)
+                vertical = False
+            elif re.match(r"стилобат\b", heading):
+                scope = ("podium", page)
+                vertical = False
+            elif heading == "вертикальные несущие элементы":
+                vertical = True
+            elif line.startswith("#"):
+                vertical = False
+            elif scope and vertical and (schedule := _COLUMN_LIST.fullmatch(line)):
+                notes.append(
+                    {
+                        "page": page,
+                        "region": str(uid),
+                        "heading_page": scope[1],
+                        "grid": scope[0],
+                        "group": schedule[1].casefold(),
+                        "quote": line,
+                        "sizes": sorted(
+                            {
+                                tuple(sorted((int(a), int(b))))
+                                for a, b in re.findall(r"(\d{3,4})\s*[xх×]\s*(\d{3,4})", line, re.I)
+                            }
+                        ),
+                    }
+                )
+    return notes
+
+
 def evidence(blocks: Iterable[cad_floor_text.Block]) -> dict[str, object]:
     """Штампы отдельно от автопересказов. Сечение колонны — фильтр, не доказательство."""
     titles: dict[int, set[str]] = {}
     sizes: set[tuple[int, int]] = set()
     sections: dict[int, set[int]] = {}
     notes: list[dict[str, object]] = []
-    for page, uid, kind, body in blocks:
+    rows = list(blocks)
+    for page, uid, kind, body in rows:
         local = cad_floor_text._PAGE.split(body, 1)[0].replace("−", "-")
         for title in cad_floor_text._TITLE.findall(local):
             titles.setdefault(page, set()).add(title.strip().casefold())
@@ -148,6 +201,7 @@ def evidence(blocks: Iterable[cad_floor_text.Block]) -> dict[str, object]:
         "sizes": sorted(sizes),
         "sections": {z: sorted(pages) for z, pages in sections.items()},
         "notes": notes,
+        "column_notes": _column_notes(rows),
     }
 
 
@@ -164,6 +218,13 @@ async def recognition(session: AsyncSession, revision: UUID, pages: set[int]) ->
                 Sheet.page_index.in_([p - 1 for p in pages]),
                 md.ilike("%толщин%плит%"),
                 md.ilike("%колонны предусмотрены сечением%"),
+                Region.block_type.in_(("text", "table"))
+                & or_(
+                    md.ilike("%размеры%колонн:%"),
+                    md.ilike("%#%корпус%"),
+                    md.ilike("%#%стилобат%"),
+                    md.ilike("%вертикальные несущие элементы%"),
+                ),
                 md.ilike("%фундаментн%плит%"),
                 md.ilike("%наружная стена%толщина%"),
                 md.ilike("%разрез%entities%"),

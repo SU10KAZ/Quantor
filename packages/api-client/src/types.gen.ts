@@ -2210,6 +2210,10 @@ export type CadBuilding3dWindowRead = {
  * CadBuildingMasksRead
  */
 export type CadBuildingMasksRead = {
+    /**
+     * Drafts
+     */
+    drafts?: Array<CadSiteDraftRead>;
     preview: CadSlabPreviewRead | null;
     /**
      * Project Id
@@ -7833,6 +7837,27 @@ export type CadSheetRisersPut = {
      * Risers
      */
     risers: Array<CadRiserEntry>;
+};
+
+/**
+ * CadSiteDraftRead
+ *
+ * Независимая сетка или набор видов без общей привязки.
+ */
+export type CadSiteDraftRead = {
+    /**
+     * Isolated
+     */
+    isolated: boolean;
+    /**
+     * Key
+     */
+    key: string;
+    site: CadMaskSiteRead;
+    /**
+     * Title
+     */
+    title: string;
 };
 
 /**

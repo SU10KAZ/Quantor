@@ -4236,6 +4236,13 @@
       },
       "CadBuildingMasksRead": {
         "properties": {
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/CadSiteDraftRead"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
           "preview": {
             "anyOf": [
               {
@@ -15897,6 +15904,37 @@
           "risers"
         ],
         "title": "CadSheetRisersPut",
+        "type": "object"
+      },
+      "CadSiteDraftRead": {
+        "description": "Независимая сетка или набор видов без общей привязки.",
+        "properties": {
+          "isolated": {
+            "title": "Isolated",
+            "type": "boolean"
+          },
+          "key": {
+            "pattern": "^[a-z0-9-]{1,64}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "site": {
+            "$ref": "#/components/schemas/CadMaskSiteRead"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "isolated",
+          "site"
+        ],
+        "title": "CadSiteDraftRead",
         "type": "object"
       },
       "CadSiteLevelRead": {

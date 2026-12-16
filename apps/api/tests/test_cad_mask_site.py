@@ -11,6 +11,7 @@ from app.contracts.cad_monolith import CadMonolithSheetRead, MonolithPagesFile
 from app.contracts.cad_slab_preview import CadMaskSourceRead
 from app.models import DocumentRevision
 from app.services.cad_mask_site import SiteLayout, assemble, automatic_floors
+from app.services.cad_site_drafts import DraftFile
 from app.services.cad_site_trial import TrialFile, evidence, layout_digest
 
 
@@ -124,6 +125,77 @@ def test_reference_grid_is_not_a_local_origin() -> None:
         assemble(layout, doc, rid, jid)
 
 
+def test_draft_requires_current_publication_and_both_plan_sheets() -> None:
+    project, revision, job = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    source = CadMaskSourceRead(
+        job_id=job,
+        revision_id=revision,
+        filename="test.pdf",
+        sha256="b" * 64,
+        sheets=[
+            CadMonolithSheetRead(
+                id=uuid.uuid4(),
+                revision_id=revision,
+                page_index=n,
+                sheet_kind="combined",
+                extraction_mode="vector_fill",
+                mask_status="needs_review",
+                building_keys=[],
+                title=None,
+                elevation_m=None,
+                counts={"slab": 1},
+                areas_m2={},
+                has_masks=True,
+                qa_notes=[],
+                updated_at=datetime.now(UTC),
+            )
+            for n in (1, 2)
+        ],
+    )
+    parts = [[[(0, 0), (1, 0), (0, 1), (0, 0)]]]
+    scene = {
+        "revision_id": revision,
+        "job_id": job,
+        "masks_sha256": source.sha256,
+        "accepted": False,
+        "reference": "1.1",
+        "levels": [
+            {
+                "label": "A",
+                "zone": "tower",
+                "grid": None,
+                "top_mm": 3000,
+                "thickness_mm": 200,
+                "vertical_top_mm": None,
+                "slab_view": "1.1",
+                "vertical_view": "2.1",
+                "note": "",
+            }
+        ],
+        "views": {
+            "1.1": {"slabs_m": parts, "verticals_m": [], "residual_mm": 0},
+            "2.1": {"slabs_m": [], "verticals_m": parts, "residual_mm": 1},
+        },
+    }
+    data = DraftFile.model_validate(
+        {
+            "version": "site_drafts.v1",
+            "project_id": project,
+            "pdf": "a" * 64,
+            "register_sha256": "d" * 64,
+            "drafts": [{"key": "grid", "title": "A", "isolated": False, "site": scene}],
+        }
+    )
+    assert data.bind(project, data.pdf, source) == data.drafts
+    with pytest.raises(ValueError, match="публикации"):
+        data.bind(project, data.pdf, source.model_copy(update={"job_id": uuid.uuid4()}))
+    with pytest.raises(ValueError, match="проект"):
+        data.bind(uuid.uuid4(), data.pdf, source)
+    source.sheets[1].has_masks = False
+    with pytest.raises(ValueError, match="маски"):
+        data.bind(project, data.pdf, source)
+
+
 def test_site_evidence_does_not_use_image_summary_as_a_schedule() -> None:
     proof = evidence(
         [
@@ -141,6 +213,36 @@ def test_site_evidence_does_not_use_image_summary_as_a_schedule() -> None:
     assert proof["sizes"] == [(400, 800), (500, 700)]
     assert proof["sections"] == {-600: [3], 5200: [3]}
     assert proof["titles"] == {2: ["план -1"]}
+
+
+def test_column_lists_follow_the_heading_for_one_page_only_and_stay_scoped() -> None:
+    section = "### Вертикальные несущие элементы\n"
+    quote = "Размеры фасадных колонн: 900×400 и 500х650 мм."
+    listing = section + quote
+    uid = uuid.uuid4()
+    proof = evidence(
+        [
+            (1, uid, "text", "### Корпус 3 (8 этажей)"),
+            (2, uid, "text", listing + "\n### Стилобат 1-2\n" + listing),
+            (2, uid, "image", listing),
+            (3, uid, "text", "### Металлические конструкции\n" + quote),
+            (3, uid, "text", section + "> " + quote + "\n" + quote.replace("650", "650x10")),
+            (4, uid, "text", listing),
+        ]
+    )
+    assert proof["sizes"] == []
+    assert proof["column_notes"] == [
+        {
+            "grid": grid,
+            "heading_page": page,
+            "page": 2,
+            "group": "фасадных",
+            "region": str(uid),
+            "quote": quote,
+            "sizes": [(400, 900), (500, 650)],
+        }
+        for grid, page in [("3", 1), ("podium", 2)]
+    ]
 
 
 def test_site_notes_keep_their_own_building_and_exclude_image_summaries() -> None:
