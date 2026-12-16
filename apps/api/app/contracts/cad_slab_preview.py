@@ -190,6 +190,8 @@ class CadFloorJointRead(BaseModel):
 
 class CadJointScenarioRead(BaseModel):
     floors: list[CadFloorJointRead]
+    gross_m3: float | None = None
+    gross_only: bool = False
     capital_extra_m3: float | None
     vertical_net_m3: float | None
     overlap_m3: float | None

@@ -10447,6 +10447,22 @@
             "title": "Floors",
             "type": "array"
           },
+          "gross_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross M3"
+          },
+          "gross_only": {
+            "default": false,
+            "title": "Gross Only",
+            "type": "boolean"
+          },
           "overlap_m3": {
             "anyOf": [
               {

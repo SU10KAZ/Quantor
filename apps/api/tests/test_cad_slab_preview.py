@@ -403,6 +403,32 @@ async def test_joint_union_upper_capital_and_gap(db_session: AsyncSession) -> No
     assert joints.vertical_net_m3 == pytest.approx(1.35)
     assert [r.gap_mm for r in joints.floors] == [3000, None, None]
     assert joints.floors[1].vertical_net_m3 is None
+    assert not joints.gross_only and joints.gross_m3 == pytest.approx(1.5)
+    raw = json.dumps(snapshot).encode()
+    preview.verticals_m = _verticals(raw, hashlib.sha256(raw).hexdigest(), preview)
+    prisms = await cad_floor_joints.automatic_prisms(db_session, preview)
+    assert prisms and prisms.gross_only and prisms.gross_m3 == pytest.approx(1.5)
+    assert prisms.capital_extra_m3 is prisms.vertical_net_m3 is prisms.overlap_m3 is None
+    assert prisms.upper_net_m3 is None
+    assert [r.gross_m3 for r in prisms.floors] == [pytest.approx(1.5), None, None]
+    assert prisms.floors[0].vertical_count == 2
+    estimate = CadSlabEstimateRead(
+        revision_id=revision.id,
+        job_id=uuid.uuid4(),
+        source_sha256=bundle.pdf,
+        inputs_sha256=preview.inputs_sha256,
+        mode="floor_assembly",
+        accepted=False,
+        rows=[],
+        excluded={},
+        subtotal_m3=None,
+        joints=prisms,
+    )
+    book = load_workbook(BytesIO(workbook([("test.pdf", estimate)])))
+    assert book["Предварительно"]["P2"].value == pytest.approx(1.5)
+    assert book["Предварительно"]["Q2"].value == 1
+    assert all(book["Предварительно"][key].value is None for key in ("K2", "L2", "M2", "O2"))
+    assert all(book["Примыкания"][key].value is None for key in ("E2", "F2", "L2", "M2", "K3"))
     elements = bundle.document.pages[0].elements
     elements.append(elements[-1].model_copy(update={"id": "extra"}))
     with pytest.raises(ValueError, match="пересечения"):

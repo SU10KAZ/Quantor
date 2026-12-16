@@ -133,12 +133,43 @@ async def calculate(
                 counts[key][2] += 1
     if not any(c or v for c, _, v in counts.values()):
         return None
+    shapes = await asyncio.to_thread(_geometry, bundle, preview)
+    return await _intervals(session, preview, counts, shapes, gross_only=False)
+
+
+async def automatic_prisms(
+    session: AsyncSession, preview: CadSlabPreviewRead
+) -> CadJointScenarioRead | None:
+    """Без масок капителей на верхнем плане известна только призма до вычета."""
+    counts = {key: [0, 0, len(preview.verticals_m.get(key, []))] for key in preview.shapes_m}
+    if not any(f.vertical_top_mm is not None and counts[f.view][2] for f in preview.floors):
+        return None
+    shapes = [
+        {
+            "k": key,
+            "kind": "vertical",
+            "geom": {"type": "MultiPolygon", "coordinates": el.polygons_m},
+        }
+        for key in counts
+        for el in preview.verticals_m.get(key, [])
+    ]
+    raw = await asyncio.to_thread(json.dumps, shapes, allow_nan=False, separators=(",", ":"))
+    return await _intervals(session, preview, counts, raw, gross_only=True)
+
+
+async def _intervals(
+    session: AsyncSession,
+    preview: CadSlabPreviewRead,
+    counts: dict[str, list[int]],
+    shapes: str,
+    *,
+    gross_only: bool,
+) -> CadJointScenarioRead | None:
     levels = {(f.grid, f.floor): f for f in preview.floors}
     pairs = {(k, k) for k in preview.shapes_m}
     for f in preview.floors:
         if upper := levels.get((f.grid, f.floor + 1)):
             pairs.add((f.view, upper.view))
-    shapes = await asyncio.to_thread(_geometry, bundle, preview)
     if not await session.scalar(text("SELECT 1 FROM pg_extension WHERE extname='postgis'")):
         return None
     result = await session.execute(
@@ -148,6 +179,9 @@ async def calculate(
     if sections.keys() != pairs or any(
         (r.shared or 0) > 1e-7 or (r.outside or 0) > 1e-7 for r in sections.values()
     ):
+        if gross_only:
+            # Невалидное сечение не обнуляет отдельный расчёт плит.
+            return None
         raise ValueError("Проверьте контуры или пересечения капителей")
     rows = []
     for f in preview.floors:
@@ -159,10 +193,11 @@ async def calculate(
             pair = sections[f.view, upper.view]
             if pair.area is not None:
                 gross = pair.area * gap / 1000
-                overlap = pair.overlap or 0.0
-                net = gross - overlap
+                if not gross_only:
+                    overlap = pair.overlap or 0.0
+                    net = gross - overlap
             alt = sections[upper.view, upper.view]
-            if alt.area is not None:
+            if alt.area is not None and not gross_only:
                 other = alt.area * gap / 1000 - (alt.overlap or 0.0)
         caps, recovered, verticals = counts[f.view]
         rows.append(
@@ -184,6 +219,8 @@ async def calculate(
         )
     return CadJointScenarioRead(
         floors=rows,
+        gross_m3=_total(r.gross_m3 for r in rows),
+        gross_only=gross_only,
         capital_extra_m3=_total(r.capital_extra_m3 for r in rows),
         vertical_net_m3=_total(r.vertical_net_m3 for r in rows),
         overlap_m3=_total(r.overlap_m3 for r in rows),

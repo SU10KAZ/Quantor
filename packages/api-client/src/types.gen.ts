@@ -5079,6 +5079,14 @@ export type CadJointScenarioRead = {
      */
     floors: Array<CadFloorJointRead>;
     /**
+     * Gross M3
+     */
+    gross_m3?: number | null;
+    /**
+     * Gross Only
+     */
+    gross_only?: boolean;
+    /**
      * Overlap M3
      */
     overlap_m3: number | null;

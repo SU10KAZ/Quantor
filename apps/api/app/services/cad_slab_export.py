@@ -42,8 +42,10 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
             "Вертикали по низу, м³",
             "Альтернатива по верху, м³",
             "Интервалов по низу",
+            "Вертикали до вычета, м³",
+            "Интервалов до вычета",
         ],
-        [9, 54, 28, 24, 11, 15, 40, 40, 70, 70, 28, 29, 26, 30, 23],
+        [9, 54, 28, 24, 11, 15, 40, 40, 70, 70, 28, 29, 26, 30, 23, 30, 25],
     )
     slabs = _sheet(
         book,
@@ -122,6 +124,10 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
                 result.joints.vertical_net_m3 if result.joints else None,
                 result.joints.upper_net_m3 if result.joints else None,
                 sum(r.vertical_net_m3 is not None for r in result.joints.floors)
+                if result.joints and not result.joints.gross_only
+                else None,
+                result.joints.gross_m3 if result.joints else None,
+                sum(r.gross_m3 is not None for r in result.joints.floors)
                 if result.joints
                 else None,
             ]
@@ -159,8 +165,8 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
                         floor.grid,
                         floor.floor,
                         floor.view,
-                        floor.capital_count,
-                        floor.recovered_count,
+                        None if result.joints.gross_only else floor.capital_count,
+                        None if result.joints.gross_only else floor.recovered_count,
                         floor.capital_extra_m3,
                         floor.upper_view,
                         floor.gap_mm,
@@ -200,8 +206,9 @@ def workbook(results: list[tuple[str, CadSlabEstimateRead]]) -> bytes:
         "Базовые плиты, капители и вертикали показаны отдельно. "
         "Без фундаментов, балок, лестниц и парапетов.",
         "Для отдельных планов толщина по локальной марке условно распространена на весь контур.",
-        "Примыкания: добавка капителей своей плиты вниз. "
-        "В вертикалях вычтена добавка следующей плиты.",
+        "Примыкания: в объёме после вычета учтена добавка капителей следующей плиты.",
+        "До вычета — объединение вертикалей по нижнему сечению. "
+        "Не складывать с объёмами после вычета или с капителями.",
         "По низу и по верху — альтернативы, не складывать. Сверьте сечения и высоты по разрезам.",
         "Не суммируйте тома до проверки стыков и повторов. Пустая ячейка — нет расчёта.",
     ):

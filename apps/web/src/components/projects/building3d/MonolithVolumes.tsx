@@ -28,6 +28,59 @@ function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: numbe
       {view}
     </Button>
   );
+  if (data.gross_only) {
+    const intervals = rows.filter((row) => row.gross_m3 !== null);
+    return (
+      <div className="space-y-2 border-l-2 border-border pl-3">
+        <p className="font-medium">
+          Вертикали до вычета капителей: {quantity(data.gross_m3 ?? null)} м³
+        </p>
+        <p className="max-w-4xl text-muted">
+          На каждом этаже пересекающиеся маски объединены. Высота — от верха своей плиты до низа
+          следующей. При пропуске этажа объём не определён. Не складывайте с капителями.
+        </p>
+        <details>
+          <summary className="cursor-pointer">
+            По нижнему сечению · интервалов: {intervals.length}
+          </summary>
+          <div className="overflow-x-auto">
+            <table className="w-full whitespace-nowrap text-right tabular">
+              <thead className="text-muted">
+                <tr>
+                  {[
+                    'Корпус / этаж',
+                    'Вид',
+                    'Следующий вид',
+                    'Маски',
+                    'Просвет, мм',
+                    'До вычета, м³',
+                  ].map((h) => (
+                    <th key={h} className="px-2 py-1">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.grid}/${r.floor}`} className="border-t border-border">
+                    <td>
+                      {r.grid} / {r.floor}
+                    </td>
+                    <td>{link(r.view)}</td>
+                    <td>{r.upper_view ? link(r.upper_view) : '—'}</td>
+                    <td>{r.vertical_count}</td>
+                    <td>{r.gap_mm ?? '—'}</td>
+                    <td>{quantity(r.gross_m3)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    );
+  }
   return (
     <div className="space-y-2 border-l-2 border-border pl-3">
       <p className="font-medium">

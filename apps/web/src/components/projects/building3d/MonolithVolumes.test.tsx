@@ -105,6 +105,43 @@ it('открывает контрольный разрез и исходный �
   ]);
 });
 
+it('показывает объём до вычета отдельно и открывает верхний план интервала', async () => {
+  const user = userEvent.setup();
+  const onOpen = vi.fn();
+  api.listCadMonolithVolumes.mockResolvedValue({
+    data: [volume('КР', { can_start: false, published_job_id: 'j' })],
+  });
+  api.readCadSlabEstimate.mockResolvedValue({
+    data: {
+      revision_id: 'КР',
+      job_id: 'j',
+      source_sha256: 'КР',
+      rows: [],
+      excluded: {},
+      subtotal_m3: 20,
+      mode: 'floor_assembly',
+      joints: {
+        gross_only: true,
+        gross_m3: 4.5,
+        floors: [
+          { grid: '1', floor: 3, view: '5.1', upper_view: '7.1', gap_mm: 3000, gross_m3: 4.5 },
+          { grid: '1', floor: 4, view: '7.1', upper_view: null, gap_mm: null, gross_m3: null },
+        ],
+      },
+    },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MonolithVolumes projectId="p" onOpen={onOpen} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/Вертикали до вычета капителей: 4,50/)).toBeInTheDocument();
+  expect(screen.queryByText(/Вычтены пересечения/)).toBeNull();
+  await user.click(screen.getByText(/По нижнему сечению · интервалов: 1/));
+  await user.click(screen.getAllByText('7.1')[0]!);
+  expect(onOpen).toHaveBeenCalledWith('КР', 7);
+});
+
 it('открывает причины по исходному листу, в Excel передаёт только выбранную публикацию', async () => {
   const user = userEvent.setup();
   const onOpen = vi.fn();

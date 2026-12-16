@@ -444,12 +444,16 @@ def _grid_plan(
 def _plans(
     raw: bytes, sha: str, pages: list[int], models: set[int]
 ) -> tuple[list[CadBaseSlabRead], dict[str, str], list[CadBaseSlabRead]]:
+    return plan_rows(_document(raw, sha, pages), models)
+
+
+def _document(raw: bytes, sha: str, pages: list[int]) -> MonolithPagesFile:
     if hashlib.sha256(raw).hexdigest() != sha:
         raise ValueError("Повреждён комплект масок")
     data = MonolithPagesFile.model_validate_json(raw)
-    if sorted(p.page for p in data.pages) != pages:
+    if sorted(p.page for p in data.pages) != pages or len(set(pages)) != len(pages):
         raise ValueError("Изменился состав листов")
-    return plan_rows(data, models)
+    return data
 
 
 def plan_rows(
@@ -588,7 +592,14 @@ async def estimate(
         try:
             raw = await cad_mask_site.auto_artifact(storage, job, revision.id, sha)
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
-            rows, excluded, review_plans = await asyncio.to_thread(_plans, raw, sha, pages, models)
+            document = await asyncio.to_thread(_document, raw, sha, pages)
+            rows, excluded, review_plans = await asyncio.to_thread(plan_rows, document, models)
+            if any(row.floor and row.level_source for row in rows):
+                projected = await asyncio.to_thread(
+                    cad_mask_site.project_floors, document, revision, sha, rows, excluded
+                )
+                if projected:
+                    joints = await cad_floor_joints.automatic_prisms(session, projected)
         except (ValueError, ObjectNotFoundError) as exc:
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте комплект масок") from exc
         except StorageUnavailableError as exc:
