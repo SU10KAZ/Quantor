@@ -19,6 +19,7 @@ import { CadUpdateBanner } from './CadUpdateBanner';
 import { ConstructionsPanel } from './ConstructionsPanel';
 import type { IWorkspaceCadLeftProps, IWorkspaceCadSideProps } from './types';
 import { WorkspaceCadSheetTab } from './WorkspaceCadSheetTab';
+import { ZoneContourTools } from './ZoneContourTools';
 
 /** История ревизии открывается из окна обработки. */
 export interface IWorkspaceCadSideJobs {
@@ -149,6 +150,7 @@ export const WorkspaceCadSide: FC<
                 recreate={zones.autoZones ?? null}
               />
             )}
+            <ZoneContourTools zones={zones} />
             <CadZonesPanel {...zones} />
           </div>
         ),

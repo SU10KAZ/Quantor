@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import {
-  explodeOffsets,
   fitDistance,
   viewerBounds,
   type ScenePlan,
 } from './building-viewer-geometry';
-import { buildFloor, type IFloorEntry } from './building-viewer-floor';
+import type { IFloorEntry } from './building-viewer-floor';
+import { createFloorReconciler } from './building-viewer-reconcile';
 import { readBuildingViewerColors, type IBuildingViewerColors } from './building-viewer-colors';
 import { createGroupLabels } from './building-viewer-labels';
 import { attachPivotOrbit } from './pivot-orbit';
@@ -242,21 +242,11 @@ export const createBuildingViewer = (
   const attachCalc = (): void => {
     for (const entry of entries) {
       const group = calcGroups?.get(entry.key);
-      if (group !== undefined) entry.group.add(group);
+      if (group !== undefined && group.parent !== entry.group) entry.group.add(group);
     }
   };
 
-  const disposeFloors = (): void => {
-    for (const entry of entries) {
-      root.remove(entry.group);
-      for (const mesh of entry.meshes.values()) {
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      }
-    }
-    entries = [];
-    pickTargets = [];
-  };
+  const reconcile = createFloorReconciler(root);
 
   const applyStyle = (): void => {
     accentColor.set(colors.accent);
@@ -401,31 +391,28 @@ export const createBuildingViewer = (
 
   return {
     setPlan: (nextPlan, nextColors) => {
-      disposeFloors();
+      if (disposed) return;
+      entries = reconcile(nextPlan);
+      pickTargets = entries.flatMap((entry) => [...entry.meshes.values()]);
       colors = nextColors;
       plan = nextPlan;
       // В площадке КР проверяют также нижние грани плит и приямки.
       controls.maxPolarAngle = nextPlan?.siteModel ? Math.PI - 0.03 : MAX_POLAR;
       labels.set((exploded ? nextPlan?.explodedLabels : undefined) ?? nextPlan?.labels ?? []);
       if (nextPlan === null) {
+        anim = null;
+        groundY = -Infinity;
         signature = '';
         requestRender();
         return;
       }
-      const offsets = explodeOffsets(nextPlan);
-      for (const spec of nextPlan.floors) {
-        const entry = buildFloor(spec, offsets.get(spec.key) ?? 0);
-        if (entry === null) continue;
-        root.add(entry.group);
-        entries.push(entry);
-        pickTargets.push(...entry.meshes.values());
-      }
+      const next = JSON.stringify(nextPlan.floors.map((spec) => spec.key).sort());
+      if (next !== signature) factor = exploded ? 1 : 0;
       groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
       attachCalc();
       applyOffsets();
       applyStyle();
       // Камера вписывается только при смене набора этажей: обновление данных вид не сбрасывает.
-      const next = nextPlan.floors.map((spec) => spec.key).join('|');
       if (next !== signature) {
         signature = next;
         fit(START_DIRECTION);
@@ -484,7 +471,10 @@ export const createBuildingViewer = (
       dom.removeEventListener('pointerleave', onLeave);
       pivotOrbit.dispose();
       controls.dispose();
-      disposeFloors();
+      entries = reconcile(null);
+      pickTargets = [];
+      plan = null;
+      calcGroups = null;
       renderer.dispose();
       renderer.forceContextLoss();
       dom.remove();

@@ -36,6 +36,15 @@ MAX_TEXT = 200
 ZonePoint = tuple[float, float]
 
 
+class CadZoneMaskRef(BaseModel):
+    """Выбранная при правке маска текущего листа. ID рёбер читает сервер."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshot_id: UUID
+    mask_id: str = Field(min_length=1, max_length=128)
+
+
 class CadZoneCreate(BaseModel):
     """Новая зона. Вид-зависимые поля и топологию проверяет сервис."""
 
@@ -48,6 +57,7 @@ class CadZoneCreate(BaseModel):
     room_mark: str | None = Field(default=None, max_length=MAX_TEXT)
     name: str | None = Field(default=None, max_length=MAX_TEXT)
     points: list[ZonePoint] = Field(min_length=2, max_length=MAX_MEASUREMENT_POINTS)
+    selected_mask: CadZoneMaskRef | None = None
     door_height_mm: int | None = None
     parking_type: CadParkingType | None = None
     # Тип помещения (ADR-0042): не передан - сервер выводит из названия; у двери и места - нет.
@@ -67,6 +77,7 @@ class CadZoneUpdate(BaseModel):
     points: list[ZonePoint] | None = Field(
         default=None, min_length=2, max_length=MAX_MEASUREMENT_POINTS
     )
+    selected_mask: CadZoneMaskRef | None = None
     door_height_mm: int | None = None
     parking_type: CadParkingType | None = None
     # Явный null очищает: тип снова выводится из названия, назначение шаблона снимается.

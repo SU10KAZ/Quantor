@@ -255,11 +255,14 @@ async def list_zones(
 async def get_zone(
     session: AsyncSession, *, workspace_id: uuid.UUID, zone_id: uuid.UUID
 ) -> CadZone | None:
-    """Зона внутри своего пространства; чужая не находится."""
-    zone = await session.get(CadZone, zone_id)
-    if zone is None or zone.workspace_id != workspace_id:
-        return None
-    return zone
+    """Получить зону для изменения и зафиксировать состояние до правки."""
+    stmt = (
+        select(CadZone)
+        .where(CadZone.id == zone_id, CadZone.workspace_id == workspace_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return (await session.scalars(stmt)).one_or_none()
 
 
 async def require_template(

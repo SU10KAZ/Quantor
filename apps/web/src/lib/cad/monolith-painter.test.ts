@@ -2,10 +2,12 @@ import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SheetPlacement } from '@/lib/viewer/coordinates';
+import { withMaskReview } from '@/lib/viewer/mask-review';
 
 import {
   classifyMonolithLayer,
   createMonolithPainter,
+  createPlanPainter,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
   monolithAxisLines,
   normalizeMonolithPoint,
@@ -110,6 +112,62 @@ const PLACEMENT: SheetPlacement = {
   height: 400,
   rotation: 0,
 };
+
+describe('Проверка масок', () => {
+  const style = { fill: '#fff', stroke: '#111' };
+  const polygon = (x: number) => ({
+    bounds: [x, 0, x + 0.001, 0.01] as const,
+    rings: [[x, 0, x + 0.001, 0, x, 0.01]],
+  });
+  const painter = createPlanPainter(
+    [
+      { kind: 'slab', style, polygons: [polygon(0)] },
+      { kind: 'only_here', style, polygons: [polygon(0.5)] },
+    ],
+    { clear: true },
+  );
+
+  it('показывает только реальные расхождения и не меняет обычное рисование', () => {
+    const mock = mockContext();
+    expect(painter.hasDifferences).toBe(true);
+    withMaskReview(painter, { mode: 'differences', thin: false }).paint(
+      mock.context,
+      PLACEMENT,
+      1,
+      null,
+    );
+    expect(mock.moveTo.mock.calls).toEqual([[500, 50]]);
+    painter.paint(mock.context, PLACEMENT, 1, null);
+    expect(mock.fillCalls).toEqual(['evenodd', 'evenodd', 'evenodd']);
+  });
+
+  it.each([1, 1.5, 2])('контур в один физический пиксель при DPR %s', (ratio) => {
+    const mock = mockContext();
+    withMaskReview(painter, { mode: 'outline', thin: true }).paint(
+      mock.context,
+      PLACEMENT,
+      ratio,
+      null,
+    );
+    expect(mock.context.lineWidth * ratio).toBe(1);
+    expect(mock.fill).not.toHaveBeenCalled();
+    expect(mock.stroke).toHaveBeenCalledTimes(2);
+  });
+
+  it('индекс не дублирует полигоны на пересечении полос и сохраняет порядок', () => {
+    const polygons = Array.from({ length: 5000 }, (_, i) => polygon((4999 - i) / 5000));
+    const indexed = createPlanPainter([{ style, polygons }], { clear: true });
+    const mock = mockContext();
+    const strip = { x: 400, y: 50, width: 10, height: 20 };
+    indexed.paint(mock.context, PLACEMENT, 1, [strip, strip]);
+    const xs = polygons
+      .map(({ bounds }) => 100 + bounds[0] * 800)
+      .filter((x) => x + 0.8 >= 396 && x <= 414);
+    expect(mock.moveTo.mock.calls.map(([x]) => x)).toEqual(xs);
+    expect(indexed.touches(PLACEMENT, 1, [strip])).toBe(true);
+    expect(indexed.touches(PLACEMENT, 1, [{ ...strip, y: 200 }])).toBe(false);
+  });
+});
 
 const sampleMasks = (rotation = 0): CadMonolithSheetMasksRead => ({
   revision_id: 'rev-1',

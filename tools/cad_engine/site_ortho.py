@@ -12,9 +12,9 @@ import pymupdf
 from monolith_site import geometry, parts, polygons
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw
-from shapely import union_all
+from shapely import intersects_xy, union_all
 from shapely.affinity import affine_transform
-from shapely.geometry import box
+from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
 from site_contacts_check import Part
 
@@ -178,42 +178,66 @@ class Render:
         return cls(gray, pymupdf.IRect(pix.irect), rate)
 
     def edge(self, shape: BaseGeometry) -> tuple[int, int]:
-        """Равномерные пробы границ, включая все отверстия, по самому PDF."""
-        coords: list[tuple[float, float]] = []
+        hits, checked, _, _ = self.probe(shape)
+        return hits, checked
+
+    def probe(
+        self, shape: BaseGeometry, scope: BaseGeometry | None = None
+    ) -> tuple[int, int, int, float]:
+        """Попадания, проверенные, пропущенные, сумма расстояний в pt."""
+        coords: list[tuple[float, float, float, float]] = []
         for part in parts(shape):
             for ring in part:
                 for (x, y), (a, b) in pairwise(ring):
-                    count = max(1, math.ceil(math.hypot(a - x, b - y) / 2))
+                    length = math.hypot(a - x, b - y)
+                    if not length:
+                        continue
+                    count = math.ceil(length / 2)
                     if len(coords) + count > 1_000_000:
                         raise ValueError("projection_sample_limit")
                     coords.extend(
                         (
                             x + (a - x) * ((i + 0.5) / count),
                             y + (b - y) * ((i + 0.5) / count),
+                            (y - b) / length,
+                            (a - x) / length,
                         )
                         for i in range(count)
                     )
         if not coords:
-            return 0, 0
-        u, v = np.floor(np.asarray(coords) * self.rate).astype(np.int64).T
-        u -= self.area.x0
-        v -= self.area.y0
-        radius = max(1, round(1.25 * self.rate))
+            return 0, 0, 0, 0
+        x, y, nx, ny = np.asarray(coords).T
+        u = x * self.rate - self.area.x0
+        v = y * self.rate - self.area.y0
+        reach = 1.25 * self.rate
+        radius = math.ceil(reach) + 1
         inside = (
             (u >= radius)
             & (v >= radius)
             & (u < self.area.width - radius)
             & (v < self.area.height - radius)
         )
-        x, y = u[inside], v[inside]
-        lo = self.gray[y, x].copy()
-        hi = lo.copy()
-        for dx in range(-radius, radius + 1):
-            for dy in range(-radius, radius + 1):
-                samples = self.gray[y + dy, x + dx]
-                np.minimum(lo, samples, out=lo)
-                np.maximum(hi, samples, out=hi)
-        return int(np.count_nonzero((hi - lo >= 12) | (lo < 120))), len(coords)
+        if scope is not None:
+            inside &= intersects_xy(scope, x, y)
+        u, v, nx, ny = (a[inside] for a in (u, v, nx, ny))
+        nearest = np.full(len(u), np.inf)
+        # Пересекающий штрих не подтверждает ребро: градиент должен
+        # быть направлен преимущественно по нормали.
+        for step in range(-math.ceil(reach * 2), math.ceil(reach * 2) + 1):
+            # Градиент на стыке пикселей (а не в центре соседнего пикселя).
+            i = np.rint(u + nx * step / 2).astype(np.int64)
+            j = np.rint(v + ny * step / 2).astype(np.int64)
+            diagonal = self.gray[j, i].astype(np.int16) - self.gray[j - 1, i - 1]
+            cross = self.gray[j - 1, i].astype(np.int16) - self.gray[j, i - 1]
+            gx = (diagonal + cross) / 2
+            gy = (diagonal - cross) / 2
+            normal = np.abs(gx * nx + gy * ny)
+            tangent = np.abs(gy * nx - gx * ny)
+            distance = np.abs((i - u) * nx + (j - v) * ny)
+            match = (normal >= 12) & (normal > 1.5 * tangent) & (distance <= reach)
+            np.minimum(nearest, distance, out=nearest, where=match)
+        found = nearest[np.isfinite(nearest)]
+        return len(found), len(u), len(coords) - len(u), float(found.sum()) / self.rate
 
     def fills(
         self,
@@ -226,7 +250,7 @@ class Render:
         """Плотные блоки исходной краски/белого. Штриховка — только по границе."""
         model = _mask(shape, self.area, self.rate)
         if tone is None:
-            if vertical:
+            if vertical or np.ptp(self.gray) < 12:
                 return None, []
             counts = np.bincount(self.gray[model], minlength=256)
             tone = int(counts[205:244].argmax()) + 205
@@ -258,6 +282,64 @@ class Render:
         ]
 
 
+def reverse_edges(
+    render: Render, shapes: list[BaseGeometry], scope: BaseGeometry
+) -> list[Delta]:
+    """Поиск длинных штрихов PDF без проекции. Текст и оси тоже возможны."""
+    area, rate = render.area, render.rate
+    image = Image.new("L", (area.width, area.height))
+    draw = ImageDraw.Draw(image)
+    for shape in shapes:
+        for part in parts(shape):
+            for ring in part:
+                draw.line(
+                    [(x * rate - area.x0, y * rate - area.y0) for x, y in ring],
+                    fill=1,
+                    width=2 * math.ceil(1.25 * rate) + 3,
+                )
+    available = _mask(scope, area, rate) & (np.asarray(image) == 0)
+    side = max(8, math.ceil(8 * rate))
+    gray = render.gray.astype(np.int16)
+    cells = np.zeros((area.height // side, area.width // side), dtype=np.bool_)
+    for axis in (0, 1):
+        strong = (
+            np.abs(np.diff(gray, axis=axis, prepend=gray.take([0], axis=axis))) >= 24
+        ) & available
+        h, w = cells.shape
+        blocks = strong[: h * side, : w * side].reshape(h, side, w, side)
+        cells |= blocks.sum(axis=3 - 2 * axis).max(axis=1 + axis) >= 0.9 * side
+    return [
+        Delta(
+            "pdf_edge_only",
+            rect,
+            "Штрихи PDF без близкой границы проекции; проверить назначение",
+        )
+        for rect in _regions(cells, side, area, rate)
+    ]
+
+
+def holes(shape: BaseGeometry) -> list[Polygon]:
+    return [Polygon(r) for p in polygons(shape) for r in p.interiors]
+
+
+@dataclass
+class Probes:
+    hits: int = 0
+    checked: int = 0
+    unchecked: int = 0
+    distance: float = 0
+
+    def metrics(self) -> dict[str, int | float | None]:
+        return {
+            "samples": self.checked,
+            "unchecked": self.unchecked,
+            "edge_hits": self.hits,
+            "mean_distance_pt": round(self.distance / self.hits, 3)
+            if self.hits
+            else None,
+        }
+
+
 def compare(
     render: Render,
     shapes: list[BaseGeometry],
@@ -265,31 +347,53 @@ def compare(
     k: float,
     vertical: bool,
     tone: int | None,
-) -> tuple[dict[str, int | float | None], list[Delta]]:
-    hits = total = 0
+) -> tuple[dict[str, object], list[Delta]]:
+    outer, inner = Probes(), Probes()
+    hole_count = 0
+    hole_area = 0.0
     issues = []
-    for index, shape in enumerate(shapes):
-        ok, count = render.edge(shape)
-        hits += ok
-        total += count
-        if count >= 12 and ok < count * 0.7:
-            issues.append(
-                Delta(
-                    "weak_edge",
-                    shape.bounds,
-                    f"Контур {index + 1}: штрих или контраст в {ok} из {count} проб",
-                )
-            )
+    for shape in shapes:
+        for polygon in polygons(shape):
+            for index, ring in enumerate([polygon.exterior, *polygon.interiors]):
+                contour = Polygon(ring)
+                stats = inner if index else outer
+                if index:
+                    hole_count += 1
+                    hole_area += contour.area
+                ok, count, skipped, distance = render.probe(contour, scope)
+                stats.hits += ok
+                stats.checked += count
+                stats.unchecked += skipped
+                stats.distance += distance
+                if skipped:
+                    issues.append(
+                        Delta(
+                            "unchecked_edge",
+                            contour.bounds,
+                            "Часть проб вне вида или у границы растра",
+                        )
+                    )
+                if count >= (3 if index else 12) and ok < count * 0.7:
+                    issues.append(
+                        Delta(
+                            "weak_hole" if index else "weak_edge",
+                            contour.bounds,
+                            "Менее 70% проверенных проб с перепадом по нормали",
+                        )
+                    )
     merged = union_all(shapes)
-    if not merged.is_empty:
+    if not merged.is_empty or tone is not None:
         tone, changes = render.fills(merged, scope, k, vertical, tone)
         issues.extend(changes)
-        if not box(*scope.bounds).buffer(25 / k).covers(merged):
+        if not merged.is_empty and not scope.buffer(25 / k).covers(merged):
             issues.append(Delta("outside_view", merged.bounds, "Вне границ вида"))
     return {
         "parts": len(shapes),
-        "samples": total,
-        "edge_hits": hits,
+        **outer.metrics(),
+        "hole_edges": inner.metrics(),
+        "hole_count": hole_count,
+        "hole_area_mm2": round(hole_area * k * k, 2),
+        "net_area_mm2": round(merged.area * k * k, 2),
         "paint": tone,
         "px_per_pt": round(render.rate, 4),
     }, issues

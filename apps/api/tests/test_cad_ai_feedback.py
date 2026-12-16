@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from app.contracts.cad_ai_review import (
+    AiFinding,
     AiRender,
     AiReviewReport,
     AiReviewResult,
@@ -13,6 +14,7 @@ from app.contracts.cad_ai_review import (
     AiSourceCopy,
     AiUsage,
 )
+from app.services.ai_loop import _repeated_keys
 from app.services.cad_ai_feedback import (
     ROUND_DIFF_SCHEMA,
     build_prev_round_diff,
@@ -112,6 +114,67 @@ def test_score_walls_snapshot_caps_hints_at_20() -> None:
     assert scored.no_candidate_hints == 25
     # min(25, 20)*2 - min(25, 20)*0.5 = 40 - 10 = 30.0
     assert scored.score == 30.0
+
+
+def test_unexplained_losses_block_even_with_more_points() -> None:
+    prev = {
+        "constructions": [{"id": str(i)} for i in range(100)],
+        "openings": [{"kind": "door"}] * 10,
+    }
+    curr = {
+        "constructions": [{"id": "0"}],
+        "openings": [{"kind": "door"}],
+        "hints_applied": [{"id": "a", "status": "applied"}],
+    }
+    progress = check_round_progress(prev, curr)
+    assert progress.status == "regressed"
+    assert progress.reasons == ("unexplained_construction_loss", "unexplained_opening_loss")
+    assert check_round_progress(prev, prev).status == "unchanged"
+    assert check_round_progress(prev, {**prev, "warnings": ["new"]}).status == "regressed"
+
+
+def test_hint_requires_specific_effect_and_intact_neighbours() -> None:
+    prev = {"constructions": [{"id": "A"}]}
+    checks = {"hints_applied": [{"id": "ai-1", "status": "applied", "type": "missing_wall"}]}
+    assert check_round_progress(prev, prev, checks).status == "unchanged"
+    curr = {"constructions": [{"id": "A"}, {"id": "B"}]}
+    assert check_round_progress(prev, curr, checks).status == "improved"
+    swapped = {"constructions": [{"id": "C"}, {"id": "B"}]}
+    assert check_round_progress(prev, swapped, checks).status == "regressed"
+    explained = {**swapped, "ai_rejected": [{"id": "A", "reason": "false_wall"}]}
+    assert check_round_progress(prev, explained, checks).status == "improved"
+
+
+def test_unchanged_when_finding_repeated_or_wrong_key() -> None:
+    review = _sample_review()
+    review.report.slab_findings.clear()
+    review.report.findings.append(
+        AiFinding(
+            type="missing_door",
+            priority="major",
+            bbox_px=[2, 2, 4, 4],
+            construction_ids=[],
+            observation="Нет двери",
+            evidence="Полотно",
+            suggested_fix="Добавить дверь",
+        )
+    )
+    current = review.model_copy(deep=True)
+    current.remark_keys = ["ai-2"]
+    current.render.zoom = 1
+    current.report.findings[0].bbox_px = [1, 1, 2, 2]
+    repeated = _repeated_keys(review, current)
+    assert repeated == {"ai-1"}
+    walls = {"openings": [{"kind": "door"}]}
+    hint = {"id": "ai-1", "type": "missing_door", "status": "applied"}
+    checks = {"hints_applied": [hint]}
+    assert check_round_progress({}, walls, checks, prev_review=review).status == "improved"
+    assert (
+        check_round_progress({}, walls, checks, prev_review=review, repeated_keys=repeated).status
+        == "unchanged"
+    )
+    hint["id"] = "unrelated"
+    assert check_round_progress({}, walls, checks, prev_review=review).status == "unchanged"
 
 
 def test_check_round_progress_transitions() -> None:

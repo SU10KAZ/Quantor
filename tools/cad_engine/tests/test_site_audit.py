@@ -7,8 +7,8 @@ import pymupdf
 from monolith_site import Frame, parts
 from shapely.affinity import translate
 from shapely.geometry import box
-from site_audit import _crosscheck, _plan
-from site_audit_text import schedule
+from site_audit import _axis_review, _crosscheck, _plan
+from site_audit_text import documents, schedule
 from site_elevation import Profile, Storey
 from site_ortho import Basis, Render, back, difference
 from site_register import Register, _model_bounds
@@ -23,6 +23,86 @@ def _level(top: int) -> Storey:
         slab_view="1.1",
         vertical_view="1.2",
     )
+
+
+def test_missing_model_points_to_the_failed_plan_not_the_cover() -> None:
+    with pymupdf.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        cover: dict[str, object] = {
+            "stamps": [],
+            "schedule": None,
+            "excluded": None,
+            "kind": None,
+            "axes": [],
+            "issues": [],
+        }
+        plan = dict(
+            cover,
+            kind="horizontal",
+            title="",
+            grids=[],
+            marks_mm=[],
+            schedule={"quote": "Перекрытие"},
+            excluded="нет сетки",
+        )
+        for plans in (
+            {"1": cover, "2": plan},
+            {"2": plan, "1": cover},
+            {"1": cover},
+            {},
+        ):
+            passport: dict[str, object] = {
+                "plans": plans,
+                "grids": {},
+                "checks": {},
+                "declarations": [],
+                "column_lists": [],
+                "unlinked": [],
+                "sections": [],
+            }
+            book = Register(pdf, "pdf", "mask", None)
+            documents(book, passport, {}, set())
+            issue = next(x for x in book.issues.values() if x["code"] == "no_model")
+            if "2" in plans:
+                assert issue["page"] == 2 and "отсутствуют элементы" in issue["detail"]
+                assert any("Перекрытие" in x["detail"] for x in book.issues.values())
+                retry = Register(pdf, "pdf", "mask", None)
+                documents(retry, passport, {}, {2})
+                assert any(
+                    "Есть элементы" in x["detail"] for x in retry.issues.values()
+                )
+            else:
+                assert "не установлено" in issue["detail"]
+
+
+def test_axes_use_original_page_and_distinguish_gaps_from_conflicts() -> None:
+    with pymupdf.open() as pdf:
+        pdf.new_page()
+        pdf.new_page()
+        book = Register(pdf, "pdf", "mask", None)
+        book.view("A:1.1", 1, "A", [3200])
+        network = {
+            "reference": "1.2",
+            "isolated": ["2.1"],
+            "alternatives_mm": {"2.1": {"1.1": [100, 50]}},
+            "edges": [
+                {"source": "1.2", "target": "2.1", "issues": ["x: мало общих осей"]},
+                {
+                    "source": "1.3",
+                    "target": "1.1",
+                    "issues": ["Не замкнут цикл через опору"],
+                    "closure_mm": [-40, 0],
+                },
+            ],
+        }
+        _axis_review(book, {"axis_networks": {"A": network}})
+        isolated, missing, conflict = book.issues.values()
+        assert isolated["page"] == missing["page"] == 2
+        assert "ΔX 100.0" in isolated["detail"] and missing["priority"] == "gap"
+        assert "basis" not in book.views[isolated["view"]]
+        assert conflict["priority"] == "conflict" and "-40.0" in conflict["detail"]
+        assert conflict["levels_mm"] == [3200] and book.checks["axis_pairs"] == 2
 
 
 def test_basis_rotation_does_not_follow_pdf_rotation() -> None:

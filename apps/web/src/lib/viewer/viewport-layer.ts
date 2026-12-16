@@ -28,6 +28,7 @@ import { resizeOverlay } from './overlay';
 
 /** Рисовальщик слоя. Данные слоя живут в нём, слой знает только, когда и где рисовать. */
 export interface LayerPainter {
+  readonly hasDifferences?: boolean;
   /** Рисует весь холст (`area === null`) или только полосы. */
   paint(
     context: CanvasRenderingContext2D,

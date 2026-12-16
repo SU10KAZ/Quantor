@@ -499,6 +499,8 @@ export interface IWorkspaceCadMonolith {
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
   readonly focusId?: string;
   readonly onFocusMask?: (id: string) => void;
+  readonly sourcePreview?: boolean;
+  readonly onSourcePreview?: (enabled: boolean) => void;
   readonly onRelatedMask?: (target: MaskLink) => void;
   readonly onFitMask?: (id: string) => void;
   readonly onNote?: (text: string) => void;

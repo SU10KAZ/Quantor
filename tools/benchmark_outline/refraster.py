@@ -27,6 +27,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .door_assignment import vector
 from .jsonx import Json, JsonObject, arr, load_json, num, obj, text
 from .raster import Point, Rows
 
@@ -43,6 +44,8 @@ class RefDoor:
     block_center_mm: Point
     blade_source: str
     leaves: int
+    host_id: str | None = None
+    direction: Point | None = None
 
 
 @dataclass(frozen=True)
@@ -146,8 +149,12 @@ def _parse_door(raw: Json) -> RefDoor:
     leaves = arr(item.get("leaves"))
     if not leaves:
         raise _bad(f"дверь {door_id}: leaves пуст")
+    direction = vector(item.get("direction"))
     for leaf in leaves:
-        _point(obj(leaf).get("hinge_mm"), f"дверь {door_id}: hinge_mm")
+        hinge = _point(obj(leaf).get("hinge_mm"), f"дверь {door_id}: hinge_mm")
+        end = vector(obj(leaf).get("blade_end_mm"))
+        if direction is None and end and source != "ambiguous":
+            direction = end[0] - hinge[0], end[1] - hinge[1]
     return RefDoor(
         id=door_id,
         width_mm=width,
@@ -155,6 +162,8 @@ def _parse_door(raw: Json) -> RefDoor:
         block_center_mm=_point(item.get("block_center_mm"), f"дверь {door_id}: block_center_mm"),
         blade_source=source,
         leaves=len(leaves),
+        host_id=text(item.get("host_id")),
+        direction=direction,
     )
 
 

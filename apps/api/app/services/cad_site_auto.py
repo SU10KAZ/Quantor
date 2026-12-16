@@ -21,6 +21,7 @@ from app.services import (
     cad_floor_text,
     cad_mask_site,
     cad_monolith_estimates,
+    cad_site_axes,
     cad_site_passport,
     cad_slab_preview,
 )
@@ -65,15 +66,21 @@ class ProjectionCache:
     reused: int = 0
 
     def project(
-        self, page: MonolithPageFile, key: str, reference: cad_mask_site._Axes | None
+        self,
+        page: MonolithPageFile,
+        key: str,
+        reference: cad_mask_site._Axes | None,
+        observed: dict[str, cad_mask_site._Axes] | None = None,
     ) -> tuple[CadSiteViewRead, cad_mask_site._Axes]:
         old = self.views.get(key)
         source = hashlib.sha256(page.model_dump_json().encode()).digest()
         if old and old.reference == reference and old.page == source:
             self.reused += 1
+            if observed is not None:
+                observed[key] = old.axes
             return _copy(old.view), old.axes
         frames: dict[str, cad_mask_site.Projection] = {}
-        view, axes, verticals = cad_mask_site._view(page, key, reference, frames)
+        view, axes, verticals = cad_mask_site._view(page, key, reference, frames, observed=observed)
         view.verticals_m = [part for item in verticals for part in item.polygons_m]
         self.views[key] = _Projection(
             source, reference, axes, _copy(view), frames[key], page.diagnostics.rotation
@@ -288,6 +295,7 @@ def _scene(
 ) -> CadMaskSiteRead | None:
     views: dict[str, CadSiteViewRead] = {}
     levels: list[CadSiteLevelRead] = []
+    observed: dict[str, cad_mask_site._Axes] = {}
     reference = None
     for row in rows:
         n = _page(row)
@@ -295,7 +303,7 @@ def _scene(
             continue
         if row.view not in views:
             try:
-                view, axes = cache.project(pages[n], row.view, reference)
+                view, axes = cache.project(pages[n], row.view, reference, observed)
                 (part,) = view.slabs_m
                 area = cad_slab_preview._area(part[0]) - sum(
                     cad_slab_preview._area(h) for h in part[1:]
@@ -307,6 +315,10 @@ def _scene(
                 continue
             reference = reference or axes
             views[row.view] = view
+    if views:
+        passport.axis_networks[rows[0].grid] = cad_site_axes.audit(
+            rows[0].grid, observed, {k: cache.views[k].frame.offset_mm for k in views}
+        )
     kept = [r for r in rows if _page(r) not in excluded]
     anchors = {r.floor for r in kept if r.level_source in ("plan", "table")}
     for row in kept:
@@ -338,7 +350,7 @@ def _scene(
             between = passport.intermediate(lo.grid, lo.top_mm, hi.top_mm)
             if between:
                 passport.blocked_links[f"{lo.grid}:{lo.floor}"] = between
-                level.note = "Между этажами есть технический уровень или антресоль."
+                level.note = "Между этажами есть технический уровень, антресоль или покрытие."
                 continue
             level.vertical_top_mm = hi.top_mm - hi.thickness_mm
     return CadMaskSiteRead(
@@ -372,7 +384,9 @@ def build(
     checked: set[int] = set()
     groups: dict[str, list[CadSlabFloorRead]] = defaultdict(list)
     for n, page in pages.items():
-        if re.search(r"\b(?:фрагмент\w*|часть\s*№?\s*\d+)\b", page.sheet.title or "", re.I):
+        if page.diagnostics.line_warning == "roof_floor_conflict":
+            excluded[n] = "Конфликт названий: кровля и этаж"
+        elif re.search(r"\b(?:фрагмент\w*|часть\s*№?\s*\d+)\b", page.sheet.title or "", re.I):
             excluded[n] = "Фрагмент: требуется проверка стыков"
         elif page.diagnostics.view_fallback == "composite_axis_marks":
             excluded[n] = "Составные марки осей: нет подтверждённой сетки"

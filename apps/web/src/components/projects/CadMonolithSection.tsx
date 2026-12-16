@@ -133,8 +133,12 @@ export const monolithKindLabel = (kind: string): string => {
   }
 };
 
-export const monolithModeLabel = (mode: string): string =>
-  mode === 'revit_raster_tiles' ? 'растр-тайлы' : 'вектор';
+export const monolithModeLabel = (mode: string): string => {
+  if (mode === 'revit_raster_tiles') return 'растр-тайлы';
+  if (mode === 'single_raster') return 'единый растр';
+  if (mode === 'mixed') return 'растр и вектор';
+  return 'вектор';
+};
 
 export const monolithStatusBadge = (
   status: string,

@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.api.v1.cad_constructions import _sheet
-from app.api.v1.deps import AuthDep, SessionDep, SettingsDep, require, require_feature
+from app.api.v1.deps import AuthDep, SessionDep, SettingsDep, StorageDep, require, require_feature
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad_zones import (
@@ -25,10 +25,11 @@ from app.contracts.cad_zones import (
     CadZoneUpdate,
 )
 from app.contracts.cad_zones_auto import CadZonesJobRead
-from app.errors import not_found
+from app.domain import AuditAction
+from app.errors import DomainError, ErrorCode, not_found
 from app.models import CadZone
+from app.services import audit, cad_zone_audit, cad_zones, cad_zones_auto, cad_zones_review
 from app.services import cad as cad_service
-from app.services import cad_zones, cad_zones_auto, cad_zones_review
 from app.services import projects as projects_service
 
 router = APIRouter(
@@ -131,6 +132,7 @@ async def create_cad_zone(
     body: CadZoneCreate,
     session: SessionDep,
     context: AuthDep,
+    storage: StorageDep,
 ) -> CadZoneRead:
     await _revision_scope(session, context, project_id, body.revision_id)
     zone = await cad_zones.create_zone(
@@ -140,6 +142,7 @@ async def create_cad_zone(
         body=body,
         user_id=context.principal.user_id,
     )
+    await cad_zone_audit.record(session, context, storage, zone, body.selected_mask)
     result = (await cad_zones.zones_read(session, [zone]))[0]
     await session.commit()
     return result
@@ -156,9 +159,15 @@ async def update_cad_zone(
     body: CadZoneUpdate,
     session: SessionDep,
     context: AuthDep,
+    storage: StorageDep,
 ) -> CadZoneRead:
     zone = await _zone(session, context, zone_id)
+    if body.selected_mask and body.points is None:
+        raise DomainError(ErrorCode.VALIDATION_FAILED, "Маска относится к правке контура")
+    before = cad_zone_audit.summary(zone)
     zone = await cad_zones.update_zone(session, zone=zone, body=body)
+    if body.points is not None:
+        await cad_zone_audit.record(session, context, storage, zone, body.selected_mask, before)
     result = (await cad_zones.zones_read(session, [zone]))[0]
     await session.commit()
     return result
@@ -186,6 +195,14 @@ async def accept_cad_zone(zone_id: uuid.UUID, session: SessionDep, context: Auth
 )
 async def delete_cad_zone(zone_id: uuid.UUID, session: SessionDep, context: AuthDep) -> Response:
     zone = await _zone(session, context, zone_id)
+    await audit.record(
+        session,
+        context,
+        action=AuditAction.CAD_ZONE_DELETED,
+        resource_type="cad_zone",
+        resource_id=str(zone.id),
+        before=cad_zone_audit.summary(zone),
+    )
     await cad_zones.delete_zone(session, zone=zone)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

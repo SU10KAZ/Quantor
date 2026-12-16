@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -12,8 +13,10 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CadZone, ScaleCalibration, Workspace
-from tests.conftest import make_context
+from app.domain import JobStatus, JobType
+from app.models import AuditEvent, CadMonolithSheet, CadZone, Job, ScaleCalibration, Workspace
+from tests.conftest import FakeObjectStorage, make_context
+from tests.test_cad_monolith_api import FLAG_ON, _seed_revision
 from tests.test_cad_qa import (
     A3_HEIGHT,
     A3_WIDTH,
@@ -121,6 +124,100 @@ async def test_crud_and_server_side_measures(
         assert count == 2
         stored = (await db_session.scalars(select(CadZone).where(CadZone.kind == "door"))).one()
         assert stored.created_by is not None and stored.points == [[0.1, 0.5], [0.2, 0.5]]
+
+
+async def test_zone_audit_tracks_published_edges_and_rejects_stale_preview(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+) -> None:
+    project, revision = await _seed_revision(db_session)
+    key = f"cad/monolith/{revision.id}/p1.json"
+    ring = [[20, 90], [20, 70], [50, 70], [50, 90]]
+    proof = {
+        "schema": "cad_monolith.primitive_review.v1",
+        "edge_match": True,
+        "ambiguous": 0,
+        "source_ring_pt": ring,
+        "edge_count": 4,
+        "edges": [{"side": i, "primitive": f"1:2:0:{i}"} for i in range(4)],
+    }
+    mask = {
+        "id": "m",
+        "element_class": "review",
+        "polygons_pt": [[ring]],
+        "details": {"primitive_review": proof},
+    }
+    await fake_storage.put_bytes(
+        key,
+        json.dumps({"page_size_pt": [100, 100], "rotation": 90, "elements": [mask]}).encode(),
+        content_type="application/json",
+    )
+    job = Job(
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        job_type=JobType.CAD_MONOLITH,
+        status=JobStatus.SUCCEEDED,
+        payload={"revision_id": str(revision.id), "stage_mode": "auto_masks"},
+    )
+    db_session.add(job)
+    db_session.add(
+        CadMonolithSheet(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            revision_id=revision.id,
+            page_index=1,
+            sheet_kind="horizontal",
+            extraction_mode="mixed",
+            counts={"review": 1},
+            polygons_storage_key=key,
+        )
+    )
+    await db_session.commit()
+    ref = {"snapshot_id": str(job.id), "mask_id": "m"}
+    async with build_api(make_context(), settings=FLAG_ON) as api:
+        url = f"/api/v1/projects/{project.id}/cad/zones"
+        response = await api.post(url, json=_room(str(revision.id), selected_mask=ref))
+        assert response.status_code == 201, response.text
+        zone_id = response.json()["id"]
+        path = f"/api/v1/cad/zones/{zone_id}"
+        moved = [[0.1, 0.2], [0.4, 0.2], [0.4, 0.5], [0.1, 0.5]]
+        patch = {"points": moved, "selected_mask": ref}
+        assert (await api.patch(path, json=patch)).status_code == 200
+        for invalid in (dict(ref, snapshot_id=str(uuid.uuid4())), dict(ref, mask_id="other")):
+            response = await api.patch(
+                path, json={"points": [[0, 0], [1, 0], [1, 1]], "selected_mask": invalid}
+            )
+            assert response.status_code == 409
+            await db_session.rollback()
+        sheet = (await db_session.scalars(select(CadMonolithSheet))).one()
+        sheet.mask_status = "failed"
+        await db_session.commit()
+        assert (await api.patch(path, json=patch)).status_code == 409
+        await db_session.rollback()
+        assert (await api.delete(path)).status_code == 204
+    events = (
+        await db_session.scalars(select(AuditEvent).where(AuditEvent.resource_id == zone_id))
+    ).all()
+    assert len(events) == 3
+    records = {event.action: event for event in events}
+    created = records["cad_zone_created"].after_summary
+    updated = records["cad_zone_reshaped"].after_summary
+    assert created and updated
+    assert created["selected_mask"] == {
+        **ref,
+        "vertices_on_pdf_edges": {f"1:2:0:{i}": 2 for i in range(4)},
+    }
+    assert updated["selected_mask"]["vertices_on_pdf_edges"] == {
+        "1:2:0:0": 1,
+        "1:2:0:1": 0,
+        "1:2:0:2": 1,
+        "1:2:0:3": 2,
+    }
+    deleted = records["cad_zone_deleted"].before_summary
+    assert deleted and updated["points_sha256"] == deleted["points_sha256"]
+    assert created["points_sha256"] != updated["points_sha256"]
+    assert "points" not in created
 
 
 async def test_without_calibration_values_are_null_not_zero(

@@ -49,6 +49,16 @@ def test_final_walls_rule(tmp_path: Path) -> None:
     assert pick_final_walls(chain, lambda _: False) is None
 
 
+def test_verifier_selection_precedes_latest_artifact() -> None:
+    jobs = _jobs()
+    chain = build_chain(jobs, select_root(jobs, "a-root"))
+    verifier = next(j for j in chain if j.role == "verifier")
+    verifier.payload["walls_job_id"] = "a-walls0"
+    chosen = pick_final_walls(chain, lambda _: True)
+    assert chosen and chosen.id == "a-walls0"
+    assert pick_final_walls(chain, lambda i: i != "a-walls0") is None
+
+
 def test_summary_cost_minutes_rounds(tmp_path: Path) -> None:
     jobs = _jobs()
     root = select_root(jobs, "a-root")

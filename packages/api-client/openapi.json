@@ -19128,6 +19128,16 @@
               }
             ],
             "title": "Room Type"
+          },
+          "selected_mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadZoneMaskRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -19137,6 +19147,29 @@
           "points"
         ],
         "title": "CadZoneCreate",
+        "type": "object"
+      },
+      "CadZoneMaskRef": {
+        "additionalProperties": false,
+        "description": "Выбранная при правке маска текущего листа. ID рёбер читает сервер.",
+        "properties": {
+          "mask_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Mask Id",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "mask_id"
+        ],
+        "title": "CadZoneMaskRef",
         "type": "object"
       },
       "CadZoneRead": {
@@ -19690,6 +19723,16 @@
               }
             ],
             "title": "Room Type"
+          },
+          "selected_mask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadZoneMaskRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "CadZoneUpdate",

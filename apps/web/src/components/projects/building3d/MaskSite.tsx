@@ -21,11 +21,13 @@ import {
   type SiteZone,
 } from '@/lib/cad/mask-site';
 import type { MaskLayer } from '@/lib/cad/slab-preview';
+import { siteReviewGroups, type LevelSelection } from '@/lib/cad/site-review-groups';
 import { useTheme } from '@/lib/theme';
 
 import { modelSelect, ModelViewTools } from './ModelViewTools';
 import { DraftHeightEditor } from './DraftHeightEditor';
 import { SiteLevelDetails } from './SiteLevelDetails';
+import { SiteReviewQueue } from './SiteReviewQueue';
 import { MaskLayerSelect, MaskPlan } from './SlabPreview';
 
 interface IMaskSiteProps {
@@ -109,7 +111,19 @@ export const MaskSite = ({
   const theme = useTheme();
   const viewer = useRef<IBuildingViewer | null>(null);
   const selected = useRef<string | null>(null);
-  const rows = site.levels.filter((r) => inZone(r, zone));
+  const rows = useMemo(() => site.levels.filter((r) => inZone(r, zone)), [site, zone]);
+  const groups = useMemo(
+    () => siteReviewGroups({ ...site, levels: rows }, heights, trial),
+    [site, rows, heights, trial],
+  );
+  const selectLevel: LevelSelection = (r, supportId) => {
+    if (supportId) setUnresolved(true);
+    setPaired(false);
+    setKey(siteKey(r));
+    setTop(null);
+    setLayer('both');
+    setSolo(!!r.separate || !!supportId);
+  };
   const active =
     rows.find((r) => siteKey(r) === key) ?? (failed || draft?.isolated ? rows[0] : undefined);
   const peer =
@@ -508,6 +522,7 @@ export const MaskSite = ({
                   Нажмите на неё для сверки с PDF.
                 </p>
               )}
+              <SiteReviewQueue groups={groups} onSelect={selectLevel} />
               {(['underground', 'podium', 'tower'] as const).map((group) => {
                 const list = rows.filter((r) => (zone === 'all' ? r.zone : zone) === group);
                 if (!list.length) return null;
@@ -525,13 +540,7 @@ export const MaskSite = ({
                           key={siteKey(r)}
                           aria-pressed={active === r}
                           className="flex min-h-[var(--h-row)] w-full cursor-pointer items-center justify-between gap-2 px-4 py-1 text-left hover:bg-surface-muted aria-pressed:bg-accent-soft aria-pressed:text-accent"
-                          onClick={() => {
-                            setPaired(false);
-                            setKey(siteKey(r));
-                            setTop(null);
-                            setLayer('both');
-                            setSolo(!!r.separate);
-                          }}
+                          onClick={() => selectLevel(r)}
                         >
                           <span>
                             {siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}

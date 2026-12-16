@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type * as ApiClient from '@quantor/api-client';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +23,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 }));
 
 import { useWorkspaceCadZones } from './useWorkspaceCadZones';
+import { ZoneContourTools } from './ZoneContourTools';
 
 const PAGE = { width: 1000, height: 1000 };
 const camera = new Camera();
@@ -79,6 +80,113 @@ describe('useWorkspaceCadZones: правка формы зоны', () => {
     await waitFor(() => expect(hook.result.current.zones.zones).toHaveLength(2));
     return hook;
   };
+
+  it('клавиши меняют кандидата, при выходе выбор сбрасывается', async () => {
+    const { result } = await ready();
+    act(() => result.current.zones.onStartEdit('a'));
+    fireEvent.keyDown(document, { code: 'BracketRight' });
+    expect(result.current.edit?.walls?.candidate).toBe(1);
+    act(() => result.current.edit?.onCancel());
+    expect(result.current.zones.tools?.candidate).toBe(0);
+  });
+
+  it('предпросмотр исключения, разреза и закрытия разрыва не пишет на сервер до подтверждения', async () => {
+    const { result } = await ready({
+      frame: { originX: 0, originY: 1000, mmPerPt: 1 },
+      preview: {
+        layers: ['01_КЛАДКА'],
+        paths: [
+          {
+            layer: 0,
+            points: [700, 300, 900, 300, 900, 100, 700, 100],
+            closed: false,
+            fill: false,
+          },
+        ],
+        attempt: 1,
+        bbox: null,
+        dxf_sha256: 'draft',
+        flatten_mm: 1,
+        job_id: 'job',
+        page_index: 0,
+        frame: {
+          confirmed: true,
+          mm_per_pdf_point: 1,
+          origin_pt: [0, 1000],
+          reason: null,
+          units: 'mm',
+        },
+        point_count: 4,
+        truncated: false,
+        units: 'mm',
+        view: 0,
+      },
+    });
+    act(() => result.current.zones.onKindChange('room_mop'));
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    try {
+      render(<ZoneContourTools zones={result.current.zones} />);
+      const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+      click('Выбрать контур');
+      const layer = await screen.findByLabelText('Контуры CAD и зон');
+      vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+      const point = (clientX: number, clientY: number) =>
+        fireEvent.click(layer, { clientX, clientY });
+      point(400, 400);
+      click('Исключить');
+      point(400, 200);
+      point(400, 600);
+      click('Сменить сторону');
+      expect(screen.getByRole('button', { name: 'Исключить часть' })).toBeEnabled();
+      click('Сбросить правку');
+      click('Разделить');
+      point(400, 200);
+      point(400, 600);
+      expect(screen.getByRole('button', { name: 'Применить' })).toBeEnabled();
+      click('Сбросить правку');
+      point(900, 800);
+      click('Замкнуть разрыв');
+      click('Отмена');
+      expect(mocks.remove).not.toHaveBeenCalled();
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(mocks.create).not.toHaveBeenCalled();
+    } finally {
+      context.mockRestore();
+    }
+  });
+
+  it('выбор контура PDF без DXF передаёт серверу ссылку на опубликованную маску', async () => {
+    const selected = { snapshot_id: 'published', mask_id: 'opening' };
+    const points: [number, number][] = [
+      [0.7, 0.7],
+      [0.9, 0.7],
+      [0.9, 0.9],
+      [0.7, 0.9],
+    ];
+    mocks.create.mockResolvedValue({ data: zoneFixture({ id: 'new', points }) });
+    const { result } = await ready({
+      sourceSnap: { closed: true, source: 'PDF · opening', points, selected },
+    });
+    act(() => result.current.zones.onKindChange('room_mop'));
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    try {
+      render(<ZoneContourTools zones={result.current.zones} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Выбрать контур' }));
+      const layer = await screen.findByLabelText('Контуры CAD и зон');
+      vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
+      fireEvent.click(layer, { clientX: 800, clientY: 800 });
+      fireEvent.click(screen.getByRole('button', { name: 'Добавить зону' }));
+      expect(mocks.create).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Применить' }));
+      await waitFor(() =>
+        expect(mocks.create.mock.calls[0]?.[0]).toMatchObject({
+          body: { selected_mask: selected, points, kind: 'room_mop' },
+        }),
+      );
+    } finally {
+      context.mockRestore();
+    }
+  });
 
   it('«Изменить контур» включает режим правки и выбирает зону; рисование выключается', async () => {
     const { result } = await ready();

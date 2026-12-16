@@ -102,6 +102,14 @@ def test_slab_frames_report_conflict_and_unmodeled_fill_without_changing_geometr
     assert not any("+3,000" in note for note in notes)
 
 
+def test_rejected_scale_does_not_claim_successful_fallback() -> None:
+    page = _make_page(elements=[])
+    page.status = "scale_unconfirmed"
+    page.diagnostics.view_fallback = "direction_mismatch"
+    model, notes = check_plan_masks(page, None)
+    assert not model and "Вид не построен: масштабы по X и Y не совпадают" in notes
+
+
 def test_auto_views_exclude_ambiguous_and_open_masks_after_rotation() -> None:
     def wall(name: str, y: float) -> MonolithElementFile:
         shape = _rect_poly(50, y, 100, y + 20)

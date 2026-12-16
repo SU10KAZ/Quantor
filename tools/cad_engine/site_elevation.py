@@ -143,7 +143,9 @@ def _profile(
     right = min(render.area.width, round(v * rate) - render.area.x0)
     if right - left < rate * 9 * h:
         return None
-    strength = (render.gray[:, left:right] < 180).mean(axis=1)
+    # Однородная тёмная заливка не задаёт высотную привязку.
+    strip = render.gray[:, left:right].astype(np.int16)
+    strength = (np.abs(np.diff(strip, axis=0, prepend=strip[:1])) >= 12).mean(axis=1)
     strokes = [
         (float(i) + render.area.y0 + 0.5) / rate
         for i in np.flatnonzero(strength >= 0.23)

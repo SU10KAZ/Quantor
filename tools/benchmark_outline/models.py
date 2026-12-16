@@ -51,12 +51,32 @@ class ValueDiff:
 
 
 @dataclass(frozen=True)
+class WallConnectivity:
+    expected: int
+    observed: int
+    split: int
+    joined: int
+    missing: int
+    extra: int
+
+
+@dataclass(frozen=True)
 class IouResult:
     iou: float | None
     pred_area_m2: float
     ref_area_m2: float
     inter_area_m2: float
     union_area_m2: float
+    connectivity: WallConnectivity
+
+
+@dataclass(frozen=True)
+class DoorSlice:
+    tolerance_mm: float
+    matched: int
+    recall: float | None
+    precision: float | None
+    total_distance_mm: float
 
 
 @dataclass(frozen=True)
@@ -67,6 +87,8 @@ class DoorMatch:
     recall: float | None
     precision: float | None
     tolerance_mm: float
+    slices: list[DoorSlice]
+    metric_version: str = "doors.v2"
 
 
 @dataclass(frozen=True)
@@ -116,8 +138,8 @@ class UnmatchedDoor:
     width_mm: float | None
 
 
-@dataclass(frozen=True)
-class DoorsCompare:
+@dataclass(frozen=True, kw_only=True)
+class DoorsCompare(DoorMatch):
     """Двери эталона и walls.json, сопоставленные «один к одному» по центру проёма.
 
     Ошибка ширины — ширина движка минус ширина эталона по совпавшим (мм). `without_gap` —
@@ -125,12 +147,6 @@ class DoorsCompare:
     совпавшие двери эталона с неопределённым по маске полотном (подошёл любой из двух центров).
     """
 
-    tolerance_mm: float
-    ref_count: int
-    pred_count: int
-    matched: int
-    recall: float | None
-    precision: float | None
     width_err_mean_mm: float | None
     width_err_mean_abs_mm: float | None
     width_err_max_abs_mm: float | None
@@ -151,6 +167,7 @@ class RasterComparison:
     ignored_area_m2: float
     rows: list[TypeCompare]
     notes: list[str]
+    connectivity: WallConnectivity
     doors: DoorsCompare | None = None
 
 

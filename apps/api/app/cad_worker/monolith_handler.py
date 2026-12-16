@@ -26,6 +26,7 @@ import tempfile
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Final
 
 from pydantic import ValidationError
@@ -866,7 +867,19 @@ async def execute_cad_monolith(
     workspace_id, project_id = job.workspace_id, job.project_id
 
     owner, attempt = job.worker_id, job.attempt
+    started = checkpoint = perf_counter()
+    timings: dict[str, float] = {}
+
+    def finish_phase(name: str) -> None:
+        nonlocal checkpoint
+        current = perf_counter()
+        timings[name] = round((current - checkpoint) * 1000, 2)
+        checkpoint = current
+
     await jobs_service.start(session, job=job, stage=JobType.CAD_MONOLITH.value)
+    if job.started_at and attempt == 1 and job.started_at >= job.created_at:
+        queued = job.started_at - job.created_at
+        timings["queue_estimate"] = round(queued.total_seconds() * 1000, 2)
     job.payload = cad_progress.begin_attempt(job.payload, attempt, cad_progress.now())
     await session.commit()
 
@@ -902,7 +915,9 @@ async def execute_cad_monolith(
         )
         await session.commit()
         pdf = attempt_dir / "in" / "source.pdf"
+        finish_phase("prepare")
         await _download(storage, revision, pdf)
+        finish_phase("download")
 
         try:
             params = cad_monolith.load_params(settings)
@@ -933,6 +948,7 @@ async def execute_cad_monolith(
             raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
+        finish_phase("verify_params")
 
         if stage_mode == "auto_masks" and effective_pages is None:
             # Без Region сначала получить номера планов из PDF. Иначе масштаб разреза
@@ -966,6 +982,7 @@ async def execute_cad_monolith(
                 raise _generator_failure(code, output)
             _, scan = _verified_output(scan_dir, None, job.payload.get("generator_version"))
             effective_pages = sorted(p.page for p in scan.pages)
+            finish_phase("scan_axes")
             if not effective_pages:
                 raise CadError(ErrorCode.CAD_ENGINE_FAILED, "В PDF не найдены планы конструкций КР")
 
@@ -1005,6 +1022,7 @@ async def execute_cad_monolith(
                 job_id=str(job.id),
                 scale_pages=axis_added,
             )
+        finish_phase("scale")
 
         out_dir = attempt_dir / "out"
         hints_path = attempt_dir / "in" / "hints.json"
@@ -1136,6 +1154,7 @@ async def execute_cad_monolith(
             profile_out_path.write_bytes(profile_bytes)
             in_profile_path.write_bytes(profile_bytes)
             profile_sha256 = _sha256(profile_out_path)
+            finish_phase("calibrate")
 
             job.payload = cad_progress.phase_event(
                 job.payload,
@@ -1417,6 +1436,7 @@ async def execute_cad_monolith(
                 document, extra_qa_notes = _apply_region_filters(
                     document, region_contexts, extra_qa_notes
                 )
+        finish_phase("generator")
         if (
             (stage_mode == "auto_masks" or (pin is not None and pin.supports_plan_regions))
             and effective_pages is not None
@@ -1476,6 +1496,7 @@ async def execute_cad_monolith(
                 name = "monolith_region_axes.json"
                 (roi_out / cad_monolith.MONOLITH_PAGES_JSON).replace(out_dir / name)
                 files.append({**roi_files[0], "name": name})
+                finish_phase("region_axes")
                 if not await _still_owned(session, job, owner, attempt):
                     return job
 
@@ -1509,6 +1530,8 @@ async def execute_cad_monolith(
                         str(pdf),
                         "--params",
                         str(params_file),
+                        "--profile",
+                        str(in_profile_path),
                         "--generators",
                         str(generators),
                         "--masks",
@@ -1540,6 +1563,7 @@ async def execute_cad_monolith(
                     raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Изменился список листов КР")
                 document = updated
                 target.replace(original)
+                finish_phase("view_masks")
                 if not await _still_owned(session, job, owner, attempt):
                     return job
             if roi_document is not None:
@@ -1572,6 +1596,7 @@ async def execute_cad_monolith(
                 )
             files[0] = await asyncio.to_thread(_sync_auto_masks, out_dir, document)
 
+        finish_phase("verify_geometry")
         job.payload = cad_progress.phase_event(
             job.payload,
             attempt,
@@ -1583,6 +1608,7 @@ async def execute_cad_monolith(
         )
         await session.commit()
         artifacts = await _upload(storage, job, revision.id, attempt, out_dir, files)
+        finish_phase("upload")
         if not await _still_owned(session, job, owner, attempt, lock=True):
             await _discard(storage, artifacts)
             log.warning("cad_lease_lost_before_publish", job_id=str(job.id))
@@ -1610,6 +1636,7 @@ async def execute_cad_monolith(
                 region_document=roi_document,
                 protected_masks=protected_masks,
             )
+            finish_phase("publish")
         except DomainError as error:
             await _discard(storage, artifacts)
             raise CadError(error.code, error.detail) from error
@@ -1653,6 +1680,7 @@ async def execute_cad_monolith(
     )
     result: dict[str, Any] = {
         "result_status": cad_monolith.RESULT_READY,
+        "timings_ms": {**timings, "worker_total": round((perf_counter() - started) * 1000, 2)},
         "attempt": attempt,
         "stage_mode": stage_mode,
         "generator_version": job.payload.get("generator_version"),

@@ -11,10 +11,12 @@
  * тест геометрии, меряется и он. Путь можно задать явно: VIEWER_BENCH_PDF (PDF) или
  * VIEWER_BENCH_PACKAGE (ZIP-пакет), номер листа — VIEWER_BENCH_PAGE (с единицы, умолчание 71).
  *
- * Для итераций — часть разделов: VIEWER_BENCH_ONLY=pan,consistency (из sizing, index, consistency,
+ * Для итераций — часть разделов: VIEWER_BENCH_ONLY=pan,consistency (из sizing, index, consistency, masks,
  * pan), сценарии панорамы по номерам VIEWER_BENCH_PAN=0,3 и их длительность
  * VIEWER_BENCH_PAN_SECONDS. Такой прогон печатает отчёт в stdout и файлы в docs не трогает;
  * JSON — по пути из VIEWER_BENCH_JSON, если он задан.
+ * VIEWER_BENCH_BROWSER — путь к локальному Chromium. VIEWER_BENCH_MATRIX=1 с
+ * VIEWER_BENCH_ONLY=pan — проверка 100/266/400/800% при DPR 1/1,5/2 без холста всего листа.
  *
  * В отчёт попадают размеры, отпечаток и номер листа, но не имя клиентского файла.
  */
@@ -121,8 +123,8 @@ const buildReport = (report) => {
       ],
     ),
     '',
-    'Chromium без GPU рисует программно: числа времени — верхняя оценка, на машине с аппаратным',
-    'ускорением кадр дешевле. Размеры холстов и память от ускорения не зависят.',
+    'Замер относится к этому браузеру и его настройкам. Размеры холстов — расчёт по RGBA,',
+    'рабочее множество — замер ОС для дерева процессов. Память GPU отдельно не измеряется.',
     '',
     '## Листы',
     '',
@@ -290,6 +292,23 @@ const buildReport = (report) => {
           `${ms(row.moveOne, 1)} (${f(row.meanMs?.moveOne, 5)})`,
           row.heapMiB === null ? '—' : f(row.heapMiB, 2),
           String(row.cellReferences),
+        ]),
+      ),
+      '',
+    );
+  }
+
+  if (report.masks?.length) {
+    lines.push(
+      '## Проверка выреза и тонкой кромки при повороте, зуме и панораме',
+      '',
+      table(
+        ['DPR', 'Проверок', 'Ошибок', 'Макс. сдвиг, физ. пиксели'],
+        report.masks.map(({ ratio, result }) => [
+          String(ratio),
+          String(result.checks),
+          String(result.failures.length),
+          f(result.maxOffsetPx, 4),
         ]),
       ),
       '',
@@ -522,6 +541,11 @@ try {
   const only = process.env.VIEWER_BENCH_ONLY
     ? process.env.VIEWER_BENCH_ONLY.split(',').map((item) => item.trim())
     : null;
+  if (process.env.VIEWER_BENCH_MATRIX === '1' && only?.includes('pan')) {
+    fullConfig.pan = fullConfig.ratios.flatMap((ratio) =>
+      [1, 2.66, 4, 8].map((zoom) => ({ ...fullConfig.pan[0], ratio, zoom })),
+    );
+  }
   // Сценарии панорамы по номерам (с нуля) и длительность — тоже только для итераций.
   const panIndices = process.env.VIEWER_BENCH_PAN?.split(',').map(Number) ?? null;
   const panSeconds = Number(process.env.VIEWER_BENCH_PAN_SECONDS ?? 0);

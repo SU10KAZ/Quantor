@@ -193,6 +193,8 @@ def _view(
     reference: _Axes | None,
     projections: dict[str, Projection] | None = None,
     section: MonolithSectionFile | None = None,
+    *,
+    observed: dict[str, _Axes] | None = None,
 ) -> tuple[CadSiteViewRead, _Axes, list[CadMaskVerticalRead]]:
     roi = int(key.split(".")[1])
     diag = page.diagnostics
@@ -234,6 +236,8 @@ def _view(
     if max(scales.values()) / min(scales.values()) > 1.001:
         raise ValueError("Масштабы корпусов не согласованы")
     axes = _anchors(page, roi, scale)
+    if observed is not None:
+        observed[key] = axes
     dx, dy, residual = _align(axes, reference or axes)
     if projections is not None:
         projections[key] = Projection(

@@ -7,12 +7,15 @@ import hashlib
 import json
 import math
 import time
+from collections import Counter
+from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from shapely import union_all
 from shapely.affinity import affine_transform
-from shapely.geometry import Polygon, box
+from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, box
 from shapely.geometry.base import BaseGeometry
 
 type Part = list[list[tuple[float, float]]]
@@ -24,6 +27,8 @@ class View(TypedDict):
 
 
 class Level(TypedDict):
+    grid: NotRequired[str | None]
+    separate: NotRequired[bool]
     slab_view: str
     vertical_view: str | None
     top_mm: int
@@ -31,7 +36,24 @@ class Level(TypedDict):
     vertical_top_mm: int | None
 
 
+class Patch(TypedDict):
+    parts_m: list[Part]
+    top_mm: int
+    thickness_mm: int | None
+    source: str
+
+
+class Probe(TypedDict):
+    patches: list[Patch]
+
+
+class Trial(TypedDict):
+    accepted: bool
+    views: dict[str, Probe]
+
+
 class Scene(TypedDict):
+    trial: NotRequired[Trial | None]
     accepted: bool
     levels: list[Level]
     views: dict[str, View]
@@ -70,9 +92,94 @@ def _shape(part: Part) -> Polygon:
     return polygon
 
 
+@dataclass(frozen=True)
+class _Zone:
+    shape: BaseGeometry
+    top: int | None
+    bottom: int | None
+    source: str
+    status: str
+
+
+def _zones(row: Level, slab: BaseGeometry, patches: list[Patch]) -> list[_Zone]:
+    """Маска ограничивает область действия: вырезы нельзя вернуть заливкой."""
+    if not patches:
+        z, depth = row["top_mm"], row["thickness_mm"]
+        return [_Zone(slab, z, z - depth if depth else None, "level", "conditional")]
+    zones = []
+    remaining = slab
+    for patch in patches:
+        z, depth, source = patch["top_mm"], patch["thickness_mm"], patch["source"]
+        if (
+            type(z) is not int
+            or (source == "surface") != (depth is None)
+            or (depth is not None and (type(depth) is not int or not 0 < depth <= 10000))
+            or source
+            not in {"surface", "remainder_assumed", "fill", "frame", "opening", "closed_fill"}
+            or not patch["parts_m"]
+        ):
+            raise ValueError("invalid_patch")
+        shape = union_all([_shape(p) for p in patch["parts_m"]]).intersection(slab)
+        if shape.difference(remaining).area > 1e-8:
+            raise ValueError("overlapping_patches")
+        shape = shape.intersection(remaining)
+        if not shape.area:
+            continue
+        status = "conditional" if source in {"surface", "remainder_assumed"} else "candidate"
+        zones.append(_Zone(shape, z, z - depth if depth else None, source, status))
+        remaining = remaining.difference(shape)
+    if remaining.area:
+        zones.append(_Zone(remaining, None, None, "unresolved", "unknown"))
+    return zones
+
+
+class _Piece(TypedDict):
+    lower_zone: int
+    upper_zone: int
+    share: float
+    parts_m: list[Part]
+
+
+def _pieces(shape: Polygon, lower: list[_Zone], upper: list[_Zone]) -> list[_Piece]:
+    """Именно пересечение покрытий, а не минимум двух независимых долей."""
+    pieces: list[_Piece] = []
+    for i, lo in enumerate(lower):
+        footprint = shape.intersection(lo.shape)
+        if not footprint.area:
+            continue
+        for j, hi in enumerate(upper):
+            part = footprint.intersection(hi.shape)
+            if not part.area:
+                continue
+            pieces.append(
+                {
+                    "lower_zone": i,
+                    "upper_zone": j,
+                    "share": part.area / shape.area,
+                    "parts_m": _parts(part),
+                }
+            )
+    return pieces
+
+
+def _interval(piece: _Piece, lower: list[_Zone], upper: list[_Zone]) -> dict[str, object]:
+    i, j = piece["lower_zone"], piece["upper_zone"]
+    lo, hi = lower[i], upper[j]
+    height = None
+    status = "unknown"
+    if lo.bottom is not None and lo.top is not None and hi.bottom is not None:
+        if hi.bottom <= lo.top:
+            status = "clash"
+        else:
+            height = hi.bottom - lo.top
+            status = "candidate" if lo.status == hi.status == "candidate" else "conditional"
+    return {"status": status, "clear_mm": height, "included": False}
+
+
 def check(scene: Scene) -> dict[str, object]:
     """Дырки плит сохраняются. Одинаковая пара видов проверяется один раз."""
-    if scene["accepted"]:
+    trial = scene.get("trial")
+    if scene["accepted"] is not False or (trial is not None and trial["accepted"] is not False):
         raise ValueError("not_a_draft")
     slabs: dict[str, BaseGeometry] = {}
     walls: dict[str, list[Polygon]] = {}
@@ -86,6 +193,9 @@ def check(scene: Scene) -> dict[str, object]:
         walls[key] = [_shape(p) for p in view["verticals_m"]]
     pairs: dict[tuple[str, str, str], list[int]] = {}
     rows = scene["levels"]
+    counts = Counter(r["slab_view"] for r in rows)
+    zones: dict[int, list[_Zone]] = {}
+    regions: list[dict[str, object]] = []
     for i, row in enumerate(rows):
         start = row["top_mm"]
         end = row["vertical_top_mm"]
@@ -98,6 +208,24 @@ def check(scene: Scene) -> dict[str, object]:
             raise ValueError("invalid_depth")
         if i and rows[i - 1]["top_mm"] >= (start - depth if depth else start):
             raise ValueError("slab_clash")
+        probe = trial["views"].get(key) if trial else None
+        patches = probe["patches"] if probe else []
+        if patches and counts[key] != 1:
+            raise ValueError("ambiguous_patch_level")
+        zones[start] = _zones(row, slabs[key], patches)
+        for index, zone in enumerate(zones[start]):
+            regions.append(
+                {
+                    "view": key,
+                    "level_mm": start,
+                    "index": index,
+                    "top_mm": zone.top,
+                    "bottom_mm": zone.bottom,
+                    "source": zone.source,
+                    "status": zone.status,
+                    **({"parts_m": _parts(zone.shape)} if patches else {"scope": "slabs_m"}),
+                }
+            )
         if end is None:
             continue
         if depth is None:
@@ -105,11 +233,15 @@ def check(scene: Scene) -> dict[str, object]:
         if i + 1 == len(rows) or start >= end or not wall or not walls.get(wall):
             raise ValueError("invalid_interval")
         upper = rows[i + 1]
+        if row.get("grid") != upper.get("grid") or row.get("separate") or upper.get("separate"):
+            raise ValueError("different_scope")
         depth = upper["thickness_mm"]
         if depth is None or end != upper["top_mm"] - depth:
             raise ValueError("invalid_contact_height")
         pairs.setdefault((key, upper["slab_view"], wall), []).append(start)
     review = []
+    contacts = []
+    next_top = {a["top_mm"]: b["top_mm"] for a, b in pairwise(rows)}
     for (lo, hi, wall), levels in pairs.items():
         outside = []
         for index, shape in enumerate(walls[wall]):
@@ -117,6 +249,29 @@ def check(scene: Scene) -> dict[str, object]:
             above = shape.difference(slabs[hi]).area
             if max(below, above) > 1e-8:
                 outside.append({"index": index, "below_m2": below, "above_m2": above})
+            # Повторные уровни с теми же видами используют одну XY-разбивку.
+            first = levels[0]
+            pieces = _pieces(shape, zones[first], zones[next_top[first]])
+            contacts.append(
+                {
+                    "lower": lo,
+                    "upper": hi,
+                    "vertical": wall,
+                    "index": index,
+                    "below_share": 1 - below / shape.area,
+                    "above_share": 1 - above / shape.area,
+                    "both_share": sum(p["share"] for p in pieces),
+                    "pieces": pieces,
+                    "intervals": [
+                        {
+                            "lower_mm": z,
+                            "upper_mm": next_top[z],
+                            "pieces": [_interval(p, zones[z], zones[next_top[z]]) for p in pieces],
+                        }
+                        for z in levels
+                    ],
+                }
+            )
         if outside:
             review.append(
                 {
@@ -132,6 +287,8 @@ def check(scene: Scene) -> dict[str, object]:
         "unique_links": len(pairs),
         "checked_shapes": sum(len(walls[wall]) for _, _, wall in pairs),
         "review": review,
+        "regions": regions,
+        "contacts": contacts,
     }
 
 
@@ -140,8 +297,10 @@ def _parts(shape: BaseGeometry) -> list[Part]:
         return []
     if isinstance(shape, Polygon):
         return [
-            [list(shape.exterior.coords), *(list(h.coords) for h in shape.interiors)]
+            [[(x, y) for x, y in ring.coords] for ring in (shape.exterior, *shape.interiors)]
         ]
+    if not isinstance(shape, (MultiPolygon, GeometryCollection)):
+        raise ValueError("invalid_contact_geometry")
     return [p for child in shape.geoms for p in _parts(child)]
 
 

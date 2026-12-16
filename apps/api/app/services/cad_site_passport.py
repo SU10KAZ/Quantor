@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.contracts.cad_floor_check import CadFloorTextRead
 from app.contracts.cad_monolith import MonolithAxisStudy, MonolithPagesFile
 from app.contracts.cad_slab_preview import CadSlabFloorRead
-from app.services import cad_floor_text, cad_mask_site
+from app.services import cad_floor_text, cad_mask_site, cad_site_axes
 from app.services.calc.adapters.recognized import parse_stamp
 
 _NUMBER = r"([+−-]?\d{1,3})\s*(?:-?\s*(?:го|й|ый|ой|м))?"
@@ -135,13 +135,14 @@ class Passport(BaseModel):
     grids: dict[str, Grid] = Field(default_factory=dict)
     checks: dict[int, list[CadFloorTextRead]] = Field(default_factory=dict)
     blocked_links: dict[str, list[int]] = Field(default_factory=dict)
+    axis_networks: dict[str, cad_site_axes.Network] = Field(default_factory=dict)
 
     def intermediate(self, grid: str, bottom: int, top: int) -> list[int]:
         return [
             n
             for n, plan in self.plans.items()
             if grid in plan.grids
-            and ("technical" in plan.special or "mezzanine" in plan.special)
+            and {"technical", "mezzanine", "roof"}.intersection(plan.special)
             and any(bottom < z < top for z in plan.marks_mm)
         ]
 

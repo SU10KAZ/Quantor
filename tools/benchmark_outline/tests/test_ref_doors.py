@@ -62,6 +62,7 @@ def test_door_matching_metrics() -> None:
 
 
 def test_tolerance_is_a_parameter() -> None:
+    assert [s.matched for s in _doors(tol=2500).slices] == [2, 4, 4, 5]
     assert _doors(tol=50.0).matched == 2  # R1 и R5 (нулевое расстояние); R2, R3 — 100 мм
     assert _doors(tol=100.0).matched == 4
     assert _doors(tol=1000.0).matched == 4  # R4 и D4 разнесены на 2000 мм
@@ -76,6 +77,21 @@ def test_one_to_one_matching() -> None:
     d = _doors([ref_door("R1", 800, [(1000, 1100)], (1000, 500))], walls)
     assert (d.matched, d.pred_count, d.recall, d.precision) == (1, 6, 1.0, round(1 / 6, 5))
     assert len(d.unmatched_pred) == 5
+
+
+def test_raster_assignment_and_constraints() -> None:
+    refs = [ref_door(str(x), 800, [(x, 0)], (x, 0)) for x in (0, 320)]
+    walls: JsonObject = {
+        "openings": [
+            {"kind": "door", "center": [x, 0], "host_id": "W", "direction": [1, 0], "width_mm": 800}
+            for x in (290, 530)
+        ]
+    }
+    assert _doors(refs, walls).matched == 2
+    refs[0]["host_id"] = "other"
+    assert _doors(refs, walls).matched == 1
+    obj(arr(refs[1]["leaves"])[0])["blade_end_mm"] = [0, 800]
+    assert _doors(refs, walls).matched == 0
 
 
 def test_ignore_regions_remove_doors_from_both_sides() -> None:
@@ -144,3 +160,5 @@ def test_run_report_has_door_row_and_is_deterministic(tmp_path: Path) -> None:
     assert "  - R4: центр (" in report and "  - D4: центр (" in report
     metrics = json.loads((outs[0] / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["sheets"][0]["raster_comparison"]["doors"]["matched"] == 4
+    assert metrics["schema"] == "quantor.benchmark_outline.v2"
+    assert "doors.v2" in report

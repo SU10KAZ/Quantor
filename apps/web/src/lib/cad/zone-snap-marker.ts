@@ -58,7 +58,27 @@ export const drawSnapMarker = (
     return;
   }
 
-  if (snap.kind === 'corner') {
+  if (snap.label || snap.kind === 'intersection') {
+    const text = `${snap.kind === 'intersection' ? 'Пересечение ' : ''}${snap.label ?? ''}`;
+    context.save();
+    context.font = '12px sans-serif';
+    const x = Math.max(2, Math.min(at.x + 10, extent.width - context.measureText(text).width - 4));
+    const y = at.y < 24 ? at.y + 22 : at.y - 10;
+    context.lineWidth = HALO_WIDTH;
+    context.strokeStyle = colors.paper;
+    context.strokeText(text, x, y);
+    context.fillStyle = colors.ink;
+    context.fillText(text, x, y);
+    context.restore();
+  }
+  if (snap.kind === 'intersection') {
+    stroke(() => {
+      context.moveTo(at.x - HALF, at.y - HALF);
+      context.lineTo(at.x + HALF, at.y + HALF);
+      context.moveTo(at.x + HALF, at.y - HALF);
+      context.lineTo(at.x - HALF, at.y + HALF);
+    });
+  } else if (snap.kind === 'corner') {
     stroke(() => context.rect(at.x - HALF, at.y - HALF, HALF * 2, HALF * 2));
     context.fillStyle = colors.ink;
     context.fillRect(at.x - HALF + 1, at.y - HALF + 1, HALF * 2 - 2, HALF * 2 - 2);

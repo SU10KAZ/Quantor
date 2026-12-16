@@ -72,6 +72,14 @@ def _doc() -> MonolithPagesFile:
     )
 
 
+def test_roof_and_floor_conflict_blocks_an_otherwise_complete_view() -> None:
+    doc = _doc()
+    doc.pages[0].diagnostics.line_warning = "roof_floor_conflict"
+    draft = auto.build(doc, uuid4(), uuid4(), "b" * 64, snapshot=_SNAPSHOT)
+    assert draft.excluded[3] == "Конфликт названий: кровля и этаж"
+    assert all("3.1" not in scene.views for scene in draft.scenes.values())
+
+
 def test_table_is_not_interpolated_and_gaps_are_not_bridged() -> None:
     doc = _doc()
     before = doc.model_dump_json()
@@ -222,16 +230,30 @@ def test_benchmark_counts_misses_and_rejects_modified_masks(tmp_path: Path) -> N
             "document": _doc().model_dump(mode="json", by_alias=True),
         }
     ).encode()
+    cut = {
+        "grid": "7",
+        "line_m": [[0, 0], [5, 0]],
+        "view_direction": [0, 1],
+        "x_pt": [10, 150],
+    }
     case = {
         "pdf": "c" * 64,
         "masks": hashlib.sha256(raw).hexdigest(),
+        "blocks": [
+            [1, str(uuid4()), "table", _stamp(1) + "| Лист | Наименование |\n| 8 | Разрез А-А |"],
+            [40, str(uuid4()), "image", _stamp(8)],
+        ],
+        "cuts": {"40": cut},
         "truth": [["7", "2.1", 12000, 200], ["7", "8.1", 10000, 100]],
     }
     (tmp_path / "case.json").write_text(json.dumps(case))
     (tmp_path / "masks.json").write_bytes(raw)
     result = benchmark(tmp_path, tmp_path / "out")
     assert result["score"] == {"matched": 1, "missed": 1, "extra": 4}
+    observed = json.loads((tmp_path / "out" / "raw.json").read_bytes())
+    assert observed["scales_mm_per_pt"] == {"2.1.7": 100, "3.1.7": 100}
     passport = json.loads((tmp_path / "out" / "passport.json").read_bytes())
+    assert passport["sections"][0]["cut"] == cut
     assert passport["grids"]["7"]["gaps"] == [8]
     assert passport["grids"]["7"]["tops_mm"]["5"] == 15500
     (tmp_path / "masks.json").write_bytes(raw + b" ")

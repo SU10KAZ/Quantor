@@ -384,6 +384,8 @@ def test_normalize_sheet_kind_and_extraction_mode_for_real_generator_values() ->
     assert cad_monolith.normalize_sheet_kind("unexpected") == "unknown"
 
     assert cad_monolith.normalize_extraction_mode("hatch", "vertical") == "vector_hatch"
+    assert cad_monolith.normalize_extraction_mode("mixed", "vertical") == "mixed"
+    assert cad_monolith.normalize_extraction_mode("single_raster", "horizontal") == "single_raster"
     assert cad_monolith.normalize_extraction_mode("legend", "vertical") == "vector_legend"
     assert cad_monolith.normalize_extraction_mode("vector_legend", "vertical") == "vector_legend"
     assert cad_monolith.normalize_extraction_mode("slab", "horizontal") == "vector_fill"
@@ -1093,6 +1095,7 @@ data["params"] = {"sha256": hashlib.sha256(canonical.encode()).hexdigest()}
 if mode == "wrong_pdf":
     data["source"]["pdf_sha256"] = "0"*64
 assert json.loads(path("--exclusions").read_bytes()) == {"1":[]}
+assert json.loads(path("--profile").read_bytes())["schema"] == "cad_monolith.volume_profile.v1"
 page, = data["pages"]
 local, = json.loads(path("--axes").read_bytes())["pages"]
 if mode == "fallback":
@@ -1168,6 +1171,8 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert job.status is JobStatus.SUCCEEDED, job.error_message
         result = cad_service.result_of(job)
         assert result["model_pages"] == [1]
+        assert ("view_masks" in result["timings_ms"]) == with_region
+        assert result["timings_ms"]["worker_total"] >= result["timings_ms"]["generator"] >= 0
         assert result["profile"]["source"] == "auto_probe"
         assert result["processed_pages"] == ([1] if with_region else [1, 2])
         building = await api.get(f"/api/v1/projects/{project_id}/cad/building3d/masks")

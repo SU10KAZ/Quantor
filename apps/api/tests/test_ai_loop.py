@@ -1029,14 +1029,16 @@ async def test_first_convert_and_style_convert_walls_do_not_rebuild_by_false_wal
     assert len(await _reviews(db_session, "corrector")) == 2
 
 
+@pytest.mark.parametrize("score", [0.8, 0.9])
 async def test_ready_corrector_verifier_gets_best_walls_without_regress(
+    score: float,
     db_session: AsyncSession,
     build_api: Callable[..., AsyncClient],
     fake_storage: FakeObjectStorage,
     workspace_id: uuid.UUID,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Оценка просела меньше порога регресса (`improved`), но лучшим остаётся прежний снимок."""
+    """Даже при ошибочном improved равенство и просадка не заменяют лучший снимок."""
     ctx = await _context(db_session, fake_storage, build_api, workspace_id)
     best = await _walls(db_session, ctx.convert)
     prev = await _review(db_session, best, "needs_correction", minutes=4)
@@ -1052,7 +1054,7 @@ async def test_ready_corrector_verifier_gets_best_walls_without_regress(
         cad_ai_feedback,
         "check_round_progress",
         lambda *args, **kwargs: cad_ai_feedback.RoundProgress(
-            status="improved", prev_score=0.9, curr_score=0.8, reasons=()
+            status="improved", prev_score=0.9, curr_score=score, reasons=()
         ),
     )
     review = await _review(db_session, current, "ready_for_human_review", minutes=8)
@@ -1061,6 +1063,34 @@ async def test_ready_corrector_verifier_gets_best_walls_without_regress(
     [verifier] = await _reviews(db_session, "verifier")
     assert verifier.payload["walls_job_id"] == str(best.id)
     assert review.payload["ai_loop"]["best_walls_job_id"] == str(best.id)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_blocked_round_stops_before_reconvert(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: bool,
+) -> None:
+    ctx = await _context(db_session, fake_storage, build_api, workspace_id)
+    best = await _walls(db_session, ctx.convert)
+    await _review(db_session, best, "needs_correction", minutes=4)
+    current = await _walls(db_session, ctx.convert)
+    review = await _review(db_session, current, "needs_correction", minutes=8)
+    await _remark(db_session, ctx.convert, "ai-1", "missing_wall")
+    original = {"constructions": [{"id": "A"}]}
+    snapshots = [{"slab": {"basis": "zones"}} if lost else original, original]
+    monkeypatch.setattr(ai_loop, "_read_walls_json", AsyncMock(side_effect=snapshots))
+    monkeypatch.setattr(ai_loop, "_read_convert_checks", AsyncMock(return_value=None))
+    await ai_loop.after_review(db_session, fake_storage, review, _settings(ctx.project_id))
+    await db_session.commit()
+    assert review.payload["ai_loop"]["stop_reason"] == ("regressed" if lost else "unchanged")
+    assert review.payload["ai_loop"]["best_walls_job_id"] == str(best.id)
+    [verifier] = await _reviews(db_session, "verifier")
+    assert verifier.payload["walls_job_id"] == str(best.id)
+    assert len(await _jobs(db_session, JobType.CAD_PDF_CONVERT)) == 1
 
 
 async def _chain(db_session: AsyncSession, ctx: _Ctx, rounds: int) -> tuple[Job, Job, Job]:

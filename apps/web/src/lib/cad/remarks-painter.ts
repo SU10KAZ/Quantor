@@ -157,6 +157,7 @@ export const composePainters = (
   if (only === undefined) return null;
   if (rest.length === 0) return only;
   return {
+    hasDifferences: list.some((painter) => painter.hasDifferences),
     paint: (context, placement, ratio, area) => {
       for (const painter of list) painter.paint(context, placement, ratio, area);
     },

@@ -1,9 +1,43 @@
 import pytest
 
 from benchmark_outline.compare import compare_walls, match_doors, value_diff
-from benchmark_outline.jsonx import arr, obj
+from benchmark_outline.jsonx import JsonObject, arr, obj
+from benchmark_outline.models import WallConnectivity
+from benchmark_outline.wall_connectivity import connectivity
 
 from .bench_support import clone, construction, load_ref, shift_y
+
+
+def test_optimal_doors_and_independent_slices() -> None:
+    def doors(*xs: int) -> JsonObject:
+        return {"openings": [{"kind": "door", "center": [x, 0]} for x in xs]}
+
+    result = match_doors(doors(290, 530), doors(0, 320), 300)
+    assert result.metric_version == "doors.v2"
+    assert [(s.tolerance_mm, s.matched, s.total_distance_mm) for s in result.slices] == [
+        (50, 1, 30),
+        (100, 1, 30),
+        (300, 2, 500),
+    ]
+    # Обе перестановки допустимы, жадная даёт 21 вместо 19.
+    result = match_doors(doors(9, 20), doors(0, 10), 50)
+    assert result.slices[0].total_distance_mm == 19
+
+
+def test_door_compatibility() -> None:
+    door: JsonObject = {
+        "kind": "door",
+        "center": [0, 0],
+        "direction": [1, 0],
+        "host_id": "A",
+        "width_mm": 800,
+    }
+    ref: JsonObject = {"openings": [door]}
+    changes: list[JsonObject] = [{"host_id": "B"}, {"direction": [0, 1]}, {"width_mm": 1400}]
+    for change in changes:
+        changed = door | change
+        assert match_doors({"openings": [changed]}, ref, 300).matched == 0
+    assert match_doors({"openings": [dict(door, direction=[-1, 0])]}, ref, 300).matched == 1
 
 
 def test_identical_reference() -> None:
@@ -12,10 +46,24 @@ def test_identical_reference() -> None:
     assert all(d.abs_err == 0 and d.rel_err == 0 for d in result.lengths_by_class.values())
     assert all(d.abs_err == 0 for n in result.lengths_by_nominal.values() for d in n.values())
     assert all(r.iou == 1.0 for r in result.iou_by_class.values())
+    assert result.iou_by_class["masonry"].connectivity.split == 0
     assert result.doors.recall == 1.0
     assert result.doors.precision == 1.0
     assert result.slab_area_m2 is not None
     assert result.slab_area_m2.abs_err == 0
+
+
+def test_wall_break_and_bridge_do_not_cancel_each_other() -> None:
+    intact = [(0, 12)]
+    broken = [(0, 5), (6, 12)]
+    ref = {1: intact, 2: intact, 4: broken, 5: broken}
+    pred = {1: broken, 2: broken, 4: intact, 5: intact}
+    assert connectivity(ref, pred) == WallConnectivity(3, 3, 1, 1, 0, 0)
+    # Обход разрыва по соседнему ряду, отдельная потеря и касание только углом.
+    pred[0] = intact
+    ref[6] = [(12, 14)]
+    pred[6] = [(14, 16)]
+    assert connectivity(ref, pred) == WallConnectivity(4, 3, 0, 1, 1, 1)
 
 
 def test_iou_area_exact_cells() -> None:

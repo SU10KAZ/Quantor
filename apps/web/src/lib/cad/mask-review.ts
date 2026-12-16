@@ -1,6 +1,7 @@
 import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 
 import { normalizeMonolithPoint } from './monolith-painter';
+import { validContour } from './zone-contours';
 
 export interface MaskLink {
   view: string;
@@ -10,6 +11,73 @@ export interface MaskLink {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Только полное кольцо из однозначных исходных отрезков текущего листа. */
+export function sourceContour(masks: CadMonolithSheetMasksRead, id: string) {
+  const element = masks.elements.find((item) => item.id === id);
+  const proof = element?.details?.primitive_review;
+  const [w, h] = masks.page_size_pt;
+  if (
+    !w ||
+    !h ||
+    w <= 0 ||
+    h <= 0 ||
+    ![0, 90, 180, 270].includes(masks.rotation) ||
+    !isRecord(proof) ||
+    proof.schema !== 'cad_monolith.primitive_review.v1' ||
+    proof.edge_match !== true ||
+    proof.ambiguous !== 0 ||
+    !Array.isArray(proof.source_ring_pt) ||
+    !Array.isArray(proof.edges) ||
+    proof.source_ring_pt.length !== proof.edges.length ||
+    proof.edges.length > 64 ||
+    proof.edge_count !== proof.edges.length
+  )
+    return null;
+  const ring: [number, number][] = [];
+  const points: [number, number][] = [];
+  const ids: string[] = [];
+  for (const [i, pt] of proof.source_ring_pt.entries()) {
+    const edge: unknown = proof.edges[i];
+    if (
+      !Array.isArray(pt) ||
+      pt.length !== 2 ||
+      typeof pt[0] !== 'number' ||
+      typeof pt[1] !== 'number' ||
+      !Number.isFinite(pt[0]) ||
+      !Number.isFinite(pt[1]) ||
+      !isRecord(edge) ||
+      edge.side !== i ||
+      typeof edge.primitive !== 'string' ||
+      !/^\d+:\d+:\d+:\d+$/.test(edge.primitive) ||
+      !edge.primitive.startsWith(`${masks.page_index}:`)
+    )
+      return null;
+    ids.push(edge.primitive);
+    ring.push([pt[0], pt[1]]);
+    points.push([...normalizeMonolithPoint(pt[0], pt[1], w, h, masks.rotation)]);
+  }
+  if (!validContour(points) || new Set(ids).size !== ids.length) return null;
+  const grids = masks.region_grids?.filter((g) => g.roi === element?.details?.roi) ?? [];
+  const k = grids.length
+    ? grids.length === 1
+      ? grids[0]?.mm_per_pt
+      : null
+    : masks.scale_confirmed
+      ? masks.mm_per_pt
+      : null;
+  return {
+    ring,
+    ids,
+    snap: {
+      closed: true,
+      points,
+      source: `PDF · ${id}`,
+      edgeLabels: ids.map((key) => `PDF ${key} · ${id}`),
+      mm: k && k > 0 ? { x: w * k, y: h * k } : undefined,
+    },
+  };
+}
 
 function link(view: unknown, index: unknown, kind: MaskLink['kind']): MaskLink | null {
   if (typeof view !== 'string' || !/^[1-9]\d*\.[1-9]\d*$/.test(view)) return null;

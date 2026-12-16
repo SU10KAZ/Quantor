@@ -60,6 +60,10 @@ interface Piece extends RasterPiece {
   readonly canvas: HTMLCanvasElement;
 }
 
+// Один предыдущий резкий участок текущего листа. Бюджет только для
+// неактивного растра (RGBA); видимые холсты и текущий render не входят.
+const CACHE_BYTES = 64 * 1024 * 1024;
+
 interface Running {
   readonly plan: RasterPlan;
   readonly controller: AbortController;
@@ -75,10 +79,11 @@ export const usePageRaster = ({
   onError,
   onRendered,
 }: IPageRasterInput) => {
-  const [rendering, setRendering] = useState(false);
+  const [rendering, setRendering] = useState<false | 'initial' | 'preview'>(false);
 
   const base = useRef<Piece | null>(null);
   const detail = useRef<Piece | null>(null);
+  const cached = useRef<Piece | null>(null);
   // Чей лист лежит в стопке. При смене листа или документа прежние растры убираются сразу:
   // показывать чужой лист в раскладке нового хуже, чем пустое место до отрисовки.
   const rendered = useRef<{
@@ -128,6 +133,8 @@ export const usePageRaster = ({
     installed.current = null;
     release(base.current?.canvas);
     release(detail.current?.canvas);
+    release(cached.current?.canvas);
+    cached.current = null;
     base.current = null;
     detail.current = null;
     pageHostRef.current?.replaceChildren();
@@ -144,19 +151,22 @@ export const usePageRaster = ({
 
       installed.current = plan;
       const piece: Piece = { region: plan.region, ratio: plan.ratio, canvas };
+      if (plan.kind !== 'backdrop' && detail.current) {
+        const old = detail.current;
+        if (old.canvas.width * old.canvas.height * 4 <= CACHE_BYTES) {
+          release(cached.current?.canvas);
+          cached.current = old;
+        } else release(old.canvas);
+        detail.current = null;
+      }
       if (plan.kind === 'detail') {
         canvas.className = DETAIL_CLASS;
-        release(detail.current?.canvas);
         detail.current = piece;
       } else {
         canvas.className = BASE_CLASS;
         release(base.current?.canvas);
         base.current = piece;
         // Лист в масштабе камеры резок сам: резкая часть от прежнего масштаба только мешает.
-        if (plan.kind === 'page') {
-          release(detail.current?.canvas);
-          detail.current = null;
-        }
       }
 
       const children = [base.current?.canvas, detail.current?.canvas].filter(
@@ -196,17 +206,32 @@ export const usePageRaster = ({
       return;
     }
 
+    const hit = cached.current;
+    if (plan.kind === 'detail' && hit) {
+      const saved = { kind: 'detail', region: hit.region, ratio: hit.ratio } as const;
+      if (planStillValid(saved, plan, page, state, viewport)) {
+        cached.current = null;
+        install(saved, hit.canvas);
+        setRendering(false);
+        rasterReady.current?.();
+        scheduleRef.current();
+        return;
+      }
+    }
+
     const controller = new AbortController();
     running.current = { plan, controller };
     const canvas = document.createElement('canvas');
 
-    // Значок — только пока листа не видно вовсе. Резкая часть или подложка поверх уже
-    // видимого листа значка не заслуживают: картинка на экране есть.
+    // Уточнение видимого фрагмента отличаем от загрузки. Установка фоновой
+    // подложки после резкой части не меняет точности уже видимого фрагмента.
     let finished = false;
     const badge =
-      base.current === null
+      plan.kind !== 'backdrop'
         ? window.setTimeout(() => {
-            if (!finished && !controller.signal.aborted) setRendering(true);
+            if (!finished && !controller.signal.aborted) {
+              setRendering(base.current || detail.current ? 'preview' : 'initial');
+            }
           }, BADGE_DELAY_MS)
         : undefined;
 

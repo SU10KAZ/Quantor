@@ -127,6 +127,7 @@ const main = async () => {
   // по которому снимается память дерева процессов.
   // --expose-gc — для оценки удержанной памяти индекса: без сборки мусора разница кучи была бы шумом.
   const browserServer = await chromium.launchServer({
+    executablePath: process.env.VIEWER_BENCH_BROWSER || undefined,
     args: ['--enable-precise-memory-info', '--js-flags=--expose-gc'],
   });
   const browser = await chromium.connect(browserServer.wsEndpoint());
@@ -154,6 +155,7 @@ const main = async () => {
     hitTest: null,
     spatialIndex: null,
     consistency: [],
+    masks: [],
     pan: [],
   };
 
@@ -170,9 +172,10 @@ const main = async () => {
         deviceScaleFactor: ratio,
       });
       const page = await context.newPage();
+      page.on('pageerror', (error) => console.error(error.message));
       page.setDefaultTimeout(1_800_000);
       await page.goto(`${origin}/benchmarks/viewer-bench.html`, { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => window.__benchReady === true);
+      await page.waitForFunction(() => window.__benchReady === true, undefined, { timeout: 30000 });
       return { context, page };
     };
 
@@ -319,6 +322,16 @@ const main = async () => {
       };
     }
 
+    for (const ratio of sections.has('masks') ? config.ratios : []) {
+      const attempt = await section(ratio, (page) =>
+        page.evaluate(() => window.__viewerBench.checkMasks()),
+      );
+      report.masks.push({ ratio, result: attempt.value, error: attempt.error });
+      if (attempt.error || attempt.value?.failures?.length) {
+        throw new Error(JSON.stringify(report.masks.at(-1)));
+      }
+    }
+
     // Резкая часть против того же куска листа целиком — побитно, на каждом листе.
     for (const check of sections.has('consistency') ? config.consistency : []) {
       for (const source of config.sources) {
@@ -340,6 +353,7 @@ const main = async () => {
     }
 
     for (const scenario of sections.has('pan') ? config.pan : []) {
+      console.error(`pan ${scenario.source} ${scenario.zoom} DPR ${scenario.ratio}`);
       const source = config.sources.find((item) => item.id === scenario.source);
       const { context, page } = await open(scenario.ratio);
       const memory = [];

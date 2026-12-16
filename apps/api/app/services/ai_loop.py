@@ -446,6 +446,40 @@ def _bbox_iou(a: Sequence[float], b: Sequence[float]) -> float:
     return inter / union if union > 0 else 0.0
 
 
+def _repeated_keys(previous: AiReviewResult, current: AiReviewResult) -> frozenset[str]:
+    """Ключ замечания меняется с заданием: сравниваем тип и рамку в координатах PDF."""
+
+    def frame(review: AiReviewResult, box: Sequence[float]) -> list[float]:
+        render = review.render
+        return [render.clip[i % 2] + value / render.zoom for i, value in enumerate(box)]
+
+    repeated = {
+        key
+        for key, old in zip(previous.remark_keys, previous.report.findings, strict=False)
+        if any(
+            old.type == new.type
+            and _bbox_iou(frame(previous, old.bbox_px), frame(current, new.bbox_px))
+            >= FALSE_WALL_IOU_THRESHOLD
+            for new in current.report.findings
+        )
+    }
+    repeated.update(
+        key
+        for key, slab in zip(
+            previous.remark_keys[len(previous.report.findings) :],
+            previous.report.slab_findings,
+            strict=False,
+        )
+        if any(
+            slab.kind == new.kind
+            and _bbox_iou(frame(previous, slab.bbox_px), frame(current, new.bbox_px))
+            >= FALSE_WALL_IOU_THRESHOLD
+            for new in current.report.slab_findings
+        )
+    )
+    return frozenset(repeated)
+
+
 def _is_new_false_wall(
     remark_bbox: Sequence[float],
     applied_bboxes: Sequence[Sequence[float]],
@@ -555,7 +589,16 @@ async def _start_corrector(
         # у этого преобразования уже был, второго круга пересчёт не порождает.
         return None
     rounds = len(_rounds(reviews, "corrector"))
+    last = next((job for job in correctors if job.status is JobStatus.SUCCEEDED), None)
+    marker = _loop_marker(last) if last else {}
+    if marker.get("stop_reason") in ("regressed", "unchanged", "progress_check_failed"):
+        return None
     if rounds >= pilot.max_iterations:
+        if marker.get("best_walls_job_id"):
+            best_id = uuid.UUID(str(marker["best_walls_job_id"]))
+            walls, convert = await _resolve_best_for_verifier(session, walls, convert, best_id)
+            if walls.id != best_id:
+                return None
         return await _start_verifier(session, walls, convert, pilot, settings)
     return await ai_review.enqueue_for_walls(
         session, walls, settings, "corrector", iteration=rounds + 1
@@ -954,9 +997,14 @@ async def _resolve_best_for_verifier(
             candidate is not None
             and candidate.job_type is JobType.CAD_WALLS
             and candidate.status is JobStatus.SUCCEEDED
+            and candidate.project_id == current_walls.project_id
+            and candidate.workspace_id == current_walls.workspace_id
+            and _view_of(candidate) == _view_of(current_walls)
         ):
             ctx = await _walls_context(session, candidate)
-            if ctx is not None:
+            if ctx is not None and ctx[0].payload.get("revision_id") == current_convert.payload.get(
+                "revision_id"
+            ):
                 return candidate, ctx[0]
     return current_walls, current_convert
 
@@ -1009,22 +1057,38 @@ async def _after_corrector(
     )
     progress: cad_ai_feedback.RoundProgress | None = None
     best_walls_id: uuid.UUID | None = walls.id
+    previous = next(
+        (
+            job
+            for job in _of_role(reviews, "corrector")
+            if job.id != review.id
+            and job.status is JobStatus.SUCCEEDED
+            and job.created_at <= review.created_at
+        ),
+        None,
+    )
+    previous_marker = _loop_marker(previous) if previous else {}
     try:
         curr_walls_data = await _read_walls_json(storage, walls, page_index, view)
+        if curr_walls_data is None and previous_marker.get("best_walls_job_id"):
+            _with_marker(
+                review,
+                stop_reason="progress_check_failed",
+                best_walls_job_id=previous_marker["best_walls_job_id"],
+                best_quality_score=previous_marker.get("best_quality_score"),
+            )
+            return
         curr_checks = await _read_convert_checks(storage, convert, page_index, view)
         if curr_walls_data is not None:
             prev_walls_data: dict[str, Any] | None = None
             prev_checks: dict[str, Any] | None = None
             prev_walls_id: uuid.UUID | None = None
-            prev_marker: dict[str, Any] = {}
-            for prev_row in _of_role(reviews, "corrector"):
-                if prev_row.id == review.id or prev_row.status is not JobStatus.SUCCEEDED:
-                    continue
-                prev_raw = prev_row.payload.get("ai_review")
+            prev_res: AiReviewResult | None = None
+            if previous is not None:
+                prev_raw = previous.payload.get("ai_review")
                 if isinstance(prev_raw, dict):
                     prev_res = AiReviewResult.model_validate(prev_raw)
                     prev_walls_id = prev_res.walls_job_id
-                    prev_marker = _loop_marker(prev_row)
                     prev_walls_job = await session.get(Job, prev_walls_id)
                     if prev_walls_job is not None:
                         prev_walls_data = await _read_walls_json(
@@ -1035,30 +1099,41 @@ async def _after_corrector(
                         prev_checks = await _read_convert_checks(
                             storage, prev_convert_job, prev_res.page_index, prev_res.view
                         )
-                    break
+                if prev_walls_data is None:
+                    _with_marker(
+                        review,
+                        stop_reason="progress_check_failed",
+                        best_walls_job_id=previous_marker.get(
+                            "best_walls_job_id", str(prev_walls_id)
+                        ),
+                        best_quality_score=previous_marker.get("best_quality_score"),
+                    )
+                    return
             progress = cad_ai_feedback.check_round_progress(
                 prev_walls_data,
                 curr_walls_data,
                 convert_checks=curr_checks,
                 prev_convert_checks=prev_checks,
+                prev_review=prev_res,
+                repeated_keys=_repeated_keys(prev_res, ai_result) if prev_res else frozenset(),
             )
             prev_best_id = prev_walls_id
-            raw_best_id = prev_marker.get("best_walls_job_id")
+            raw_best_id = previous_marker.get("best_walls_job_id")
             if isinstance(raw_best_id, str):
                 try:
                     prev_best_id = uuid.UUID(raw_best_id)
                 except ValueError:
                     prev_best_id = prev_walls_id
-            raw_best_score = prev_marker.get("best_quality_score")
+            raw_best_score = previous_marker.get("best_quality_score")
             prev_best_score: float | None = (
                 float(raw_best_score)
                 if isinstance(raw_best_score, int | float)
                 else progress.prev_score
             )
-            if (
-                prev_best_score is not None
-                and prev_best_id is not None
-                and progress.curr_score < prev_best_score
+            if prev_best_id is not None and (
+                progress.status != "improved"
+                or prev_best_score is None
+                or progress.curr_score <= prev_best_score
             ):
                 best_walls_id = prev_best_id
                 best_score = prev_best_score
@@ -1069,11 +1144,24 @@ async def _after_corrector(
                 review,
                 quality_score=progress.curr_score,
                 progress_status=progress.status,
+                progress_reasons=list(progress.reasons),
                 best_walls_job_id=str(best_walls_id),
                 best_quality_score=best_score,
             )
     except Exception:
         log.warning("ai_loop_progress_check_failed", job_id=str(review.id), exc_info=True)
+        _with_marker(review, stop_reason="progress_check_failed")
+        return
+
+    if progress is not None and progress.status in ("unchanged", "regressed"):
+        _with_marker(review, stop_reason=progress.status)
+        if verdict in ("ready_for_human_review", "needs_correction"):
+            v_walls, v_convert = await _resolve_best_for_verifier(
+                session, walls, convert, best_walls_id
+            )
+            if v_walls.id == best_walls_id:
+                await _start_verifier(session, v_walls, v_convert, pilot, settings)
+        return
 
     # Кандидаты зон плиты сохраняются только в маркере задания для подтверждения человеком в UI/API
     # и никогда не пишутся автоматически в `cad_zones` (иначе попали бы в отделку МОП / ВОР).
@@ -1134,8 +1222,6 @@ async def _after_corrector(
                         )
             except _HOOK_ERRORS:
                 log.warning("ai_loop_review_memory_record_failed", job_id=str(review.id))
-        # Лучшие конструкции цепочки, а не последние: падение оценки меньше порога регресса
-        # ("improved") лучшим снимком всё равно остаётся прежний.
         v_walls, v_convert = await _resolve_best_for_verifier(
             session, walls, convert, best_walls_id
         )

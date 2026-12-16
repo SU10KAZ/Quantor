@@ -324,6 +324,8 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     expect(monolithStatusBadge('ready')).toEqual({ label: 'Маска готова', tone: 'accent' });
     expect(monolithStatusBadge('approved')).toEqual({ label: 'Принято', tone: 'success' });
     expect(monolithModeLabel('revit_raster_tiles')).toBe('растр-тайлы');
+    expect(monolithModeLabel('single_raster')).toBe('единый растр');
+    expect(monolithModeLabel('mixed')).toBe('растр и вектор');
     expect(monolithModeLabel('vector_hatch')).toBe('вектор');
     expect(monolithKindLabel('horizontal')).toBe('Перекрытия');
 

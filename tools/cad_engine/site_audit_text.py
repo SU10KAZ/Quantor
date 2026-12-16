@@ -149,13 +149,16 @@ def special_levels(book: Register, key: str, rows: list[Storey]) -> None:
                     )
 
 
-def documents(book: Register, passport: dict, review: dict) -> None:
+def documents(
+    book: Register, passport: dict, review: dict, with_elements: set[int]
+) -> None:
     book.context = {
         name: passport[name]
         for name in ("declarations", "column_lists", "unlinked", "sections")
     }
     covered = {v["page"] for v in book.views.values() if v["levels_mm"]}
     held = {r["page"]: r["reason"] for r in review.get("held", []) if "page" in r}
+    plan_pages: set[int] = set()
     for name, plan in passport["plans"].items():
         n = int(name)
         citations = list(plan["stamps"])
@@ -165,7 +168,9 @@ def documents(book: Register, passport: dict, review: dict) -> None:
         if citations:
             book.sources.setdefault(n, []).extend(citations)
         reason = held.get(n, plan["excluded"])
-        missing = n not in covered and reason and (plan["kind"] or plan["axes"])
+        if plan["kind"] or plan["axes"]:
+            plan_pages.add(n)
+        missing = n not in covered and reason and n in plan_pages
         if not (missing or plan["issues"]):
             continue
         key = f"document:{n}"
@@ -176,7 +181,10 @@ def documents(book: Register, passport: dict, review: dict) -> None:
         for index, issue in enumerate(plan["issues"]):
             book.add(key, "passport", issue, target=str(index))
         if missing:
-            book.add(key, "missing_plan", f"{plan['title']} · {reason}")
+            heading = (
+                plan["title"] or (plan["schedule"] or {}).get("quote") or f"PDF {n}"
+            )
+            book.add(key, "missing_plan", f"{heading} · {reason}")
     for grid, info in passport["grids"].items():
         for item in passport["declarations"]:
             if item["scope"] != f"корпус {grid}" or not info["gaps"]:
@@ -192,9 +200,25 @@ def documents(book: Register, passport: dict, review: dict) -> None:
             )
             break
     if not book.checks["plan_views"]:
-        n = int(next(iter(passport["plans"])))
+        # Адрес сигнала — первый план без элементов, не случайная запись
+        # паспорта (часто это обложка или общие данные).
+        empty = plan_pages - with_elements
+        n = min(empty or plan_pages or {int(k) for k in passport["plans"]} or {1})
         key = f"volume:{n}"
         book.view(key, n, "", [])
+        if not plan_pages:
+            detail = "Назначение тома не установлено: в срезе нет опознанных планов или сеток"
+        elif empty == plan_pages:
+            detail = (
+                f"На всех листах с признаками плана ({len(empty)}) отсутствуют элементы"
+            )
+        else:
+            detail = (
+                "Есть элементы, но не построена проекция. Проверьте привязки и уровни"
+            )
         book.add(
-            key, "no_model", "Нет проецируемой геометрии, результат сверки не определён"
+            key,
+            "no_model",
+            detail,
+            measurement={"plan_pages": len(plan_pages), "without_elements": len(empty)},
         )

@@ -2,8 +2,8 @@
 
 Длины — по классам и номиналам (ошибка абсолютная и относительная к эталону), IoU площади
 по классу на сетке `grid_mm` (по умолчанию 20 мм, координаты walls.json — мм), двери —
-полнота и точность при сопоставлении центров «один к одному» (жадно по возрастанию
-расстояния, допуск `door_tol_mm`, по умолчанию 300 мм).
+полнота и точность при оптимальном сопоставлении центров «один к одному»
+(допуск `door_tol_mm`, по умолчанию 300 мм).
 
 Отдельно — сравнение с растровым эталоном по типам легенды (`compare_by_type`): IoU, полнота
 и точность по площади и «метры» (площадь / номинальная толщина типа). Сетка — шаг эталона.
@@ -17,8 +17,9 @@
 
 import math
 
-from .compare_doors import DEFAULT_DOOR_TOL_MM, compare_doors
-from .jsonx import JsonObject, arr, num, obj, text
+from .compare_doors import DEFAULT_DOOR_TOL_MM, _pred_doors, compare_doors
+from .door_assignment import compatible, measure
+from .jsonx import JsonObject, num, obj, text
 from .models import (
     Comparison,
     DoorMatch,
@@ -41,6 +42,7 @@ from .raster import (
     union_rows,
 )
 from .refraster import RefRaster, RefType, pt_to_mm
+from .wall_connectivity import connectivity
 from .walls_metrics import CLASS_ORDER, NONE_NOMINAL, check_units, compute_metrics, iter_items
 
 DEFAULT_GRID_MM = 20.0
@@ -69,41 +71,25 @@ def _nominal_order(key: str) -> tuple[int, float]:
 
 
 def door_centers(walls: JsonObject) -> list[tuple[float, float]]:
-    centers: list[tuple[float, float]] = []
-    for raw in arr(walls.get("openings")):
-        opening = obj(raw)
-        if opening.get("kind") != "door":
-            continue
-        xy = arr(opening.get("center"))
-        x, y = (num(xy[0]), num(xy[1])) if len(xy) >= 2 else (None, None)
-        if x is not None and y is not None:
-            centers.append((x, y))
-    return centers
+    return [door.block for door in _pred_doors(walls) if all(map(math.isfinite, door.block))]
 
 
 def match_doors(pred: JsonObject, ref: JsonObject, tolerance_mm: float) -> DoorMatch:
-    p_centers, r_centers = door_centers(pred), door_centers(ref)
-    pairs = sorted(
-        (math.dist(p, r), i, j)
-        for i, p in enumerate(p_centers)
-        for j, r in enumerate(r_centers)
-        if math.dist(p, r) <= tolerance_mm
-    )
-    used_p: set[int] = set()
-    used_r: set[int] = set()
-    for _, i, j in pairs:
-        if i not in used_p and j not in used_r:
-            used_p.add(i)
-            used_r.add(j)
-    matched = len(used_p)
-    return DoorMatch(
-        ref_count=len(r_centers),
-        pred_count=len(p_centers),
-        matched=matched,
-        recall=round(matched / len(r_centers), 5) if r_centers else None,
-        precision=round(matched / len(p_centers), 5) if p_centers else None,
-        tolerance_mm=tolerance_mm,
-    )
+    predicted, reference = _pred_doors(pred), _pred_doors(ref)
+    edges = {
+        (i, j): dist
+        for i, r in enumerate(reference)
+        for j, p in enumerate(predicted)
+        if compatible(p.host_id, p.direction, p.width, r.host_id, r.direction, r.width)
+        if (
+            dist := math.dist(
+                p.opening if p.opening and r.opening else p.block,
+                r.opening if p.opening and r.opening else r.block,
+            )
+        )
+        <= max(300.0, tolerance_mm)
+    }
+    return measure(edges, len(reference), len(predicted), tolerance_mm)[0]
 
 
 def _iou_for_class(pred: JsonObject, ref: JsonObject, cls: str, step_mm: float) -> IouResult:
@@ -122,6 +108,7 @@ def _iou_for_class(pred: JsonObject, ref: JsonObject, cls: str, step_mm: float) 
         ref_area_m2=round(n_ref * cell_m2, 3),
         inter_area_m2=round(inter * cell_m2, 3),
         union_area_m2=round(union * cell_m2, 3),
+        connectivity=connectivity(ref_rows, pred_rows),
     )
 
 
@@ -394,5 +381,6 @@ def compare_by_type(
         ignored_area_m2=round(cells(ignore) * cell_m2, 3),
         rows=rows,
         notes=notes,
+        connectivity=connectivity(union_rows(*ref_rows.values()), union_rows(*pred_rows.values())),
         doors=compare_doors(pred, ref, regions_mm, door_tol_mm),
     )

@@ -1,10 +1,10 @@
 'use client';
 
-import type { CadMonolithSheetRead } from '@quantor/api-client';
+import type { CadMonolithSheetRead, CadZoneMaskRef } from '@quantor/api-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
-import { maskRect, resolveMaskLink, type MaskLink } from '@/lib/cad/mask-review';
+import { maskRect, resolveMaskLink, sourceContour, type MaskLink } from '@/lib/cad/mask-review';
 import {
   classifyMonolithLayer,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
@@ -35,6 +35,9 @@ interface IUseWorkspaceCadMonolithInput {
 export interface IWorkspaceCadMonolithState {
   /** Данные для Canvas2D-рисовальщика поверх PDF; `null` — масок нет или показ выключен. */
   readonly paintData: IMonolithPaintData | null;
+  readonly sourceSnap?: NonNullable<ReturnType<typeof sourceContour>>['snap'] & {
+    readonly selected: CadZoneMaskRef;
+  };
   /** Данные компактного блока управления в боковой панели CAD; `null` — у листа нет записи монолита. */
   readonly side: IWorkspaceCadMonolith | null;
   /** Карта листов монолита ревизии по 0-based индексу страницы (`item.page_index - 1 -> item`). */
@@ -57,7 +60,12 @@ export const useWorkspaceCadMonolith = ({
   onFit,
 }: IUseWorkspaceCadMonolithInput): IWorkspaceCadMonolithState => {
   const [visible, setVisible] = useState(true);
-  const [focus, setFocus] = useState<{ version: string; id: string; target?: MaskLink }>({
+  const [focus, setFocus] = useState<{
+    version: string;
+    id: string;
+    target?: MaskLink;
+    sourceVersion?: string;
+  }>({
     version: '',
     id: '',
   });
@@ -165,6 +173,25 @@ export const useWorkspaceCadMonolith = ({
   const linked =
     target && masksQuery.data ? resolveMaskLink(masksQuery.data.elements, target) : undefined;
   const focusId = linked?.id ?? (focus.version === version ? focus.id : '');
+  const contour = useMemo(
+    () =>
+      snapshotId &&
+      focusId &&
+      masksQuery.data?.page_index === monolithPageIndex &&
+      masksQuery.data?.revision_id === revisionId
+        ? sourceContour(masksQuery.data, focusId)
+        : null,
+    [snapshotId, focusId, masksQuery.data, monolithPageIndex, revisionId],
+  );
+  const sourceVersion = `${currentSheet?.updated_at}:${masksQuery.dataUpdatedAt}`;
+  const preview = visible && focus.sourceVersion === sourceVersion ? contour : null;
+  const sourceSnap = useMemo(
+    () =>
+      preview && snapshotId
+        ? { ...preview.snap, selected: { snapshot_id: snapshotId, mask_id: focusId } }
+        : undefined,
+    [preview, snapshotId, focusId],
+  );
   const paintData = useMemo<IMonolithPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
     const axesCount = layerCounts.axes;
@@ -175,7 +202,10 @@ export const useWorkspaceCadMonolith = ({
     const target = focusId ? masksQuery.data.elements.find((el) => el.id === focusId) : null;
     if (target)
       return {
-        masks: { ...masksQuery.data, elements: [target] },
+        masks: {
+          ...masksQuery.data,
+          elements: [preview ? { ...target, polygons_pt: [[preview.ring]] } : target],
+        },
         visibleLayers: {
           ...layers,
           axes: false,
@@ -187,7 +217,7 @@ export const useWorkspaceCadMonolith = ({
       masks: masksQuery.data,
       visibleLayers: layers,
     };
-  }, [visible, currentSheet, masksQuery.data, layers, layerCounts.axes, focusId]);
+  }, [visible, currentSheet, masksQuery.data, layers, layerCounts.axes, focusId, preview]);
 
   if (currentSheet === null) {
     return { paintData: null, side: null, sheetsByPageIndex };
@@ -196,13 +226,25 @@ export const useWorkspaceCadMonolith = ({
   const side: IWorkspaceCadMonolith = {
     sheet: currentSheet,
     visible,
-    onVisibleChange: setVisible,
+    onVisibleChange: (value) => {
+      if (!value && preview) setFocus({ version, id: focusId });
+      setVisible(value);
+    },
     layers,
     onToggleLayer: (key) => {
       setFocus({ version, id: '' });
       setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
     },
     focusId,
+    sourcePreview: !!preview,
+    onSourcePreview: contour
+      ? (enabled) =>
+          setFocus({
+            version,
+            id: focusId,
+            sourceVersion: enabled ? sourceVersion : undefined,
+          })
+      : undefined,
     onFocusMask: (id) => setFocus({ version, id }),
     onRelatedMask: (target) => {
       const next = Number(target.view.split('.')[0]) - 1;
@@ -222,7 +264,12 @@ export const useWorkspaceCadMonolith = ({
         body: {
           mask_status: 'needs_review',
           expected_updated_at: currentSheet.updated_at,
-          qa_notes: [...currentSheet.qa_notes, `${focusId || 'Лист'}: ${text}`],
+          qa_notes: [
+            ...currentSheet.qa_notes,
+            `${focusId || 'Лист'}: ${text}${
+              preview ? ` · срез ${snapshotId} · рёбра PDF ${preview.ids.join(', ')}` : ''
+            }`,
+          ],
         },
       }),
     layerCounts,
@@ -236,6 +283,7 @@ export const useWorkspaceCadMonolith = ({
     updating: updateMutation.isPending,
     updateError: updateMutation.isError ? cadErrorText(updateMutation.error) : null,
     onSetStatus: (status) => {
+      if (preview && status === 'approved') return;
       updateMutation.mutate({
         pageIndex: currentSheet.page_index,
         body: { mask_status: status, expected_updated_at: currentSheet.updated_at },
@@ -264,5 +312,5 @@ export const useWorkspaceCadMonolith = ({
     },
   };
 
-  return { paintData, side, sheetsByPageIndex };
+  return { paintData, side, sheetsByPageIndex, sourceSnap };
 };

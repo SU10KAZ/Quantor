@@ -83,7 +83,8 @@ class CadMonolithSheet(TimestampMixin, Base):
         ),
         CheckConstraint(
             "extraction_mode in "
-            "('vector_hatch', 'vector_legend', 'vector_fill', 'revit_raster_tiles')",
+            "('vector_hatch', 'vector_legend', 'vector_fill', 'revit_raster_tiles', "
+            "'single_raster', 'mixed')",
             name="extraction_mode_known",
         ),
         CheckConstraint(

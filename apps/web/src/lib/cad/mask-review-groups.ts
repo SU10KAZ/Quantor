@@ -1,0 +1,106 @@
+import type {
+  CadMonolithMaskElementRead as Element,
+  CadMonolithSheetMasksRead,
+} from '@quantor/api-client';
+
+import { hasLocalGap } from './mask-review';
+import { reviewGroups, type ReviewPriority } from './review-groups';
+
+function cause(el: Element): [ReviewPriority, string] {
+  const d = el.details;
+  if (d?.reason === 'outside_grid') return [0, 'За границей сетки'];
+  if (hasLocalGap(el)) return [2, 'Зазор у капители'];
+  if (d?.state === 'ambiguous_intersection') return [2, 'Пересечение зон'];
+  if (el.element_class === 'unresolved_zone') return [2, 'Спорная толщина'];
+  if (el.element_class === 'shaft_review') return [3, 'Возможный проём'];
+  if (d?.reason === 'missing_opening') return [3, 'Возможный пропуск проёма'];
+  if (d?.reason === 'small_ring') return [3, 'Малое внутреннее кольцо'];
+  if (d?.reason === 'narrow_gap') return [3, 'Узкий вырез или разрыв'];
+  if (d?.reason === 'narrow_bridge') return [3, 'Узкая перемычка'];
+  if (d?.reason === 'mixed_overlay') return [3, 'Расхождение растра и вектора'];
+  if (d?.reason === 'tile_seam') return [4, 'Стык растровых фрагментов'];
+  if (d?.reason === 'vertical_contact') return [3, 'Примыкание к вертикали'];
+  if (d?.outside === true) return [3, 'Вне плиты'];
+  if (d?.vertical_overlap === true) return [3, 'Пересечение с вертикалью'];
+  if (d?.reason === 'small_component') return [4, 'Малая часть контура'];
+  if (el.element_class === 'perimeter_review') return [4, 'Проверить периметр'];
+  if (typeof d?.reason === 'string') return [5, d.reason];
+  if (['review', 'frame', 'stairs'].includes(el.element_class)) return [5, 'Проверить контур'];
+  return [6, 'Выборочная сверка'];
+}
+
+function span(axes: Record<string, number> | undefined, point: number) {
+  const marks = Object.entries(axes ?? {}).sort((a, b) => a[1] - b[1]);
+  if (marks.some(([, v], i) => !Number.isFinite(v) || v === marks[i - 1]?.[1])) return;
+  const i = marks.findIndex(([, v]) => v >= point);
+  if (i < 0) return;
+  if (marks[i]![1] === point) return [marks[i]![0]];
+  if (i > 0) return [marks[i - 1]![0], marks[i]![0]];
+}
+
+function location(masks: CadMonolithSheetMasksRead, el: Element) {
+  const view = el.details?.view;
+  if (typeof view !== 'string' || !/^[1-9]\d*\.[1-9]\d*$/.test(view)) return;
+  const [page, roi] = view.split('.').map(Number);
+  if (page !== masks.page_index) return;
+  const grids = masks.region_grids?.filter((g) => g.roi === roi) ?? [];
+  const axes = masks.region_grids?.length ? grids.length === 1 && grids[0]?.axes : masks.axes;
+  if (!axes || (axes.rotation_deg ?? 0) % 90 !== 0) return;
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const polygon of el.polygons_pt) {
+    for (const [x, y] of polygon[0] ?? []) {
+      if (x === undefined || y === undefined || !Number.isFinite(x + y)) return;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  if (!(left < right && top < bottom)) return;
+  const rotated = (axes.rotation_deg ?? 0) % 180 !== 0;
+  const x = (left + right) / 2,
+    y = (top + bottom) / 2;
+  const a = span(axes.x_pt, rotated ? y : x);
+  const b = span(axes.y_pt, rotated ? x : y);
+  if (!a || !b) return;
+  // Сопоставляем форму в PDF, не вычисляя физические размеры.
+  const shape = el.polygons_pt.map((poly) =>
+    poly.map((ring) => ring.map(([u, v]) => [u! - left, v! - top])),
+  );
+  return { place: `${a.join('–')} / ${b.join('–')}`, key: [view, a, b, shape] };
+}
+
+export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
+  return reviewGroups(
+    masks.elements.map((el) => {
+      const d = el.details;
+      const [priority, reason] = cause(el);
+      const loc = priority !== 6 ? location(masks, el) : undefined;
+      const detail = [
+        typeof d?.mm === 'number' && `${d.mm} мм`,
+        typeof d?.top === 'number' && `верх ${d.top}`,
+        d?.outside === true && 'вне плиты',
+        d?.vertical_overlap === true && 'пересечение с вертикалью',
+        d?.opening_review === 'location_confirmed' && 'место подтверждено',
+        d?.primitive_suggestion === 'possible_opening' && 'контур и подпись проёма в PDF',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return {
+        item: { el, place: loc?.place, detail },
+        priority,
+        cause: reason,
+        context: [el.element_class, d?.source, d?.reason, d?.state, d?.heights, loc?.key ?? el.id],
+        variant: JSON.stringify([detail, d?.opening_notes, d?.proposal, d?.support, d?.steel]),
+      };
+    }),
+  ).sort(
+    (a, b) =>
+      a.sample.priority - b.sample.priority ||
+      Number(b.sample.item.el.details?.primitive_suggestion === 'possible_opening') -
+        Number(a.sample.item.el.details?.primitive_suggestion === 'possible_opening'),
+  );
+}

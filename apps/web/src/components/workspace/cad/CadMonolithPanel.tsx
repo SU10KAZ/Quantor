@@ -121,6 +121,8 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
   focusId,
   onFocusMask,
   onRelatedMask,
+  sourcePreview,
+  onSourcePreview,
   onFitMask,
   onNote,
   masksLoading,
@@ -189,6 +191,22 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
             onRelatedMask={onRelatedMask}
             onFitMask={onFitMask}
           />
+          {onSourcePreview && (
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={!!sourcePreview}
+                onChange={(event) => onSourcePreview(event.target.checked)}
+              />
+              Примерить контур по рёбрам PDF
+            </label>
+          )}
+          {sourcePreview && (
+            <p className="text-warning">
+              Предпросмотр. Для правки доступна привязка к рёбрам PDF. Их номера попадут в
+              замечание. Для приёмки вернитесь к исходной маске.
+            </p>
+          )}
         </div>
       )}
       {masksLoading && (
@@ -213,7 +231,11 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         <div className="flex flex-col gap-[var(--s-3)] border-t border-border pt-[var(--s-4)]">
           <div className="flex flex-wrap gap-[var(--s-3)]">
             {sheet.mask_status !== 'approved' && sheet.mask_status !== 'failed' && (
-              <Button variant="primary" disabled={updating} onClick={() => onSetStatus('approved')}>
+              <Button
+                variant="primary"
+                disabled={updating || sourcePreview}
+                onClick={() => onSetStatus('approved')}
+              >
                 {snapshot ? 'Принять весь лист' : 'Принять маску'}
               </Button>
             )}
@@ -241,12 +263,17 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
                   <textarea
                     name="note"
                     rows={3}
-                    className="min-w-0 resize-y rounded border border-border bg-surface p-[var(--s-3)]"
+                    className="min-w-0 resize-y rounded border border-border bg-surface p-[var(--s-3)] text-text"
                     required
                     maxLength={400}
                   />
                 </label>
-                <Button compact type="submit" className="justify-self-start" disabled={updating}>
+                <Button
+                  compact
+                  type="submit"
+                  className="justify-self-start"
+                  disabled={updating || jobActive}
+                >
                   Отправить замечание
                 </Button>
               </form>

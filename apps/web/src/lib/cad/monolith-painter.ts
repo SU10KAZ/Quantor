@@ -16,6 +16,8 @@ import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
 import type { SheetPlacement } from '@/lib/viewer/coordinates';
 import { beginLayerPaint, boundsIntersectAny, visibleRects } from '@/lib/viewer/layer-paint';
 import type { PixelRect } from '@/lib/viewer/layer-paint';
+import { maskReview } from '@/lib/viewer/mask-review';
+import { GridIndex } from '@/lib/viewer/spatial-index';
 import type { LayerPainter } from '@/lib/viewer/viewport-layer';
 
 import { beginOverPaint } from './remarks-painter';
@@ -249,6 +251,7 @@ export interface INormalizedPolygon {
 }
 
 interface IPreparedLayer {
+  readonly kind?: string;
   readonly style: Pick<IMonolithLayerStyle, 'fill' | 'stroke'>;
   readonly polygons: readonly INormalizedPolygon[];
 }
@@ -290,6 +293,7 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     other: [],
   };
 
+  const mixed: INormalizedPolygon[] = [];
   for (const element of masks.elements) {
     const layerKey = classifyMonolithLayer(element.element_class);
     if (!visibleLayers[layerKey]) continue;
@@ -325,7 +329,10 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
       }
 
       if (rings.length > 0 && Number.isFinite(minU)) {
-        buckets[layerKey].push({
+        const reason = element.details?.reason;
+        const bucket =
+          reason === 'mixed_overlay' || reason === 'missing_opening' ? mixed : buckets[layerKey];
+        bucket.push({
           rings,
           bounds: [minU, minV, maxU, maxV],
         });
@@ -335,6 +342,9 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
 
   const prepared: IPreparedLayer[] = [];
   for (const style of MONOLITH_LAYERS) {
+    if (style.key === 'review' && mixed.length) {
+      prepared.push({ style, kind: 'mixed_overlay', polygons: mixed });
+    }
     const polygons = buckets[style.key];
     if (polygons.length > 0) {
       prepared.push({ style, polygons });
@@ -545,18 +555,91 @@ export const createMonolithPainter = (
 ): LayerPainter =>
   createPlanPainter(prepareLayers(data), options, preparePlanRois(data), prepareAxesLines(data));
 
+const differenceKinds = new Set([
+  'slab_delta',
+  'only_here',
+  'only_there',
+  'outside',
+  'duplicate',
+  'mixed_overlay',
+]);
+
+const indexLayer = (layer: IPreparedLayer) => {
+  const { polygons } = layer;
+  const index = polygons.length >= 128 ? new GridIndex<number>() : null;
+  if (index) {
+    polygons.forEach(({ bounds: [minX, minY, maxX, maxY] }, id) => {
+      index.set(id, { minX, minY, maxX, maxY });
+    });
+  }
+  return {
+    ...layer,
+    difference: !!layer.kind && differenceKinds.has(layer.kind),
+    candidates(placement: SheetPlacement, rects: ScreenRects) {
+      if (!index) return polygons;
+      const { x, y, width, height } = placement;
+      const ids = new Set<number>();
+      for (const rect of rects) {
+        // На общем виде линейный проход дешевле сортировки почти всего слоя.
+        if (rect.width * rect.height > width * height * 0.25) return polygons;
+        const hits = index.search({
+          minX: (rect.x - x) / width - 1e-10,
+          minY: (rect.y - y) / height - 1e-10,
+          maxX: (rect.x + rect.width - x) / width + 1e-10,
+          maxY: (rect.y + rect.height - y) / height + 1e-10,
+        });
+        for (const id of hits) ids.add(id);
+      }
+      // Полосы могут пересекаться. Сохраняем исходный порядок прозрачных заливок.
+      const visible: INormalizedPolygon[] = [];
+      for (const id of [...ids].sort((a, b) => a - b)) {
+        const polygon = polygons[id];
+        if (polygon) visible.push(polygon);
+      }
+      return visible;
+    },
+  };
+};
+
+const traceRings = (
+  path: CanvasPath,
+  polygon: INormalizedPolygon,
+  { width, height }: SheetPlacement,
+  x: number,
+  y: number,
+) => {
+  for (const ring of polygon.rings) {
+    path.moveTo(x + (ring[0] ?? 0) * width, y + (ring[1] ?? 0) * height);
+    for (let i = 2; i + 1 < ring.length; i += 2) {
+      path.lineTo(x + (ring[i] ?? 0) * width, y + (ring[i + 1] ?? 0) * height);
+    }
+    path.closePath();
+  }
+};
+
 export const createPlanPainter = (
   layers: readonly IPreparedLayer[],
   options: { readonly clear: boolean },
   planRois: readonly IPreparedPlanRoi[] = [],
   axesLines: readonly IPreparedAxisLine[] = [],
 ): LayerPainter => {
+  const indexed = layers.map(indexLayer);
+  // Координаты в CSS-пикселях листа. Панорама меняет только перенос, зум сбрасывает кеш.
+  const paths = new Map<INormalizedPolygon, Path2D>();
+  let pathWidth = 0;
+  let pathHeight = 0;
+  let vertices = 0;
+  const hasDifferences = indexed.some((layer) => layer.difference && layer.polygons.length > 0);
   const hasAnything = layers.length > 0 || planRois.length > 0 || axesLines.length > 0;
   const effectiveMargin =
     axesLines.length > 0 ? Math.max(MARGIN, AXIS_BUBBLE_MAX_RADIUS + 2) : MARGIN;
 
   return {
+    hasDifferences,
     paint: (context, placement, ratio, area) => {
+      const review = maskReview(context);
+      const lineWidth = review?.thin && ratio > 0 ? 1 / ratio : LINE_WIDTH;
+      const fill = review?.mode !== 'outline';
       const rects = options.clear
         ? beginLayerPaint(context, ratio, area, effectiveMargin)
         : beginOverPaint(context, ratio, area);
@@ -568,7 +651,7 @@ export const createPlanPainter = (
         if (planRois.length > 0) {
           context.fillStyle = 'rgba(16, 185, 129, 0.05)';
           context.strokeStyle = '#0d9488';
-          context.lineWidth = LINE_WIDTH;
+          context.lineWidth = lineWidth;
           context.setLineDash([6, 4]);
 
           for (const roi of planRois) {
@@ -579,7 +662,7 @@ export const createPlanPainter = (
             const height = (roi.bounds[3] - roi.bounds[1]) * placement.height;
             context.beginPath();
             context.rect(x, y, width, height);
-            context.fill();
+            if (fill) context.fill();
             context.stroke();
           }
 
@@ -587,31 +670,54 @@ export const createPlanPainter = (
         }
 
         if (layers.length > 0) {
-          context.lineWidth = LINE_WIDTH;
+          context.lineWidth = lineWidth;
+          const cache = typeof Path2D !== 'undefined';
+          if (cache) {
+            if (placement.width !== pathWidth || placement.height !== pathHeight) {
+              paths.clear();
+              pathWidth = placement.width;
+              pathHeight = placement.height;
+              vertices = 0;
+            }
+            context.save();
+            context.translate(placement.x, placement.y);
+          }
 
-          for (const layer of layers) {
+          for (const layer of indexed) {
+            if (review?.mode === 'differences' && hasDifferences && !layer.difference) continue;
             context.fillStyle = layer.style.fill;
             context.strokeStyle = layer.style.stroke;
 
-            for (const polygon of layer.polygons) {
+            for (const polygon of layer.candidates(placement, rects)) {
               if (!polygonHits(polygon.bounds, placement, rects)) continue;
-              context.beginPath();
-              for (const ring of polygon.rings) {
-                const x0 = placement.x + (ring[0] ?? 0) * placement.width;
-                const y0 = placement.y + (ring[1] ?? 0) * placement.height;
-                context.moveTo(x0, y0);
-                for (let idx = 2; idx + 1 < ring.length; idx += 2) {
-                  context.lineTo(
-                    placement.x + (ring[idx] ?? 0) * placement.width,
-                    placement.y + (ring[idx + 1] ?? 0) * placement.height,
-                  );
+              let path = paths.get(polygon);
+              if (!path && cache && paths.size < 10000 && vertices < 250000) {
+                const count = polygon.rings.reduce((n, r) => n + r.length / 2, 0);
+                if (vertices + count <= 250000) {
+                  path = new Path2D();
+                  traceRings(path, polygon, placement, 0, 0);
+                  paths.set(polygon, path);
+                  vertices += count;
                 }
-                context.closePath();
               }
-              context.fill('evenodd');
-              context.stroke();
+              if (path) {
+                if (fill) context.fill(path, 'evenodd');
+                context.stroke(path);
+              } else {
+                context.beginPath();
+                traceRings(
+                  context,
+                  polygon,
+                  placement,
+                  cache ? 0 : placement.x,
+                  cache ? 0 : placement.y,
+                );
+                if (fill) context.fill('evenodd');
+                context.stroke();
+              }
             }
           }
+          if (cache) context.restore();
         }
 
         if (axesLines.length > 0) {
@@ -625,7 +731,7 @@ export const createPlanPainter = (
             const y1 = placement.y + axis.v1 * placement.height;
 
             context.strokeStyle = 'rgba(2, 132, 199, 0.75)';
-            context.lineWidth = 1;
+            context.lineWidth = review?.thin ? lineWidth : 1;
             context.setLineDash([8, 4, 2, 4]);
             context.beginPath();
             context.moveTo(x0, y0);
@@ -640,7 +746,7 @@ export const createPlanPainter = (
               context.fillStyle = '#ffffff';
               context.fill();
               context.strokeStyle = '#0284c7';
-              context.lineWidth = 1;
+              context.lineWidth = review?.thin ? lineWidth : 1;
               context.stroke();
 
               context.fillStyle = '#0284c7';
@@ -667,8 +773,10 @@ export const createPlanPainter = (
       ) {
         return true;
       }
-      return layers.some((layer) =>
-        layer.polygons.some((polygon) => polygonHits(polygon.bounds, placement, rects)),
+      return indexed.some((layer) =>
+        layer
+          .candidates(placement, rects)
+          .some((polygon) => polygonHits(polygon.bounds, placement, rects)),
       );
     },
   };

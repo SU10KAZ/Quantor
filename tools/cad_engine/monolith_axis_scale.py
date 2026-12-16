@@ -19,7 +19,12 @@ import sys
 from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
+
+if TYPE_CHECKING:
+    import pymupdf
+    from cad_monolith.dimension_ticks import Control
+    from cad_monolith.params import Params
 
 PT_PER_INCH: Final = 72.0
 MM_PER_INCH: Final = 25.4
@@ -33,13 +38,16 @@ REL_AGREE_TOL: Final = 0.005
 DIRECTION_AGREE_TOL: Final = 0.005
 PRINTED_VETO_TOL: Final = 0.01
 MIN_TOTAL_CONTROLS: Final = 3
+MISSING_EVIDENCE: Final = frozenset({"no_span_candidates", "insufficient_controls"})
 
 _LABEL_RE: Final = re.compile(r"^\d{3,6}$")
 _LABEL_MIN_MM: Final = 500
 _LABEL_MAX_MM: Final = 200000
 
 
-def _dedup_coords(coords: Sequence[float], min_gap_pt: float = MIN_SPAN_PT) -> list[float]:
+def _dedup_coords(
+    coords: Sequence[float], min_gap_pt: float = MIN_SPAN_PT
+) -> list[float]:
     sorted_vals = sorted(float(c) for c in coords if math.isfinite(c))
     out: list[float] = []
     for val in sorted_vals:
@@ -48,156 +56,322 @@ def _dedup_coords(coords: Sequence[float], min_gap_pt: float = MIN_SPAN_PT) -> l
     return out
 
 
-def _span_candidates(
-    axis_coords: Sequence[float],
-    labels: Sequence[tuple[float, float, int]],
+Window = tuple[float, float, float, float]
+
+
+class Label(NamedTuple):
+    x: float
+    y: float
+    value: int
+    vertical: bool | None = None
+    height: float = 0.0
+
+    @property
+    def text_id(self) -> str:
+        return f"{self.x}:{self.y}:{self.value}"
+
+
+RawLabel = Label | tuple[float, float, int]
+
+
+class Pair(NamedTuple):
+    text_id: str
+    vertical: bool
+    track: float
+    start: float
+    end: float
+    value: int
+
+    @property
+    def ratio(self) -> float:
+        return self.value / (self.end - self.start)
+
+    @property
+    def span(self) -> tuple[float, float]:
+        return round(self.start, 1), round(self.end, 1)
+
+    def record(self, view: str, grid: str, source: str) -> dict[str, object]:
+        direction = "Y" if self.vertical else "X"
+        return {
+            **self._asdict(),
+            "direction": direction,
+            "chain": f"{direction}:{self.track}",
+            "view": view,
+            "grid": grid,
+            "source": source,
+            "mm_per_pt": self.ratio,
+        }
+
+
+def unique_labels(labels: Sequence[RawLabel]) -> list[Label]:
+    """Дубли текстового слоя и OCR в одной позиции не являются контролями."""
+    seen: dict[int, list[Label]] = {}
+    for raw in labels:
+        item = raw if isinstance(raw, Label) else Label(*raw)
+        group = seen.setdefault(item.value, [])
+        if not any(abs(v.x - item.x) <= 2 and abs(v.y - item.y) <= 2 for v in group):
+            group.append(item)
+    return [v for group in seen.values() for v in group]
+
+
+def axis_pairs(
+    xs: Sequence[float], ys: Sequence[float], labels: Sequence[Label]
+) -> list[Pair]:
+    """Без засечек принимаем только наружные дорожки соответствующего направления."""
+    x, y = _dedup_coords(xs), _dedup_coords(ys)
+    if not x or not y:
+        return []
+    pairs = []
+    for label in labels:
+        for vertical, along, cross in ((False, x, y), (True, y, x)):
+            if label.vertical is not None and label.vertical != vertical:
+                continue
+            mid, track = (label.y, label.x) if vertical else (label.x, label.y)
+            if cross[0] <= track <= cross[-1]:
+                continue
+            for a, b in pairwise(along):
+                if abs(mid - (a + b) / 2) <= (b - a) * SPAN_CENTER_TOL_SHARE:
+                    pair = Pair(label.text_id, vertical, track, a, b, label.value)
+                    if MIN_K_MM_PER_PT <= pair.ratio <= MAX_K_MM_PER_PT:
+                        pairs.append(pair)
+                    break
+    return pairs
+
+
+def _agree(a: float, b: float, tolerance: float = REL_AGREE_TOL) -> bool:
+    return max(a, b) <= min(a, b) * (1 + tolerance)
+
+
+def _modes(pairs: list[Pair]) -> list[tuple[float, list[Pair]]]:
+    """Робастная оценка одного направления; повтор пролёта не увеличивает вес."""
+    modes: list[tuple[float, list[Pair]]] = []
+    for seed in sorted({p.ratio for p in pairs}):
+        spans: dict[tuple[float, float], Pair] = {}
+        for p in pairs:
+            if _agree(p.ratio, seed) and (
+                p.span not in spans
+                or abs(p.ratio - seed) < abs(spans[p.span].ratio - seed)
+            ):
+                spans[p.span] = p
+        used = list(spans.values())
+        k = statistics.median(p.ratio for p in used)
+        if all(_agree(p.ratio, k) for p in used):
+            modes.append((k, used))
+    best = max((len(group) for _, group in modes), default=0)
+    return [(k, group) for k, group in modes if len(group) == best]
+
+
+def validate_pairs(
+    pairs: list[Pair],
+    view: str,
+    grid: str,
+    source: str,
     *,
-    use_y: bool,
-) -> list[list[float]]:
-    """Для каждого последовательного пролёта осей вернуть кандидаты `k = mm / dp`."""
-    coords = _dedup_coords(axis_coords)
-    spans: list[list[float]] = []
-    for a, b in pairwise(coords):
-        dp = b - a
-        if dp < MIN_SPAN_PT:
-            continue
-        mid = (a + b) * 0.5
-        tol = dp * SPAN_CENTER_TOL_SHARE
-        ks: list[float] = []
-        seen_vals: set[int] = set()
-        for cx, cy, val in labels:
-            coord = cy if use_y else cx
-            if abs(coord - mid) > tol:
-                continue
-            if val in seen_vals:
-                continue
-            seen_vals.add(val)
-            k = val / dp
-            if MIN_K_MM_PER_PT <= k <= MAX_K_MM_PER_PT:
-                ks.append(k)
-        if ks:
-            spans.append(ks)
-    return spans
-
-
-def _best_for_spans(spans: Sequence[Sequence[float]], target_k: float) -> list[float]:
-    matched: list[float] = []
-    for span_ks in spans:
-        best_k: float | None = None
-        best_err = REL_AGREE_TOL + 1.0
-        for k in span_ks:
-            err = abs(k / target_k - 1.0)
-            if err <= REL_AGREE_TOL and err < best_err:
-                best_err = err
-                best_k = k
-        if best_k is not None:
-            matched.append(best_k)
-    return matched
+    digits_vertical: bool = False,
+) -> dict[str, Any]:
+    # Откладываем ВСЕ цепочки Y при подборе X, затем наоборот.
+    # Ни надпись масштаба, ни отложенное направление не участвуют в выборе моды.
+    x, y = ([p for p in pairs if p.vertical == vertical] for vertical in (False, True))
+    mx, my = _modes(x), _modes(y)
+    result: dict[str, Any] = {
+        "confirmed": False,
+        "digits_spans": len({p.span for p in (y if digits_vertical else x)}),
+        "letters_spans": len({p.span for p in (x if digits_vertical else y)}),
+        "alternatives": {
+            axis: sorted({k for k, _ in modes})
+            for axis, modes in (("X", mx), ("Y", my))
+        },
+        "observations": [p.record(view, grid, source) for p in pairs],
+    }
+    for modes in (mx, my):
+        values = [k for k, _ in modes]
+        if values and not _agree(min(values), max(values)):
+            return {**result, "reason": "ambiguous_scale"}
+    if not mx or not my:
+        return {**result, "reason": "no_span_candidates"}
+    (kx, ux), (ky, uy) = mx[0], my[0]
+    dev = max(kx, ky) / min(kx, ky) - 1
+    result.update(k_x=kx, k_y=ky, direction_deviation=round(dev, 6))
+    used = ux + uy
+    for p, record in zip(pairs, result["observations"], strict=True):
+        predicted = kx if p.vertical else ky
+        record.update(
+            held_out_mm_per_pt=predicted,
+            residual_mm=(p.end - p.start) * predicted - p.value,
+            relative_error=abs(p.ratio / predicted - 1),
+            inlier=p in used,
+        )
+    if dev > DIRECTION_AGREE_TOL:
+        return {**result, "reason": "direction_mismatch"}
+    if len(used) < MIN_TOTAL_CONTROLS:
+        return {**result, "reason": "insufficient_controls"}
+    k = statistics.median(p.ratio for p in used)
+    if any(
+        not _agree(p.ratio, k) or not _agree(p.ratio, kx if p.vertical else ky)
+        for p in used
+    ):
+        return {**result, "reason": "held_out_failure"}
+    return {
+        **result,
+        "confirmed": True,
+        "mm_per_pdf_point_fitted": round(k, 6),
+        "scale_denominator_fitted": round(k * PT_PER_INCH / MM_PER_INCH, 4),
+        "fit_controls": len(used),
+        "digits_controls": len(uy if digits_vertical else ux),
+        "letters_controls": len(ux if digits_vertical else uy),
+        "max_rel_spread": round(max(abs(p.ratio / k - 1) for p in used), 6),
+    }
 
 
 def _matches_printed(denom: float, printed_denominators: Sequence[int]) -> bool | None:
     if not printed_denominators:
         return None
-    return any(abs(denom / q - 1.0) <= PRINTED_VETO_TOL for q in printed_denominators if q > 0)
+    return all(
+        q > 0 and abs(denom / q - 1.0) <= PRINTED_VETO_TOL for q in printed_denominators
+    )
 
 
 def fit_axis_grid_scale(
     *,
     digits_coords: Sequence[float],
     letters_coords: Sequence[float],
-    numeric_labels: Sequence[tuple[float, float, int]],
+    numeric_labels: Sequence[RawLabel],
     rotation_deg: int,
     printed_denominators: Sequence[int] = (),
+    view: str = "plan",
+    grid: str = "primary",
 ) -> dict[str, Any]:
     """Подобрать и проверить масштаб по пролётам осей и размерным подписям (чистая функция).
 
     При `rotation_deg == 90` цифровые оси (1..N) идут по Y, буквенные (А..Я) — по X;
     при `rotation_deg == 0` цифровые оси идут по X, буквенные — по Y.
     """
-    use_y_digits = rotation_deg == 90
-    digit_spans = _span_candidates(digits_coords, numeric_labels, use_y=use_y_digits)
-    letter_spans = _span_candidates(letters_coords, numeric_labels, use_y=not use_y_digits)
-
-    if not digit_spans or not letter_spans:
-        return {
-            "confirmed": False,
-            "reason": "no_span_candidates",
-            "digits_spans": len(digit_spans),
-            "letters_spans": len(letter_spans),
-        }
-
-    # Перебираем уникальные кандидатные коэффициенты из обоих направлений.
-    seeds = sorted({round(k, 6) for group in (*digit_spans, *letter_spans) for k in group})
-    best_score: tuple[int, int, float] | None = None
-    best_result: dict[str, Any] | None = None
-    vetoed_count = 0
-
-    for seed in seeds:
-        d_matched = _best_for_spans(digit_spans, seed)
-        l_matched = _best_for_spans(letter_spans, seed)
-        if not d_matched or not l_matched:
-            continue
-        total = len(d_matched) + len(l_matched)
-        if total < MIN_TOTAL_CONTROLS:
-            continue
-        k_d = statistics.median(d_matched)
-        k_l = statistics.median(l_matched)
-        dir_dev = abs(k_d / k_l - 1.0)
-        if dir_dev > DIRECTION_AGREE_TOL:
-            continue
-        k_fit = statistics.median([*d_matched, *l_matched])
-        denom = k_fit * PT_PER_INCH / MM_PER_INCH
-        printed_ok = _matches_printed(denom, printed_denominators)
-        if printed_ok is False:
-            vetoed_count += 1
-            continue
-
-        all_vals = [*d_matched, *l_matched]
-        max_rel_spread = max(abs(v / k_fit - 1.0) for v in all_vals)
-        score = (total, min(len(d_matched), len(l_matched)), -max_rel_spread)
-        if best_score is None or score > best_score:
-            best_score = score
-            best_result = {
-                "confirmed": True,
-                "mm_per_pdf_point_fitted": round(k_fit, 6),
-                "scale_denominator_fitted": round(denom, 4),
-                "fit_controls": total,
-                "digits_controls": len(d_matched),
-                "letters_controls": len(l_matched),
-                "direction_deviation": round(dir_dev, 6),
-                "max_rel_spread": round(max_rel_spread, 6),
-                "printed_scale_labels": list(printed_denominators),
-                "printed_scale_consistent": printed_ok,
-            }
-
-    if best_result is None:
-        return {
-            "confirmed": False,
-            "reason": "printed_scale_veto" if vetoed_count > 0 else "no_two_direction_agreement",
-            "digits_spans": len(digit_spans),
-            "letters_spans": len(letter_spans),
-        }
-    return best_result
+    xs, ys = digits_coords, letters_coords
+    if rotation_deg == 90:
+        xs, ys = ys, xs
+    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels))
+    result = validate_pairs(
+        pairs, view, grid, "axis_grid", digits_vertical=rotation_deg == 90
+    )
+    result["printed_scale_labels"] = list(printed_denominators)
+    if result["confirmed"]:
+        match = _matches_printed(
+            result["scale_denominator_fitted"], printed_denominators
+        )
+        result["printed_scale_consistent"] = match
+        if match is False:
+            result.update(confirmed=False, reason="printed_scale_veto")
+            del result["mm_per_pdf_point_fitted"], result["scale_denominator_fitted"]
+    return result
 
 
-def _extract_numeric_labels(page: Any) -> list[tuple[float, float, int]]:
-    out: list[tuple[float, float, int]] = []
-    seen: list[tuple[float, float, int]] = []
-    for w in page.get_text("words"):
-        text = str(w[4]).strip()
-        if not _LABEL_RE.fullmatch(text):
-            continue
-        val = int(text)
-        if not (_LABEL_MIN_MM <= val <= _LABEL_MAX_MM):
-            continue
-        cx = (float(w[0]) + float(w[2])) * 0.5
-        cy = (float(w[1]) + float(w[3])) * 0.5
-        if any(sv == val and abs(sx - cx) <= 2.0 and abs(sy - cy) <= 2.0 for sx, sy, sv in seen):
-            continue
-        entry = (cx, cy, val)
-        seen.append(entry)
-        out.append(entry)
-    return out
+def _extract_numeric_labels(page: pymupdf.Page) -> list[Label]:
+    labels = []
+    text_page = page.get_textpage(flags=0)
+    directions = {
+        (block["number"], index): line["dir"]
+        for block in text_page.extractDICT()["blocks"]
+        for index, line in enumerate(block.get("lines", []))
+    }
+    for x0, y0, x1, y1, text, block_no, line_no, _ in text_page.extractWORDS():
+        if _LABEL_RE.fullmatch(text) and _LABEL_MIN_MM <= int(text) <= _LABEL_MAX_MM:
+            dx, dy = directions.get((block_no, line_no), (0, 0))
+            if max(abs(dx), abs(dy)) < 0.99995:
+                continue  # Косые размеры проверяет directed_dimensions без проекции.
+            width, height = x1 - x0, y1 - y0
+            labels.append(
+                Label(
+                    (x0 + x1) / 2,
+                    (y0 + y1) / 2,
+                    int(text),
+                    abs(dy) > abs(dx),
+                    min(width, height),
+                )
+            )
+    return unique_labels(labels)
+
+
+def local_printed(page: pymupdf.Page, win: Window, params: Params) -> list[int]:
+    import pymupdf
+
+    text = page.get_text("text", clip=pymupdf.Rect(win))
+    return sorted(
+        {int(m[1]) for m in re.finditer(params.text("printed_scale_regex"), text)}
+    )
+
+
+def local_control(
+    tick: Control, xs: list[float], ys: list[float], *, axes_only: bool = False
+) -> bool:
+    along, cross = (ys, xs) if tick.vertical else (xs, ys)
+    if all(min(abs(v - p) for v in along) <= 0.25 for p in (tick.start, tick.end)):
+        return True
+    return (
+        not axes_only
+        and min(along) - 0.25 <= tick.start < tick.end <= max(along) + 0.25
+        and min(cross) <= tick.track <= max(cross)
+    )
+
+
+def check_ticks(
+    ticks: list[Control],
+    labels: Sequence[RawLabel],
+    view: str,
+    grid: str,
+    axis_k: float | None,
+) -> dict[str, Any]:
+    """Засечки проверяют оси, но не суммируются с голосами тех же подписей."""
+    from cad_monolith.dimension_ticks import consensus
+
+    words = unique_labels(labels)
+    pairs: list[Pair] = []
+    for tick in ticks:
+        ids = set()
+        for word in words:
+            if word.value != tick.value or word.vertical not in (None, tick.vertical):
+                continue
+            mid, track = (word.y, word.x) if tick.vertical else (word.x, word.y)
+            if (
+                abs(mid - (tick.start + tick.end) / 2) <= 1
+                and abs(track - tick.track) <= word.height
+            ):
+                ids.add(word.text_id)
+        if len(ids) != 1:
+            return {"confirmed": False, "reason": "unlinked_dimension"}
+        pairs.append(
+            Pair(ids.pop(), tick.vertical, tick.track, tick.start, tick.end, tick.value)
+        )
+    if len({p.text_id for p in pairs}) != len(pairs):
+        return {"confirmed": False, "reason": "reused_dimension"}
+    result = validate_pairs(pairs, view, grid, "dimension_chains")
+
+    def rejected(reason: str) -> dict[str, Any]:
+        result.pop("mm_per_pdf_point_fitted", None)
+        result.pop("scale_denominator_fitted", None)
+        return {**result, "confirmed": False, "reason": reason}
+
+    # У засечки уже проверены концы, направление и единственная подпись.
+    # Даже один такой конфликт нельзя отбросить как шум при оценке моды.
+    if axis_k is not None and any(not _agree(t.ratio, axis_k) for t in ticks):
+        return rejected("scale_conflict")
+    check = consensus(ticks, REL_AGREE_TOL)
+    if not check:
+        return rejected(result.get("reason", "insufficient_controls"))
+    ratio, used = check
+    if any(not _agree(t.ratio, ratio) for t in ticks):
+        return rejected("scale_conflict")
+    if (
+        not result["confirmed"]
+        or not _agree(ratio, result["mm_per_pdf_point_fitted"])
+        or (axis_k is not None and not _agree(ratio, axis_k))
+    ):
+        return rejected(result.get("reason", "scale_conflict"))
+    return {
+        **result,
+        "mm_per_pdf_point_fitted": ratio,
+        "scale_denominator_fitted": ratio * PT_PER_INCH / MM_PER_INCH,
+        "used": len(used),
+    }
 
 
 def compute_scales_for_pdf(
@@ -216,24 +390,21 @@ def compute_scales_for_pdf(
     import pymupdf
     from cad_monolith import line_plans
     from cad_monolith.axes import PlanNotFoundError, locate_plan
-    from cad_monolith.dimension_ticks import consensus, controls
+    from cad_monolith.dimension_ticks import controls
     from cad_monolith.params import load_params
-    from cad_monolith.scale import ScaleInfo, printed_scale_check
 
     params = load_params(params_path)
     out_dir.mkdir(parents=True, exist_ok=True)
-    pdf_sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    with pdf_path.open("rb") as stream:
+        pdf_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
 
     doc = pymupdf.open(str(pdf_path))
     confirmed_pages: list[int] = []
     unconfirmed: dict[str, str] = {}
     try:
         target_pages = (
-            list(pages)
-            if pages is not None
-            else list(range(1, doc.page_count + 1))
+            list(pages) if pages is not None else list(range(1, doc.page_count + 1))
         )
-        dummy_scale = ScaleInfo("unconfirmed", None, None, None, "probe")
         for pno in target_pages:
             if not (1 <= pno <= doc.page_count):
                 unconfirmed[str(pno)] = "page_out_of_range"
@@ -247,8 +418,9 @@ def compute_scales_for_pdf(
                         unconfirmed[str(pno)] = "ambiguous_prefix_grid"
                         continue
                     ax = plan.axes
+                    win = plan.clip
                 else:
-                    ax, _win, _info = locate_plan(page, params)
+                    ax, win, _info = locate_plan(page, params)
             except PlanNotFoundError as exc:
                 unconfirmed[str(pno)] = f"no_axes:{exc}"
                 continue
@@ -256,58 +428,59 @@ def compute_scales_for_pdf(
                 unconfirmed[str(pno)] = f"axes_error:{type(exc).__name__}"
                 continue
 
-            printed_info = printed_scale_check(page, dummy_scale, params)
-            raw_denoms = printed_info.get("printed_denominators")
-            printed_denoms = (
-                [int(v) for v in raw_denoms]
-                if isinstance(raw_denoms, list)
-                else []
-            )
-            labels = _extract_numeric_labels(page)
-            if linear:
-                clip = pymupdf.Rect(plan.clip)
-                labels = [v for v in labels if v[:2] in clip]
+            clip = pymupdf.Rect(win)
+            labels = [v for v in _extract_numeric_labels(page) if (v.x, v.y) in clip]
+            view, grid = str(pno), ax.building_suffix or "primary"
             res = fit_axis_grid_scale(
                 digits_coords=list(ax.x_by_num.values()),
                 letters_coords=list(ax.y_by_let.values()),
                 numeric_labels=labels,
                 rotation_deg=ax.rotation_deg,
-                printed_denominators=printed_denoms,
+                printed_denominators=local_printed(page, win, params),
+                view=view,
+                grid=grid,
             )
-            if not res.get("confirmed"):
-                unconfirmed[str(pno)] = str(res.get("reason") or "unconfirmed")
-                continue
-
-            if linear:
+            if res["confirmed"]:
                 xs, ys = list(ax.x_by_num.values()), list(ax.y_by_let.values())
                 if ax.rotation_deg == 90:
                     xs, ys = ys, xs
-                chosen = []
-                for tick in controls(page, plan.clip, bold_ticks=True):
-                    along = ys if tick.vertical else xs
-                    if all(min(abs(x-v) for x in along) <= .25 for v in (tick.start, tick.end)):
-                        chosen.append(tick)
-                check = consensus(chosen, REL_AGREE_TOL)
-                if not check or abs(check[0]/res["mm_per_pdf_point_fitted"]-1) > REL_AGREE_TOL:
-                    unconfirmed[str(pno)] = "unverified_prefix_dimensions"
-                    continue
+                chosen = [
+                    tick
+                    for tick in controls(page, win, bold_ticks=linear)
+                    if local_control(tick, xs, ys, axes_only=linear)
+                ]
+                check = check_ticks(
+                    chosen, labels, view, grid, res["mm_per_pdf_point_fitted"]
+                )
+                res["tick_check"] = check
+                if not check["confirmed"] and (
+                    linear or check["reason"] not in MISSING_EVIDENCE
+                ):
+                    res.update(
+                        confirmed=False,
+                        reason="unverified_prefix_dimensions"
+                        if linear
+                        else check["reason"],
+                    )
+                    del res["mm_per_pdf_point_fitted"], res["scale_denominator_fitted"]
+            if not res.get("confirmed"):
+                unconfirmed[str(pno)] = str(res.get("reason") or "unconfirmed")
+                (out_dir / f"p{pno:04d}_diagnostics.json").write_text(
+                    json.dumps(res, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                continue
             payload = {
+                **res,
                 "schema": SCHEMA_NAME,
                 "source": "axis_grid",
                 "status": "dimension_checks_passed",
-                "mm_per_pdf_point_fitted": res["mm_per_pdf_point_fitted"],
-                "scale_denominator_fitted": res["scale_denominator_fitted"],
-                "fit_controls": res["fit_controls"],
-                "digits_controls": res["digits_controls"],
-                "letters_controls": res["letters_controls"],
-                "direction_deviation": res["direction_deviation"],
-                "printed_scale_labels": res["printed_scale_labels"],
-                "printed_scale_consistent": res["printed_scale_consistent"],
                 "pdf_sha256": pdf_sha256,
             }
             scale_path = out_dir / f"p{pno:04d}_scale.json"
             scale_path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
             )
             confirmed_pages.append(pno)
     finally:

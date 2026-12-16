@@ -43,6 +43,7 @@ import {
 } from './viewer-fixtures';
 
 export { measurePan } from './viewer-pan';
+export { checkMasks } from './viewer-masks';
 
 /* ---------------------------------------------------------------- размеры и память */
 

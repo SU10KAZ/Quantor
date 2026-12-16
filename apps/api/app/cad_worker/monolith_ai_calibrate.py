@@ -63,6 +63,9 @@ PROFILE_OPTIONAL_HINTS: Final[frozenset[str]] = frozenset(
     {
         "hatch_target_angle_deg",
         "hatch_target_pen_pt",
+        "slab_gray_min",
+        "slab_gray_max",
+        "slab_chroma",
     }
 )
 
@@ -373,8 +376,12 @@ def validate_volume_profile_candidate(raw: object, *, fallback_name: str) -> dic
             continue
         if isinstance(val, bool) or not isinstance(val, int | float) or not math.isfinite(val):
             raise ValueError(f"профиль тома: подсказка {key} должна быть конечным числом")
+        if key.startswith("slab_") and (not 0 <= val <= 255 or int(val) != val):
+            raise ValueError(f"профиль тома: подсказка {key} должна быть целым каналом 0…255")
         hints[key] = float(val)
 
+    if not 0 < hints.get("slab_gray_min", 205) < hints.get("slab_gray_max", 243) < 255:
+        raise ValueError("профиль тома: неверный диапазон заливки плиты")
     return {
         "schema": VOLUME_PROFILE_SCHEMA,
         "name": name[:128],

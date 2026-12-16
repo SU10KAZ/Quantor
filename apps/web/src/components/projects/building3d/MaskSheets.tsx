@@ -4,6 +4,8 @@ import type { CadBuildingMasksRead } from '@quantor/api-client';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui';
+import { priorities } from '@/lib/cad/review-groups';
+import { sheetPriority } from '@/lib/cad/site-review-groups';
 
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   revision: string | null;
@@ -16,15 +18,18 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
   const rows = sources
     .filter((s) => !volume || s.revision_id === volume)
     .flatMap((source) => source.sheets.map((sheet) => ({ sheet, source })));
-  const visible = rows.filter(({ sheet }) => {
-    if (filter === 'review') return sheet.mask_status !== 'approved';
-    if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
-    if (filter === 'notes') return sheet.qa_notes.length > 0;
-    if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
-    if (filter === 'missing') return !sheet.has_masks;
-    if (filter === 'no3d') return !sheet.has_mask_3d;
-    return !filter || (sheet.counts[filter] ?? 0) > 0;
-  });
+  const visible = rows
+    .filter(({ sheet }) => {
+      if (filter === 'sample') return sheetPriority(sheet) === 6;
+      if (filter === 'review') return sheet.mask_status !== 'approved';
+      if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
+      if (filter === 'notes') return sheet.qa_notes.length > 0;
+      if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
+      if (filter === 'missing') return !sheet.has_masks;
+      if (filter === 'no3d') return !sheet.has_mask_3d;
+      return !filter || (sheet.counts[filter] ?? 0) > 0;
+    })
+    .sort((a, b) => sheetPriority(a.sheet) - sheetPriority(b.sheet));
   return (
     <section className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
       <h1 className="text-lg font-semibold">Проверка масок КР</h1>
@@ -57,6 +62,7 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
           <option value="">Все листы</option>
           <option value="review">Не приняты</option>
           <option value="notes">С замечаниями</option>
+          <option value="sample">Выборочная сверка</option>
           <option value="missing">Без масок</option>
           <option value="no3d">Без 3D</option>
           <option value="axes">Проверить оси и масштаб</option>
@@ -91,6 +97,11 @@ export function MaskSheets({ sources, revision, preview, onOpen }: Props) {
               <h2 className="font-medium">
                 Лист {sheet.page_index} · {sheet.title || 'План'}
               </h2>
+              <p className="text-xs">
+                {priorities[sheetPriority(sheet)]} ·{' '}
+                {sheet.building_keys.join(', ') || 'корпус не указан'}
+                {sheet.elevation_m != null && ` · ${sheet.elevation_m} м`}
+              </p>
               <div className="text-xs text-muted">
                 {sheet.mask_status === 'approved' ? 'Принят' : 'На проверке'} ·{' '}
                 {sheet.has_axes ? 'Оси найдены' : 'Проверить оси'} ·{' '}

@@ -9529,6 +9529,23 @@ export type CadZoneCreate = {
      * Room Type
      */
     room_type?: 'lift_hall' | 'vestibule' | 'airlock' | 'corridor' | 'stair' | 'entrance_hall' | 'pui' | 'garbage' | 'tech' | 'mop_other' | 'living' | 'kitchen' | 'bath' | 'wc' | 'hall' | 'storage' | 'balcony' | 'apt_other' | null;
+    selected_mask?: CadZoneMaskRef | null;
+};
+
+/**
+ * CadZoneMaskRef
+ *
+ * Выбранная при правке маска текущего листа. ID рёбер читает сервер.
+ */
+export type CadZoneMaskRef = {
+    /**
+     * Mask Id
+     */
+    mask_id: string;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
 };
 
 /**
@@ -9721,6 +9738,7 @@ export type CadZoneUpdate = {
      * Room Type
      */
     room_type?: 'lift_hall' | 'vestibule' | 'airlock' | 'corridor' | 'stair' | 'entrance_hall' | 'pui' | 'garbage' | 'tech' | 'mop_other' | 'living' | 'kitchen' | 'bath' | 'wc' | 'hall' | 'storage' | 'balcony' | 'apt_other' | null;
+    selected_mask?: CadZoneMaskRef | null;
 };
 
 /**

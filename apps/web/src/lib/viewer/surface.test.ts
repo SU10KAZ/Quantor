@@ -26,6 +26,31 @@ import {
 const PAGE = { width: 2384, height: 1684 };
 const VIEWPORT = { width: 1600, height: 1000 };
 
+describe('Приоритет видимого участка', () => {
+  it.each([1, 1.5, 2])('не снижает чёткость при DPR %s', (ratio) => {
+    const viewport = { width: 2560, height: 1440 };
+    for (const scale of [1, 2.66, 4, 8]) {
+      const camera = { scale, offsetX: -100.125, offsetY: -50.625 };
+      const plan = planRaster({ base: null, detail: null }, PAGE, camera, viewport, ratio);
+      if (!plan) throw new Error('Нет растра');
+      expect(plan.region.scale).toBe(scale);
+      expect(plan.ratio).toBe(ratio);
+      expect(surfaceCovers(plan.region, PAGE, camera, viewport, ratio)).toBe(true);
+      if (plan.kind === 'detail') {
+        const density = scale * ratio;
+        const { x, y, width, height } = plan.region;
+        for (const position of [x, y, width, height]) {
+          expect(position * density).toBeCloseTo(Math.round(position * density), 7);
+        }
+        // Округление наружу добавляет до двух физических пикселей на сторону.
+        expect((width * density - 2) * (height * density - 2)).toBeLessThanOrEqual(
+          FULL_PAGE_MAX_PIXELS,
+        );
+      }
+    }
+  });
+});
+
 /** Камера, при которой центр листа в центре области. */
 const centered = (scale: number, shiftX = 0, shiftY = 0) => ({
   scale,

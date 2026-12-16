@@ -21,8 +21,19 @@ from shapely.geometry import Polygon, box
 from shapely.geometry.base import BaseGeometry
 from site_audit_text import documents, fragment_marks, schedule, special_levels
 from site_contacts_check import Page, Part, View
+from site_cut import audit_cut
 from site_elevation import Profile, Storey, profiles
-from site_ortho import Basis, Render, back, compare, difference, projected, visual
+from site_ortho import (
+    Basis,
+    Render,
+    back,
+    compare,
+    difference,
+    holes,
+    projected,
+    reverse_edges,
+    visual,
+)
 from site_register import Register
 from site_trials import _index
 
@@ -78,7 +89,7 @@ def _plan(
     k = basis["mm_per_pt"]
     plates = projected(view["slabs_m"], basis, page)
     walls = projected(view["verticals_m"], basis, page)
-    if not plates and not walls:
+    if not plates and not walls and not (window or clip is not None):
         book.view(key, page_number, grid, levels)
         book.add(key, "missing_plan", "Вид указан в модели, но все контуры отсутствуют")
         return
@@ -89,7 +100,8 @@ def _plan(
     if window:
         x, y, a, b = window
         w, h = page.rect.width, page.rect.height
-        scope = scope.intersection(box(x * w, y * h, a * w, b * h))
+        frame = box(x * w, y * h, a * w, b * h)
+        scope = frame if clip is None else scope.intersection(frame)
     scope = scope.intersection(box(*page.rect))
     if scope.is_empty:
         book.view(key, page_number, grid, levels)
@@ -100,6 +112,9 @@ def _plan(
     book.views[key]["basis"] = basis
     book.views[key]["data"]["pdf_rotation"] = page.rotation
     render = Render.read(page, crop)
+    if not plates and not walls:
+        book.add(key, "missing_plan", "Вид указан в модели, но все контуры отсутствуют")
+    _reverse(book, key, render, plates + walls, scope)
     for role, shapes in (("slab", plates), ("vertical", walls)):
         vertical = role == "vertical"
         merged = union_all(shapes)
@@ -108,29 +123,65 @@ def _plan(
             if clip is not None:
                 original = original.intersection(clip)
             if not original.is_empty or shapes:
+                before, after = holes(original), holes(merged)
+                book.views[key]["data"][f"{role}_roundtrip"] = {
+                    "source_holes": len(before),
+                    "source_hole_area_mm2": round(
+                        sum(p.area for p in before) * k * k, 2
+                    ),
+                    "projected_holes": len(after),
+                    "projected_hole_area_mm2": round(
+                        sum(p.area for p in after) * k * k, 2
+                    ),
+                    "net_delta_mm2": round((merged.area - original.area) * k * k, 2),
+                }
+                if len(before) != len(after):
+                    book.add(
+                        key,
+                        "hole_count",
+                        f"Маска: {len(before)}, проекция: {len(after)}",
+                        target=role,
+                    )
                 for change in difference(merged, original, k):
                     book.delta(key, change, role)
                 book.checks["mask_roundtrips"] += 1
-        if not shapes:
+        if not shapes and not (vertical and tone is not None):
             continue
-        if sum(s.area for s in shapes) - merged.area > (25 / k) ** 2:
+        overlap = sum(s.area for s in shapes) - merged.area
+        if overlap > (25 / k) ** 2:
             book.add(
                 key,
                 "overlap",
                 "Взаимное наложение контуров",
                 merged.bounds,
                 target=role,
+                measurement={"overlap_mm2": round(overlap * k * k, 2)},
             )
         book.layer(key, role, merged)
         metrics, changes = compare(
             render, shapes, scope, k, vertical, tone if vertical else None
         )
+        metrics["overlap_mm2"] = round(max(0.0, overlap) * k * k, 2)
+        metrics["duplicates"] = len(shapes) - len({s.normalize().wkb for s in shapes})
         book.views[key]["data"][role] = metrics
         book.checks[role] += len(shapes)
-        book.checks["fill_checks" if metrics["paint"] else "edge_only"] += 1
+        book.checks["fill_checks" if metrics["paint"] is not None else "edge_only"] += 1
         for change in changes:
             book.delta(key, change, role)
     book.checks["plan_views"] += 1
+
+
+def _reverse(
+    book: Register,
+    key: str,
+    render: Render,
+    shapes: list[BaseGeometry],
+    scope: BaseGeometry,
+) -> None:
+    missing = reverse_edges(render, shapes, scope)
+    book.views[key]["data"]["pdf_edge_regions"] = len(missing)
+    for delta in missing:
+        book.delta(key, delta, "pdf")
 
 
 def _contact(
@@ -226,6 +277,18 @@ def _scene(
                 targets[ref].append(row["top_mm"])
     if targets.keys() != views.keys():
         raise ValueError("unreferenced_view")
+    # Тот же путь используется при локальной перепроверке site_repair.
+    by_page: dict[int, list[dict]] = defaultdict(list)
+    for section in passport.get("sections", []):
+        cut = section.get("cut")
+        if isinstance(cut, dict) and cut.get("grid") == grid:
+            by_page[section["target"]].append(cut)
+    for number, cuts in by_page.items():
+        if len(cuts) != 1:
+            book.checks["unregistered_cuts"] += 1
+            continue
+        checks = profiles(book.sheet(number), {r["top_mm"] for r in rows})
+        audit_cut(book, grid, number, cuts[0], checks, rows, views)
     for ref, view in views.items():
         if scope is not None and ref not in scope:
             continue
@@ -286,9 +349,10 @@ def _scene(
                 continue
             for category, indices in holes.items():
                 book.checks[f"holes_{category}"] += len(indices)
+            rings = [r for part in view["slabs_m"] for r in part[1:]]
             for category in ("unresolved", "vertical_match", "conflict"):
                 for index in holes[category]:
-                    ring = Polygon(view["slabs_m"][0][index + 1])
+                    ring = Polygon(rings[index])
                     shape = back(ring, origin, book.sheet(n))
                     book.add(
                         key,
@@ -575,6 +639,10 @@ def _sections(
 ) -> None:
     indexed = {s["target"]: s for s in passport["sections"]}
     candidates: dict[str, set[int]] = defaultdict(set)
+    for section in passport["sections"]:
+        cut = section.get("cut")
+        if isinstance(cut, dict) and isinstance(cut.get("grid"), str):
+            candidates[cut["grid"]].add(section["target"])
     if "pairs" in grids:
         candidates["pairs"].update(int(n) for n in review["section_levels"])
     if any(grid.isdecimal() for grid in grids):
@@ -618,6 +686,7 @@ def _sections(
                 ),
             )
             book.checks["sections"] += 1
+            book.views[key]["data"]["section_mode"] = "z_only"
             book.views[key]["data"]["profiles"] = [
                 {
                     "anchors": p.anchors,
@@ -730,6 +799,42 @@ def _chains(
         )
 
 
+def _axis_review(book: Register, passport: dict) -> None:
+    """Привязки вне сцены остаются на своём листе, без проекции по гипотезе."""
+    for grid, network in passport.get("axis_networks", {}).items():
+        ref = network["reference"]
+        for view in network["isolated"]:
+            key = f"axes/{grid}:{view}"
+            book.view(key, _number(view), grid, [])
+            paths = network.get("alternatives_mm", {}).get(view, {})
+            text = f"Вид {view} вне сборки. Опора {ref}."
+            for via, (dx, dy) in sorted(paths.items()):
+                text += f" Через {via}: ΔX {dx:.1f}, ΔY {dy:.1f} мм."
+            if view in network.get("conflicting_alternatives", []):
+                book.add(key, "axis_conflict", text + " Сдвиги расходятся.", target=ref)
+            else:
+                book.add(key, "axis_isolated", text, target=ref)
+        for edge in network["edges"]:
+            a, b = edge["source"], edge["target"]
+            book.checks["axis_pairs"] += 1
+            if not edge["issues"]:
+                continue
+            key = f"{grid}:{b}"
+            if key not in book.views:
+                key = f"axes/{grid}:{b}"
+            if key not in book.views:
+                book.view(key, _number(b), grid, [])
+            issues = edge["issues"]
+            gap = all(reason.endswith(": мало общих осей") for reason in issues)
+            text = f"{a} → {b}: " + "; ".join(issues)
+            if edge.get("closure_mm") is not None:
+                x, y = edge["closure_mm"]
+                text += f". Невязка через {ref}: X {x:.1f}, Y {y:.1f} мм"
+            book.add(
+                key, "axis_gap" if gap else "axis_conflict", text, target=f"{a} → {b}"
+            )
+
+
 def audit(book: Register, base: Path, trial: Path, raw: Path) -> None:
     report = _read(book, base / "report.json", "report")
     passport = _read(book, base / "passport.json", "passport")
@@ -755,6 +860,7 @@ def audit(book: Register, base: Path, trial: Path, raw: Path) -> None:
     for grid, scene in scenes.items():
         _scene(book, grid, scene, frames["views"], pages, passport)
         grids[grid].extend(scene["levels"])
+    _axis_review(book, passport)
     if (base / "pairs.json").exists():
         request = _read(book, base / "pairs.json", "pairs")
         review = _read(book, trial / "pairs/review.json", "pair_review")
@@ -812,7 +918,7 @@ def audit(book: Register, base: Path, trial: Path, raw: Path) -> None:
     elif report["fragment_alignment"]:
         _fragments(book, report, {"fragments": []}, pages)
     _sections(book, passport, grids, review)
-    documents(book, passport, review)
+    documents(book, passport, review, {n for n, p in pages.items() if p["elements"]})
 
 
 def main() -> None:
@@ -851,8 +957,19 @@ def main() -> None:
         with pymupdf.open(pdfs[digest]) as pdf:
             directory = args.out / name
             book = Register(pdf, digest, snapshot, directory)
+            before = time.perf_counter()
             audit(book, args.benchmark / name, args.trials / name, masks[snapshot])
             results[name] = book.result()
+            (directory / "contours.json").write_text(
+                json.dumps(results[name], ensure_ascii=False, allow_nan=False),
+                encoding="utf-8",
+            )
+            checked = time.perf_counter()
+            book.render_pages()
+            results[name]["timings_ms"] = {
+                "checks_and_contours": round(1000 * (checked - before), 2),
+                "png": round(1000 * (time.perf_counter() - checked), 2),
+            }
             if args.include_pdf:
                 shutil.copyfile(pdfs[digest], directory / "source.pdf")
                 results[name]["original"] = f"{name}/source.pdf"

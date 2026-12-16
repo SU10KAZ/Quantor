@@ -5,6 +5,7 @@ import {
   deleteCadZone,
   listCadZones,
   updateCadZone,
+  type CadZoneMaskRef,
   type CadZoneRead,
   type CadZoneUpdate,
 } from '@quantor/api-client';
@@ -62,6 +63,7 @@ export interface INewZone {
   /** Название; не задано - зона без названия. */
   readonly name?: string | null;
   readonly points: readonly (readonly [number, number])[];
+  readonly selectedMask?: CadZoneMaskRef;
   readonly doorHeightMm: number | null;
   /** Тип машино-места; задан у вида `parking_space` и только у него. */
   readonly parkingType?: ParkingType | null;
@@ -85,6 +87,7 @@ export const useCreateCadZone = (
             room_mark: zone.roomMark,
             ...(zone.name !== undefined ? { name: zone.name } : {}),
             points: zone.points.map(([x, y]) => [x, y] as [number, number]),
+            ...(zone.selectedMask && { selected_mask: zone.selectedMask }),
             door_height_mm: zone.doorHeightMm,
             ...(zone.parkingType != null ? { parking_type: zone.parkingType } : {}),
           },

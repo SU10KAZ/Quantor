@@ -64,6 +64,9 @@ def _model_bounds(page: pymupdf.Page, basis: Basis, bounds: Rect) -> Rect:
 
 
 _PRIORITY = {
+    "axis_conflict": "conflict",
+    "axis_isolated": "gap",
+    "axis_gap": "gap",
     "source_only": "conflict",
     "model_only": "conflict",
     "outside_view": "conflict",
@@ -127,17 +130,9 @@ class Register:
         sheet = self.sheet(page)
         if page not in self.pages and self.directory is not None:
             rect = sheet.rect
-            rate = min(1.5, 2100 / max(rect.width, rect.height))
-            pix = sheet.get_pixmap(
-                matrix=pymupdf.Matrix(rate, rate),
-                colorspace=pymupdf.csGRAY,
-                annots=False,
-            )
-            path = self.directory / f"{page}.png"
-            pix.save(path)
             self.pages[page] = {
                 "size_pt": [rect.width, rect.height],
-                "image": f"{self.directory.name}/{path.name}",
+                "image": f"{self.directory.name}/{page}.png",
             }
         self.views[key] = {
             "page": page,
@@ -209,6 +204,25 @@ class Register:
             levels=levels,
             measurement=change.measurement,
         )
+
+    def render_pages(self) -> None:
+        """Сначала конфликты и пробелы. Все проверки уже завершены."""
+        if self.directory is None:
+            return
+        order = {"conflict": 0, "gap": 1, "review": 2}
+        ranks = dict.fromkeys(self.pages, 3)
+        for issue in self.issues.values():
+            page = issue["page"]
+            ranks[page] = min(ranks[page], order[issue["priority"]])
+        for page in sorted(self.pages, key=lambda n: (ranks[n], n)):
+            sheet = self.sheet(page)
+            rate = min(1.5, 2100 / max(sheet.rect.width, sheet.rect.height))
+            pix = sheet.get_pixmap(
+                matrix=pymupdf.Matrix(rate, rate),
+                colorspace=pymupdf.csGRAY,
+                annots=False,
+            )
+            pix.save(self.directory / f"{page}.png")
 
     def result(self) -> dict[str, object]:
         findings = sorted(self.issues.values(), key=lambda i: (i["page"], i["id"]))

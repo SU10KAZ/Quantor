@@ -22,7 +22,7 @@ from .models import SheetResult
 from .refraster import RefRaster, load_ref_raster
 from .walls_metrics import compute_metrics
 
-SCHEMA = "quantor.benchmark_outline.v1"
+SCHEMA = "quantor.benchmark_outline.v2"
 TARGET_COST_USD = 1.5
 TARGET_MINUTES = 5.0
 

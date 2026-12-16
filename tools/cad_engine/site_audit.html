@@ -31,7 +31,7 @@ svg{width:100%;height:100%;touch-action:none;cursor:grab}svg:active{cursor:grabb
 <div id="metrics"></div>
 <details open><summary>Источники и текст</summary><div id="refs"></div></details>
 <details><summary>Контекст тома</summary><div id="context"></div></details>
-<p><small>Пробная модель. Штрихи и заливки дают признаки для проверки. На разрезе — только высоты и толщины в полосе марок. Выход следа за край не доказывает ошибку опирания.</small></p>
+<p><small>Пробная модель. Штрихи и заливки дают признаки для проверки. На разрезе без привязки — только высоты и толщины в полосе марок. Выход следа за край не доказывает ошибку опирания.</small></p>
 </aside>
 <main>
 <div class="tools"><strong id="page"></strong><a id="original" hidden target="_blank" rel="noopener">PDF ↗</a>
@@ -47,10 +47,11 @@ const cases=JSON.parse(document.getElementById("payload").textContent).cases;
 const outcomes={corrected:"Исправлено в пробе",withdrawn:"Связь снята",explained:"Подложки подписей",added:"Новые сигналы",rejected:"Проба отклонена",held:"Оставлено на проверку"};
 const $=id=>document.getElementById(id), svg=$("paper"), v=$("view"), volume=$("volume"), filter=$("filter");
 const codes={source_only:"Маска без проекции",model_only:"Проекция вне маски",pdf_only:"Заливка PDF вне модели",projection_only:"Белый участок внутри модели",outside_view:"За рамкой",weak_edge:"Слабое совпадение границы",passport:"Противоречие в паспорте",chain_conflict:"Разные размерные цепочки",chain_plan:"Цепочка и плита",edge:"Выход следа за край",detached:"След вне плиты",unassigned:"Отложенный контур",no_model:"Нет модели",no_height:"Нет высоты вертикали",no_thickness:"Нет толщины",no_section:"Нет опоры на разрезе",missing_plan:"Не собран план",missing_floor:"Пропуск в серии",fragment:"Нет общей сетки",partial_depth:"Поверхность без толщины",island:"Отдельная заливка",vertical_match:"Вырез и вертикаль",unresolved:"Назначение выреза",level_role:"Назначение уровня",section_top:"Верх по разрезу",section_bottom:"Низ по разрезу",section_scope:"Привязка разреза",schedule_count:"Ведомость колонн и пилонов",schedule_scope:"Охват ведомости",ocr_conflict:"Текст и модель",partition:"Разбиение плиты",overlap:"Наложение",height:"Высота связи",conflict:"Противоречие признаков"};
-codes.hole_count="Изменилось число вырезов";
+Object.assign(codes,{axis_conflict:"Не согласованы оси",axis_isolated:"Вид вне привязки",axis_gap:"Недостаточно общих осей"});
 const types={conflict:"Противоречия",gap:"Недостаточно данных",review:"На проверку"};
 const colors={slab:"#076cbe",vertical:"#007f62",patch:"#068775",outside:"#dc164f",held:"#d77c00"};
-const labels={section:"Разрез",document:"Паспорт",schedule:"Ведомость",volume:"Том",fragment:"Фрагмент",detail:"Отдельный вид",local:"Участки",roof:"Покрытие",pairs:"План",declaration:"Записка"};
+Object.assign(codes,{pdf_edge_only:"Штрихи PDF без проекции",weak_hole:"Слабая граница отверстия",unchecked_edge:"Непроверенный участок",hole_count:"Число отверстий"});
+const labels={cut:"Сечение 3D",section:"Разрез",document:"Паспорт",schedule:"Ведомость",volume:"Том",fragment:"Фрагмент",detail:"Отдельный вид",local:"Участки",roof:"Покрытие",pairs:"План",declaration:"Записка"};
 const title=key=>`PDF ${book.views[key].page} · ${labels[key.split(/[:/]/)[0]]||"Сетка"} ${key.split(":").at(-1)}`;
 let book,items=[],index=0,selection,bounds,drag,records=[],before=false;
 function text(el,msg){const p=document.createElement("p");p.textContent=msg;el.append(p)}
@@ -155,9 +156,17 @@ function display(){
  }
  const metrics=$("metrics");metrics.replaceChildren();
  for(const role of ["slab","vertical"]){
-  const m=data[role];if(m)text(metrics,`${role==="slab"?"Плита":"Вертикали"}: ${m.parts} · контраст в ${m.edge_hits} из ${m.samples} проб`)
+  const m=data[role];if(!m)continue;
+  const probes=p=>`${p.edge_hits} из ${p.samples} · вне проверки ${p.unchecked} · среднее расстояние ${p.mean_distance_pt??"—"} pt`;
+  text(metrics,`${role==="slab"?"Плита":"Вертикали"}: ${m.parts} · ${m.hole_edges?"внешние грани "+probes(m):`контраст в ${m.edge_hits} из ${m.samples} проб`}`);
+  if(m.hole_edges)text(metrics,`Отверстия: ${m.hole_count} · ${m.hole_area_mm2} мм² · ${probes(m.hole_edges)}`);
+  if(m.duplicates!=null)text(metrics,`Наложение ${m.overlap_mm2} мм² · дублей ${m.duplicates}`);
+  const r=data[role+"_roundtrip"];
+  if(r)text(metrics,`Маска → проекция: отверстий ${r.source_holes} → ${r.projected_holes}, ${r.source_hole_area_mm2} → ${r.projected_hole_area_mm2} мм²; Δ нетто ${r.net_delta_mm2} мм². Проверка преобразования, не истинности маски.`);
  }
- if(data.profiles)text(metrics,`Высотных профилей: ${data.profiles.length}. Линия сечения в плане не назначена.`);
+  if(data.pdf_edge_regions!=null)text(metrics,`PDF → проекция: областей для проверки ${data.pdf_edge_regions}.`);
+  if(data.profiles)text(metrics,`Высотных профилей: ${data.profiles.length}. Здесь проверяется только Z.`);
+  if(data.section_mode==="xy_z")text(metrics,`Пробное сечение XY и Z · линия (м) ${data.cut.line_m.join(" → ")} · взгляд ${data.cut.view_direction}. Не утверждено.`);
  $("refs").replaceChildren();
  for(const t of data.titles||[])text($("refs"),t);
  const refs=book.sources[view.page]||[];

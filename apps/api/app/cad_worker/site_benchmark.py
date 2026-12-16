@@ -9,11 +9,14 @@ import time
 import tracemalloc
 from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import median
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from app.cad_worker import site_details, site_pairs
+from app.cad_worker.site_benchmark_score import Snapshot, Truth, automatic, ratio, score
 from app.contracts.cad_monolith import MonolithPagesFile
 from app.contracts.cad_slab_preview import CadMaskSiteRead, CadSlabFloorRead
 from app.services import (
@@ -26,6 +29,16 @@ from app.services import (
 )
 
 
+class SectionCut(BaseModel):
+    """Привязка самого чертежа разреза; совмещение проверяется в CAD по масштабу Z."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    grid: str = Field(min_length=1, max_length=64)
+    line_m: tuple[tuple[float, float], tuple[float, float]]
+    view_direction: tuple[float, float]
+    x_pt: tuple[float, float]
+
+
 class Case(BaseModel):
     """Манифест локального контрольного среза. Эталон не передаётся сборщику."""
 
@@ -33,7 +46,24 @@ class Case(BaseModel):
     pdf: cad_slab_preview.Digest
     masks: cad_slab_preview.Digest
     blocks: list[cad_floor_text.Block] = Field(default_factory=list, max_length=4096)
+    cuts: dict[Annotated[int, Field(gt=0)], SectionCut] = Field(default_factory=dict)
     truth: list[tuple[str, cad_slab_preview.ViewKey, int, int]] | None = None
+
+    def fingerprint(self) -> str:
+        excluded = {"truth"} if self.cuts else {"truth", "cuts"}
+        raw = self.model_dump_json(exclude=excluded).encode()
+        return hashlib.sha256(raw).hexdigest()
+
+
+class Comparison(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    versions: dict[
+        Annotated[str, Field(pattern=r"^(baseline|candidate|supplier-[a-z0-9-]+)$")],
+        Annotated[str, Field(min_length=1)],
+    ]
+    phase: Literal["raw", "budget", "final"]
+    budget_minutes: float | None = Field(default=None, gt=0)
+    minimum: float = Field(default=1, gt=0, le=1)
 
 
 class _Source(BaseModel):
@@ -51,6 +81,11 @@ def _read(path: Path) -> bytes:
     if len(raw) > cad_mask_import.MAX_BYTES:
         raise ValueError("Превышен размер файла")
     return raw
+
+
+def _truth(root: Path) -> Truth | None:
+    path = root / "truth.json"
+    return Truth.model_validate_json(_read(path)) if path.exists() else None
 
 
 def _load(root: Path) -> tuple[Case, MonolithPagesFile, str | None]:
@@ -299,20 +334,178 @@ def benchmark(root: Path, out: Path) -> dict[str, object]:
         (out / "pairs.json").write_text(
             json.dumps(request, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8"
         )
-    (out / "passport.json").write_text(passport.model_dump_json(indent=2), encoding="utf-8")
+    # Привязка дана только контролёру. Она не участвует в извлечении и сборке.
+    exported = passport.model_dump(mode="json")
+    for number, cut in case.cuts.items():
+        sections = [s for s in exported["sections"] if s["target"] == number]
+        if len(sections) != 1:
+            raise ValueError(f"Нет однозначной ссылки паспорта на разрез {number}")
+        sections[0]["cut"] = cut.model_dump(mode="json")
+    (out / "passport.json").write_text(
+        json.dumps(exported, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8"
+    )
     (out / "scenes.json").write_bytes(TypeAdapter(dict[str, CadMaskSiteRead]).dump_json(scenes))
+    observed = automatic(case.pdf, case.fingerprint(), scenes)
+    for page in document.pages:
+        for key, scale in page.diagnostics.view_scales.items():
+            observed.scales_mm_per_pt[f"{page.page}.{key}"] = (
+                scale.mm_per_pt if scale.confirmed else None
+            )
+        if not page.diagnostics.view_scales and page.scale:
+            # В линейном срезе _line_frame добавляет локальную сетку только в
+            # рабочую копию. Ошибка привязки не должна скрывать подтверждение листа.
+            scope = "sheet"
+            if snapshot:
+                try:
+                    _, grid, _ = cad_site_auto._line_frame(page, snapshot)
+                except ValueError:
+                    pass
+                else:
+                    scope = f"1.{grid}"
+            if scope != "sheet" or not page.diagnostics.region_candidates or page.scale.confirmed:
+                observed.scales_mm_per_pt[f"{page.page}.{scope}"] = (
+                    page.scale.mm_per_pt if page.scale.confirmed else None
+                )
+    (out / "raw.json").write_text(observed.model_dump_json(), encoding="utf-8")
+    result["acceptance"] = score(_truth(root), observed)
     (out / "report.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     return result
 
 
+def compare(roots: list[Path], plan: Comparison) -> dict[str, object]:
+    """Один срез времени на всех участников; пропуск не сокращает общий набор."""
+    if not {"baseline", "candidate"} <= plan.versions.keys():
+        raise ValueError("Нужны baseline и candidate")
+    if (plan.phase == "budget") != (plan.budget_minutes is not None):
+        raise ValueError("Общий бюджет нужен только для budget")
+    groups: dict[str, dict[str, dict[str, object]]] = defaultdict(dict)
+    projects: set[tuple[str, str]] = set()
+    pdfs: set[str] = set()
+    blocked: list[str] = []
+    for root in roots:
+        case, _, _ = _load(root)
+        truth = _truth(root)
+        if truth is None:
+            blocked.append(f"{case.pdf}: missing_truth")
+            continue
+        key = truth.discipline, truth.project
+        if key in projects or case.pdf in pdfs:
+            raise ValueError("Повтор проекта в разделе или PDF")
+        projects.add(key)
+        pdfs.add(case.pdf)
+        for name in plan.versions:
+            path = root / name / f"{plan.phase}.json"
+            if not path.exists():
+                blocked.append(f"{case.pdf}: {name}: missing_snapshot")
+                continue
+            run = Snapshot.model_validate_json(_read(path))
+            if run.inputs != case.fingerprint() or run.pdf != case.pdf:
+                raise ValueError("Разные входы сравнения")
+            if plan.phase != "final" and run.manual_minutes != (plan.budget_minutes or 0):
+                raise ValueError("Разный бюджет времени")
+            report = score(truth, run, plan.minimum)
+            report["inputs"] = run.inputs
+            report["truth_sha256"] = hashlib.sha256(truth.model_dump_json().encode()).hexdigest()
+            if report["status"] == "BLOCKED" or any(
+                value is None for value in (run.elapsed_minutes, run.manual_minutes)
+            ):
+                blocked.append(f"{case.pdf}: {name}: incomplete_evidence_or_time")
+            groups[f"{truth.discipline}/{name}"][truth.project] = report
+    summaries: dict[str, object] = {}
+    if roots and not blocked:
+        for group, reports in groups.items():
+            times = {
+                project: value
+                for project, report in reports.items()
+                if isinstance(value := report["minutes_per_accepted"], float)
+            }
+            failed = sorted(reports.keys() - times.keys())
+            summary: dict[str, object] = {
+                "eligible": ratio(len(times), len(reports)),
+                "no_model_projects": ratio(
+                    sum(r["project_no_model"] is True for r in reports.values()), len(reports)
+                ),
+                "failed_projects": failed,
+                "median_minutes": None if failed else median(times.values()),
+                "worst_minutes": None if failed else max(times.values()),
+                "worst_project": None if failed else max(times, key=times.__getitem__),
+            }
+            elapsed = {
+                project: value
+                for project, report in reports.items()
+                if isinstance(value := report["elapsed_minutes"], float)
+            }
+            summary["elapsed_minutes"] = {
+                "median": median(elapsed.values()),
+                "worst": max(elapsed.values()),
+                "worst_project": max(elapsed, key=elapsed.__getitem__),
+            }
+            discipline, participant = group.split("/")
+            if plan.phase == "final" and participant != "baseline":
+                # Сравниваем парно, не делим две независимые медианы.
+                base = groups[f"{discipline}/baseline"]
+                savings = {
+                    project: 1 - minutes / previous
+                    for project, minutes in times.items()
+                    if isinstance(previous := base[project]["minutes_per_accepted"], float)
+                    and previous > 0
+                }
+                missing = sorted(reports.keys() - savings.keys())
+                summary["manual_savings"] = {
+                    "by_project": savings,
+                    "unavailable": missing,
+                    "median": None if missing else median(savings.values()),
+                    "worst": None if missing else min(savings.values()),
+                    "worst_project": None if missing else min(savings, key=savings.__getitem__),
+                    "all_at_least_70_percent": None
+                    if missing
+                    else min(savings.values()) >= 0.7 - 1e-12,
+                }
+            for metric in (
+                "accepted",
+                "correct",
+                "completeness",
+                "floor_view_matches",
+                "geometry_and_z",
+                "scale_accuracy",
+            ):
+                coverage = {
+                    project: float(v["value"])
+                    for project, report in reports.items()
+                    if isinstance(v := report[metric], dict)
+                }
+                summary[metric] = {
+                    "median": median(coverage.values()),
+                    "worst_project": min(coverage, key=coverage.__getitem__),
+                    "worst": min(coverage.values()),
+                }
+            summaries[group] = summary
+    return {
+        "status": "BLOCKED" if blocked or not roots else "MEASURED",
+        "blocked": blocked,
+        "plan": plan.model_dump(),
+        "projects": groups,
+        "summary": summaries,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cases", type=Path, nargs="+")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--compare", type=Path, help="План сравнения готовых снимков")
     args = parser.parse_args()
     args.out.mkdir()
+    if args.compare:
+        plan = Comparison.model_validate_json(_read(args.compare))
+        comparison = compare(args.cases, plan)
+        (args.out / "comparison.json").write_text(
+            json.dumps(comparison, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
+        )
+        print(comparison["status"])
+        return
     for index, root in enumerate(args.cases, 1):
         report = benchmark(root, args.out / str(index))
         print(json.dumps(report, ensure_ascii=False))

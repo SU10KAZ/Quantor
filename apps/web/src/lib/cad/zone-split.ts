@@ -120,7 +120,7 @@ const withinBox = (a: Pair, b: Pair, p: Pair): boolean =>
   p[1] <= Math.max(a[1], b[1]) + POINT_EPS;
 
 /** Пересекаются ли отрезки, включая касание и наложение. */
-const segmentsTouch = (a: Pair, b: Pair, c: Pair, d: Pair): boolean => {
+export const segmentsTouch = (a: Pair, b: Pair, c: Pair, d: Pair): boolean => {
   const o1 = orient(a, b, c);
   const o2 = orient(a, b, d);
   const o3 = orient(c, d, a);
@@ -135,7 +135,7 @@ const segmentsTouch = (a: Pair, b: Pair, c: Pair, d: Pair): boolean => {
 };
 
 /** Точка строго внутри многоугольника: на границе - не внутри. */
-const strictlyInside = (ring: ZoneRing, point: Pair): boolean => {
+export const strictlyInside = (ring: ZoneRing, point: Pair): boolean => {
   const probe = { x: point[0], y: point[1] };
   let inside = false;
   for (let index = 0; index < ring.length; index += 1) {

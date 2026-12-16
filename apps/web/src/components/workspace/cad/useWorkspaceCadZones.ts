@@ -1,15 +1,25 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import type { CadPreviewRead, CadZoneRead } from '@quantor/api-client';
+import type {
+  CadMonolithSheetMasksRead,
+  CadPreviewRead,
+  CadZoneMaskRef,
+  CadZoneRead,
+} from '@quantor/api-client';
 
 import type { ICadZoneEditProps } from '@/components/cad/viewer/CadZoneEdit';
 import type { ICadZoneLayers } from '@/components/cad/viewer/CadZoneLayers';
 import type { ICadZoneSplitProps } from '@/components/cad/viewer/CadZoneSplit';
 import { cadErrorText } from '@/lib/cad/errors';
 import type { ICadFrame } from '@/lib/cad/frame';
-import type { ISnapIndex } from '@/lib/cad/zone-snap';
+import {
+  buildSnapIndex,
+  type ISnapIndex,
+  type ISnapShape,
+  type ISnapScale,
+} from '@/lib/cad/zone-snap';
 import { canSplitZoneKind } from '@/lib/cad/zone-split';
 import { presentZoneCategories } from '@/lib/cad/zone-categories';
 import { readStoredNumber, writeStoredNumber } from '@/lib/cad/useStoredNumber';
@@ -50,6 +60,8 @@ interface IInput {
   /** Предпросмотр и кадр показанного вида CAD: из них берутся углы и грани стен для привязки. */
   preview?: CadPreviewRead | null;
   frame?: ICadFrame | null;
+  sourceSnap?: ISnapShape & { readonly mm?: ISnapScale; readonly selected: CadZoneMaskRef };
+  masks?: CadMonolithSheetMasksRead | null;
   /** Флаг `cad.export` включён и вкладка CAD открывалась хотя бы раз. */
   load: boolean;
   /** Вкладка CAD открыта: зоны рисуются и рисование работает только на ней. */
@@ -58,8 +70,26 @@ interface IInput {
   remarksCapturing: boolean;
 }
 
+export interface IZoneTools {
+  readonly sourceSnap?: IInput['sourceSnap'];
+  readonly masks?: CadMonolithSheetMasksRead | null;
+  readonly scope: string;
+  readonly preview: CadPreviewRead | null;
+  readonly frame: ICadFrame | null;
+  readonly page: NonNullable<IInput['pageSize']>;
+  readonly add: (points: [number, number][]) => void;
+  readonly reshape: (id: string, points: [number, number][]) => void;
+  readonly split: (
+    source: CadZoneRead,
+    keep: [number, number][],
+    created: [number, number][],
+  ) => void;
+  readonly candidate: number;
+  readonly step: (delta: number) => void;
+}
+
 export interface IWorkspaceCadZonesState {
-  readonly zones: IWorkspaceCadZones;
+  readonly zones: IWorkspaceCadZones & { readonly tools?: IZoneTools };
   /** Зоны листа и выделенная для рисовальщика слоя; `null` - рисовать нечего. */
   readonly paintData: IZonePaintData | null;
   /** Блок «Зоны» панели «Слои»; `null` - на листе зон нет. */
@@ -103,6 +133,8 @@ export const useWorkspaceCadZones = ({
   camera,
   preview = null,
   frame = null,
+  sourceSnap,
+  masks,
   load,
   active,
   remarksCapturing,
@@ -205,7 +237,44 @@ export const useWorkspaceCadZones = ({
         ? 'Сначала закончите отметку участка в разделе «Замечания».'
         : null;
 
-  const walls = useWallSnapIndex(preview, frame, pageSize, drawingOn || shapeOn);
+  const snapping = drawingOn || (shapeOn && shapeMode?.mode === 'edit');
+  const wallIndex = useWallSnapIndex(preview, frame, pageSize, snapping);
+  const sourceIndex = useMemo(
+    () => (snapping && sourceSnap ? buildSnapIndex([sourceSnap]) : undefined),
+    [snapping, sourceSnap],
+  );
+  const [candidate, setCandidate] = useState(0);
+  if ((!snapping || seenScope !== scope) && candidate !== 0) setCandidate(0);
+  const step = (delta: number) => setCandidate((current) => (delta ? current + delta : 0));
+  useEffect(() => {
+    if (!snapping) return;
+    const cycle = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest('input,textarea,select,[contenteditable]')
+      )
+        return;
+      if (event.code !== 'BracketLeft' && event.code !== 'BracketRight') return;
+      event.preventDefault();
+      step(event.code === 'BracketRight' ? 1 : -1);
+    };
+    document.addEventListener('keydown', cycle);
+    return () => document.removeEventListener('keydown', cycle);
+  }, [snapping]);
+  const walls = useMemo(() => {
+    if (!snapping || !pageSize) return null;
+    const frameMm =
+      frame && frame.mmPerPt > 0
+        ? { x: pageSize.width * frame.mmPerPt, y: pageSize.height * frame.mmPerPt }
+        : undefined;
+    const sourceMm = sourceSnap?.mm;
+    const mm =
+      frameMm && sourceMm
+        ? { x: Math.max(frameMm.x, sourceMm.x), y: Math.max(frameMm.y, sourceMm.y) }
+        : (frameMm ?? sourceMm);
+    return { ...(wallIndex ?? buildSnapIndex([])), sourceIndex, mm, candidate };
+  }, [snapping, pageSize, frame, wallIndex, candidate, sourceIndex, sourceSnap]);
 
   const startShape = (id: string, mode: IShapeMode['mode']) => {
     setError(null);
@@ -217,7 +286,7 @@ export const useWorkspaceCadZones = ({
   const onSaveShape = (id: string, points: [number, number][]) => {
     setError(null);
     update.mutate(
-      { id, patch: { points } },
+      { id, patch: { points, ...(sourceSnap && { selected_mask: sourceSnap.selected }) } },
       {
         onSuccess: () => setShapeMode(null),
         onError: (failure) => setError(cadErrorText(failure)),
@@ -233,7 +302,10 @@ export const useWorkspaceCadZones = ({
   ) => {
     setError(null);
     try {
-      await update.mutateAsync({ id: source.id, patch: { points: keep } });
+      await update.mutateAsync({
+        id: source.id,
+        patch: { points: keep, ...(sourceSnap && { selected_mask: sourceSnap.selected }) },
+      });
     } catch (failure) {
       setError(cadErrorText(failure));
       return;
@@ -247,6 +319,7 @@ export const useWorkspaceCadZones = ({
         roomMark: null,
         name: `${source.name ?? ''} (2)`.trim(),
         points: created,
+        selectedMask: sourceSnap?.selected,
         doorHeightMm: null,
         parkingType: source.parking_type,
       });
@@ -268,6 +341,7 @@ export const useWorkspaceCadZones = ({
         apartmentNo: kind === 'room_apartment' ? apartmentNo.trim() : null,
         roomMark: hasRoomMark(kind) && roomMark.trim() !== '' ? roomMark.trim() : null,
         points,
+        selectedMask: sourceSnap?.selected,
         doorHeightMm: kind === 'door' ? parseDoorHeight(doorHeight) : null,
         parkingType: kind === 'parking_space' ? parkingType : null,
       },
@@ -281,7 +355,28 @@ export const useWorkspaceCadZones = ({
     );
   };
 
-  const zones: IWorkspaceCadZones = {
+  const zones: IWorkspaceCadZonesState['zones'] = {
+    tools:
+      active && scope && pageSize && !remarksCapturing
+        ? {
+            scope,
+            sourceSnap,
+            masks:
+              masks?.revision_id === revisionId &&
+              pageIndex !== null &&
+              masks?.page_index === pageIndex + 1
+                ? masks
+                : null,
+            preview,
+            frame,
+            page: pageSize,
+            add: onComplete,
+            reshape: onSaveShape,
+            split: onApplySplit,
+            candidate,
+            step,
+          }
+        : undefined,
     zones: zoneList,
     loading: list.isPending && list.fetchStatus !== 'idle',
     loadError: list.isError ? cadErrorText(list.error) : null,

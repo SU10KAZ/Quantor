@@ -183,7 +183,21 @@ def walls_candidates(chain: list[Job]) -> list[Job]:
 
 
 def pick_final_walls(chain: list[Job], has_artifact: Callable[[str], bool]) -> Job | None:
-    return next((j for j in walls_candidates(chain) if has_artifact(j.id)), None)
+    candidates = walls_candidates(chain)
+    # Ссылка — только выбор внутри уже собранной цепочки, никогда не ребро графа.
+    by_id = {j.id: j for j in candidates}
+    for job in reversed(chain):
+        if job.job_type != AI_REVIEW or job.status != "succeeded":
+            continue
+        if job.role == "verifier":
+            chosen = text(job.payload.get("walls_job_id"))
+        elif job.role == "corrector":
+            chosen = text(obj(job.payload.get("ai_loop")).get("best_walls_job_id"))
+        else:
+            continue
+        if chosen in by_id:
+            return by_id[chosen] if has_artifact(chosen) else None
+    return next((j for j in candidates if has_artifact(j.id)), None)
 
 
 def _model_of(root: Job, chain: list[Job]) -> str | None:

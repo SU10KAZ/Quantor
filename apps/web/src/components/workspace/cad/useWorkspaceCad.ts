@@ -349,6 +349,33 @@ export const useWorkspaceCad = ({
       ? remarkStore.remarks.filter((item) => item.status === 'open').length
       : null;
 
+  // Лист вне списка адресуется по индексу страницы (позиция обычно ему равна), а не теряется молча.
+  const positionOf = (target: number): number => sheetPosition(sheets, target) ?? target + 1;
+  const goToSheet = (target: number, changes: Record<string, string | null>) => {
+    navigate({ page: String(positionOf(target)), region: null, ...changes });
+  };
+  const monolithState = useWorkspaceCadMonolith({
+    projectId,
+    revisionId,
+    pageIndex,
+    load: loadOverlay,
+    onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
+    onFit: (rect) => {
+      if (!page) return;
+      if (!rect) return camera.fitPage(page, viewportSize());
+      camera.fitRect(
+        {
+          x: rect.x * page.width,
+          y: rect.y * page.height,
+          width: rect.width * page.width,
+          height: rect.height * page.height,
+        },
+        viewportSize(),
+        10,
+      );
+    },
+  });
+
   // --- зоны листа: помещения и двери ---
   const zonesState = useWorkspaceCadZones({
     projectId,
@@ -358,6 +385,8 @@ export const useWorkspaceCad = ({
     camera,
     preview,
     frame,
+    sourceSnap: monolithState.sourceSnap,
+    masks: monolithState.side?.masks,
     load: enabled && opened && revisionId !== null,
     active,
     remarksCapturing: remarks.capturing,
@@ -401,13 +430,6 @@ export const useWorkspaceCad = ({
   // Выбрана конструкция - подложка DXF приглушается, чтобы чужие линии не читались как выделение.
   const dimmed = constructionsState.selection.selectedIds.size > 0;
 
-  // --- переходы: всё в адрес рабочей области ---
-  // Лист вне списка адресуется по индексу страницы (позиция обычно ему равна), а не теряется молча.
-  const positionOf = (target: number): number => sheetPosition(sheets, target) ?? target + 1;
-  const goToSheet = (target: number, changes: Record<string, string | null>) => {
-    navigate({ page: String(positionOf(target)), region: null, ...changes });
-  };
-
   // --- разрезы АР: уровни, решения человека, разметка на листе ---
   const sectionsState = useWorkspaceCadSections({
     projectId,
@@ -429,29 +451,6 @@ export const useWorkspaceCad = ({
     load: enabled && opened && revisionId !== null,
     active,
     onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
-  });
-
-  // --- полистовые маски монолита КР (cad_monolith_sheets): поверх открытого листа PDF ---
-  const monolithState = useWorkspaceCadMonolith({
-    projectId,
-    revisionId,
-    pageIndex,
-    load: loadOverlay,
-    onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
-    onFit: (rect) => {
-      if (!page) return;
-      if (!rect) return camera.fitPage(page, viewportSize());
-      camera.fitRect(
-        {
-          x: rect.x * page.width,
-          y: rect.y * page.height,
-          width: rect.width * page.width,
-          height: rect.height * page.height,
-        },
-        viewportSize(),
-        10,
-      );
-    },
   });
 
   const paintData = useMemo(() => {

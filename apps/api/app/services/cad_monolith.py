@@ -69,8 +69,8 @@ def normalize_sheet_kind(kind: str | None) -> str:
 
 def normalize_extraction_mode(mode: str | None, sheet_kind: str) -> str:
     """Привести сырой `sheet.mode` генератора `cad_monolith` к допустимому значению БД."""
-    if mode == "revit_raster_tiles":
-        return "revit_raster_tiles"
+    if mode in ("revit_raster_tiles", "single_raster", "mixed"):
+        return mode
     if mode in ("legend", "vector_legend"):
         return "vector_legend"
     if mode in ("slab", "fillzones", "vector_fill") or (
@@ -1388,6 +1388,7 @@ async def get_sheet(
     project_id: uuid.UUID,
     revision_id: uuid.UUID,
     page_index: int,
+    for_update: bool = False,
 ) -> CadMonolithSheet | None:
     """Найти запись листа монолита по пространству, проекту, ревизии и номеру страницы (1-based)."""
     stmt = select(CadMonolithSheet).where(
@@ -1396,6 +1397,8 @@ async def get_sheet(
         CadMonolithSheet.revision_id == revision_id,
         CadMonolithSheet.page_index == page_index,
     )
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return (await session.scalars(stmt)).one_or_none()
 
 

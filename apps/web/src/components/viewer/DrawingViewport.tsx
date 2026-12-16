@@ -1,8 +1,9 @@
 'use client';
 
+import { cx } from '@quantor/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { cx } from '@/components/ui';
+import { SourceLens } from '@/components/viewer/SourceLens';
 import { usePageRaster } from '@/components/viewer/usePageRaster';
 import { useViewportInput } from '@/components/viewer/useViewportInput';
 import { useViewportLayers } from '@/components/viewer/useViewportLayers';
@@ -10,6 +11,7 @@ import type { RenderBackend } from '@/lib/viewer/backend';
 import type { Camera, CameraState } from '@/lib/viewer/camera';
 import { decideFit, type IHostSize } from '@/lib/viewer/fit-gate';
 import { GestureSettle } from '@/lib/viewer/gesture-settle';
+import { withMaskReview, type MaskMode } from '@/lib/viewer/mask-review';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
 import type { ScaleDraft } from '@/lib/viewer/scale-draft';
 import type { OverlayMeasurement } from '@/lib/viewer/measurement-overlay';
@@ -130,6 +132,63 @@ export const DrawingViewport = ({
   const scaleCanvas = useRef<HTMLCanvasElement>(null);
   const measurementCanvas = useRef<HTMLCanvasElement>(null);
   const extraCanvas = useRef<HTMLCanvasElement>(null);
+  const [lens, setLens] = useState(false);
+  const [peek, setPeek] = useState(false);
+  const [mode, setMode] = useState<MaskMode | 'source'>('fill');
+  const [thin, setThin] = useState(false);
+  const [masks, setMasks] = useState(false);
+  const source = peek || (extraPainter && mode === 'source');
+  const opacity = source ? 1 : pageOpacity;
+  const selectedMode =
+    (mode === 'differences' && !extraPainter?.hasDifferences) || (mode === 'outline' && !masks)
+      ? 'fill'
+      : mode;
+  const reviewedPainter = useMemo(() => {
+    if (!extraPainter) return null;
+    return withMaskReview(
+      extraPainter,
+      {
+        thin,
+        mode: selectedMode === 'source' ? 'fill' : selectedMode,
+      },
+      setMasks,
+    );
+  }, [extraPainter, thin, selectedMode]);
+
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (
+        event.code !== 'KeyH' ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        event.isComposing
+      )
+        return;
+      if (
+        event.target instanceof HTMLElement &&
+        !event.target.closest('[data-viewport-review]') &&
+        (event.target.isContentEditable ||
+          event.target.closest('input, textarea, select, [role="textbox"]'))
+      )
+        return;
+      setPeek(true);
+    };
+    const reset = () => setPeek(false);
+    const up = (event: KeyboardEvent) => {
+      if (event.code === 'KeyH') reset();
+    };
+    document.addEventListener('keydown', down);
+    document.addEventListener('keyup', up);
+    window.addEventListener('blur', reset);
+    return () => {
+      document.removeEventListener('keydown', down);
+      document.removeEventListener('keyup', up);
+      window.removeEventListener('blur', reset);
+    };
+  }, []);
 
   // Состояние камеры и наведения читается обработчиками кадра, поэтому живёт в ссылках:
   // класть его в состояние React значило бы перерисовывать дерево на каждом кадре.
@@ -168,9 +227,9 @@ export const DrawingViewport = ({
   useEffect(() => {
     const element = stack.current;
     if (!element) return;
-    if (pageOpacity >= 1) element.style.removeProperty('opacity');
-    else element.style.opacity = String(Math.max(pageOpacity, 0));
-  }, [pageOpacity]);
+    if (opacity >= 1) element.style.removeProperty('opacity');
+    else element.style.opacity = String(Math.max(opacity, 0));
+  }, [opacity]);
 
   const reportError = useCallback((code: string) => failed.current?.(code), []);
 
@@ -206,7 +265,7 @@ export const DrawingViewport = ({
       measurements,
       measurementIndex,
       measurementColors,
-      extraPainter,
+      extraPainter: reviewedPainter,
     },
   );
 
@@ -264,7 +323,10 @@ export const DrawingViewport = ({
     if (!element || !page) return;
 
     const content = { width: page.width, height: page.height };
-    const hostSize = (): IHostSize => ({ width: element.clientWidth, height: element.clientHeight });
+    const hostSize = (): IHostSize => ({
+      width: element.clientWidth,
+      height: element.clientHeight,
+    });
 
     // Скрытая область (`hidden lg:flex` на узком окне) даёт размер 0x0: вписка при нём дала бы
     // минимальный масштаб. Откладываем её до первого ненулевого размера.
@@ -335,36 +397,87 @@ export const DrawingViewport = ({
             : 'cursor-default data-[hover=region]:cursor-pointer',
       )}
     >
-      <div ref={stack} className="absolute top-0 left-0 origin-top-left will-change-transform">
+      <div
+        ref={stack}
+        className="pointer-events-none absolute top-0 left-0 origin-top-left will-change-transform"
+      >
         <div ref={pageHost} />
       </div>
       <canvas
         ref={overlayCanvas}
         data-testid="regions-layer"
-        className={cx(LAYER_CLASS, !overlayVisible && 'opacity-0')}
+        className={cx(LAYER_CLASS, (!overlayVisible || source) && 'opacity-0')}
       />
       <canvas
         ref={scaleCanvas}
         data-testid="scale-layer"
-        className={cx(LAYER_CLASS, !measuring && 'hidden')}
+        className={cx(LAYER_CLASS, (!measuring || source) && 'hidden')}
       />
       <canvas
         ref={measurementCanvas}
         data-testid="measurement-layer"
-        className={cx(LAYER_CLASS, !tools && 'hidden')}
+        className={cx(LAYER_CLASS, (!tools || source) && 'hidden')}
       />
       <canvas
         ref={extraCanvas}
         data-testid="extra-layer"
-        className={cx(LAYER_CLASS, !extraPainter && 'hidden')}
+        className={cx(LAYER_CLASS, (!extraPainter || source) && 'hidden')}
       />
+
+      {backend && page && lens && (
+        <SourceLens backend={backend} camera={camera} page={page} host={host} />
+      )}
+      {page && (backend || extraPainter) && (
+        <div
+          data-viewport-review=""
+          className="absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow"
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerMove={(event) => event.stopPropagation()}
+          onPointerUp={(event) => event.stopPropagation()}
+          onWheel={(event) => event.stopPropagation()}
+        >
+          {extraPainter && (
+            <select
+              aria-label="Режим проверки"
+              value={selectedMode}
+              onChange={(event) => setMode(event.target.value as MaskMode | 'source')}
+            >
+              <option value="source">Исходник</option>
+              {masks && <option value="outline">Только контуры</option>}
+              <option value="fill">{masks ? 'Заливка' : 'Наложения'}</option>
+              {extraPainter.hasDifferences && <option value="differences">Различия</option>}
+            </select>
+          )}
+          {extraPainter && masks && (
+            <label>
+              <input
+                type="checkbox"
+                checked={thin}
+                onChange={(event) => setThin(event.target.checked)}
+              />{' '}
+              Тонкие линии
+            </label>
+          )}
+          {backend && (
+            <label>
+              <input
+                type="checkbox"
+                checked={lens}
+                onChange={(event) => setLens(event.target.checked)}
+              />{' '}
+              Лупа PDF ×3
+            </label>
+          )}
+          <span title="Удерживайте H, чтобы скрыть наложения">H — исходник</span>
+        </div>
+      )}
 
       {rendering && (
         <span
           role="status"
           className="absolute top-[var(--s-4)] right-[var(--s-4)] rounded-[var(--radius-sm)] bg-surface px-[var(--s-4)] py-[var(--s-2)] text-micro text-muted"
         >
-          отрисовка…
+          {rendering === 'preview' ? 'Подложка · уточняю PDF…' : 'отрисовка…'}
         </span>
       )}
     </div>

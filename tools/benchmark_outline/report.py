@@ -1,6 +1,13 @@
 """report.md: таблица по листам, сравнение с эталоном, итог против целей $ и минут."""
 
-from .models import DoorsCompare, SheetResult, TypeCompare, UnmatchedDoor
+from .models import (
+    DoorMatch,
+    DoorsCompare,
+    SheetResult,
+    TypeCompare,
+    UnmatchedDoor,
+    WallConnectivity,
+)
 from .runner import SetResult
 
 
@@ -74,6 +81,28 @@ def _type_row(t: TypeCompare) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _connectivity(title: str, c: WallConnectivity) -> str:
+    return (
+        f"- {title}: компонент в эталоне / результате — {c.expected} / {c.observed};"
+        f" разорваны {c.split}, соединены {c.joined}, пропущены {c.missing}, лишние {c.extra}."
+    )
+
+
+def _slices(title: str, d: DoorMatch) -> list[str]:
+    return [
+        f"**{title} — {d.metric_version}**, основной допуск {d.tolerance_mm:g} мм",
+        "",
+        "| допуск, мм | совпало | полнота | точность | сумма расстояний, мм |",
+        "|---|---|---|---|---|",
+        *(
+            f"| {s.tolerance_mm:g} | {s.matched} | {_pct(s.recall)} | {_pct(s.precision)}"
+            f" | {_f(s.total_distance_mm)} |"
+            for s in d.slices
+        ),
+        "",
+    ]
+
+
 def _door_lines(d: DoorsCompare) -> list[str]:
     err = (
         f"{_f(d.width_err_mean_mm)} / {_f(d.width_err_mean_abs_mm)} / {_f(d.width_err_max_abs_mm)}"
@@ -104,6 +133,7 @@ def _door_lines(d: DoorsCompare) -> list[str]:
         ]
 
     return [
+        *_slices("Двери растрового эталона", d),
         *lines,
         *listing("без пары в walls.json (есть в эталоне)", d.unmatched_ref),
         *listing("без пары в эталоне (есть в walls.json)", d.unmatched_pred),
@@ -144,6 +174,8 @@ def _raster_section(sheets: list[SheetResult]) -> list[str]:
             "|---|---|---|---|---|---|---|---|---|---|",
             *(_type_row(t) for t in rc.rows),
             "",
+            _connectivity("Стены всех типов после исключений", rc.connectivity),
+            "",
             *(f"- {note}" for note in rc.notes),
             *([""] if rc.notes else []),
             *(_door_lines(rc.doors) if rc.doors else []),
@@ -174,6 +206,28 @@ def render_report(result: SetResult) -> str:
         "|---|---|---|---|---|---|---|---|---|",
         *(_cmp_row(s) for s in result.sheets),
         "",
+        "Связность стен по стороне ячейки. Разрыв — одна компонента эталона перекрыта"
+        " несколькими раздельными компонентами результата. Соединение — обратная ситуация."
+        " Считаются затронутые компоненты, а не физические проёмы.",
+        "",
+        *(
+            _connectivity(f"{s.id}, {name}, сетка {s.comparison.grid_mm:g} мм", m.connectivity)
+            for s in result.sheets
+            if s.comparison
+            for name, m in s.comparison.iou_by_class.items()
+            if name in ("masonry", "monolith")
+        ),
+        "",
+        "Двери v2: максимум пар, затем минимум суммы расстояний. При наличии признаков"
+        " требуются одинаковый host_id, расхождение осей ≤ 15° и ширины ≤ 25% эталона."
+        " С v1 напрямую не сравнивать: пересчитать базу на тех же артефактах.",
+        "",
+        *(
+            line
+            for s in result.sheets
+            if s.comparison
+            for line in _slices(s.id, s.comparison.doors)
+        ),
         *_raster_section(result.sheets),
         "## Итог",
         "",

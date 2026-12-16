@@ -3,6 +3,7 @@ import { Profiler, act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DrawingViewport, type ViewportSheet } from './DrawingViewport';
+import { createPlanPainter } from '@/lib/cad/monolith-painter';
 import type { PageRegion, RenderBackend, RenderRequest } from '@/lib/viewer/backend';
 import { Camera } from '@/lib/viewer/camera';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
@@ -122,6 +123,79 @@ const layer = (testId: string): HTMLCanvasElement => {
 
 const pageCanvases = (): HTMLCanvasElement[] =>
   Array.from(screen.getByTestId('viewport').firstElementChild?.querySelectorAll('canvas') ?? []);
+
+it('режимы проверки зависят от слоёв видимого плана', async () => {
+  const extraPainter = createPlanPainter(
+    [
+      {
+        kind: 'only_here',
+        style: { fill: '#fff', stroke: '#111' },
+        polygons: [{ bounds: [0, 0, 1, 1], rings: [[0, 0, 1, 0, 1, 1]] }],
+      },
+    ],
+    { clear: true },
+  );
+  mount({ extraPainter });
+  await frame();
+  const mode = screen.getByLabelText('Режим проверки');
+  expect(screen.getByText('Различия')).toBeInTheDocument();
+  expect(screen.getByText('Только контуры')).toBeInTheDocument();
+  fireEvent.change(mode, { target: { value: 'source' } });
+  expect(layer('extra-layer')).toHaveClass('hidden');
+  fireEvent.change(mode, { target: { value: 'outline' } });
+  expect(layer('extra-layer')).not.toHaveClass('hidden');
+  fireEvent.keyDown(mode, { code: 'KeyH' });
+  expect(layer('extra-layer')).toHaveClass('hidden');
+  fireEvent.keyUp(mode, { code: 'KeyH' });
+  expect(layer('extra-layer')).not.toHaveClass('hidden');
+});
+
+it('H временно возвращает непрозрачный PDF, кроме ввода текста', () => {
+  mount({ pageOpacity: 0.2 });
+  const host = screen.getByTestId('viewport');
+  const stack = host.firstElementChild;
+  const input = document.createElement('input');
+  host.append(input);
+  fireEvent.keyDown(input, { code: 'KeyH' });
+  expect(stack).toHaveStyle({ opacity: '0.2' });
+  fireEvent.keyDown(document, { code: 'KeyH' });
+  expect(stack).not.toHaveStyle({ opacity: '0.2' });
+  expect(layer('measurement-layer')).toHaveClass('hidden');
+  fireEvent.blur(window);
+  expect(stack).toHaveStyle({ opacity: '0.2' });
+  expect(layer('measurement-layer')).not.toHaveClass('hidden');
+});
+
+it('лупа запрашивает отдельный фрагмент PDF в тройном масштабе', async () => {
+  const { backend, camera } = mount();
+  await frame();
+  fireEvent.click(screen.getByLabelText('Лупа PDF ×3'));
+  fireEvent.pointerMove(screen.getByTestId('viewport'), { clientX: 400, clientY: 300 });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 110));
+  });
+  const zoom = camera.getState().scale * 3;
+  const detail = backend.renders.find((item) => item.scale === zoom);
+  expect(detail?.region).toBeTruthy();
+  expect((detail?.region?.width ?? 0) * zoom).toBeCloseTo(192, -1);
+});
+
+it('возврат к предыдущему резкому участку не запускает PDF повторно', async () => {
+  const { backend, camera } = mount();
+  await frame();
+  act(() => camera.set(centered(4)));
+  await settle();
+  const first = pageCanvases()[1];
+  expect(first).toBeDefined();
+  act(() => camera.panBy(1000, 0));
+  await settle();
+  expect(pageCanvases()[1]).not.toBe(first);
+  const count = backend.renders.length;
+  act(() => camera.panBy(-1000, 0));
+  await settle();
+  expect(pageCanvases()[1]).toBe(first);
+  expect(backend.renders).toHaveLength(count);
+});
 
 const COUNT = {
   id: 'm1',

@@ -1,0 +1,181 @@
+"""Независимость контроля КР. PYTHONPATH: tools/cad_engine и генератор cad_monolith."""
+
+import json
+from pathlib import Path
+
+import monolith_axis_scale as engine
+import pymupdf
+import pytest
+from cad_monolith import axes, line_plans
+from cad_monolith.dimension_ticks import Control
+from cad_monolith.params import load_params
+from monolith_view_masks import ScaleError, fit
+
+S = 6000 * 72 / 2540
+AXES = [0.0, S, 2 * S]
+
+
+def chain(track: float, mm: int) -> list[tuple[float, float, int]]:
+    return [(t, track, mm) for t in (S / 2, 1.5 * S)] + [
+        (track, t, mm) for t in (S / 2, 1.5 * S)
+    ]
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_diagonal_words_do_not_vote_twice(rotation: int) -> None:
+    labels = [(t, t, 6000) for t in (S / 2, 1.5 * S)]
+    with pytest.raises(ScaleError, match="no_span_candidates"):
+        fit(AXES, AXES, rotation, labels, [], [])
+
+
+@pytest.mark.parametrize("printed", [[], [100], [100, 200]])
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_equal_parallel_solutions_not_resolved_by_print(
+    printed: list[int], rotation: int
+) -> None:
+    labels = chain(-20, 12000) + chain(-10, 6000)
+    with pytest.raises(ScaleError, match="ambiguous_scale"):
+        fit(AXES, AXES, rotation, labels, printed, [])
+    result = engine.fit_axis_grid_scale(
+        digits_coords=AXES,
+        letters_coords=AXES,
+        rotation_deg=rotation,
+        numeric_labels=labels[::-1],
+        printed_denominators=printed,
+    )
+    assert not result["confirmed"]
+    assert "mm_per_pdf_point_fitted" not in result
+    for axis in ("X", "Y"):
+        assert result["alternatives"][axis] == pytest.approx([6000 / S, 12000 / S])
+
+
+def test_cross_validation_keeps_tracks_and_rejects_outlier() -> None:
+    labels = chain(-10, 6000) + [(S / 2 + 1, -11, 6000), (S / 2, -40, 12000)]
+    result = engine.fit_axis_grid_scale(
+        digits_coords=AXES,
+        letters_coords=AXES,
+        rotation_deg=0,
+        numeric_labels=labels,
+        view="4",
+        grid="A",
+    )
+    assert result["confirmed"] and result["fit_controls"] == 4
+    records = result["observations"]
+    assert len({r["text_id"] for r in records}) == len(records) == 5
+    assert len({r["chain"] for r in records}) == 3
+    for r in records:
+        assert r["view"] == "4" and r["grid"] == "A" and r["source"] == "axis_grid"
+        assert r["inlier"] == (r["value"] == 6000)
+        assert r["residual_mm"] == pytest.approx(6000 - r["value"])
+        assert (
+            r["held_out_mm_per_pt"] == result["k_y" if r["direction"] == "X" else "k_x"]
+        )
+
+
+def test_held_out_error_is_not_global_median_error() -> None:
+    labels = chain(-10, 6000)
+    labels[0] = (S / 2, -10, 6024)
+    labels[2:] = chain(-10, 5988)[2:]
+    with pytest.raises(ScaleError, match="held_out_failure"):
+        fit(AXES, AXES, 0, labels, [], [])
+
+
+def test_stretched_scan_and_mixed_printed_scales() -> None:
+    with pytest.raises(ScaleError, match="direction_mismatch"):
+        fit(AXES, AXES, 0, chain(-10, 6000)[:2] + chain(-10, 6050)[2:], [], [])
+    with pytest.raises(ScaleError, match="printed_scale_veto"):
+        fit(AXES, AXES, 0, chain(-10, 6000), [100, 200], [])
+
+
+def test_conflicting_ticks_even_without_consensus() -> None:
+    labels = chain(-10, 6000) + [(S / 2, 20, 12000)]
+    with pytest.raises(ScaleError, match="scale_conflict"):
+        fit(AXES, AXES, 0, labels, [], [Control(False, 20, 0, S, 12000)])
+
+
+@pytest.mark.parametrize("axis_k", [None, 6000 / S])
+def test_linked_conflict_vetoes_eighty_percent_consensus(axis_k: float | None) -> None:
+    ticks = [Control(v, 20, a, a + S, 6000) for v in (False, True) for a in AXES[:2]]
+    ticks.append(Control(False, 50, 0, S, 12000))
+    labels = chain(20, 6000) + [(S / 2, 50, 12000)]
+    check = engine.check_ticks(ticks, labels, "1", "A", axis_k)
+    assert check["reason"] == "scale_conflict" and not check["confirmed"]
+    assert len(check["observations"]) == 5 and "mm_per_pdf_point_fitted" not in check
+
+
+def test_shared_text_and_insufficient_controls() -> None:
+    labels = chain(-10, 6000)
+    with pytest.raises(ScaleError, match="insufficient_controls"):
+        fit(AXES, AXES, 0, labels[1:3], [100], [])
+    claimed: set[str] = set()
+    fit(AXES, AXES, 0, labels, [], [], grid="A", claimed=claimed)
+    with pytest.raises(ScaleError, match="shared_grid_dimensions"):
+        fit(AXES, AXES, 0, labels, [], [], grid="B", claimed=claimed)
+
+
+def test_independent_ticks_and_no_override_of_axis_tie() -> None:
+    ticks = [Control(v, 20, a, a + S, 6000) for v in (False, True) for a in AXES[:2]]
+    labels = chain(20, 6000)
+    scale, _ = fit(AXES, AXES, 0, labels, [100], ticks)
+    assert scale.source == "dimension_chains" and scale.mm_per_pt == pytest.approx(
+        6000 / S
+    )
+    with pytest.raises(ScaleError):
+        fit(AXES, AXES, 0, labels, [], ticks)
+    with pytest.raises(ScaleError, match="ambiguous_scale"):
+        fit(AXES, AXES, 0, labels + chain(-20, 6000) + chain(-40, 12000), [100], ticks)
+
+
+def test_pdf_orientation_and_local_printed() -> None:
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=800, height=500)
+        page.insert_text((50, 50), "M 1:100")
+        page.insert_text((500, 50), "M 1:200")
+        page.insert_text((100, 100), "6000")
+        page.insert_text((101, 100), "6000")
+        page.insert_text((20, 250), "6000", rotate=90)
+        page.set_rotation(90)
+        assert engine.local_printed(page, (0, 0, 400, 500), load_params(None)) == [100]
+        words = engine._extract_numeric_labels(page)
+        assert [w.vertical for w in words] == [False, True]
+        assert not engine.axis_pairs(
+            [0, 240], [0, 200], [engine.Label(120, -5, 6000, True)]
+        )
+
+
+def test_pdf_scale_files_only_confirm_local_consensus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grid = axes.Axes(
+        {1: 100, 2: 100 + S, 3: 100 + 2 * S},
+        {"A": 100, "B": 100 + S, "C": 100 + 2 * S},
+        [50],
+        [50],
+    )
+    monkeypatch.setattr(line_plans, "is_line_plan", lambda page: False)
+    monkeypatch.setattr(
+        axes, "locate_plan", lambda page, params: (grid, (0, 0, 500, 500), {})
+    )
+    path = tmp_path / "synthetic.pdf"
+    with pymupdf.open() as pdf:
+        for conflict in (False, True):
+            page = pdf.new_page(width=800, height=500)
+            page.insert_text((100, 30), "M 1:100")
+            page.insert_text((550, 30), "M 1:200")
+            for mid in (100 + S / 2, 100 + 1.5 * S):
+                page.insert_text((mid - 10, 60), "6000")
+                page.insert_text((60, mid + 10), "6000", rotate=90)
+                if conflict:
+                    page.insert_text((mid - 10, 80), "12000")
+                    page.insert_text((80, mid + 10), "12000", rotate=90)
+        pdf.save(path)
+    summary = engine.compute_scales_for_pdf(
+        pdf_path=path, generators_root=tmp_path, out_dir=tmp_path
+    )
+    assert summary["confirmed_pages"] == [1]
+    assert summary["unconfirmed"] == {"2": "ambiguous_scale"}
+    assert not (tmp_path / "p0002_scale.json").exists()
+    ok = json.loads((tmp_path / "p0001_scale.json").read_bytes())
+    assert ok["printed_scale_labels"] == [100] and ok["fit_controls"] == 4
+    diag = json.loads((tmp_path / "p0002_diagnostics.json").read_bytes())
+    assert len(diag["alternatives"]["Y"]) == 2

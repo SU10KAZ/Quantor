@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readBuildingViewerColors } from './building-viewer-colors';
-import { buildViewerPlan } from './building-viewer-geometry';
+import { buildViewerPlan, type SceneFloor } from './building-viewer-geometry';
 import { createBuildingViewer, type IBuildingViewer } from './building-viewer-scene';
 
 // WebGL в jsdom нет: рендерер - заглушка, которая запоминает сцену, чтобы прочитать материалы мешей.
@@ -111,8 +111,93 @@ describe('просмотрщик объекта: окна', () => {
 
   afterEach(() => {
     viewer.dispose();
+    vi.restoreAllMocks();
     host.remove();
     rendered.scene = null;
+  });
+
+  it('32 типовых этажа: одна триангуляция, замена одного, освобождение по последней ссылке', async () => {
+    await vi.waitFor(() => expect(rendered.scene).not.toBeNull());
+    const shape = THREE.ShapeUtils;
+    const triangulate = vi.spyOn(shape, 'triangulateShape');
+    const colors = { ...readBuildingViewerColors(), accent: '#ff0000', slab: '#0000ff' };
+    const shell = [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ] as const;
+    const hole = [
+      [1, 1],
+      [3, 1],
+      [3, 3],
+      [1, 3],
+    ] as const;
+    const floor = (i: number, solid = false): SceneFloor => ({
+      key: String(i),
+      floor: { base_z_mm: i * 3000 },
+      shell,
+      slabBottom: i * 3 - 0.2,
+      slabTop: i * 3,
+      wallTop: i * 3,
+      volumeTop: i * 3,
+      levels: [{ shell, holes: solid ? [] : [hole], top: i * 3 }],
+      windows: [],
+      walls: [],
+    });
+    const show = (floors: SceneFloor[]): void =>
+      viewer.setPlan(
+        {
+          floors,
+          size: { width: 4, depth: 4, height: 96 },
+          labels: [],
+          zCenterMm: 0,
+        },
+        colors,
+      );
+    const slab = (key: string): THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> => {
+      const mesh = rendered.scene
+        ?.getObjectsByProperty('type', 'Mesh')
+        .find((item) => item.userData.floorKey === key);
+      if (!(mesh instanceof THREE.Mesh)) throw new Error('Нет плиты');
+      return mesh;
+    };
+    const typical = () => Array.from({ length: 32 }, (_, i) => floor(i));
+    show(typical());
+    const first = slab('0');
+    const second = slab('1');
+    expect(triangulate).toHaveBeenCalledTimes(1);
+    expect(second.geometry).toBe(first.geometry);
+    expect(second.material).not.toBe(first.material);
+    const dispose = vi.spyOn(first.geometry, 'dispose');
+    const release = vi.spyOn(first.material, 'dispose');
+    viewer.setStyle('1', null);
+    viewer.setExploded(true);
+    const calc = new THREE.Group();
+    viewer.setCalcGroups(new Map([['0', calc]]));
+    show(typical().reverse());
+    expect(triangulate).toHaveBeenCalledTimes(1);
+    expect(slab('1')).toBe(second);
+    expect(second.material.color.getHex()).toBe(0xff0000);
+    expect(first.material.color.getHex()).toBe(0x0000ff);
+    expect(second.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(7.5);
+    const ray = new THREE.Raycaster(new THREE.Vector3(2, 100, -2), new THREE.Vector3(0, -1, 0));
+    expect(ray.intersectObject(second)).toHaveLength(0);
+    show([floor(0, true), ...typical().slice(1)]);
+    expect(triangulate).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(slab('1')).toBe(second);
+    expect(ray.intersectObject(slab('0')).length).toBeGreaterThan(0);
+    expect(calc.parent).toBe(slab('0').parent);
+    const solidDispose = vi.spyOn(slab('0').geometry, 'dispose');
+    show([floor(1)]);
+    expect(second.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(3);
+    expect(calc.parent).toBeNull();
+    expect(solidDispose).toHaveBeenCalledTimes(1);
+    viewer.setPlan(null, colors);
+    viewer.setPlan(null, colors);
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 
   it('стекло принятой высоты полупрозрачно, стекло-кандидат бледнее', async () => {

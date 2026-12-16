@@ -260,7 +260,14 @@ export const planRaster = (
     detail.region.scale === camera.scale &&
     surfaceCovers(detail.region, page, camera, viewport, ratio);
   if (!detailFresh) {
-    const region = surfaceRegionFor(page, camera, viewport, ratio);
+    // Сначала видимая часть в полном DPR. На больших экранах сокращаем
+    // только запас под панораму, не разрешение и не видимое поле.
+    const visiblePixels = viewport.width * viewport.height * ratio ** 2;
+    const margin = Math.min(
+      SURFACE_MARGIN,
+      Math.max(0, (Math.sqrt(FULL_PAGE_MAX_PIXELS / visiblePixels) - 1) / 2),
+    );
+    const region = surfaceRegionFor(page, camera, viewport, ratio, margin);
     if (region) return { kind: 'detail', region, ratio };
   }
 

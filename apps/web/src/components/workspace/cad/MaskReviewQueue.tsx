@@ -1,10 +1,11 @@
 'use client';
 
 import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui';
 import { hasLocalGap, maskLinks } from '@/lib/cad/mask-review';
+import { maskReviewGroups } from '@/lib/cad/mask-review-groups';
 
 import { labelForClass } from './CadMonolithSheetSpec';
 import type { IWorkspaceCadMonolith } from './types';
@@ -16,42 +17,45 @@ interface Props extends Pick<
   masks: CadMonolithSheetMasksRead;
 }
 
-const reasons: Readonly<Record<string, string>> = {
-  small_component: 'Малая часть контура',
-  small_ring: 'Малое внутреннее кольцо',
-  outside_grid: 'За границей сетки',
-  vertical_contact: 'Примыкание к вертикали',
-};
-
 const field =
-  'min-h-8 min-w-0 max-w-full rounded border border-border bg-surface px-[var(--s-3)] max-md:min-h-[44px]';
-
-const contourLabel = (el: CadMonolithSheetMasksRead['elements'][number]): string => {
-  const parts = [el.id];
-  if (typeof el.details?.mm === 'number') parts.push(`${el.details.mm} мм`);
-  if (el.details?.outside === true) parts.push('вне плиты');
-  if (el.details?.vertical_overlap === true) parts.push('пересечение с вертикалью');
-  return parts.join(' · ');
-};
+  'min-h-8 min-w-0 max-w-full rounded border border-border bg-surface px-[var(--s-3)] text-text max-md:min-h-[44px]';
 
 export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, onFitMask }: Props) {
   const [filter, setFilter] = useState('');
+  const [sampleId, setSampleId] = useState('');
+  const groups = useMemo(() => maskReviewGroups(masks), [masks]);
+  const ordered = groups.flatMap(({ typical, exceptions }) => [...typical, ...exceptions]);
   const classes = new Map<string, number>();
-  for (const el of masks.elements)
+  for (const {
+    item: { el },
+  } of ordered)
     classes.set(el.element_class, (classes.get(el.element_class) ?? 0) + 1);
-  const gaps = masks.elements.filter(hasLocalGap);
-  const canFilter = classes.size > 1 || gaps.length > 0;
-  const items =
-    !canFilter || !filter
-      ? masks.elements
-      : filter === 'gaps'
-        ? gaps
-        : masks.elements.filter((el) => el.element_class === filter);
+  const gaps = ordered.filter(({ item }) => hasLocalGap(item.el));
+  const checks = ordered.filter((m) => m.priority === 6);
+  const canFilter =
+    ordered.length > 1 && (classes.size > 1 || gaps.length > 0 || checks.length > 0);
+  const byClass = (key: string) => {
+    if (key === 'gaps') return gaps;
+    if (key === 'checks') return checks;
+    return key ? ordered.filter(({ item }) => item.el.element_class === key) : ordered;
+  };
+  const visible = byClass(filter);
+  const causes = groups.filter(
+    (g) =>
+      g.sample.priority !== 6 &&
+      (!filter ||
+        (filter === 'gaps'
+          ? hasLocalGap(g.sample.item.el)
+          : g.sample.item.el.element_class === filter)),
+  );
+  const group = causes.find((g) => g.sample.item.el.id === sampleId);
+  const entries = group ? [...group.typical, ...group.exceptions] : visible;
+  const items = entries.map(({ item }) => item.el);
   const firstItem = items[0];
   const at = items.findIndex((el) => el.id === focusId);
   const selected = items[at];
   const links = selected ? maskLinks(selected) : [];
-  const reason = selected?.details?.reason;
+  const current = entries[at];
   const notes = selected?.details?.opening_notes;
   const choose = (id: string) => {
     onFocusMask?.(id);
@@ -59,6 +63,9 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   };
   return (
     <>
+      {masks.scale_confirmed === false && (
+        <span className="text-warning">Сначала проверьте масштаб по видам.</span>
+      )}
       {canFilter && (
         <select
           aria-label="Группа масок"
@@ -67,9 +74,8 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
           onChange={(event) => {
             const key = event.target.value;
             setFilter(key);
-            const first =
-              key === 'gaps' ? gaps[0] : masks.elements.find((el) => el.element_class === key);
-            choose(first?.id ?? '');
+            setSampleId('');
+            choose(key ? (byClass(key)[0]?.item.el.id ?? '') : '');
           }}
         >
           <option value="">Все группы ({masks.elements.length})</option>
@@ -79,7 +85,33 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
             </option>
           ))}
           {gaps.length > 0 && <option value="gaps">Зазоры у капителей ({gaps.length})</option>}
+          {checks.length > 0 && <option value="checks">Выборочная сверка ({checks.length})</option>}
         </select>
+      )}
+      {visible.length > 1 && !!causes.length && (
+        <select
+          aria-label="Причина и узел"
+          className={field}
+          value={group?.sample.item.el.id ?? ''}
+          onChange={(e) => {
+            setSampleId(e.target.value);
+            choose(e.target.value);
+          }}
+        >
+          <option value="">Все причины по приоритету ({causes.length})</option>
+          {causes.map(({ sample, typical, exceptions }) => (
+            <option key={sample.item.el.id} value={sample.item.el.id}>
+              {sample.cause} · {sample.item.place ?? 'оси не определены'} · {sample.item.el.id} ·
+              повторов: {typical.length - 1} · исключений: {exceptions.length}
+            </option>
+          ))}
+        </select>
+      )}
+      {group && items.length > 1 && (
+        <span className="text-xs text-muted">
+          Образец: {group.sample.item.el.id} · повторов: {group.typical.length - 1} · исключений:{' '}
+          {group.exceptions.length}. Сверьте каждый контур отдельно.
+        </span>
       )}
       {items.length > 1 && (
         <select
@@ -89,16 +121,23 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
           onChange={(event) => choose(event.target.value)}
         >
           <option value="">Выберите контур</option>
-          {items.map((el) => (
+          {entries.map(({ item: { el, detail }, cause }, index) => (
             <option key={el.id} value={el.id}>
-              {contourLabel(el)}
+              {group &&
+                (index === 0
+                  ? 'Образец · '
+                  : index >= group.typical.length
+                    ? 'Исключение · '
+                    : 'Повтор · ')}
+              {[cause, el.id, detail].filter(Boolean).join(' · ')}
             </option>
           ))}
         </select>
       )}
       {items.length === 1 && firstItem && (
         <span className="text-muted [overflow-wrap:anywhere]">
-          {labelForClass(firstItem.element_class)} · {contourLabel(firstItem)}
+          {labelForClass(firstItem.element_class)} · {firstItem.id}
+          {!current && entries[0] && ` · ${entries[0].item.detail || entries[0].cause}`}
         </span>
       )}
       <div className="flex flex-wrap items-center gap-[var(--s-2)]">
@@ -142,8 +181,10 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
           </Button>
         )}
       </div>
-      {typeof reason === 'string' && Object.hasOwn(reasons, reason) && (
-        <span>{reasons[reason]}</span>
+      {current && (
+        <span>
+          {[current.cause, current.item.place, current.item.detail].filter(Boolean).join(' · ')}
+        </span>
       )}
       {selected?.element_class === 'shaft_review' && (
         <p className="text-xs text-muted [overflow-wrap:anywhere]">
@@ -167,6 +208,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
               key={`${target.view}:${target.index}`}
               onClick={() => {
                 setFilter('');
+                setSampleId('');
                 onRelatedMask?.(target);
               }}
             >

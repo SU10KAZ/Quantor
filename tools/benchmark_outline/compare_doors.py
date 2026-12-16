@@ -1,6 +1,6 @@
 """Сопоставление дверей эталона (`doors` в ref_raster.json) с дверями walls.json.
 
-Двери сопоставляются «один к одному» (жадно по возрастанию расстояния, допуск `tolerance_mm`)
+Двери сопоставляются «один к одному» (оптимальное назначение, допуск `tolerance_mm`)
 по центру проёма: у двери движка с полотном — центр полотна `leaf`, у двери без разрыва стены
 (полотна нет) — `center` (центр блока) против центра описанного квадрата сектора эталона. Дверь,
 центр которой попал в зону исключения, не участвует ни с одной стороны.
@@ -9,6 +9,7 @@
 import math
 import re
 
+from .door_assignment import compatible, measure, vector
 from .jsonx import JsonObject, arr, num, obj, text
 from .models import DoorsCompare, UnmatchedDoor
 from .raster import Point
@@ -42,6 +43,13 @@ class _PredDoor:
         cx, cy = (num(xy[0]), num(xy[1])) if len(xy) >= 2 else (None, None)
         self.block: Point = (cx, cy) if cx is not None and cy is not None else (math.nan, math.nan)
         self.width = num(item.get("width_mm"))
+        self.host_id = text(item.get("host_id"))
+        self.direction = vector(item.get("direction"))
+        if self.direction is None and len(points) >= 2:
+            a, b = max(
+                zip(points, points[1:] + points[:1], strict=True), key=lambda pair: math.dist(*pair)
+            )
+            self.direction = a[0] - b[0], a[1] - b[1]
         self.without_gap = self.id in without_gap_ids
 
     @property
@@ -85,23 +93,20 @@ def compare_doors(
         return None
     ref_doors = [d for d in ref.doors if not _inside_any(d, regions_mm)]
     pred_doors = [d for d in _pred_doors(pred) if not _inside(d.point, regions_mm)]
-    pairs = sorted(
-        (dist, i, j)
+    edges = {
+        (i, j): dist
         for i, r in enumerate(ref_doors)
         for j, d in enumerate(pred_doors)
+        if compatible(d.host_id, d.direction, d.width, r.host_id, r.direction, r.width_mm)
         if (
             dist := min(math.dist(c, d.opening) for c in r.centers_mm)
             if d.opening is not None
             else math.dist(r.block_center_mm, d.block)
         )
-        <= tolerance_mm
-    )
-    used_r: dict[int, int] = {}
-    used_p: set[int] = set()
-    for _, i, j in pairs:
-        if i not in used_r and j not in used_p:
-            used_r[i] = j
-            used_p.add(j)
+        <= max(300.0, tolerance_mm)
+    }
+    summary, used_r = measure(edges, len(ref_doors), len(pred_doors), tolerance_mm)
+    used_p = set(used_r.values())
     errors = [
         d.width - ref_doors[i].width_mm
         for i, j in used_r.items()
@@ -109,6 +114,7 @@ def compare_doors(
     ]
     matched = len(used_r)
     return DoorsCompare(
+        slices=summary.slices,
         tolerance_mm=tolerance_mm,
         ref_count=len(ref_doors),
         pred_count=len(pred_doors),

@@ -1,0 +1,188 @@
+import type {
+  CadMaskSiteRead,
+  CadMonolithSheetMasksRead,
+  CadSiteLevelRead,
+} from '@quantor/api-client';
+import { describe, expect, it } from 'vitest';
+
+import { maskReviewGroups } from './mask-review-groups';
+import { sourceContour } from './mask-review';
+import { buildSnapIndex, snapPoint } from './zone-snap';
+import { siteReviewGroups } from './site-review-groups';
+
+const mask = (id: string, x: number, mm = 200) => ({
+  id,
+  element_class: 'review',
+  details: { view: '1.1', reason: 'small_component', mm },
+  polygons_pt: [
+    [
+      [
+        [x, 1],
+        [x + 2, 1],
+        [x, 3],
+      ],
+    ],
+  ],
+});
+const sheet: CadMonolithSheetMasksRead = {
+  page_index: 1,
+  revision_id: 'r',
+  page_size_pt: [100, 100],
+  rotation: 0,
+  mask_status: 'pending',
+  sheet_kind: 'plan',
+  window_pt: null,
+  axes: { x_pt: { A: 0, B: 10, C: 20 }, y_pt: { '1': 0, '2': 10 } },
+  elements: [mask('a', 1, 150), mask('b', 4), mask('c', 7), mask('d', 12)],
+};
+
+describe('Узлы листа', () => {
+  it('привязка по исходным рёбрам повёрнутого листа сохраняет ID и отклоняет неоднозначность', () => {
+    const proof = {
+      schema: 'cad_monolith.primitive_review.v1',
+      edge_match: true,
+      ambiguous: 0,
+      edge_count: 4,
+      source_ring_pt: [
+        [20, 10],
+        [50, 10],
+        [50, 30],
+        [20, 30],
+      ],
+      edges: [0, 1, 2, 3].map((side) => ({ side, primitive: `1:10:0:${side}` })),
+    };
+    const masks = {
+      ...sheet,
+      rotation: 90,
+      page_size_pt: [100, 200],
+      elements: [{ ...mask('hole', 1), details: { primitive_review: proof } }],
+    };
+    const contour = sourceContour(masks, 'hole');
+    expect(contour?.snap.points[0]).toEqual([0.9, 0.1]);
+    if (!contour) throw new Error('Нет привязки');
+    const result = snapPoint(
+      { x: 0.901, y: 0.17 },
+      {
+        index: buildSnapIndex([]),
+        walls: { ...buildSnapIndex([]), sourceIndex: buildSnapIndex([contour.snap]) },
+        scale: { x: 1000, y: 2000 },
+        alt: false,
+        shift: false,
+        placed: [],
+      },
+    );
+    expect(result.kind).toBe('edge');
+    expect(result.point.x).toBe(0.9);
+    expect(result.label).toContain('1:10:0:0');
+    expect(sourceContour({ ...masks, page_index: 2 }, 'hole')).toBeNull();
+    proof.ambiguous = 1;
+    expect(sourceContour(masks, 'hole')).toBeNull();
+  });
+  it('поднимает подписанную рамку выше неподтверждённого выреза, но ниже конфликта сетки', () => {
+    const groups = maskReviewGroups({
+      ...sheet,
+      elements: [
+        { ...mask('ring', 1), details: { reason: 'small_ring' } },
+        {
+          ...mask('frame', 3),
+          details: { reason: 'missing_opening', primitive_suggestion: 'possible_opening' },
+        },
+        { ...mask('grid', 5), details: { reason: 'outside_grid' } },
+      ],
+    });
+    expect(groups.map((g) => g.sample.item.el.id)).toEqual(['grid', 'frame', 'ring']);
+  });
+  it('выбирает наиболее частый вариант, сохраняет исключения и не смешивает пролёты', () => {
+    const groups = maskReviewGroups(sheet);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.sample.item.el.id).toBe('b');
+    expect(groups[0]?.typical.map((m) => m.item.el.id)).toEqual(['b', 'c']);
+    expect(groups[0]?.exceptions.map((m) => m.item.el.id)).toEqual(['a']);
+    expect(groups[1]?.sample.item.place).toBe('B–C / 1–2');
+  });
+  it('не объединяет без осей или с разным источником, учитывает поворот сетки', () => {
+    expect(maskReviewGroups({ ...sheet, axes: null })).toHaveLength(4);
+    const first = mask('e', 2);
+    const other = { ...first, id: 'f', details: { ...first.details, source: 'linework' } };
+    const groups = maskReviewGroups({
+      ...sheet,
+      axes: { ...sheet.axes, rotation_deg: 90 },
+      elements: [first, other],
+    });
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.sample.item.place).toBe('A–B / 1–2');
+  });
+  it('сначала показывает сетку, затем проёмы, фрагменты и выборочную сверку', () => {
+    const base = mask('e', 1);
+    const groups = maskReviewGroups({
+      ...sheet,
+      elements: [
+        { ...base, id: 'p', element_class: 'slab', details: {} },
+        base,
+        { ...base, id: 'hole', element_class: 'shaft_review', details: {} },
+        { ...base, id: 'grid', details: { reason: 'outside_grid' } },
+      ],
+    });
+    expect(groups.map((g) => g.sample.item.el.id)).toEqual(['grid', 'hole', 'e', 'p']);
+  });
+});
+
+const level = (n: number): CadSiteLevelRead => ({
+  label: `Этаж ${n}`,
+  top_mm: n * 3000,
+  zone: 'tower',
+  slab_view: `${n}.1`,
+  vertical_view: null,
+  vertical_top_mm: null,
+  thickness_mm: null,
+  grid: 'A',
+  note: '',
+});
+const site: CadMaskSiteRead = {
+  accepted: false,
+  job_id: 'job',
+  revision_id: 'r',
+  reference: '1.1',
+  masks_sha256: 'hash',
+  levels: [level(1), level(2), { ...level(3), grid: 'B' }, level(4), { ...level(5), grid: null }],
+  views: Object.fromEntries(
+    [1, 2, 3, 5].map((n) => [
+      `${n}.1`,
+      {
+        residual_mm: 0,
+        verticals_m: [],
+        slabs_m: [
+          [
+            [
+              [0, 0],
+              [0, 2],
+              [2, 2],
+            ],
+          ],
+        ],
+      },
+    ]),
+  ),
+};
+
+it('разделяет корпуса, неполный уровень выше толщины, переходы сохраняют обе отметки', () => {
+  const groups = siteReviewGroups(site);
+  expect(groups.map((g) => g.sample.priority)).toEqual([0, 1, 2, 2, 2]);
+  expect(groups[4]?.sample.item.row.grid).toBeNull();
+  expect(groups[2]?.typical.map((m) => m.item.row.top_mm)).toEqual([3000, 6000]);
+});
+
+it('не переносит вывод на отдельный уровень или иной разрез', () => {
+  const groups = siteReviewGroups({
+    ...site,
+    levels: [
+      level(1),
+      { ...level(2), separate: true },
+      {
+        ...level(3),
+        height_evidence: { matched: true, pages: [9], notes: [], clear_mm: [], next_top_mm: 12000 },
+      },
+    ],
+  });
+  expect(groups).toHaveLength(3);
+});
