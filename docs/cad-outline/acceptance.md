@@ -37,17 +37,42 @@
 
 ```json
 {
-  "project": "demo", "discipline": "KR", "blind": false,
+  "project": "demo",
+  "discipline": "KR",
+  "blind": false,
   "pdf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "scales_mm_per_pt": {"1.1.A": 35.277778, "2.sheet": null},
-  "levels": [{
-    "grid": "A", "floor": 1, "view": "1.1",
-    "top_mm": 3000, "thickness_mm": 200,
-    "slabs_m": [[[[0,0],[4,0],[4,3],[0,3]],[[1,1],[2,1],[2,2],[1,2]]]],
-    "vertical_view": null, "verticals_m": [],
-    "link_checked": true, "link": null,
-    "sources": ["plan:1.1:A", "section:2.1:Z1"], "volume_m3": 2.2
-  }]
+  "scales_mm_per_pt": { "1.1.A": 35.277778, "2.sheet": null },
+  "levels": [
+    {
+      "grid": "A",
+      "floor": 1,
+      "view": "1.1",
+      "top_mm": 3000,
+      "thickness_mm": 200,
+      "slabs_m": [
+        [
+          [
+            [0, 0],
+            [4, 0],
+            [4, 3],
+            [0, 3]
+          ],
+          [
+            [1, 1],
+            [2, 1],
+            [2, 2],
+            [1, 2]
+          ]
+        ]
+      ],
+      "vertical_view": null,
+      "verticals_m": [],
+      "link_checked": true,
+      "link": null,
+      "sources": ["plan:1.1:A", "section:2.1:Z1"],
+      "volume_m3": 2.2
+    }
+  ]
 }
 ```
 
@@ -119,8 +144,12 @@ python -m app.cad_worker.site_benchmark /data/a /data/b --compare /data/plan.jso
   неудачи). Пример `plan.json`; для `raw` и `final` убрать `budget_minutes`:
 
 ```json
-{"versions":{"baseline":"v1","candidate":"v2","supplier-a":"v3","supplier-b":"v4"},
- "phase":"budget","budget_minutes":15,"minimum":1}
+{
+  "versions": { "baseline": "v1", "candidate": "v2", "supplier-a": "v3", "supplier-b": "v4" },
+  "phase": "budget",
+  "budget_minutes": 15,
+  "minimum": 1
+}
 ```
 
 ## Как читать `comparison.json`
@@ -193,8 +222,22 @@ python -m app.cad_worker.site_benchmark /data/a /data/b --compare /data/plan.jso
 Пример одной рамки и одного неразмеченного вида:
 
 ```json
-{"pdf":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
- "openings_pt":{"1.1":[[[[10,20],[30,20],[30,80],[10,80]]]],"2.1":null}}
+{
+  "pdf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "openings_pt": {
+    "1.1": [
+      [
+        [
+          [10, 20],
+          [30, 20],
+          [30, 80],
+          [10, 80]
+        ]
+      ]
+    ],
+    "2.1": null
+  }
+}
 ```
 
 Сравнивать исходный `monolith_pages.json` локального прохода с `details.roi`,

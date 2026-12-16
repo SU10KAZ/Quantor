@@ -29,6 +29,10 @@
 !tools/cad_engine/monolith_site_contacts.py
 !tools/cad_engine/site_contacts_check.py
 !tools/cad_engine/site_pair_masks.py
+!tools/cad_engine/site_pair_publication.py
+!tools/cad_engine/site_cut.py
+!tools/cad_engine/site_boundary.py
+!tools/cad_engine/outline_rank.py
 !tools/cad_engine/site_sections.py
 !tools/cad_engine/site_layers.py
 !tools/cad_engine/site_trials.py

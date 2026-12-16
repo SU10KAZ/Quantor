@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-import {
-  fitDistance,
-  viewerBounds,
-  type ScenePlan,
-} from './building-viewer-geometry';
+import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import type { IFloorEntry } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
 import { readBuildingViewerColors, type IBuildingViewerColors } from './building-viewer-colors';
