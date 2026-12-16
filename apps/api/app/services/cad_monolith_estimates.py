@@ -14,7 +14,12 @@ from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_monolith import MonolithElementFile, MonolithPageFile, MonolithPagesFile
+from app.contracts.cad_monolith import (
+    MonolithElementFile,
+    MonolithPageFile,
+    MonolithPagesFile,
+    MonolithPlanEvidence,
+)
 from app.contracts.cad_slab_preview import (
     CadBaseSlabRead,
     CadMonolithVolumeRead,
@@ -342,6 +347,94 @@ def _snapshot(
     return bundle
 
 
+def _line_levels(ev: MonolithPlanEvidence, title: str, values: list[int]) -> bool:
+    """Проверяем строки после загрузки артефакта, включая середину сокращённого диапазона."""
+    from app.services.cad_site_passport import floors
+
+    marks = [
+        int(sign.replace("−", "-") + whole + fraction)
+        for sign, whole, fraction in re.findall(r"([+−-])(\d{1,3})[.,](\d{3})(?!\d)", title)
+    ]
+    abbreviated = len(values) > 2 and re.search(r"\.\.\.|…", title)
+    if (
+        ev.source != ("table" if len(values) > 1 else "plan")
+        or ev.floors != floors(title)
+        or marks != ([values[0], values[-1]] if abbreviated else values)
+        or len(ev.labels_pt) != 1
+        or [row.top_mm for row in ev.line_rows] != values
+    ):
+        return False
+    x, previous, right, bottom = ev.labels_pt[0]
+    height = bottom - previous
+    if x >= right or height <= 0:
+        return False
+    for floor, row in zip(ev.floors, ev.line_rows, strict=True):
+        left, top, end, base = row.bounds_pt
+        if (
+            left >= end
+            or base <= top
+            or not x <= (left + end) / 2 <= right
+            or not 0.6 * height <= previous - top <= 1.8 * height
+        ):
+            return False
+        if row.labels or len(values) > 1:
+            if len(row.labels) != 1:
+                return False
+            number, (a, y, b, v) = row.labels[0]
+            if (
+                number != floor
+                or a >= b
+                or y >= v
+                or not 0 <= left - b <= 2 * height
+                or abs(y - top) >= 0.4 * height
+            ):
+                return False
+        previous = top
+    return True
+
+
+def _line_holes(page: MonolithPageFile, slab: MonolithElementFile) -> bool:
+    """Один вырез на внутреннее кольцо. Начало и направление обхода могут различаться."""
+    rings = slab.polygons_pt[0]
+    reported = [p for e in page.elements if e.element_class == "slab_hole" for p in e.polygons_pt]
+    if not rings or len(rings) != len(reported) + 1 or any(len(p) != 1 for p in reported):
+        return False
+
+    def edges(ring: list[list[float]]) -> tuple[tuple[tuple[float, ...], ...], ...]:
+        return tuple(
+            sorted(tuple(sorted((tuple(a), tuple(b)))) for a, b in itertools.pairwise(ring))
+        )
+
+    if any(
+        len(r) < 4 or r[0] != r[-1] or any(len(pt) != 2 for pt in r)
+        for r in [*rings, *(p[0] for p in reported)]
+    ):
+        return False
+    holes = {edges(r) for r in rings[1:]}
+    return len(holes) == len(reported) and holes == {edges(p[0]) for p in reported}
+
+
+def _label_in_slab(
+    page: MonolithPageFile, slab: MonolithElementFile, ev: MonolithPlanEvidence
+) -> bool:
+    """Вернуть центр марки из видимых pt в PDF. Кромка и вырез не подтверждают марку."""
+    a, b, c, d = ev.labels_pt[0]
+    x, y = (a + c) / 2, (b + d) / 2
+    if page.diagnostics.rotation == 90:
+        x, y = y, page.diagnostics.page_size_pt[0] - x
+    for index, ring in enumerate(slab.polygons_pt[0]):
+        inside = False
+        for (u, v), (s, t) in itertools.pairwise(ring):
+            cross = (s - u) * (y - v) - (t - v) * (x - u)
+            if cross == 0 and min(u, s) <= x <= max(u, s) and min(v, t) <= y <= max(v, t):
+                return False
+            if (v > y) != (t > y) and (cross > 0) == (t > v):
+                inside = not inside
+        if inside != (index == 0):
+            return False
+    return True
+
+
 def _grid_plan(
     page: MonolithPageFile,
 ) -> tuple[list[CadBaseSlabRead], list[CadBaseSlabRead], str | None]:
@@ -369,9 +462,42 @@ def _grid_plan(
         return [], [], "Несколько сеток: проверьте масштаб и границы корпусов"
     grid = next(iter(cand.building_axes))
     view = f"{page.page}.{cand.roi}"
+    if page.sheet.mode == "vector_hatch":
+        axes = page.axes
+        if (
+            diag.line_warning
+            or page.sheet.kind != "combined"
+            or diag.rotation not in (0, 90)
+            or len(diag.page_size_pt) != 2
+            or not axes
+            or axes != cand.axes
+            or axes != cand.building_axes[grid]
+            or axes.rotation_deg not in (0, 90)
+            or min(len(set(axes.x_pt.values())), len(set(axes.y_pt.values()))) < 3
+            or set(cand.line_confirmed_marks) != axes.x_pt.keys() | axes.y_pt.keys()
+            or not page.scale
+            or page.scale.engine_status != "dimension_checks_passed"
+            or page.scale.source != "axis_grid"
+            or not any(e.element_class in cad_mask_site.VERTICAL_CLASSES for e in page.elements)
+            or any(
+                e.details.get("view") != view
+                or e.details.get("roi") != cand.roi
+                or not e.polygons_pt
+                or e.details.get("outside")
+                or e.details.get("vertical_overlap")
+                or e.details.get("dimension_conflict")
+                or diag.vertical_classes.get(e.id, {}).get("kind") == "perimeter_review"
+                or e.element_class
+                not in cad_mask_site.VERTICAL_CLASSES | {"slab", "slab_hole", "stairs"}
+                for e in page.elements
+            )
+        ):
+            return [], [], "Проверьте сетку и полноту линейного плана"
     if len(slabs) != 1 or len(slabs[0].polygons_pt) != 1:
         return [], [], "Несколько частей плиты: проверьте стыки и зоны"
     slab = slabs[0]
+    if page.sheet.mode == "vector_hatch" and not _line_holes(page, slab):
+        return [], [], "Вырезы не совпадают с внутренними кольцами линейной плиты"
     if slab.details.get("roi") != cand.roi or slab.details.get("view") != view:
         return [], [], "Нет однозначной привязки плиты к виду"
     scale = diag.view_scales.get(f"{cand.roi}.{grid}")
@@ -399,6 +525,11 @@ def _grid_plan(
     if sorted(ev.floors) != ev.floors or set(ev.tops_mm) != {str(fl) for fl in ev.floors}:
         return [], [], "Нет единой проверенной отметки"
     level_values = [ev.tops_mm[str(fl)] for fl in ev.floors]
+    if page.sheet.mode == "vector_hatch" and (
+        not _line_levels(ev, page.sheet.title or "", level_values)
+        or not _label_in_slab(page, slab, ev)
+    ):
+        return [], [], "Не подтверждены строки этажей и отметок линейного плана"
     if ev.source == "section" or ev.section is not None:
         proof = ev.section
         if (
@@ -465,6 +596,12 @@ def plan_rows(
     for page in data.pages:
         if page.page not in models:
             excluded[str(page.page)] = "Нет модели листа"
+        elif page.sheet.mode == "vector_hatch" and not page.diagnostics.region_candidates:
+            excluded[str(page.page)] = (
+                "Нет проверенного периметра линейного плана"
+                if page.diagnostics.line_warning
+                else "Нет единственной проверенной сетки линейного плана"
+            )
         elif page.diagnostics.directed_roi is not None or not page.diagnostics.region_candidates:
             row = _single(page)
             if isinstance(row, str):

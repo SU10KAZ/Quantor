@@ -637,6 +637,16 @@ async def publish_pages(
         rotation = page_item.diagnostics.rotation
         local = local_pages.get(page_index)
         grids: list[CadMonolithRegionGridRead] = []
+        if (
+            local is None
+            and not axes_only
+            and not plan_regions_norm
+            and page_item.sheet.mode == "vector_hatch"
+            and page_item.diagnostics.region_candidates
+            and page_item.diagnostics.view_scales
+        ):
+            local = page_item
+            plan_regions_norm = [v.bounds_norm for v in page_item.diagnostics.region_candidates]
         if local is not None:
             if (
                 local.diagnostics.page_size_pt != page_size_pt
@@ -646,6 +656,10 @@ async def publish_pages(
                 raise DomainError(
                     ErrorCode.CAD_ENGINE_FAILED, "Разные рамки листа и локальных осей"
                 )
+            checks = page_item.diagnostics.axis_checks
+            if checks:
+                diag = local.diagnostics.model_copy(update={"region_candidates": checks})
+                local = local.model_copy(update={"diagnostics": diag})
             grids = _region_grids(local)
             for grid in grids:
                 key = f"{grid.roi}.{grid.building}" if grid.building else str(grid.roi)

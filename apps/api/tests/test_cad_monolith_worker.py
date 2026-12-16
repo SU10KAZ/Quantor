@@ -1039,6 +1039,80 @@ def test_stage_mode_scale_axes_and_region_filter_helpers() -> None:
     assert notes is not None and any("отсечено" in n for n in notes[1])
 
 
+async def test_auto_masks_line_view_without_region_reaches_floor_control(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import text
+
+    from tests.test_cad_fresh_masks import _fresh
+
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    settings = monolith_settings(monolith_tools, tmp_path).model_copy(
+        update={"cad_generators_root": str(monolith_tools.parent)}
+    )
+    _write_pins(
+        tmp_path,
+        monolith_tools / "params" / "v1.json",
+        supports_axes_only=True,
+        supports_plan_regions=True,
+    )
+    page = _fresh(1, 2, 3).model_dump(by_alias=True)
+    page["totals"] = {e["class"]: {"n": 1} for e in page["elements"]}
+    original = {**page, "diagnostics": {"rotation": 0, "page_size_pt": [140, 120]}}
+    (monolith_tools / "run_monolith.py").write_text(
+        STUB.replace("if args.pages:", f"pages[0] = {original!r}\nif args.pages:"),
+        encoding="utf-8",
+    )
+    script = tmp_path / "line.py"
+    script.write_text(
+        f"page = {page!r}\n"
+        + """
+import hashlib, json, pathlib, sys
+def path(flag):
+    return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
+assert '--axes' not in sys.argv and str(path('--line-pages')) == '1'
+assert path('--line-scales').name == 'axis_scales'
+data = json.loads(path('--masks').read_bytes())
+data['pages'][0] = page
+data['source'] = {'pdf_sha256': hashlib.sha256(path('--pdf').read_bytes()).hexdigest()}
+params = json.loads(path('--params').read_bytes())
+canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(',',':'))
+data['params'] = {'sha256': hashlib.sha256(canonical.encode()).hexdigest()}
+path('--out').write_text(json.dumps(data))
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(monolith_handler, "_VIEW_MASKS_SCRIPT", script)
+    async with build_api(make_context(), settings=settings) as api:
+        project, revision = await _upload(api, BROKEN_PDF)
+        base = _base_url(project, revision)
+        queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks"})
+        job = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert job.status is JobStatus.SUCCEEDED, job.error_message
+        result = cad_service.result_of(job)
+        assert result["line_view_pages"] == [1] and "region_axis_pages" not in result
+        masks = (await api.get(f"{base}/sheets/1/masks")).json()
+        assert masks["region_grids"][0]["mm_per_pt"] == 100
+        url = f"/api/v1/projects/{project}/cad/building3d/masks"
+        preview = (await api.get(url)).json()["preview"]
+        assert preview and not preview["accepted"]
+        assert [f["vertical_top_mm"] for f in preview["floors"]] == [8800, 11800, None]
+        control = await api.get(
+            f"{url}/control?revision_id={revision}&inputs_sha256={preview['inputs_sha256']}"
+            f"&publication_id={job.id}&grid=8&floor=2&direction=above"
+        )
+        assert control.status_code == 200, control.text
+        slab = next(layer for layer in control.json()["layers"] if layer["kind"] == "slab")
+        shell, hole = slab["polygons_norm"][0]
+        assert any(p == pytest.approx([10 / 140, 10 / 120]) for p in shell)
+        assert any(p == pytest.approx([20 / 140, 20 / 120]) for p in hole)
+
+
 @pytest.mark.parametrize(
     "mode",
     [

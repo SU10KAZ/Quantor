@@ -15,6 +15,8 @@ from typing import TypedDict
 from uuid import NAMESPACE_URL, uuid5
 
 import pymupdf
+from cad_monolith.dimension_ticks import controls
+from monolith_layers import dimensions
 from monolith_site import geometry
 from shapely import union_all
 from shapely.geometry import Polygon, box
@@ -178,8 +180,16 @@ def _reverse(
     shapes: list[BaseGeometry],
     scope: BaseGeometry,
 ) -> None:
-    missing = reverse_edges(render, shapes, scope)
-    book.views[key]["data"]["pdf_edge_regions"] = len(missing)
+    view = book.views[key]
+    page = book.sheet(view["page"])
+    crop = pymupdf.Rect(view["bounds_pt"]) * page.derotation_matrix
+    ticks = controls(page, (crop.x0, crop.y0, crop.x1, crop.y1), bold_ticks=True)
+    matrix = page.rotation_matrix
+    bars = [d.visual(matrix) for d in dimensions(ticks, view["basis"]["mm_per_pt"])]
+    missing = reverse_edges(render, shapes, scope, bars=bars)
+    view["data"]["pdf_edge_regions"] = len(missing)
+    if bars:
+        view["data"]["dimensions_pt"] = [[*d.segment, d.value] for d in bars]
     for delta in missing:
         book.delta(key, delta, "pdf")
 
@@ -785,7 +795,13 @@ def _chains(
         book.add(
             key,
             "chain_conflict" if len(values) > 1 else "chain_plan",
-            f"{lo['label']} → {hi['label']}: цепочки {sorted(values)} мм; верхняя плита {hi['thickness_mm'] or '—'} мм",
+            f"{lo['label']} → {hi['label']}: цепочки "
+            + "; ".join(
+                f"{c['short_mm']} + {c['long_mm']} мм (X={c['x_pt']} pt)"
+                for c in sorted(by_z[z], key=lambda c: c["x_pt"])
+                if c["short_mm"] + c["long_mm"] == hi["top_mm"] - z
+            )
+            + f"; верхняя плита {hi['thickness_mm'] or '—'} мм",
             (
                 min(b[0] for b in bounds),
                 min(b[1] for b in bounds),
@@ -918,7 +934,47 @@ def audit(book: Register, base: Path, trial: Path, raw: Path) -> None:
     elif report["fragment_alignment"]:
         _fragments(book, report, {"fragments": []}, pages)
     _sections(book, passport, grids, review)
-    documents(book, passport, review, {n for n, p in pages.items() if p["elements"]})
+    recovered: set[int] = set()
+    if (trial / "fragments.json").exists():
+        fragments = _read(book, trial / "fragments.json", "fragments")
+        if (
+            fragments["version"] != "site.fragments.v1"
+            or fragments["accepted"] is not False
+            or fragments["pdf"] != book.digest
+            or fragments["masks"] != book.masks
+        ):
+            raise ValueError("different_fragments")
+        for name, views in fragments["pages"].items():
+            n = int(name)
+            page = book.sheet(n)
+            for i, item in enumerate(views):
+                key = f"fragment/local:{n}.{i + 1}"
+                book.view(key, n, "", [])
+                k = item["scale"]["local_mm_per_pt"]
+                contours = item["contours"]
+                book.views[key]["data"]["titles"] = [item["title"]]
+                for contour in contours:
+                    shape = visual(geometry(contour["parts_pt"]), page)
+                    role = "vertical" if item["vertical"] else "slab"
+                    if not k or contour["source"] not in ("legend", "paired_labels"):
+                        role = "held"
+                    book.layer(key, role, shape)
+                if contours:
+                    recovered.add(n)
+                scale = f"{k:.5f} мм/pt" if k else "масштаб не подтверждён"
+                book.add(
+                    key,
+                    "fragment",
+                    f"{item['title']} · {scale} · "
+                    f"контуров на проверку: {len(contours)}. Без объединения и высот.",
+                )
+    documents(
+        book,
+        passport,
+        review,
+        {n for n, p in pages.items() if p["elements"]},
+        recovered,
+    )
 
 
 def main() -> None:

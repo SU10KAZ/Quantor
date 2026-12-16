@@ -83,7 +83,12 @@ class ProjectionCache:
         view, axes, verticals = cad_mask_site._view(page, key, reference, frames, observed=observed)
         view.verticals_m = [part for item in verticals for part in item.polygons_m]
         self.views[key] = _Projection(
-            source, reference, axes, _copy(view), frames[key], page.diagnostics.rotation
+            source,
+            reference,
+            axes,
+            _copy(view),
+            frames[key],
+            cad_mask_site.projection_page(page).diagnostics.rotation,
         )
         return view, axes
 
@@ -347,6 +352,9 @@ def _scene(
         return None
     for level, (lo, hi) in zip(levels[:-1], pairwise(kept), strict=True):
         if level.vertical_view and hi.floor == lo.floor + 1:
+            if not passport.axis_networks[lo.grid].allows(lo.view, hi.view):
+                level.note = "Прямая проверка соседних сеток не пройдена."
+                continue
             between = passport.intermediate(lo.grid, lo.top_mm, hi.top_mm)
             if between:
                 passport.blocked_links[f"{lo.grid}:{lo.floor}"] = between

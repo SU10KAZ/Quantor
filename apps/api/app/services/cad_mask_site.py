@@ -8,6 +8,7 @@ import math
 import statistics
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Literal
 from uuid import UUID
 
@@ -49,6 +50,7 @@ class Projection:
     common_axes: tuple[int, int] | None = None
     residual_mm: float | None = None
     section: MonolithSectionFile | None = None
+    pdf_turn: int = 0  # Из базиса сетки обратно в видимую рамку PDF.
 
 
 @dataclass(frozen=True)
@@ -145,7 +147,29 @@ def visual(x: float, y: float, width: float, height: float, rotation: int) -> tu
     return x, y
 
 
+def projection_page(page: MonolithPageFile) -> MonolithPageFile:
+    """Поворот осей линейного вида независим от /Rotate; меняем лишь базис проекции."""
+    diag = page.diagnostics
+    axes = page.axes
+    if page.sheet.mode != "vector_hatch" or not axes or diag.rotation == axes.rotation_deg:
+        return page
+    if (
+        len(diag.region_candidates) != 1
+        or diag.region_candidates[0].axes != axes
+        or list(diag.region_candidates[0].building_axes.values()) != [axes]
+        or axes.rotation_deg not in (0, 90)
+        or diag.rotation not in (0, 90)
+        or len(diag.page_size_pt) != 2
+    ):
+        return page
+    local = diag.model_copy(
+        update={"rotation": axes.rotation_deg, "page_size_pt": diag.page_size_pt[::-1]}
+    )
+    return page.model_copy(update={"diagnostics": local})
+
+
 def _anchors(page: MonolithPageFile, roi: int, scale: float) -> _Axes:
+    page = projection_page(page)
     diag = page.diagnostics
     width, _ = diag.page_size_pt
     (region,) = (r for r in diag.region_candidates if r.roi == roi)
@@ -196,6 +220,8 @@ def _view(
     *,
     observed: dict[str, _Axes] | None = None,
 ) -> tuple[CadSiteViewRead, _Axes, list[CadMaskVerticalRead]]:
+    pdf_rotation = page.diagnostics.rotation
+    page = projection_page(page)
     roi = int(key.split(".")[1])
     diag = page.diagnostics
     (region,) = (r for r in diag.region_candidates if r.roi == roi)
@@ -249,6 +275,7 @@ def _view(
             else None,
             residual if reference else None,
             section,
+            pdf_rotation - diag.rotation,
         )
     view = CadSiteViewRead(slabs_m=[], verticals_m=[], residual_mm=residual)
     verticals = []
@@ -375,9 +402,14 @@ def project_floors(
     skipped: dict[str, str],
     projections: dict[str, Projection] | None = None,
 ) -> CadSlabPreviewRead | None:
+    from app.services import cad_site_axes, cad_site_passport
+
     pages = {p.page: p for p in document.pages}
     excluded = {key: [reason] for key, reason in skipped.items()}
+    passport = cad_site_passport.collect(document, revision.id, digest, ())
     references: dict[str, _Axes] = {}
+    frames = projections if projections is not None else {}
+    grids: dict[str, dict[str, _Axes]] = {}
     shapes: dict[str, list[cad_slab_preview.Part]] = {}
     verticals: dict[str, list[CadMaskVerticalRead]] = {}
     floors: list[CadSlabFloorRead] = []
@@ -387,6 +419,9 @@ def project_floors(
             continue
         if row.view in excluded:
             continue
+        if issues := passport.plans[row.page].issues:
+            excluded[row.view] = list(issues)
+            continue
         if row.view not in shapes:
             page = pages[row.page]
             try:
@@ -394,7 +429,7 @@ def project_floors(
                     page,
                     row.view,
                     references.get(row.grid),
-                    projections,
+                    frames,
                     document.sections.get(row.grid),
                 )
                 (part,) = view.slabs_m
@@ -407,6 +442,7 @@ def project_floors(
                 excluded[row.view] = ["Не удалось совместить вид по осям и проверить проекцию"]
                 continue
             references.setdefault(row.grid, axes)
+            grids.setdefault(row.grid, {})[row.view] = axes
             shapes[row.view] = view.slabs_m
             verticals[row.view] = items
         floors.append(
@@ -424,11 +460,45 @@ def project_floors(
                 vertical_top_mm=None,
             )
         )
+    # После проекции один из опорных планов разреза мог выпасть.
+    anchors = {(f.grid, f.floor) for f in floors if f.level_source in ("plan", "table")}
+    for floor in floors:
+        if floor.level_source != "section":
+            continue
+        ev = pages[int(floor.view.split(".")[0])].diagnostics.plan_evidence
+        if (
+            not ev
+            or not ev.section
+            or any((floor.grid, n) not in anchors for n in ev.section.anchor_floors)
+        ):
+            excluded[floor.view] = ["Утрачена опора разреза"]
+            shapes.pop(floor.view, None)
+            verticals.pop(floor.view, None)
+    floors = [f for f in floors if f.view not in excluded]
     if not floors:
         return None
-    return cad_slab_preview.floor_preview(
+    preview = cad_slab_preview.floor_preview(
         revision, digest, digest, floors, shapes, verticals, excluded
     )
+    for lo, hi in pairwise(preview.floors):
+        if lo.vertical_top_mm is None:
+            continue
+        if not verticals[lo.view] or passport.intermediate(lo.grid, lo.top_mm, hi.top_mm):
+            lo.vertical_top_mm = None
+            continue
+        if lo.view == hi.view:
+            continue
+        # Обе сетки могли по отдельности пройти относительно опоры, но не друг друга.
+        grid_axes = grids[lo.grid]
+        keys = (next(iter(grid_axes)), lo.view, hi.view)
+        network = cad_site_axes.audit(
+            lo.grid,
+            {key: grid_axes[key] for key in keys},
+            {key: frames[key].offset_mm for key in keys},
+        )
+        if not network.allows(lo.view, hi.view):
+            lo.vertical_top_mm = None
+    return preview
 
 
 async def auto_artifact(storage: ObjectStorage, job: Job, revision_id: UUID, digest: str) -> bytes:

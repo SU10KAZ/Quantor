@@ -40,6 +40,7 @@ _PATHS = {
     "pair_scenes": "trial/pairs/scenes.json",
     "pair_review": "trial/pairs/review.json",
     "layers": "trial/layers.json",
+    "fragments": "trial/fragments.json",
 }
 
 

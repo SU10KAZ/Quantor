@@ -265,9 +265,12 @@ def fit_axis_grid_scale(
     return result
 
 
-def _extract_numeric_labels(page: pymupdf.Page) -> list[Label]:
+def _extract_numeric_labels(
+    page: pymupdf.Page, text_page: pymupdf.TextPage | None = None
+) -> list[Label]:
     labels = []
-    text_page = page.get_textpage(flags=0)
+    if text_page is None:
+        text_page = page.get_textpage(flags=0)
     directions = {
         (block["number"], index): line["dir"]
         for block in text_page.extractDICT()["blocks"]
@@ -313,6 +316,16 @@ def local_control(
     )
 
 
+def labels_tick(word: Label, tick: Control) -> bool:
+    if word.value != tick.value or word.vertical not in (None, tick.vertical):
+        return False
+    mid, track = (word.y, word.x) if tick.vertical else (word.x, word.y)
+    return (
+        abs(mid - (tick.start + tick.end) / 2) <= 1
+        and abs(track - tick.track) <= word.height
+    )
+
+
 def check_ticks(
     ticks: list[Control],
     labels: Sequence[RawLabel],
@@ -326,16 +339,7 @@ def check_ticks(
     words = unique_labels(labels)
     pairs: list[Pair] = []
     for tick in ticks:
-        ids = set()
-        for word in words:
-            if word.value != tick.value or word.vertical not in (None, tick.vertical):
-                continue
-            mid, track = (word.y, word.x) if tick.vertical else (word.x, word.y)
-            if (
-                abs(mid - (tick.start + tick.end) / 2) <= 1
-                and abs(track - tick.track) <= word.height
-            ):
-                ids.add(word.text_id)
+        ids = {word.text_id for word in words if labels_tick(word, tick)}
         if len(ids) != 1:
             return {"confirmed": False, "reason": "unlinked_dimension"}
         pairs.append(
@@ -410,6 +414,7 @@ def compute_scales_for_pdf(
                 unconfirmed[str(pno)] = "page_out_of_range"
                 continue
             page = doc[pno - 1]
+            plan = None
             try:
                 linear = line_plans.is_line_plan(page)
                 if linear:
@@ -478,6 +483,10 @@ def compute_scales_for_pdf(
                 "pdf_sha256": pdf_sha256,
             }
             scale_path = out_dir / f"p{pno:04d}_scale.json"
+            if plan is not None:
+                from monolith_line_views import frame
+
+                payload["line_frame"] = frame(plan, pno)
             scale_path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
@@ -494,6 +503,7 @@ def compute_scales_for_pdf(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     parser = argparse.ArgumentParser(description="Расчёт scale.json по сетке осей КР")
     parser.add_argument("--pdf", type=Path, required=True)
     parser.add_argument("--generators-root", type=Path, required=True)

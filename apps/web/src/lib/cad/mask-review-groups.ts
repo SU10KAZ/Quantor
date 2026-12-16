@@ -9,6 +9,7 @@ import { reviewGroups, type ReviewPriority } from './review-groups';
 function cause(el: Element): [ReviewPriority, string] {
   const d = el.details;
   if (d?.reason === 'outside_grid') return [0, 'За границей сетки'];
+  if (d?.dimension_conflict === true) return [2, 'Грань совпала с размерной линией'];
   if (hasLocalGap(el)) return [2, 'Зазор у капители'];
   if (d?.state === 'ambiguous_intersection') return [2, 'Пересечение зон'];
   if (el.element_class === 'unresolved_zone') return [2, 'Спорная толщина'];

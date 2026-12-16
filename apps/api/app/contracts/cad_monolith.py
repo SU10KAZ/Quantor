@@ -251,6 +251,16 @@ class MonolithSectionProof(BaseModel):
     )
 
 
+class MonolithLineRow(BaseModel):
+    """Видимые pt: подпись отметки и соседние номера этажей одной строки."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    top_mm: int = Field(strict=True, ge=-999999, le=999999)
+    bounds_pt: tuple[float, float, float, float]
+    labels: list[tuple[int, tuple[float, float, float, float]]]
+
+
 class MonolithPlanEvidence(BaseModel):
     """Свидетельства отметок, этажей и толщин для одно-видового сеточного плана КР."""
 
@@ -263,6 +273,12 @@ class MonolithPlanEvidence(BaseModel):
     source: Literal["plan", "table", "section"] | None = None
     conflict: bool = False
     section: MonolithSectionProof | None = None
+    labels_pt: list[tuple[float, float, float, float]] = Field(
+        default_factory=list, exclude_if=lambda v: not v
+    )
+    line_rows: list[MonolithLineRow] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda v: not v
+    )
 
     @field_validator("floors", mode="before")
     @classmethod
@@ -339,6 +355,9 @@ class MonolithDiagnosticsFile(BaseModel):
     line_warning: str | None = None
     view_fallback: str | None = None
     axis_series: list[MonolithAxisStudy] = Field(default_factory=list, max_length=64)
+    axis_checks: list[MonolithRegionCandidateFile] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda v: not v
+    )
     directed_roi: int | None = Field(default=None, strict=True, ge=1, le=64)
     slab_frames: MonolithSlabFrames | None = None
     plan_evidence: MonolithPlanEvidence | None = None

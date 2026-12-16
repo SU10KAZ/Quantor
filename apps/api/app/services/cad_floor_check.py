@@ -71,7 +71,7 @@ WITH raw AS MATERIALIZED (
     FROM masks
 )
 SELECT k, area, clipped,
-       ST_AsGeoJSON(ST_Affine(ST_Multi(visible), :sx, 0, 0, :sy, :tx, :ty),12) AS geo,
+        ST_AsGeoJSON(ST_Affine(ST_Multi(visible), :sx, :xy, :yx, :sy, :tx, :ty),12) AS geo,
        stats.*
 FROM projected CROSS JOIN stats
 """)
@@ -250,8 +250,14 @@ async def check(
         raise ValueError("Нет рамки PDF")
     if not await session.scalar(text("SELECT 1 FROM pg_extension WHERE extname='postgis'")):
         raise ValueError("Для контроля сборки требуется PostGIS")
-    # visual() уже применён на входе в сборку. Обратный переход даёт координаты
-    # повёрнутого листа, повторно крутить их в просмотрщике нельзя.
+    # Сначала нормализуем в базисе сетки, затем возвращаемся в видимый PDF.
+    # Для поворота +90° это (1-y, x), для -90° — (y, 1-x).
+    sx, sy, tx, ty = 1000 / width, -1000 / height, -dx / width, dy / height
+    xy = yx = 0.0
+    if projection.pdf_turn == 90:
+        sx, xy, yx, sy, tx, ty = 0.0, -sy, sx, 0.0, 1 - ty, tx
+    elif projection.pdf_turn == -90:
+        sx, xy, yx, sy, tx, ty = 0.0, sy, -sx, 0.0, ty, 1 - tx
     result = await session.execute(
         _CHECK,
         {
@@ -260,10 +266,12 @@ async def check(
             "bottom": (dy - height) / 1000,
             "right": (dx + width) / 1000,
             "top": dy / 1000,
-            "sx": 1000 / width,
-            "sy": -1000 / height,
-            "tx": -dx / width,
-            "ty": dy / height,
+            "sx": sx,
+            "sy": sy,
+            "xy": xy,
+            "yx": yx,
+            "tx": tx,
+            "ty": ty,
         },
     )
     rows = result.all()

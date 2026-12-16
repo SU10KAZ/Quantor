@@ -582,6 +582,8 @@ def check_plan_masks(
         "fragment_plan": "Фрагмент плана: проверьте границы, стыки, проёмы и соседние захватки",
         "unstable_perimeter": "Не найден устойчивый замкнутый периметр плиты",
         "contact_perimeter": "Проверьте периметр плиты по контакту линий и опирание вертикалей",
+        "unscoped_depth": "Проверьте привязку марки толщины за пределами плиты",
+        "ambiguous_plan_title": "Не удалось согласовать заголовок линейного плана со штампом",
     }.get(page.diagnostics.line_warning or "")
     if warning:
         notes.append(warning)
@@ -589,6 +591,8 @@ def check_plan_masks(
         reason = {
             "overlapping_views": "пересекаются рамки планов",
             "missing_axis_line": "не все оси подтверждены линиями",
+            "unassigned_grid": "линии осей найдены, принадлежность сетки корпусу не установлена",
+            "unverified_line_plan": "не удалось повторно проверить линейный план",
             "composite_axis_marks": "составные марки осей: проверьте направления и группы сеток",
             "unconfirmed_scale": "недостаточно размеров для проверки масштаба",
             "ambiguous_scale": "есть несколько несовместимых масштабов",
@@ -598,6 +602,7 @@ def check_plan_masks(
             "no_span_candidates": "нет независимых пролётов по X и Y",
             "insufficient_controls": "недостаточно независимых размерных подписей",
             "shared_grid_dimensions": "одни размеры относятся к нескольким сеткам",
+            "service_dimension": "масштаб не подтверждён без подписей из исключённых областей",
             "unlinked_dimension": "не удалось однозначно связать размер с подписью",
             "reused_dimension": "подпись использована у нескольких размеров",
             "scale_conflict": "размеры противоречат масштабу",
@@ -644,6 +649,13 @@ def check_plan_masks(
     outside = sum(e.details.get("outside") is True for e in page.elements)
     if outside:
         notes.append(f"Проверьте вертикали за краем плиты: {outside}")
+    if (
+        not plans
+        and page.sheet.mode == "vector_hatch"
+        and page.diagnostics.view_scales
+        and len(page.diagnostics.region_candidates) == 1
+    ):
+        plans = [page.diagnostics.region_candidates[0].bounds_norm]
     if not plans:
         notes.append("Обработка целого листа: проверьте границы плана")
     views = page.diagnostics.region_candidates

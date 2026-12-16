@@ -790,6 +790,30 @@ def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -
     scales = page.diagnostics.view_scales
     views = page.diagnostics.region_candidates
     directed = page.diagnostics.directed_roi
+    checks = page.diagnostics.axis_checks
+    if checks:
+        if (
+            not local
+            or views
+            or scales
+            or directed is not None
+            or page.diagnostics.view_fallback not in {"unassigned_grid", "missing_axis_line"}
+            or len(checks) != len(local.diagnostics.region_candidates)
+        ):
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Отдельная проверка не совпадает с видами")
+        for before, after in zip(local.diagnostics.region_candidates, checks, strict=True):
+            if before == after:
+                continue
+            axes = before.axes
+            if (
+                not axes
+                or before.marker_warnings
+                or before.building_axes
+                or before.line_confirmed_marks
+                or not set(after.line_confirmed_marks) <= axes.x_pt.keys() | axes.y_pt.keys()
+                or after.model_copy(update={"line_confirmed_marks": []}) != before
+            ):
+                raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Изменились оси исходного вида")
     if not scales and not views and directed is None:
         return
     keys = {f"{v.roi}.{key}" for v in views for key in v.building_axes}
@@ -826,6 +850,86 @@ def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -
     single = len(views) == len(keys) == 1
     if page.scale != (next(iter(scales.values())) if single else None):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверный общий масштаб листа КР")
+
+
+def _line_pages(
+    document: MonolithPagesFile, contexts: Mapping[int, SheetRegionContext]
+) -> dict[int, MonolithPageFile]:
+    """Резерв только без контекста ROI. Маски и масштаб уже выданы общим проходом."""
+    return {
+        p.page: p
+        for p in document.pages
+        if p.status == "ok"
+        and p.sheet.kind == "combined"
+        and p.sheet.mode == "vector_hatch"
+        and p.elements
+        and p.axes
+        and p.scale
+        and p.scale.confirmed
+        and p.scale.source == "axis_grid"
+        and p.scale.engine_status == _ACCEPTED_SCALE_STATUS
+        and not p.diagnostics.line_warning
+        and not p.diagnostics.view_fallback
+        and not p.diagnostics.region_candidates
+        and not p.diagnostics.view_scales
+        and not p.diagnostics.plan_evidence
+        and p.diagnostics.directed_roi is None
+        and not (
+            (ctx := contexts.get(p.page)) and (ctx.plan_regions_norm or ctx.exclude_regions_norm)
+        )
+    }
+
+
+def _check_line_view(page: MonolithPageFile, original: MonolithPageFile) -> None:
+    """Новый вид может уточнить заголовок и Z, но не контуры, оси и масштаб."""
+    diag = page.diagnostics
+    axes = original.axes
+    if (
+        not axes
+        or page.page != original.page
+        or page.status != original.status
+        or page.sheet.mode != original.sheet.mode
+        or page.sheet.kind != original.sheet.kind
+        or page.sheet.title_elevations != original.sheet.title_elevations
+        or diag.vertical_classes != original.diagnostics.vertical_classes
+        or page.axes != axes
+        or page.scale != original.scale
+        or page.totals != original.totals
+        or diag.window_pt != original.diagnostics.window_pt
+        or diag.axis_checks
+        or diag.directed_roi is not None
+        or diag.rotation != original.diagnostics.rotation
+        or diag.page_size_pt != original.diagnostics.page_size_pt
+        or len(page.elements) != len(original.elements)
+        or any(
+            a.model_copy(update={"details": b.details}) != b
+            or a.details != (b.details | {"roi": 1} if diag.region_candidates else b.details)
+            for a, b in zip(page.elements, original.elements, strict=True)
+        )
+    ):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Изменился исходный линейный план")
+    if not diag.region_candidates and not diag.view_scales and not diag.plan_evidence:
+        return
+    if len(diag.region_candidates) != 1:
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначный линейный вид")
+    region = diag.region_candidates[0]
+    grid = next(iter(region.building_axes), "")
+    x, y, right, bottom = region.bounds_norm
+    if (
+        region.roi != 1
+        or not (0 <= x < right <= 1 and 0 <= y < bottom <= 1)
+        or not re.fullmatch(r"\d{1,3}", grid)
+        or not all(re.fullmatch(rf"{grid}[/.]\d+", name) for name in axes.x_pt)
+        or not all(re.fullmatch(rf"{grid}[/.][А-ЯA-Z]", name) for name in axes.y_pt)
+        or region.axes != axes
+        or list(region.building_axes.values()) != [axes]
+        or region.marker_warnings
+        or set(region.line_confirmed_marks) != axes.x_pt.keys() | axes.y_pt.keys()
+        or any(e.details.get("roi") != 1 for e in page.elements)
+    ):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Сетка не совпадает с линейным планом")
+    if diag.view_scales != {f"1.{grid}": original.scale} or diag.view_fallback:
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Масштаб не совпадает с линейным планом")
 
 
 def _sync_auto_masks(out_dir: Path, document: MonolithPagesFile) -> dict[str, object]:
@@ -1504,7 +1608,8 @@ async def execute_cad_monolith(
             if not document.pages:
                 raise CadError(ErrorCode.CAD_ENGINE_FAILED, "В PDF не найдены планы конструкций КР")
             generators = cad_pins.generators_root(settings)
-            if region_pages and generators is not None:
+            linear = _line_pages(document, region_contexts)
+            if (region_pages or linear) and generators is not None:
                 # Входом служат только проверенные локальные сетки этой попытки.
                 # Новый файл заменяет результат целиком, не суммируется с ним.
                 view_dir = attempt_dir / "view_masks"
@@ -1536,8 +1641,21 @@ async def execute_cad_monolith(
                         str(generators),
                         "--masks",
                         str(original),
-                        "--axes",
-                        str(out_dir / "monolith_region_axes.json"),
+                        *(
+                            ["--axes", str(out_dir / "monolith_region_axes.json")]
+                            if region_pages
+                            else []
+                        ),
+                        *(
+                            [
+                                "--line-pages",
+                                *map(str, sorted(linear)),
+                                "--line-scales",
+                                str(attempt_dir / "in" / "axis_scales"),
+                            ]
+                            if linear
+                            else []
+                        ),
                         "--exclusions",
                         str(excluded),
                         "--out",
@@ -1566,11 +1684,14 @@ async def execute_cad_monolith(
                 finish_phase("view_masks")
                 if not await _still_owned(session, job, owner, attempt):
                     return job
-            if roi_document is not None:
+            if roi_document is not None or linear:
                 # При неудаче общего поиска сетки CLI может вернуть только причину
                 # отказа. Взять размер из прохода по областям того же PDF.
-                by_page = {p.page: p for p in roi_document.pages}
+                by_page = {p.page: p for p in roi_document.pages} if roi_document else {}
                 for item in document.pages:
+                    if item.page in linear:
+                        _check_line_view(item, linear[item.page])
+                        continue
                     _check_view_scales(item, by_page.get(item.page))
                     if item.page in by_page and not item.diagnostics.page_size_pt:
                         local = by_page[item.page].diagnostics
@@ -1701,6 +1822,18 @@ async def execute_cad_monolith(
     }
     if stage_mode == "auto_masks":
         result["model_pages"] = sorted(model_pages)
+        # У линейных планов нет Region и отдельного файла monolith_region_axes.
+        result["line_view_pages"] = sorted(
+            p.page
+            for p in document.pages
+            if p.page in model_pages
+            and p.sheet.mode == "vector_hatch"
+            and p.diagnostics.view_scales
+            and not p.diagnostics.line_warning
+            and (ev := p.diagnostics.plan_evidence)
+            and not ev.conflict
+            and ev.line_rows
+        )
         result["legacy_view_pages"] = job.payload.get("legacy_view_pages", [])
     if axes_execution is not None:
         result["axes_execution"] = axes_execution

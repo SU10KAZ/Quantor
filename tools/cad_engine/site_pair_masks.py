@@ -104,7 +104,8 @@ def _parity(items: list[tuple[object, ...]]) -> BaseGeometry:
     for item in items:
         if item[0] == "re" and isinstance(item[1], pymupdf.Rect):
             rect = item[1]
-            rings.append(list(box(*rect).exterior.coords))
+            outline = box(rect.x0, rect.y0, rect.x1, rect.y1)
+            rings.append([(x, y) for x, y in outline.exterior.coords])
         elif (
             item[0] == "l"
             and isinstance(item[1], pymupdf.Point)
@@ -241,7 +242,7 @@ def _view(
         raise ValueError("invalid_projection")
     frame = Frame(src["size_pt"], src["offset_mm"], k, src["bounds"], page.rotation)
     clip = pymupdf.Rect(window(page, frame.bounds))
-    region = box(*clip)
+    region = box(clip.x0, clip.y0, clip.x1, clip.y1)
     groups: dict[int, list[BaseGeometry]] = defaultdict(list)
     for gray, shape in paints:
         if shape.intersects(region):
@@ -623,7 +624,7 @@ def _roof_parts(
         src["size_pt"], src["offset_mm"], src["mm_per_pt"], src["bounds"], page.rotation
     )
     clip = pymupdf.Rect(window(page, frame.bounds))
-    region = box(*clip)
+    region = box(clip.x0, clip.y0, clip.x1, clip.y1)
     words = [
         ((x + u) / 2, (y + v) / 2, text)
         for x, y, u, v, text, *_ in page.get_text("words", clip=clip)
@@ -645,6 +646,32 @@ def _roof_parts(
             }
         )
     return result
+
+
+def _chain_hold(
+    chains: dict[int, list[dict[str, int | float]]],
+    lower: Pair,
+    upper: Pair,
+    depth: int,
+) -> dict[str, object] | None:
+    """Равный шаг не делает разные чистые высоты взаимозаменяемыми."""
+    step = upper["top_mm"] - lower["top_mm"]
+    evidence = [
+        {"page": page, **c}
+        for page, group in sorted(chains.items())
+        for c in group
+        if c["floor"] == lower["floor"]
+        and c["mark_mm"] == lower["top_mm"]
+        and c["short_mm"] + c["long_mm"] == step
+    ]
+    if all(c["short_mm"] == depth for c in evidence):
+        return None
+    return {
+        "after_floor": lower["floor"],
+        "reason": "section_depth_conflict",
+        "plan_mm": depth,
+        "chains": evidence,
+    }
 
 
 def build(pdf: pymupdf.Document, request: Request) -> dict[str, object]:
@@ -870,6 +897,11 @@ def build(pdf: pymupdf.Document, request: Request) -> dict[str, object]:
             depth = levels[i + 1]["thickness_mm"]
             if type(depth) is not int:
                 raise ValueError("missing_depth")
+            conflict = _chain_hold(chains, a, b, depth)
+            if conflict:
+                held.append(conflict)
+                levels[i]["note"] = "Высота не задана: размеры на разрезе расходятся с планом."
+                continue
             levels[i]["vertical_top_mm"] = b["top_mm"] - depth
     used = {key for r in rows for key in (r["slab_view"], r["vertical_view"])}
     scene = {

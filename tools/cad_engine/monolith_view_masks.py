@@ -22,8 +22,10 @@ if TYPE_CHECKING:
     from cad_monolith.plan_evidence import Line
     from cad_monolith.plan_masks import Layers, MaskProfile
     from cad_monolith.scale import ScaleInfo
-    from monolith_axis_scale import RawLabel
+    from monolith_axis_scale import Label, RawLabel, Window
+    from monolith_layers import Dimension
     from monolith_levels import SectionCandidate
+    from shapely.geometry import Polygon
 
 
 class Grid(TypedDict):
@@ -114,6 +116,91 @@ def fit(
         claimed.update(ids)
     scale = ScaleInfo("confirmed", k, source, "dimension_checks_passed", None)
     return scale, {**evidence, **scale.out()}
+
+
+def _plan_scale(
+    grid: Grid,
+    labels: list[Label],
+    printed: list[int],
+    ticks: list[Control],
+    exclude: list[Window],
+    view: str,
+    building: str,
+    claimed: set[str],
+) -> tuple[ScaleInfo, dict[str, object]]:
+    """Штамп и таблица не могут доказывать масштаб. Конфликты проверяем до отбора."""
+    import monolith_axis_scale as engine
+
+    def inside(x: float, y: float) -> bool:
+        return any(a <= x <= u and b <= y <= v for a, b, u, v in exclude)
+
+    def solve(
+        words: list[Label], bars: list[Control], used: set[str]
+    ) -> tuple[ScaleInfo, dict[str, object]]:
+        return fit(
+            list(grid["x_pt"].values()),
+            list(grid["y_pt"].values()),
+            grid["rotation_deg"],
+            words,
+            printed,
+            bars,
+            view=view,
+            grid=building or "primary",
+            claimed=used,
+        )
+
+    local = [word for word in labels if not inside(word.x, word.y)]
+    if len(local) == len(labels):
+        return solve(labels, ticks, claimed)
+    full, proof = solve(labels, ticks, claimed.copy())
+    # Удаляем вместе с подписью её размер. Не перепривязываем засечки к соседнему числу.
+    omitted = [word for word in labels if inside(word.x, word.y)]
+    bars = [
+        tick for tick in ticks if not any(engine.labels_tick(w, tick) for w in omitted)
+    ]
+    try:
+        scale, result = solve(local, bars, claimed)
+    except ScaleError as exc:
+        raise ScaleError(
+            "service_dimension", {"full": proof, "plan": exc.evidence}
+        ) from exc
+    if (
+        full.mm_per_pt is None
+        or scale.mm_per_pt is None
+        or not engine._agree(full.mm_per_pt, scale.mm_per_pt)
+    ):
+        raise ScaleError("service_dimension", {"full": proof, "plan": result})
+    return scale, {**result, "excluded_labels": len(omitted)}
+
+
+def _check_edges(
+    proof: dict[str, object], shape: Polygon, edges: dict[str, list[Dimension]]
+) -> dict[str, object]:
+    """Не выдавать размерную линию за независимое подтверждение грани проёма."""
+    hits = proof.get("edges")
+    if not edges or not isinstance(hits, list):
+        return proof
+    conflicts = []
+    coords = shape.exterior.coords
+    for hit in hits:
+        side = hit["side"]
+        for bar in edges.get(hit["primitive"], []):
+            x, _, u, _ = bar.segment
+            axis = int(x == u)
+            a, b = sorted((coords[side][axis], coords[side + 1][axis]))
+            lo, hi = bar.segment[axis::2]
+            if min(b, hi) > max(a, lo):
+                conflicts.append({**hit, "segment_pt": bar.segment, "value": bar.value})
+                break
+    if not conflicts:
+        return proof
+    return {
+        **proof,
+        "dimension_edges": conflicts,
+        "edge_match": False,
+        "source_ring_pt": None,
+        "suggestion": "review",
+    }
 
 
 def window(
@@ -211,12 +298,14 @@ def directed_view(
     )
 
 
-def _lines_of(page: pymupdf.Page) -> list[Line]:
+def _lines_of(
+    page: pymupdf.Page, text_page: pymupdf.TextPage | None = None
+) -> list[Line]:
     import pymupdf
     from cad_monolith.plan_evidence import Line
 
     result: list[Line] = []
-    for block in page.get_text("dict", flags=0)["blocks"]:
+    for block in page.get_text("dict", flags=0, textpage=text_page)["blocks"]:
         for line in block.get("lines", []):
             text = "".join(span["text"] for span in line["spans"]).strip()
             rect = pymupdf.Rect(line["bbox"]) * page.rotation_matrix
@@ -297,9 +386,9 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
+    from monolith_layers import dimension_edges, dimensions
     from monolith_levels import section_candidate
     from shapely import box, union_all
-    from shapely.geometry import Polygon
 
     windows = [window(page, v["bounds_norm"]) for v in views]
     # Область без сетки сохраняется в диагностике, но масок не порождает.
@@ -311,7 +400,8 @@ def process(
     if any(box(*a).intersection(box(*b)).area > 0 for a, b in combinations(active, 2)):
         raise ValueError("overlapping_views")
     exclude = [window(page, bounds) for bounds in exclusions]
-    words = engine._extract_numeric_labels(page)
+    text_page = page.get_textpage(flags=0) if active else None
+    words = engine._extract_numeric_labels(page, text_page) if active else []
     items: list[dict[str, object]] = []
     counts: Counter[str] = Counter()
     evidence: dict[str, object] = {}
@@ -332,6 +422,7 @@ def process(
     )
     for view, win in zip(views, windows, strict=True):
         axes = view["axes"]
+        bars: list[Dimension] = []
         view_scale_k: float | None = None
         if axes is None:
             if (
@@ -381,16 +472,15 @@ def process(
                 if ticks is None:
                     ticks = controls(page, win)
                 x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
-                scale, check = fit(
-                    x,
-                    y,
-                    grid["rotation_deg"],
+                scale, check = _plan_scale(
+                    grid,
                     labels,
                     printed,
                     ticks,
-                    view=str(view["roi"]),
-                    grid=building or "primary",
-                    claimed=claimed,
+                    exclude,
+                    str(view["roi"]),
+                    building,
+                    claimed,
                 )
                 key = f"{view['roi']}.{building}" if building else str(view["roi"])
                 evidence[key] = check
@@ -399,6 +489,8 @@ def process(
                     x, y = y, x
                 boxes.append((min(x), min(y), max(x), max(y)))
             # Общую плиту над несколькими сетками обрабатываем ровно один раз.
+            if ticks and scales[0].mm_per_pt is not None:
+                bars = dimensions(ticks, scales[0].mm_per_pt)
             layers = extract(
                 pdf, page, win, exclude, boxes, scales, kind, params, profile
             )
@@ -412,8 +504,16 @@ def process(
             if len(views) == 1 and len(grids) == 1:
                 single_scale = scales[0].out()
         sources.add(layers.source)
+        proofs = getattr(layers, "evidence", {})
+        edges = dimension_edges(
+            page,
+            win,
+            bars,
+            {hit["primitive"] for proof in proofs.values() for hit in proof["edges"]},
+        )
         profiles[str(view["roi"])] = {
             "source": layers.source,
+            "dimension_segments": len(bars),
             "profile": asdict(profile),
             "raster": getattr(layers, "raster_stats", {}),
         }
@@ -448,7 +548,7 @@ def process(
                 (ex0 * w, ey0 * h, ex1 * w, ey1 * h)
                 for ex0, ey0, ex1, ey1 in exclusions
             ]
-            lines = _lines_of(page)
+            lines = _lines_of(page, text_page)
             tags = slab_tags(lines, plan_visual, excl_visual)
             fl = floors(title)
             thickness_mm = sorted({t.thickness_mm for t in tags})
@@ -552,8 +652,11 @@ def process(
                 if shape.is_empty or not shape.is_valid:
                     raise ValueError("invalid_polygon")
                 details: dict[str, object] = {"index": index, "roi": view["roi"]}
-                proof = getattr(layers, "evidence", {}).get(f"{key}-{index}")
+                proof = proofs.get(f"{key}-{index}")
                 if proof:
+                    proof = _check_edges(proof, shape, edges)
+                    if proof.get("dimension_edges"):
+                        details["dimension_conflict"] = True
                     details["primitive_review"] = proof
                     details["primitive_suggestion"] = proof["suggestion"]
                 if roof:
@@ -654,8 +757,11 @@ def section_grids(views: list[View]) -> dict[str, set[str]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    for name in ("pdf", "generators", "params", "masks", "axes", "exclusions", "out"):
+    for name in ("pdf", "generators", "params", "masks", "exclusions", "out"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--axes", type=Path)
+    parser.add_argument("--line-pages", type=int, nargs="+", default=[])
+    parser.add_argument("--line-scales", type=Path)
     parser.add_argument("--legacy-pages", type=int, nargs="*", default=[])
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
@@ -666,15 +772,16 @@ def main() -> None:
     import monolith_axis_scale as engine
     import monolith_axis_series as series
     import pymupdf
-    from cad_monolith import line_plans
+    from cad_monolith import line_plans, page_cache
     from cad_monolith.params import load_params
     from cad_monolith.profile import apply_profile
     from monolith_levels import check_sections
+    from monolith_line_views import bind, cached_frame, checked_axes
     from shapely.errors import ShapelyError
 
     params, profile = apply_profile(load_params(args.params), args.profile)
-    axes = json.loads(args.axes.read_bytes())
     masks = json.loads(args.masks.read_bytes())
+    axes = json.loads(args.axes.read_bytes()) if args.axes else {**masks, "pages": []}
     if masks.get("volume_profile") != (profile.out() if profile else None):
         raise ValueError("different_volume_profile")
     exclusions = json.loads(args.exclusions.read_bytes())
@@ -689,6 +796,33 @@ def main() -> None:
     candidates: dict[int, SectionCandidate] = {}
     anchors: dict[str, dict[int, list[int]]] = {}
     with pymupdf.open(args.pdf) as pdf:
+        if set(args.line_pages).intersection(p["page"] for p in axes["pages"]):
+            raise ValueError("ambiguous_line_scope")
+        for n in args.line_pages:
+            page = pdf[n - 1]
+            row = pages[n]
+            # При отказе оставляем исходные маски без частичной привязки.
+            candidate_row = {
+                **row,
+                "sheet": row["sheet"].copy(),
+                "diagnostics": row["diagnostics"].copy(),
+                "elements": [
+                    {**e, "details": e["details"].copy()} for e in row["elements"]
+                ],
+            }
+            try:
+                frame = cached_frame(args.line_scales, row, digest)
+                bind(page, candidate_row, params, _lines_of(page), frame)
+            except (
+                ArithmeticError,
+                ValueError,
+                ShapelyError,
+                RuntimeError,
+                LookupError,
+            ):
+                row["diagnostics"]["view_fallback"] = "unverified_line_plan"
+            else:
+                pages[n] = candidate_row
         for record in axes["pages"]:
             n = record["page"]
             page = pdf[n - 1]
@@ -708,7 +842,7 @@ def main() -> None:
                 and original["status"] == "sheet_kind_unknown"
                 and not original["elements"]
             ):
-                fallback = slab_title(page.get_text())
+                fallback = slab_title(page_cache.text(page))
                 if fallback:
                     sheet = {**sheet, "kind": fallback[0], "title": fallback[1]}
             try:
@@ -729,6 +863,19 @@ def main() -> None:
                 )
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
                 reason = str(error)[:100]
+                if reason == "missing_axis_line":
+                    # Локальная сетка не даёт права заменять маски всего листа.
+                    checked = checked_axes(page, params, diag["region_candidates"])
+                    if checked:
+                        original["diagnostics"]["axis_checks"] = checked
+                        if all(
+                            v["axes"]
+                            and not v["building_axes"]
+                            and (v["axes"]["x_pt"].keys() | v["axes"]["y_pt"].keys())
+                            == set(v.get("line_confirmed_marks", []))
+                            for v in checked
+                        ):
+                            reason = "unassigned_grid"
                 if isinstance(error, ScaleError):
                     original["diagnostics"]["scale_rejection"] = error.evidence
                     if reason not in engine.MISSING_EVIDENCE:
@@ -742,7 +889,7 @@ def main() -> None:
                 if (
                     reason == "no_view_masks"
                     and not original["elements"]
-                    and composite_marks(page.get_text())
+                    and composite_marks(page_cache.text(page))
                 ):
                     reason = "composite_axis_marks"
                     # Лист без классификации мог не получить геометрию в первом проходе.

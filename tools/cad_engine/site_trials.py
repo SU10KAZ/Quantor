@@ -8,6 +8,7 @@ import json
 import time
 from pathlib import Path
 
+import site_fragments
 import site_layers
 import site_pair_masks
 from site_contacts_check import check
@@ -62,6 +63,19 @@ def trial(
             result["pairs"] = "processed"
         else:
             result["pairs"] = "missing_pdf"
+    elif (
+        not scenes
+        and data.get("passport", {}).get("series_views")
+        and digest in pdfs
+        and snapshot in masks
+    ):
+        result["fragment_pages"] = site_fragments.run(
+            pdfs[digest],
+            report.with_name("passport.json"),
+            digest,
+            snapshot,
+            out / "fragments.json",
+        )
     if layers:
         if digest not in pdfs:
             result["layers"] = "missing_pdf"

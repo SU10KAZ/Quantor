@@ -186,6 +186,8 @@ async def _intervals(
     rows = []
     for f in preview.floors:
         upper = levels.get((f.grid, f.floor + 1))
+        if gross_only and upper and f.vertical_top_mm != upper.top_mm - upper.thickness_mm:
+            upper = None
         own = sections[f.view, f.view]
         gap = gross = overlap = net = other = None
         if upper:

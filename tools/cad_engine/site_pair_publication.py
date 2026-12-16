@@ -131,9 +131,16 @@ def height_sources(
                 if len(pairs) > 1:
                     text += " — неоднозначно"
             notes.append(text)
+        conflict = len(heights) > 1
         for held in review["held"]:
             if held.get("after_floor") != n:
                 continue
+            if held.get("reason") == "section_depth_conflict":
+                conflict = True
+                pages.update(c["page"] for c in held["chains"])
+                notes.append(
+                    f"В плане {held['plan_mm']} мм. Размеры разреза требуют локальной привязки."
+                )
             for page in held.get("pages", []):
                 caption = plans[str(page)].get("schedule")
                 if caption and caption["target"] == page:
@@ -141,7 +148,7 @@ def height_sources(
                     notes.append(f"Ведомость PDF {caption['page']}: {caption['quote']}")
         sources[f"{lo['slab_view']}:{a}"] = {
             "next_top_mm": b,
-            "matched": scheduled == {a, b} and bool(sections),
+            "matched": scheduled == {a, b} and bool(sections) and not conflict,
             "clear_mm": sorted(heights),
             "pages": sorted(pages),
             "notes": list(dict.fromkeys(notes)),

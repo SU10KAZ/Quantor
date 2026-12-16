@@ -150,7 +150,11 @@ def special_levels(book: Register, key: str, rows: list[Storey]) -> None:
 
 
 def documents(
-    book: Register, passport: dict, review: dict, with_elements: set[int]
+    book: Register,
+    passport: dict,
+    review: dict,
+    with_elements: set[int],
+    recovered: set[int] | None = None,
 ) -> None:
     book.context = {
         name: passport[name]
@@ -170,14 +174,31 @@ def documents(
         reason = held.get(n, plan["excluded"])
         if plan["kind"] or plan["axes"]:
             plan_pages.add(n)
-        missing = n not in covered and reason and n in plan_pages
+        missing = (
+            n not in covered
+            and reason
+            and n in plan_pages
+            and not (recovered and n in recovered)
+        )
         if not (missing or plan["issues"]):
             continue
         key = f"document:{n}"
         book.view(key, n, ", ".join(plan["grids"]), plan["marks_mm"])
-        book.views[key]["data"]["titles"] = [
-            s["title"] for s in plan["axes"] if s["title"]
-        ]
+        titles = [s["title"] for s in plan["axes"] if s["title"]]
+        if plan["issues"]:
+            # В паспорте есть только виды с сеткой: показать также исходные заголовки
+            # без сетки. Они не подтверждают привязку к уровню.
+            page = book.sheet(n)
+            for text, (x, y, _, _) in lines(page):
+                if (
+                    y < page.rect.height * 0.9
+                    and re.match(
+                        r"^(?:Схема расположени[ея]|Фрагмент плит)", text, re.IGNORECASE
+                    )
+                    and not any(t.startswith(text) for t in titles)
+                ):
+                    titles.append(f"PDF ({x:.0f}, {y:.0f} pt), без привязки: {text}")
+        book.views[key]["data"]["titles"] = titles
         for index, issue in enumerate(plan["issues"]):
             book.add(key, "passport", issue, target=str(index))
         if missing:
@@ -202,12 +223,17 @@ def documents(
     if not book.checks["plan_views"]:
         # Адрес сигнала — первый план без элементов, не случайная запись
         # паспорта (часто это обложка или общие данные).
-        empty = plan_pages - with_elements
+        empty = plan_pages - with_elements - (recovered or set())
         n = min(empty or plan_pages or {int(k) for k in passport["plans"]} or {1})
         key = f"volume:{n}"
         book.view(key, n, "", [])
         if not plan_pages:
             detail = "Назначение тома не установлено: в срезе нет опознанных планов или сеток"
+        elif recovered:
+            detail = (
+                f"Листов с отдельными контурами на проверку: {len(recovered)}. "
+                "Без общей привязки и уровней 3D."
+            )
         elif empty == plan_pages:
             detail = (
                 f"На всех листах с признаками плана ({len(empty)}) отсутствуют элементы"

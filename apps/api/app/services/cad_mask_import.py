@@ -376,7 +376,7 @@ async def building(
     seen: set[UUID] = set()
     preview = None
     site = None
-    automatic: tuple[Job, DocumentRevision, CadMaskSourceRead] | None = None
+    automatic: list[tuple[Job, DocumentRevision, CadMaskSourceRead]] = []
     for job in snapshots:
         revision_id = UUID(job.payload["revision_id"])
         if revision_id in seen:
@@ -421,8 +421,8 @@ async def building(
             except StorageUnavailableError as exc:
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
         sha = None if auto else result.get("slabs_sha256")
-        if auto and automatic is None and result.get("region_supported_pages"):
-            automatic = job, revision, sources[-1]
+        if auto and (result.get("region_supported_pages") or result.get("line_view_pages")):
+            automatic.append((job, revision, sources[-1]))
         raw = None
         if preview is None and isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha):
             preview = await cad_slab_preview.read(storage, project, revision, sha)
@@ -448,13 +448,27 @@ async def building(
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     # Приоритет у среза с привязками. Для автоматической сборки берём один
     # актуальный том, без склейки одинаковых номеров этажей разных ревизий.
-    if preview is None and automatic is not None:
-        job, revision, source = automatic
+    for job, revision, source in automatic:
+        if preview is not None:
+            break
+        # Не переносим привязки из тома, в котором не собрался ни один этаж.
+        frames: dict[str, cad_mask_site.Projection] = {}
+        checks: dict[str, cad_mask_site.PlanCheck] = {}
         try:
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
             preview = await asyncio.to_thread(
-                cad_mask_site.automatic_floors, data, revision, source, projections, plans
+                cad_mask_site.automatic_floors,
+                data,
+                revision,
+                source,
+                frames if projections is not None else None,
+                checks if plans is not None else None,
             )
+            if preview is not None:
+                if projections is not None:
+                    projections.update(frames)
+                if plans is not None:
+                    plans.update(checks)
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.
             preview = None

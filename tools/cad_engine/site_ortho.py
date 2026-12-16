@@ -9,6 +9,7 @@ from typing import NotRequired, TypedDict
 
 import numpy as np
 import pymupdf
+from monolith_layers import Dimension
 from monolith_site import geometry, parts, polygons
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw
@@ -130,7 +131,9 @@ def _blocks(mask: Mask, side: int) -> NDArray[np.int64]:
     return tile.sum(axis=(1, 3), dtype=np.int64)
 
 
-def _regions(mask: Mask, side: int, area: pymupdf.IRect, rate: float) -> list[Rect]:
+def _groups(
+    mask: Mask, side: int, area: pymupdf.IRect, rate: float
+) -> list[tuple[Rect, list[tuple[int, int]]]]:
     """Связные области расхождений, без склейки разных концов чертежа."""
     cells = set(zip(*np.nonzero(mask), strict=True))
     groups = []
@@ -145,14 +148,13 @@ def _regions(mask: Mask, side: int, area: pymupdf.IRect, rate: float) -> list[Re
         if len(queue) < 2:
             continue
         ys, xs = zip(*queue, strict=True)
-        groups.append(
-            (
-                float(area.x0 + min(xs) * side) / rate,
-                float(area.y0 + min(ys) * side) / rate,
-                float(area.x0 + (max(xs) + 1) * side) / rate,
-                float(area.y0 + (max(ys) + 1) * side) / rate,
-            )
+        bounds = (
+            float(area.x0 + min(xs) * side) / rate,
+            float(area.y0 + min(ys) * side) / rate,
+            float(area.x0 + (max(xs) + 1) * side) / rate,
+            float(area.y0 + (max(ys) + 1) * side) / rate,
         )
+        groups.append((bounds, queue))
     return sorted(groups)
 
 
@@ -278,12 +280,37 @@ class Render:
                 {"block_mm": round(side * k / self.rate, 1), "tone": tone},
             )
             for kind, mask in (("pdf_only", missing), ("projection_only", extra))
-            for bounds in _regions(mask, side, self.area, self.rate)
+            for bounds, _ in _groups(mask, side, self.area, self.rate)
         ]
 
 
+def _dimension_mask(render: Render, bars: list[Dimension], axis: int) -> Mask:
+    """Полоса перепада у тонкого штриха. Не продолжаем линии за засечки."""
+    mask = np.zeros_like(render.gray, dtype=np.bool_)
+    pixels = mask.T if axis else mask
+    along, across = render.area.x0, render.area.y0
+    if axis:
+        along, across = across, along
+    for bar in bars:
+        start, end = bar.segment[axis::2]
+        if end <= start:
+            continue
+        track = bar.segment[1 - axis] * render.rate - across
+        a = max(0, math.ceil(start * render.rate - along - 0.5))
+        b = min(pixels.shape[1], math.floor(end * render.rate - along + 0.5))
+        lo = max(0, math.ceil(track - 1.5))
+        hi = min(pixels.shape[0], math.floor(track + 1.5) + 1)
+        if a < b and lo < hi:
+            pixels[lo:hi, a:b] = True
+    return mask
+
+
 def reverse_edges(
-    render: Render, shapes: list[BaseGeometry], scope: BaseGeometry
+    render: Render,
+    shapes: list[BaseGeometry],
+    scope: BaseGeometry,
+    *,
+    bars: list[Dimension] | None = None,
 ) -> list[Delta]:
     """Поиск длинных штрихов PDF без проекции. Текст и оси тоже возможны."""
     area, rate = render.area, render.rate
@@ -301,21 +328,54 @@ def reverse_edges(
     side = max(8, math.ceil(8 * rate))
     gray = render.gray.astype(np.int16)
     cells = np.zeros((area.height // side, area.width // side), dtype=np.bool_)
+    aligned = np.zeros_like(cells)
+    remaining = np.zeros_like(cells)
+
+    h, w = cells.shape
+
+    def lines(mask: Mask, axis: int) -> Mask:
+        blocks = mask[: h * side, : w * side].reshape(h, side, w, side)
+        return blocks.transpose(0, 3, 2, 1) if axis else blocks
+
     for axis in (0, 1):
         strong = (
             np.abs(np.diff(gray, axis=axis, prepend=gray.take([0], axis=axis))) >= 24
         ) & available
-        h, w = cells.shape
-        blocks = strong[: h * side, : w * side].reshape(h, side, w, side)
-        cells |= blocks.sum(axis=3 - 2 * axis).max(axis=1 + axis) >= 0.9 * side
-    return [
-        Delta(
-            "pdf_edge_only",
-            rect,
-            "Штрихи PDF без близкой границы проекции; проверить назначение",
-        )
-        for rect in _regions(cells, side, area, rate)
-    ]
+        blocks = lines(strong, axis)
+        # Render.read ограничивает сторону блока 16 пикселями.
+        counts = blocks.sum(axis=3, dtype=np.uint16)
+        runs = counts >= 0.9 * side
+        cells |= runs.any(axis=1)
+        if bars:
+            # Подмножество короткого штриха не станет длинным. Разделяем только
+            # прошедшие порог строки; поперечные штрихи учитывает другая ось.
+            band = lines(_dimension_mask(render, bars, axis), axis)
+            y, line, x = np.nonzero(runs)
+            matched = (blocks[y, line, x] & band[y, line, x]).sum(axis=1)
+            hit = matched >= 0.9 * side
+            rest = counts[y, line, x] - matched >= 0.9 * side
+            aligned[y[hit], x[hit]] = True
+            remaining[y[rest], x[rest]] = True
+    result = []
+    for rect, group in _groups(cells, side, area, rate):
+        detail = "Штрихи PDF без близкой границы проекции; проверить назначение"
+        evidence: dict[str, int | float | str] | None = None
+        if bars:
+            count = sum(1 for y, x in group if aligned[y, x])
+            if count:
+                mixed = count < len(group) or any(remaining[y, x] for y, x in group)
+                evidence = {
+                    "layer": "mixed" if mixed else "dimension",
+                    "aligned_cells": count,
+                    "cells": len(group),
+                }
+                detail += (
+                    ". Рядом с размером есть другие штрихи"
+                    if mixed
+                    else ". Штрихи совпали с размерной линией"
+                )
+        result.append(Delta("pdf_edge_only", rect, detail, evidence))
+    return result
 
 
 def holes(shape: BaseGeometry) -> list[Polygon]:

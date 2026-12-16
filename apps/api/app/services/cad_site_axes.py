@@ -37,6 +37,11 @@ class Network(BaseModel):
     alternatives_mm: dict[str, dict[str, tuple[float, float]]] = Field(default_factory=dict)
     conflicting_alternatives: list[str] = Field(default_factory=list)
 
+    def allows(self, a: str, b: str) -> bool:
+        if a == b:
+            return a not in self.isolated
+        return any(not edge.issues and {edge.source, edge.target} == {a, b} for edge in self.edges)
+
 
 def _direction(
     src: dict[tuple[str, str], float], dst: dict[tuple[str, str], float]
