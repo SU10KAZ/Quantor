@@ -252,9 +252,9 @@ const groupElements = (
 };
 
 /**
- * Инженерная спецификация обводок монолита КР на вкладке «Лист»:
+ * Инженерная спецификация обводок монолита КР на вкладке «Просмотр»:
  * шапка с метаданными листа, сводная таблица по классам элементов,
- * замечания QA и раскрываемая поэлементная расшифровка.
+ * оси по видам и раскрываемая поэлементная расшифровка.
  */
 export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
   sheet,
@@ -333,10 +333,6 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
             </tbody>
           </table>
         </div>
-      )}
-
-      {sheet.qa_notes.length > 0 && (
-        <p className="m-0 text-xs text-warning">Замечания QA: {sheet.qa_notes.join('; ')}</p>
       )}
 
       {masks?.region_grids?.length ? (

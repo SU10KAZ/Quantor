@@ -89,6 +89,8 @@ interface IUseWorkspaceCadInput {
   enabled: boolean;
   /** Открыта вкладка CAD. */
   active: boolean;
+  /** Профиль читается и принимает щелчки только в открытом инструменте документа. */
+  styleOpen?: boolean;
   /** Значения из адреса рабочей области. */
   tabParam: string | null;
   jobParam: string | null;
@@ -163,6 +165,7 @@ export const useWorkspaceCad = ({
   viewportSize,
   enabled,
   active,
+  styleOpen = false,
   tabParam,
   jobParam,
   viewParam,
@@ -368,8 +371,8 @@ export const useWorkspaceCad = ({
     pageIndex,
     pageSize,
     camera,
-    load: enabled && opened && revisionId !== null,
-    active,
+    load: enabled && active && styleOpen && revisionId !== null && documentId !== null,
+    active: active && styleOpen,
     blocked:
       remarks.capturing ||
       zonesState.capture !== null ||

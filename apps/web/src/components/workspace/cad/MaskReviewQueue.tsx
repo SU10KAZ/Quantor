@@ -23,7 +23,16 @@ const reasons: Readonly<Record<string, string>> = {
   vertical_contact: 'Примыкание к вертикали',
 };
 
-const field = 'min-w-0 max-w-full rounded border border-border bg-surface p-1';
+const field =
+  'min-h-8 min-w-0 max-w-full rounded border border-border bg-surface px-[var(--s-3)] max-md:min-h-[44px]';
+
+const contourLabel = (el: CadMonolithSheetMasksRead['elements'][number]): string => {
+  const parts = [el.id];
+  if (typeof el.details?.mm === 'number') parts.push(`${el.details.mm} мм`);
+  if (el.details?.outside === true) parts.push('вне плиты');
+  if (el.details?.vertical_overlap === true) parts.push('пересечение с вертикалью');
+  return parts.join(' · ');
+};
 
 export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, onFitMask }: Props) {
   const [filter, setFilter] = useState('');
@@ -31,12 +40,14 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   for (const el of masks.elements)
     classes.set(el.element_class, (classes.get(el.element_class) ?? 0) + 1);
   const gaps = masks.elements.filter(hasLocalGap);
+  const canFilter = classes.size > 1 || gaps.length > 0;
   const items =
-    filter === 'gaps'
-      ? gaps
-      : filter
-        ? masks.elements.filter((el) => el.element_class === filter)
-        : masks.elements;
+    !canFilter || !filter
+      ? masks.elements
+      : filter === 'gaps'
+        ? gaps
+        : masks.elements.filter((el) => el.element_class === filter);
+  const firstItem = items[0];
   const at = items.findIndex((el) => el.id === focusId);
   const selected = items[at];
   const links = selected ? maskLinks(selected) : [];
@@ -47,70 +58,88 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   };
   return (
     <>
-      <select
-        aria-label="Группа масок"
-        className={field}
-        value={filter}
-        onChange={(event) => {
-          const key = event.target.value;
-          setFilter(key);
-          const first =
-            key === 'gaps' ? gaps[0] : masks.elements.find((el) => el.element_class === key);
-          choose(first?.id ?? '');
-        }}
-      >
-        <option value="">Все группы ({masks.elements.length})</option>
-        {Array.from(classes, ([key, count]) => (
-          <option key={key} value={key}>
-            {labelForClass(key)} ({count})
-          </option>
-        ))}
-        {gaps.length > 0 && <option value="gaps">Зазоры у капителей ({gaps.length})</option>}
-      </select>
-      <select
-        aria-label="Выделить одну маску"
-        className={field}
-        value={selected?.id ?? ''}
-        onChange={(event) => choose(event.target.value)}
-      >
-        <option value="">Все включённые слои</option>
-        {items.map((el) => (
-          <option key={el.id} value={el.id}>
-            {el.id}
-            {typeof el.details?.mm === 'number' ? ` · ${el.details.mm} мм` : ''}
-            {el.details?.outside === true ? ' · вне плиты' : ''}
-            {el.details?.vertical_overlap === true ? ' · пересечение с вертикалью' : ''}
-          </option>
-        ))}
-      </select>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          compact
-          aria-label="Предыдущая маска"
-          disabled={at <= 0}
-          onClick={() => choose(items[at - 1]!.id)}
+      {canFilter && (
+        <select
+          aria-label="Группа масок"
+          className={field}
+          value={filter}
+          onChange={(event) => {
+            const key = event.target.value;
+            setFilter(key);
+            const first =
+              key === 'gaps' ? gaps[0] : masks.elements.find((el) => el.element_class === key);
+            choose(first?.id ?? '');
+          }}
         >
-          ←
-        </Button>
-        <span className="tabular">
-          {at + 1} / {items.length}
+          <option value="">Все группы ({masks.elements.length})</option>
+          {Array.from(classes, ([key, count]) => (
+            <option key={key} value={key}>
+              {labelForClass(key)} ({count})
+            </option>
+          ))}
+          {gaps.length > 0 && <option value="gaps">Зазоры у капителей ({gaps.length})</option>}
+        </select>
+      )}
+      {items.length > 1 && (
+        <select
+          aria-label="Выделить одну маску"
+          className={field}
+          value={selected?.id ?? ''}
+          onChange={(event) => choose(event.target.value)}
+        >
+          <option value="">Выберите контур</option>
+          {items.map((el) => (
+            <option key={el.id} value={el.id}>
+              {contourLabel(el)}
+            </option>
+          ))}
+        </select>
+      )}
+      {items.length === 1 && firstItem && (
+        <span className="text-muted [overflow-wrap:anywhere]">
+          {labelForClass(firstItem.element_class)} · {contourLabel(firstItem)}
         </span>
-        <Button
-          compact
-          aria-label="Следующая маска"
-          disabled={at + 1 >= items.length}
-          onClick={() => choose(items[at + 1]!.id)}
-        >
-          →
-        </Button>
+      )}
+      <div className="flex flex-wrap items-center gap-[var(--s-2)]">
+        {at === -1 && firstItem ? (
+          <Button compact onClick={() => choose(firstItem.id)}>
+            {items.length === 1 ? 'Показать контур' : `Начать проверку (${items.length})`}
+          </Button>
+        ) : (
+          items.length > 1 && (
+            <>
+              <Button
+                compact
+                aria-label="Предыдущая маска"
+                disabled={at <= 0}
+                onClick={() => choose(items[at - 1]!.id)}
+              >
+                ←
+              </Button>
+              <span className="px-[var(--s-2)] tabular" aria-live="polite">
+                {at + 1} из {items.length}
+              </span>
+              <Button
+                compact
+                aria-label="Следующая маска"
+                disabled={at + 1 >= items.length}
+                onClick={() => choose(items[at + 1]!.id)}
+              >
+                →
+              </Button>
+            </>
+          )
+        )}
         {selected && (
           <Button compact onClick={() => onFitMask?.(selected.id)}>
             К контуру
           </Button>
         )}
-        <Button compact onClick={() => choose('')}>
-          Весь лист
-        </Button>
+        {focusId && (
+          <Button compact onClick={() => choose('')}>
+            Весь лист
+          </Button>
+        )}
       </div>
       {typeof reason === 'string' && Object.hasOwn(reasons, reason) && (
         <span>{reasons[reason]}</span>

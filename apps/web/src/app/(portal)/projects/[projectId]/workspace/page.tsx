@@ -597,6 +597,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     viewportSize,
     enabled: cadOn,
     active: mode === 'cad',
+    styleOpen: cadSideTab === 'style',
     tabParam: searchParams.get('tab'),
     jobParam: cadSelection.job,
     viewParam: cadSelection.view,
@@ -731,11 +732,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   pipeline={pipeline}
                   cadOn={cadOn}
                   convert={cad.side.convert}
-                  openablePanels={openablePanels(
-                    cad.side.view !== null,
-                    cad.side.view?.mep != null,
-                    (cad.side.constructions ?? null) !== null,
-                  )}
+                  openablePanels={openablePanels(cad)}
                   onOpenPanel={setCadSideTab}
                   monolith={cad.side.monolith?.sheet ?? null}
                 />

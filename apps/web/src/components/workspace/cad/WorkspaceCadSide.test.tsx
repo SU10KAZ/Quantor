@@ -353,10 +353,136 @@ describe('WorkspaceCadSide', () => {
     ]);
   });
 
-  it('«Лист»: при переданном монолите с масками отображается таблица «Спецификация обводок»', () => {
-    mount({ state: 'none', job: null, view: null, monolith: MONOLITH });
-    expect(screen.getByRole('table', { name: 'Спецификация обводок' })).toBeInTheDocument();
-    expect(screen.getByText('Лист размечен (монолит КР)')).toBeInTheDocument();
+  it('КР без DXF: проверка, просмотр и зоны не перекрывают друг друга', () => {
+    const onSetStatus = vi.fn();
+    const onToggleLayer = vi.fn();
+    mount({
+      state: 'none',
+      job: null,
+      view: null,
+      zones: ZONES,
+      monolith: {
+        ...MONOLITH,
+        sheet: { ...MONOLITH_SHEET, mask_status: 'needs_review', qa_notes: ['Проверить оси'] },
+        onSetStatus,
+        onToggleLayer,
+      },
+    });
+    expect(tabNames()).toEqual(['Проверка', 'Просмотр', 'Зоны']);
+    expect(screen.getByRole('tabpanel', { name: 'Проверка' })).toHaveTextContent('Проверить оси');
+    expect(screen.getAllByText(/Проверить оси/)).toHaveLength(1);
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'На проверку' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Принять маску' }));
+    expect(onSetStatus).toHaveBeenCalledWith('approved');
+    fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
+    expect(screen.getByRole('table', { name: 'Спецификация обводок' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Принять маску' })).toBeNull();
+    expect(screen.queryByText(/не запускалось/)).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Плиты (1)' }));
+    expect(onToggleLayer).toHaveBeenCalledWith('slab');
+    fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
+    expect(screen.getByText('панель зон')).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+  });
+
+  it('принятый лист открывает просмотр, проверка позволяет вернуть его в работу', () => {
+    const onSetStatus = vi.fn();
+    mount({
+      monolith: {
+        ...MONOLITH,
+        sheet: { ...MONOLITH_SHEET, mask_status: 'approved' },
+        onSetStatus,
+      },
+    });
+    expect(screen.getByRole('tabpanel', { name: 'Просмотр' })).toBeVisible();
+    expect(screen.getByText('панель файлов')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Проверка' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть на проверку' }));
+    expect(onSetStatus).toHaveBeenCalledWith('needs_review');
+  });
+
+  it('после ручного выбора проверки переход к просмотру ждёт подтверждения сервера', () => {
+    const onSideTabChange = vi.fn();
+    const panel = (monolith: IWorkspaceCadMonolith) => (
+      <WorkspaceCadSide
+        state="none"
+        sheetLabel="А-2"
+        loadError={null}
+        onRetry={vi.fn()}
+        job={null}
+        convert={null}
+        viewLoading={false}
+        viewError={null}
+        view={null}
+        monolith={monolith}
+        onSideTabChange={onSideTabChange}
+      />
+    );
+    const { rerender } = render(panel(MONOLITH));
+    fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Проверка' }));
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Лист А-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Принять маску' }));
+    rerender(panel({ ...MONOLITH, updateError: 'нет связи' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('нет связи');
+    expect(onSideTabChange).toHaveBeenLastCalledWith('review');
+    rerender(panel({ ...MONOLITH, sheet: { ...MONOLITH_SHEET, mask_status: 'approved' } }));
+    expect(onSideTabChange).toHaveBeenLastCalledWith('job');
+    expect(screen.getByRole('tabpanel', { name: 'Просмотр' })).toBeVisible();
+  });
+
+  it('один контур: прямой переход без фильтров, черновик замечания переживает просмотр', () => {
+    const onNote = vi.fn();
+    const onFocusMask = vi.fn();
+    const onFitMask = vi.fn();
+    mount({
+      state: 'none',
+      job: null,
+      view: null,
+      monolith: {
+        ...MONOLITH,
+        onNote,
+        onFocusMask,
+        onFitMask,
+        latestJob: {
+          job_id: 'm1',
+          revision_id: 'r1',
+          stage_mode: 'auto_masks',
+          status: 'succeeded',
+          created_at: MONOLITH_SHEET.updated_at,
+          finished_at: MONOLITH_SHEET.updated_at,
+          page_indexes: null,
+          error_code: null,
+          error_message: null,
+          attempt: 1,
+        },
+        masks: {
+          revision_id: 'r1',
+          page_index: 1,
+          sheet_kind: 'horizontal',
+          mask_status: 'ready',
+          page_size_pt: [842, 595],
+          rotation: 0,
+          window_pt: null,
+          elements: [
+            { id: 'm-1', element_class: 'slab', polygons_pt: [], details: { outside: true } },
+          ],
+        },
+      },
+    });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByText(/вне плиты/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Показать контур' }));
+    expect(onFocusMask).toHaveBeenCalledWith('m-1');
+    expect(onFitMask).toHaveBeenCalledWith('m-1');
+    fireEvent.click(screen.getByText('На доработку'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: ' Проверить край ' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Проверка' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить замечание' }));
+    expect(onNote).toHaveBeenCalledWith('Проверить край');
   });
 
   it('панель монолита показывает бейджи Масштаб/Оси и слои axes/plan_roi при ненулевых счётчиках', () => {
@@ -439,15 +565,13 @@ describe('WorkspaceCadSide', () => {
     expect(screen.queryByRole('button', { name: 'Преобразовать лист в CAD' })).toBeNull();
   });
 
-  it('«Лист» с видом: ход, профиль и задания документа свёрнуты, но смонтированы', () => {
+  it('«Лист» с видом: ход свёрнут, инструменты документа не монтируются', () => {
     mount({ style: {} as NonNullable<IWorkspaceCadSideProps['style']>, jobs: JOBS() });
     openSheet();
-    ['Ход преобразования', 'Профиль оформления', 'Задания документа'].forEach((title) =>
-      expect(fold(title)).not.toHaveAttribute('open'),
-    );
+    expect(fold('Ход преобразования')).not.toHaveAttribute('open');
     expect(fold('Ход преобразования')).toHaveTextContent('ход задания j1');
-    expect(fold('Профиль оформления')).toHaveTextContent('панель профиля');
-    expect(fold('Задания документа')).toHaveTextContent('список заданий, выбрано j7');
+    expect(screen.queryByText('панель профиля')).toBeNull();
+    expect(screen.queryByText(/список заданий/)).toBeNull();
   });
 
   it('«Трассы»: реестр стояков передан внутрь раздела', () => {
@@ -536,14 +660,14 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByText('ход задания j1').closest('details')).toBeNull();
   });
 
-  it('задание есть, вида нет: профиль и задания документа свёрнуты под ходом', () => {
+  it('задание есть, вида нет: инструменты документа не загружаются под ходом', () => {
     mount({
       view: null,
       style: {} as NonNullable<IWorkspaceCadSideProps['style']>,
       jobs: JOBS(),
     });
-    expect(fold('Профиль оформления')).not.toHaveAttribute('open');
-    expect(fold('Задания документа')).not.toHaveAttribute('open');
+    expect(screen.queryByText('Профиль оформления')).toBeNull();
+    expect(screen.queryByText('Задания документа')).toBeNull();
   });
 
   it('вид читается: скелетон в разделе «Лист»', () => {
@@ -608,28 +732,28 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByRole('button', { name: 'Посчитать конструкции' })).toBeVisible();
   });
 
-  it('«Задания документа» - блок «Листа»; список с выбранным заданием, выбор уходит наружу', () => {
+  it('история из окна обработки открывает задание и возвращает к листу', () => {
     const onSelectJob = vi.fn();
-    mount({ jobs: JOBS(onSelectJob) });
-    expect(tabNames().at(-1)).toBe('Лист');
-    openSheet();
-    fireEvent.click(screen.getByText('Задания документа'));
+    const onSideTabChange = vi.fn();
+    mount({ jobs: JOBS(onSelectJob), sideTab: 'jobs', onSideTabChange });
+    expect(screen.getByRole('tabpanel', { name: 'Задания документа' })).toBeVisible();
     fireEvent.click(screen.getByText('список заданий, выбрано j7'));
     expect(onSelectJob).toHaveBeenCalledWith('j9');
+    expect(onSideTabChange).toHaveBeenCalledWith('job');
   });
 
-  it('лист без задания: «Задания документа» и профиль - под подсказкой в «Листе»', () => {
+  it('лист без задания: из окна обработки доступен профиль, история не монтируется', () => {
     mount({
       state: 'none',
       job: null,
       view: null,
+      sideTab: 'style',
       style: {} as NonNullable<IWorkspaceCadSideProps['style']>,
       jobs: JOBS(vi.fn(), null),
     });
-    expect(tabNames()).toEqual(['Лист']);
-    expect(screen.getByText('Лист не преобразовывался')).toBeVisible();
-    expect(fold('Профиль оформления')).toHaveTextContent('панель профиля');
-    expect(fold('Задания документа')).toHaveTextContent('список заданий, выбрано ничего');
+    expect(tabNames()).toEqual(['Профиль оформления', 'Лист']);
+    expect(screen.getByText('панель профиля')).toBeVisible();
+    expect(screen.queryByText(/список заданий/)).toBeNull();
   });
 
   it('без jobs и style блоков «Задания документа» и «Профиль оформления» нет', () => {

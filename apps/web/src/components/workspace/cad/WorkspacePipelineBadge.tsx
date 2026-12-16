@@ -174,7 +174,6 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   onOpenPanel,
   monolith = null,
 }) => {
-  const setMode = useWorkspaceStore((state) => state.setMode);
   const scaleTool = useWorkspaceStore((state) => state.tool === 'scale');
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
@@ -222,7 +221,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
           titleId={titleId}
           onClose={close}
           onOpenPanel={(id) => {
-            setMode('cad');
+            useWorkspaceStore.setState({ mode: 'cad', rightCollapsed: false });
             onOpenPanel(id);
             close(false);
           }}

@@ -3,7 +3,6 @@
 import type { FC, ReactNode } from 'react';
 
 import { CadJobDetail } from '@/components/cad/CadJobDetail';
-import { CadJobList } from '@/components/cad/CadJobList';
 import { CadResult } from '@/components/cad/CadResult';
 import { CadFilesSection } from '@/components/cad/viewer/CadFilesSection';
 import { CadScaleSection } from '@/components/cad/viewer/CadScaleSection';
@@ -11,28 +10,14 @@ import { CadViewHeader } from '@/components/cad/viewer/CadViewHeader';
 import { ErrorState, Skeleton } from '@/components/ui';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 
+import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
 import { CadMonolithSheetSpec } from './CadMonolithSheetSpec';
-import { CadStylePanel } from './CadStylePanel';
-import type {
-  IWorkspaceCadLeftProps,
-  IWorkspaceCadMonolith,
+import type { IWorkspaceCadSideProps } from './types';
+
+type IWorkspaceCadSheetTabProps = Pick<
   IWorkspaceCadSideProps,
-} from './types';
-
-/** Список заданий ревизии: выбор задания переводит рабочую область на его лист. */
-export type WorkspaceCadSheetJobs = Pick<
-  IWorkspaceCadLeftProps,
-  'projectId' | 'revisionId' | 'selectedJobId' | 'onSelectJob'
+  'sheetLabel' | 'floorTitle' | 'job' | 'viewLoading' | 'viewError' | 'view' | 'monolith'
 >;
-
-interface IWorkspaceCadSheetTabProps
-  extends Pick<
-    IWorkspaceCadSideProps,
-    'sheetLabel' | 'floorTitle' | 'job' | 'viewLoading' | 'viewError' | 'view' | 'style'
-  > {
-  readonly jobs?: WorkspaceCadSheetJobs | null;
-  readonly monolith?: IWorkspaceCadMonolith | null;
-}
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
 
@@ -44,7 +29,9 @@ interface IFoldProps {
 /** Сворачиваемый блок: содержимое остаётся смонтированным и в свёрнутом виде. */
 const Fold: FC<IFoldProps> = ({ title, children }) => (
   <details className="flex min-w-0 flex-col gap-[var(--s-2)]">
-    <summary className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}>
+    <summary
+      className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}
+    >
       {title}
     </summary>
     <div className="min-w-0 pt-[var(--s-3)]">{children}</div>
@@ -52,9 +39,7 @@ const Fold: FC<IFoldProps> = ({ title, children }) => (
 );
 
 /**
- * Раздел «Лист» правой панели CAD: всё про сам лист и его преобразование - сводка вида, масштаб,
- * файлы, ход преобразования, профиль оформления тома и задания документа. У листа без задания -
- * подсказка о запуске; у идущего или упавшего задания - его ход открыт.
+ * Просмотр листа: слои и спецификация КР, при наличии DXF — сводка, масштаб, файлы и ход.
  */
 export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   sheetLabel,
@@ -63,39 +48,22 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   viewLoading,
   viewError,
   view,
-  style = null,
-  jobs = null,
   monolith = null,
 }) => {
-  const shared = (
+  const monolithSpec = monolith ? (
     <>
-      {style && (
-        <Fold title="Профиль оформления">
-          <CadStylePanel {...style} />
-        </Fold>
-      )}
-      {jobs && (
-        <Fold title="Задания документа">
-          <CadJobList
-            // Ключ по ревизии: список другого документа не переиспользуется.
-            key={jobs.revisionId}
-            projectId={jobs.projectId}
-            revisionId={jobs.revisionId}
-            selectedJobId={jobs.selectedJobId}
-            onSelect={jobs.onSelectJob}
-          />
-        </Fold>
+      <CadMonolithLayers {...monolith} />
+      {monolith.sheet.has_masks ? (
+        <CadMonolithSheetSpec
+          sheet={monolith.sheet}
+          masks={monolith.masks}
+          masksLoading={monolith.masksLoading}
+          masksError={monolith.masksError}
+        />
+      ) : (
+        <CadMonolithPanel {...monolith} />
       )}
     </>
-  );
-
-  const monolithSpec = monolith?.sheet.has_masks ? (
-    <CadMonolithSheetSpec
-      sheet={monolith.sheet}
-      masks={monolith.masks}
-      masksLoading={monolith.masksLoading}
-      masksError={monolith.masksError}
-    />
   ) : null;
 
   if (job === null) {
@@ -115,15 +83,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
               Лист <span className="text-text">{sheetLabel}</span>
             </p>
           )}
-          {monolithSpec ? (
-            <>
-              {monolithSpec}
-              <p className="text-xs text-muted">
-                Преобразование CAD DXF не запускалось — при необходимости запустите через статус
-                вверху справа.
-              </p>
-            </>
-          ) : (
+          {monolithSpec ?? (
             <>
               <p className="text-sm">Лист не преобразовывался</p>
               <p className="text-xs text-muted">
@@ -133,7 +93,6 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
             </>
           )}
         </div>
-        {shared}
       </div>
     );
   }
@@ -169,7 +128,6 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
           />
         )}
         {detail}
-        {shared}
       </div>
     );
   }
@@ -197,7 +155,6 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
         />
       </div>
       <Fold title="Ход преобразования">{detail}</Fold>
-      {shared}
     </div>
   );
 };

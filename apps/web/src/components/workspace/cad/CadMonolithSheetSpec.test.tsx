@@ -71,7 +71,7 @@ const makeMasks = (patch: Partial<CadMonolithSheetMasksRead> = {}): CadMonolithS
 });
 
 describe('CadMonolithSheetSpec', () => {
-  it('отображает шапку с метаданными, сводную таблицу в правильном порядке и QA-замечания', () => {
+  it('отображает шапку и сводную таблицу, замечания остаются в проверке', () => {
     render(<CadMonolithSheetSpec sheet={makeSheet()} />);
 
     expect(screen.getByText('Принят (монолит КР)')).toBeInTheDocument();
@@ -111,7 +111,7 @@ describe('CadMonolithSheetSpec', () => {
     expect(totalCells[1]).toHaveTextContent('19');
     expect(totalCells[2]).toHaveTextContent('—');
 
-    expect(screen.getByText('Замечания QA: Проверить проём у оси Б')).toBeInTheDocument();
+    expect(screen.queryByText(/Проверить проём у оси Б/)).toBeNull();
   });
 
   it('показывает площадь в итоге, если она задана ровно у одного класса', () => {

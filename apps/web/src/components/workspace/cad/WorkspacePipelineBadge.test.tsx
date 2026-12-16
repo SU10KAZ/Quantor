@@ -137,6 +137,21 @@ describe('WorkspacePipelineBadge', () => {
   });
 
   describe('окно обработки', () => {
+    it.each([
+      ['Профиль оформления', 'style'],
+      ['Задания документа', 'jobs'],
+    ])('«%s» открывается из инструментов документа', (label, id) => {
+      useWorkspaceStore.setState({ rightCollapsed: true });
+      const { props } = mount({ openablePanels: [id] });
+      open();
+      fireEvent.click(screen.getByText('Инструменты документа'));
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      expect(props.onOpenPanel).toHaveBeenCalledWith(id);
+      expect(useWorkspaceStore.getState().mode).toBe('cad');
+      expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
+      expect(popover()).toBeNull();
+    });
+
     it('закрыто, пока бейдж не нажат; нажатие открывает окно и переводит фокус в него', () => {
       mount();
       expect(badge()).toHaveAttribute('aria-haspopup', 'dialog');

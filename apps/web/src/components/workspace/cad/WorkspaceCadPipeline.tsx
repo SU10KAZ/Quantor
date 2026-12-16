@@ -20,6 +20,7 @@ import {
 import { queuePositionText } from '@/lib/cad/queue-view';
 
 import type { IWorkspaceCadConvert } from './types';
+import type { IWorkspaceCad } from './useWorkspaceCad';
 import type { IWorkspaceCadPipeline } from './useWorkspaceCadPipeline';
 import { WorkspaceCadConvert } from './WorkspaceCadConvert';
 import { WorkspaceCadWallsRetry } from './WorkspaceCadWallsRetry';
@@ -28,14 +29,12 @@ import { WorkspaceCadWallsRetry } from './WorkspaceCadWallsRetry';
 export const PIPELINE_PANEL_CONSTRUCTIONS = 'constructions';
 export const PIPELINE_PANEL_MEP = 'mep';
 
-/** Разделы правой панели, в которые ведут действия шагов и которые в панели сейчас есть. */
-export const openablePanels = (
-  hasView: boolean,
-  hasMep: boolean,
-  hasConstructions: boolean,
-): string[] => [
-  ...(hasView && hasMep ? [PIPELINE_PANEL_MEP] : []),
-  ...(hasView && hasConstructions ? [PIPELINE_PANEL_CONSTRUCTIONS] : []),
+/** Доступные переходы из обработки листа, включая инструменты документа без готового DXF. */
+export const openablePanels = ({ side, left }: Pick<IWorkspaceCad, 'side' | 'left'>): string[] => [
+  ...(side.view?.mep ? [PIPELINE_PANEL_MEP] : []),
+  ...(side.view && side.constructions ? [PIPELINE_PANEL_CONSTRUCTIONS] : []),
+  ...(side.style ? ['style'] : []),
+  ...(left ? ['jobs'] : []),
 ];
 
 export interface IWorkspaceCadPipelineProps {
@@ -298,6 +297,25 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
         </p>
       )}
       <p className="text-xs text-muted">{HINT}</p>
+      {(canOpen('style') || canOpen('jobs')) && (
+        <details className="border-t border-border pt-[var(--s-3)] text-xs">
+          <summary className="min-h-8 cursor-pointer content-center font-medium text-muted">
+            Инструменты документа
+          </summary>
+          <div className="flex flex-wrap gap-[var(--s-3)] pt-[var(--s-2)]">
+            {canOpen('style') && (
+              <Button compact onClick={() => onOpenPanel('style')} className={BUTTON}>
+                Профиль оформления
+              </Button>
+            )}
+            {canOpen('jobs') && (
+              <Button compact onClick={() => onOpenPanel('jobs')} className={BUTTON}>
+                Задания документа
+              </Button>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   );
 };

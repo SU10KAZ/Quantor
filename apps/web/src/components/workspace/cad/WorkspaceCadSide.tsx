@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FC } from 'react';
 
+import { CadJobList } from '@/components/cad/CadJobList';
 import { CadMepPanel } from '@/components/cad/mep/CadMepPanel';
 import { CadRisersPanel } from '@/components/cad/risers/CadRisersPanel';
 import { CadLayersPanel } from '@/components/cad/viewer/CadLayersPanel';
@@ -13,14 +14,18 @@ import { Button, SkeletonRows } from '@/components/ui';
 
 import { CadMonolithPanel } from './CadMonolithPanel';
 import { CadSectionsPanel } from './CadSectionsPanel';
+import { CadStylePanel } from './CadStylePanel';
 import { CadUpdateBanner } from './CadUpdateBanner';
 import { ConstructionsPanel } from './ConstructionsPanel';
-import type { IWorkspaceCadSideProps } from './types';
-import { WorkspaceCadSheetTab, type WorkspaceCadSheetJobs } from './WorkspaceCadSheetTab';
+import type { IWorkspaceCadLeftProps, IWorkspaceCadSideProps } from './types';
+import { WorkspaceCadSheetTab } from './WorkspaceCadSheetTab';
 
-/** Список заданий ревизии: блок «Задания документа» раздела «Лист». */
+/** История ревизии открывается из окна обработки. */
 export interface IWorkspaceCadSideJobs {
-  readonly jobs?: WorkspaceCadSheetJobs | null;
+  readonly jobs?: Pick<
+    IWorkspaceCadLeftProps,
+    'projectId' | 'revisionId' | 'selectedJobId' | 'onSelectJob'
+  > | null;
 }
 
 /** Управление открытым разделом снаружи: страница открывает раздел по действию окна «Обработка». */
@@ -33,16 +38,9 @@ export interface IWorkspaceCadSidePipeline {
 const HINT = 'p-[var(--s-5)] text-xs text-muted';
 
 /**
- * Правая панель вкладки CAD. Состав и порядок разделов один для любого состояния листа,
- * отсутствующие пропускаются: «Разрезы», «Слои», «Зоны», «Конструкции», «Трассы»,
- * «Замечания», «Лист» (вкладки «Отделка» и «Фасады» временно скрыты).
- *
- * «Разрезы» (уровни по разрезам АР) - только у страницы-разреза, первый и открыт по умолчанию.
- * «Слои», «Конструкции» (ADR-0038), «Трассы» (с реестром стояков внутри) и «Замечания» - у листа с
- * видом. «Зоны» есть и у листа без задания. «Лист» - всегда последний:
- * сводка вида, масштаб, файлы, ход преобразования, профиль оформления и задания документа.
- * Показано только задание открытого листа; более новое неготовое (`update`) - плашкой сверху.
- * Ширину и сворачивание панели ведёт каркас рабочей области.
+ * У листа КР проверка и просмотр занимают ту же область, что и остальные разделы CAD.
+ * «Просмотр» заменяет «Лист», сохраняя его id для переходов из других частей портала.
+ * Инструменты всего документа монтируются только по явному запросу из «Обработки листа».
  */
 export const WorkspaceCadSide: FC<
   IWorkspaceCadSideProps & IWorkspaceCadSideJobs & IWorkspaceCadSidePipeline
@@ -67,30 +65,33 @@ export const WorkspaceCadSide: FC<
   sideTab: sideTabProp = null,
   onSideTabChange,
 }) => {
-  // Раздел живёт здесь (или у страницы): при переходе на другой лист панель остаётся на выбранном
-  // разделе. Пока раздел не выбран, открыты «Слои».
   const [innerTab, setInnerTab] = useState<string | null>(null);
-  // Вкладка «Разрезы» есть только на странице-разрезе и там открыта по умолчанию.
   const isSectionPage = sections?.isSectionPage ?? false;
-  const wantedTab = sideTabProp ?? innerTab ?? (isSectionPage ? 'sections' : 'layers');
-  // Набор разделов считается из флагов заранее: от открытого раздела зависит чтение ведомостей.
-  // Вкладки «Отделка» и «Фасады» временно скрыты.
+  const wantedTab = sideTabProp ?? innerTab;
   const shownView = state !== 'none' && job !== null ? view : null;
-  const tabIds: readonly string[] = [
-    ...(isSectionPage ? ['sections'] : []),
-    ...(shownView ? ['layers'] : []),
-    ...(zones ? ['zones'] : []),
-    ...(shownView && constructions ? ['constructions'] : []),
-    ...(shownView?.mep ? ['mep'] : []),
-    ...(shownView ? ['remarks'] : []),
-    'job',
-  ];
-  // Желаемого раздела у этого листа нет: с видом открыты «Слои», без вида - «Лист».
-  const sideTab = tabIds.includes(wantedTab) ? wantedTab : shownView ? 'layers' : 'job';
   const setSideTab = (id: string) => {
     setInnerTab(id);
     onSideTabChange?.(id);
   };
+
+  // Если проверку открыли вручную, после подтверждения сервером возвращаемся к просмотру.
+  // Смена листа или отказ сохранения не должны переключать выбранный раздел.
+  const maskSheet = monolith?.sheet;
+  const previousMask = useRef(maskSheet);
+  useEffect(() => {
+    const previous = previousMask.current;
+    previousMask.current = maskSheet;
+    if (
+      wantedTab === 'review' &&
+      maskSheet?.mask_status === 'approved' &&
+      previous?.id === maskSheet.id &&
+      previous.mask_status !== 'approved'
+    ) {
+      setInnerTab('job');
+      onSideTabChange?.('job');
+    }
+  }, [maskSheet, wantedTab, onSideTabChange]);
+
   // Переход на страницу-разрез (ссылка из «Трасс») открывает «Разрезы», даже если раздел выбирали.
   const sectionsPage = sections?.pageIndex ?? null;
   const [prevPage, setPrevPage] = useState(sectionsPage);
@@ -118,7 +119,10 @@ export const WorkspaceCadSide: FC<
 
   if (state === 'error') {
     return (
-      <div role="alert" className="flex flex-col gap-[var(--s-3)] p-[var(--s-5)] text-xs text-danger">
+      <div
+        role="alert"
+        className="flex flex-col gap-[var(--s-3)] p-[var(--s-5)] text-xs text-danger"
+      >
         <span>Не удалось загрузить задания CAD. {loadError}</span>
         <Button compact onClick={onRetry} className="self-start max-md:h-[44px]">
           Повторить
@@ -138,7 +142,7 @@ export const WorkspaceCadSide: FC<
                 projectId={finishes.projectId}
                 revisionId={finishes.revisionId}
                 pageIndex={finishes.pageIndex}
-                load={finishes.load && sideTab === 'zones'}
+                load={finishes.load && wantedTab === 'zones'}
                 zones={zones.zones}
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
@@ -157,39 +161,60 @@ export const WorkspaceCadSide: FC<
     ? { id: 'sections', label: 'Разрезы', content: <CadSectionsPanel {...sections} /> }
     : null;
 
-  // Обновление CAD листа и компактный блок маски КР: плашки над панелью.
-  const withTop = (panel: ReactNode) =>
-    update !== null || monolith !== null ? (
-      <>
-        {update !== null && <CadUpdateBanner update={update} />}
-        {monolith !== null && <CadMonolithPanel {...monolith} />}
-        {panel}
-      </>
-    ) : (
-      panel
-    );
+  const sheetTab: ICadSideTab = {
+    id: 'job',
+    label: monolith ? 'Просмотр' : 'Лист',
+    content: (
+      <WorkspaceCadSheetTab
+        sheetLabel={sheetLabel}
+        floorTitle={floorTitle}
+        job={state === 'none' ? null : job}
+        viewLoading={viewLoading}
+        viewError={viewError}
+        view={shownView}
+        monolith={monolith}
+      />
+    ),
+  };
 
-  const sheet = (
-    <WorkspaceCadSheetTab
-      sheetLabel={sheetLabel}
-      floorTitle={floorTitle}
-      job={state === 'none' ? null : job}
-      viewLoading={viewLoading}
-      viewError={viewError}
-      view={shownView}
-      style={style}
-      jobs={jobs}
-      monolith={monolith}
-    />
-  );
-
-  // Лист без задания и без других разделов: одна подсказка, вкладки не нужны.
-  if ((state === 'none' || job === null) && tabIds.length === 1 && !style && !jobs) {
-    return withTop(<div className="p-[var(--s-5)]">{sheet}</div>);
+  const reviewTab: ICadSideTab | null = monolith?.sheet.has_masks
+    ? {
+        id: 'review',
+        label: 'Проверка',
+        content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} />,
+      }
+    : null;
+  let documentTab: ICadSideTab | null = null;
+  if (wantedTab === 'style' && style) {
+    documentTab = {
+      id: 'style',
+      label: 'Профиль оформления',
+      content: <CadStylePanel {...style} />,
+    };
+  } else if (wantedTab === 'jobs' && jobs) {
+    documentTab = {
+      id: 'jobs',
+      label: 'Задания документа',
+      content: (
+        <CadJobList
+          key={jobs.revisionId}
+          projectId={jobs.projectId}
+          revisionId={jobs.revisionId}
+          selectedJobId={jobs.selectedJobId}
+          onSelect={(id) => {
+            jobs.onSelectJob(id);
+            setSideTab('job');
+          }}
+        />
+      ),
+    };
   }
 
   const tabs: readonly ICadSideTab[] = [
+    ...(documentTab ? [documentTab] : []),
     ...(sectionsTab ? [sectionsTab] : []),
+    ...(reviewTab ? [reviewTab] : []),
+    ...(monolith ? [sheetTab] : []),
     ...(shownView
       ? [{ id: 'layers', label: 'Слои', content: <CadLayersPanel {...shownView.layers} /> }]
       : []),
@@ -227,10 +252,21 @@ export const WorkspaceCadSide: FC<
           },
         ]
       : []),
-    { id: 'job', label: 'Лист', content: sheet },
+    ...(monolith ? [] : [sheetTab]),
   ];
 
-  return withTop(
-    <CadSidePanel label="Панель CAD" tabs={tabs} active={sideTab} onActiveChange={setSideTab} />,
+  const needsReview = reviewTab && maskSheet?.mask_status !== 'approved';
+  const defaultTab =
+    sectionsTab?.id ?? (needsReview ? 'review' : monolith || !shownView ? 'job' : 'layers');
+  const sideTab = wantedTab && tabs.some((tab) => tab.id === wantedTab) ? wantedTab : defaultTab;
+  return (
+    <>
+      {update && <CadUpdateBanner update={update} />}
+      {tabs.length === 1 && !job ? (
+        <div className="min-h-0 overflow-auto p-[var(--s-5)]">{sheetTab.content}</div>
+      ) : (
+        <CadSidePanel label="Панель CAD" tabs={tabs} active={sideTab} onActiveChange={setSideTab} />
+      )}
+    </>
   );
 };

@@ -283,18 +283,20 @@ describe('useWorkspaceCad: запросы', () => {
     expect(mocks.job).toHaveBeenCalledWith('p1', null, null);
   });
 
-  it('профиль оформления: без флага запросов нет, с флагом и документом - читается', () => {
-    const off = mount({ enabled: false, documentId: 'd1' });
+  it('профиль читается только по запросу в CAD с документом и флагом', () => {
+    const off = mount({ enabled: false, documentId: 'd1', styleOpen: true });
     expect(mocks.styleProfile).toHaveBeenLastCalledWith('p1', 'd1', false);
     expect(off.result.current.side.style).toBeNull();
 
-    const on = mount({ documentId: 'd1' });
+    mount({ documentId: 'd1' });
+    expect(mocks.styleProfile).toHaveBeenLastCalledWith('p1', 'd1', false);
+    const on = mount({ documentId: 'd1', styleOpen: true });
     expect(mocks.styleProfile).toHaveBeenLastCalledWith('p1', 'd1', true);
     expect(on.result.current.side.style).not.toBeNull();
     expect(on.result.current.styleCapture).toBeNull();
 
-    mount({ documentId: null });
-    expect(mocks.styleProfile).toHaveBeenLastCalledWith('p1', null, true);
+    mount({ documentId: null, styleOpen: true });
+    expect(mocks.styleProfile).toHaveBeenLastCalledWith('p1', null, false);
   });
 
   it('режим «Листы»: задания и вид читаются сразу, без захода в CAD; открытие CAD их не перезапускает', () => {
