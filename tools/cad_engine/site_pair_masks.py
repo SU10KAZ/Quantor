@@ -817,12 +817,25 @@ def build(pdf: pymupdf.Document, request: Request) -> dict[str, object]:
             if profiles and (
                 a["floor"] in recovered_floors or b["floor"] in recovered_floors
             ):
+                sections = {
+                    profiles.get("view_sections", {}).get(key)
+                    for row in (a, b)
+                    for key in (row["slab_view"], row["vertical_view"])
+                }
+                section = next(iter(sections)) if len(sections) == 1 else None
+                excluded = (
+                    profiles.get("foreign", {}).get(section, {}) if section else {}
+                )
                 a["intermediate_pages"] = sorted(
                     set(a["intermediate_pages"])
                     | {
                         int(n)
                         for n, marks_mm in profiles["special"].items()
-                        if any(a["top_mm"] < z < b["top_mm"] for z in marks_mm)
+                        if any(
+                            a["top_mm"] < z < b["top_mm"]
+                            and z not in excluded.get(n, [])
+                            for z in marks_mm
+                        )
                     }
                 )
                 if not levels[i]["thickness_mm"] or not levels[i + 1]["thickness_mm"]:

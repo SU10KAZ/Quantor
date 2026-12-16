@@ -19,6 +19,7 @@ export type Part =
   | 'glass'
   | 'glassCandidate'
   | 'volume'
+  | 'interval'
   | 'addition'
   | 'disputed';
 
@@ -95,6 +96,14 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
       if (spec.surfaceOnly) mesh.material.side = THREE.DoubleSide;
       meshes.set(tone, mesh);
     }
+  }
+  if (spec.intervalTop !== undefined && spec.intervalTop > spec.slabTop) {
+    const top = spec.intervalTop;
+    const geometry = extrudeLevels(
+      spec.levels.map(({ shell, holes }) => ({ shell, holes, top })),
+      top - spec.slabTop,
+    );
+    if (geometry) meshes.set('interval', makeMesh(geometry, spec.key));
   }
   if (spec.maskVerticals?.length) {
     const height = spec.wallTop - spec.slabTop;

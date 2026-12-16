@@ -258,6 +258,18 @@ def test_passport_floor_scope(title: str, expected: list[int]) -> None:
     assert floors(title) == expected
 
 
+def test_technical_mark_requires_two_explicit_foreign_section_references() -> None:
+    quote = "Плита +7,500 (1 секция) и покрытия +8,200, +9,100 (секция 2-4)"
+    title = "Тех. этаж на отм. +8,200. Секции 2–4"
+    marks = {8200, 9100}
+    assert site_pairs._foreign_marks(quote, [title], marks, "1") == [8200]
+    assert not site_pairs._foreign_marks(quote, [title], marks, "3")
+    assert not site_pairs._foreign_marks(quote, [title, "Покрытие +8,200"], marks, "1")
+    assert not site_pairs._foreign_marks(quote, ["Секция 1 и " + title], marks, "1")
+    assert not site_pairs._foreign_marks(quote.replace("2-4", "3-4"), [title], marks, "1")
+    assert not site_pairs._foreign_marks(quote + " и плита +8,200", [title], marks, "1")
+
+
 def test_unbuilt_technical_level_blocks_false_link_but_not_its_neighbors() -> None:
     doc = _doc()
     extra = _plan(5, "тех.", ["+17.000"], "+17.000")

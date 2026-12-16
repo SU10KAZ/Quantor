@@ -267,11 +267,13 @@ export const createBuildingViewer = (
       const dimmed = dimOthers && !selected;
       for (const [part, mesh] of entry.meshes) {
         const base =
-          part === 'volume'
-            ? colors.muted
-            : part === 'sill'
-              ? colors.masonry
-              : colors[part === 'glassCandidate' ? 'glass' : part];
+          part === 'interval'
+            ? colors.disputed
+            : part === 'volume'
+              ? colors.muted
+              : part === 'sill'
+                ? colors.masonry
+                : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base ?? colors.accent);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe = part === 'addition' || part === 'disputed' || part === 'thickening';
@@ -284,7 +286,9 @@ export const createBuildingViewer = (
             : part === 'glassCandidate'
               ? GLASS_CANDIDATE_OPACITY
               : 1;
-        if (part === 'volume') opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
+        if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
+        else if (part === 'volume')
+          opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
         else if (dimmed) opacity = Math.min(opacity, 0.3);
         // Здание не поставлено на объект: его место условное, поэтому оно полупрозрачное.
         if (entry.ghost && !selected && part !== 'volume')

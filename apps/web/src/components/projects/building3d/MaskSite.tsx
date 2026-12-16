@@ -15,6 +15,7 @@ import {
   siteLevelName,
   sitePlan,
   siteZones,
+  unconfirmedIntervals,
   type SiteZone,
 } from '@/lib/cad/mask-site';
 import type { MaskLayer } from '@/lib/cad/slab-preview';
@@ -66,6 +67,11 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
   const [paired, setPaired] = useState(false);
   const [trial, setTrial] = useState(!!site.trial);
   const [unresolved, setUnresolved] = useState(false);
+  const [markIntervals, setMarkIntervals] = useState(true);
+  const intervals = useMemo(
+    () => (draft && !draft.isolated ? unconfirmedIntervals(site) : undefined),
+    [draft, site],
+  );
   const [top, setTop] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [exploded, setExploded] = useState(false);
@@ -94,8 +100,9 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
         trial,
         unresolved,
         top,
+        markIntervals ? intervals : undefined,
       ),
-    [site, zone, layer, isolated, trial, unresolved, top, peerKey],
+    [site, zone, layer, isolated, trial, unresolved, top, peerKey, markIntervals, intervals],
   );
   const probes = trial ? site.trial?.views : undefined;
   const tones = useMemo(() => {
@@ -179,7 +186,17 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
     >
       <div className="relative isolate flex min-h-64 min-w-0 flex-1 flex-col lg:min-h-0">
         <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-1 p-2 md:p-3">
-          {draft ? (
+          {intervals?.size && !isolated && layer === 'both' ? (
+            <label className="pointer-events-auto flex cursor-pointer items-center gap-2 rounded bg-surface/90 px-2 py-1 text-xs">
+              <input
+                type="checkbox"
+                className="accent-[var(--site-disputed)]"
+                checked={markIntervals}
+                onChange={(e) => setMarkIntervals(e.target.checked)}
+              />
+              Без высоты стен · {intervals.size}
+            </label>
+          ) : draft ? (
             <span className="text-xs text-muted">
               {draft.isolated ? 'Виды показаны отдельно' : 'Выберите уровень для сверки с PDF'}
             </span>
@@ -403,6 +420,13 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
                   Выберите уровень здесь или на модели. Двойной щелчок откроет его отдельно.
                 </p>
               )}
+              {!!intervals?.size && markIntervals && !isolated && layer === 'both' && (
+                <p className="px-4 pt-3 text-xs text-muted">
+                  <span className="mr-1 inline-block size-2 rounded-sm bg-[var(--site-disputed)]" />
+                  Полупрозрачная область обозначает этаж без подтверждённой высоты стен и колонн.
+                  Нажмите на неё для сверки с PDF.
+                </p>
+              )}
               {(['underground', 'podium', 'tower'] as const).map((group) => {
                 const list = rows.filter((r) => (zone === 'all' ? r.zone : zone) === group);
                 if (!list.length) return null;
@@ -425,7 +449,12 @@ export const MaskSite = ({ site, draft, zone, onZone, onOpen }: IMaskSiteProps) 
                           setSolo(!!r.separate);
                         }}
                       >
-                        <span>{siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}</span>
+                        <span>
+                          {siteLevelName(r, !!probes?.[r.slab_view]?.patches?.length)}
+                          {intervals?.has(siteKey(r)) && (
+                            <span className="block text-xs text-warning">Высота на проверке</span>
+                          )}
+                        </span>
                         <span className="shrink-0 text-xs text-muted tabular-nums">
                           {formatElevation(r.top_mm)} м
                         </span>

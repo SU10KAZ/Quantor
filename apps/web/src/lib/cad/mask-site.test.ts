@@ -1,7 +1,7 @@
 import type { CadMaskSiteRead, CadSiteLevelRead } from '@quantor/api-client';
 import { expect, it } from 'vitest';
 
-import { sharedSlab, siteKey, sitePlan } from './mask-site';
+import { sharedSlab, siteKey, sitePlan, unconfirmedIntervals } from './mask-site';
 import { extrudeLevels } from './building-viewer-geometry';
 import { buildFloor } from './building-viewer-floor';
 
@@ -55,6 +55,25 @@ const site: CadMaskSiteRead = {
     },
   },
 };
+
+it('показывает спорный интервал отдельно от плоских следов, только в общей сетке', () => {
+  const lower = { ...row, zone: 'tower' as const, vertical_zone: null, vertical_top_mm: null };
+  const upper = { ...lower, top_mm: 3000, thickness_mm: 200 };
+  const data = { ...site, levels: [lower, upper] };
+  const gaps = unconfirmedIntervals(data);
+  expect([...gaps]).toEqual([[siteKey(lower), 2800]]);
+  const plan = sitePlan(data, 'all', 'both', null, false, false, null, gaps)!;
+  const floor = plan.floors[0]!;
+  expect(floor.wallTop).toBe(floor.slabTop);
+  expect(floor.intervalTop).toBeCloseTo(plan.floors[1]!.slabBottom);
+  const meshes = buildFloor(floor, 0)!.meshes;
+  expect(meshes.has('interval')).toBe(true);
+  expect(meshes.has('monolith')).toBe(true);
+  expect(
+    sitePlan(data, 'all', 'both', siteKey(lower), false, false, null, gaps)?.floors[0]?.intervalTop,
+  ).toBeUndefined();
+  expect(unconfirmedIntervals({ ...site, levels: [lower, { ...upper, grid: '2' }] }).size).toBe(0);
+});
 
 it('показывает перекрытие один раз и отделяет надземные стены от подземного уровня', () => {
   const all = sitePlan(site, 'all', 'both', null);

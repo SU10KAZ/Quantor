@@ -188,6 +188,38 @@ def _adjacent(
     return result
 
 
+def _foreign_marks(quote: str, titles: list[str], marks: set[int], section: str) -> list[int]:
+    """Исключить отметку лишь при явном диапазоне другой секции в двух источниках."""
+    result = []
+    for z in sorted(marks):
+        labels = [text for text in titles if z in cad_site_passport._marks(text)]
+        if not labels or cad_site_passport._marks(quote).count(z) != 1:
+            continue
+        ranges = set()
+        for label in labels:
+            match = re.search(r"\bсекци[яи]\s*(\d+)\s*[-–]\s*(\d+)\)?\s*$", label, re.I)
+            if not match or re.search(r"\bсекци", label[: match.start()], re.I):
+                break
+            ranges.add(match.groups())
+        else:
+            if len(ranges) != 1:
+                continue
+            ((lo, hi),) = ranges
+            if int(lo) >= int(hi) or int(lo) <= int(section) <= int(hi):
+                continue
+            for clause in re.split(r"\)\s+и\s+", quote, flags=re.I):
+                if z not in cad_site_passport._marks(clause):
+                    continue
+                span = rf"{lo}\s*[-–]\s*{hi}"
+                if re.fullmatch(
+                    rf"(?:(?!\bсекци)[^()])*\((?:секци[ия]\s*{span}|{span}\s*секци[ия])\)\s*",
+                    clause,
+                    re.I,
+                ):
+                    result.append(z)
+    return result
+
+
 def _supplements(
     document: MonolithPagesFile,
     passport: cad_site_passport.Passport,
@@ -323,7 +355,28 @@ def _supplements(
             check = cad_site_passport._translation(a, b, within=reference, fixed_mm=(x - u, y - v))
             if check:
                 compatible[f"{slab}/{wall}"] = check[1]
+    foreign = {}
+    for section_id in sorted(set(sections.values())):
+        by_page = {}
+        for n, marks in special.items():
+            plan = passport.plans[n]
+            if not plan.schedule or plan.schedule.code != code or not plan.stamps:
+                continue
+            if set(plan.issues) - {"Расходятся отметки"}:
+                continue
+            other = _foreign_marks(
+                plan.schedule.quote,
+                [plan.title, *(v.title or "" for v in plan.axes)],
+                set(marks),
+                section_id,
+            )
+            if other:
+                by_page[str(n)] = other
+        if by_page:
+            foreign[section_id] = by_page
     return {
+        "view_sections": sections,
+        "foreign": foreign,
         "sections": [e.model_dump(mode="json") for e in passport.sections if e.code == code],
         "slabs": slabs,
         "walls": walls,

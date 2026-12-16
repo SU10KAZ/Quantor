@@ -107,6 +107,8 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
     Partial<Pick<CadBuilding3dFloorRead, 'floor_height_mm'>>;
   /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
   readonly maskVerticals?: readonly IViewerLevel[];
+  /** Только индикатор промежутка между планами, не высота конструкций. */
+  readonly intervalTop?: number;
   readonly hideSlab?: boolean;
   /** Для обзора КР: поверхность без выдуманной толщины. */
   readonly surfaceOnly?: boolean;

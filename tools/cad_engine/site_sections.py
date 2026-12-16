@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import pymupdf
 from shapely.geometry import Point
@@ -26,6 +26,8 @@ class Section(Stamp):
 
 
 class Supplement(TypedDict):
+    view_sections: NotRequired[dict[str, str]]
+    foreign: NotRequired[dict[str, dict[str, list[int]]]]
     sections: list[Section]
     slabs: dict[str, list[int]]
     walls: dict[str, list[int]]

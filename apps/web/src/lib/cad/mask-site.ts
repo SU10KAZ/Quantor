@@ -63,6 +63,29 @@ export const sharedSlab = (site: CadMaskSiteRead, active: CadSiteLevelRead) => {
   return peers.length === 1 ? peers[0] : undefined;
 };
 
+/** Границы визуальной подсказки, без присвоения высоты стенам и колоннам. */
+export const unconfirmedIntervals = (site: CadMaskSiteRead) => {
+  const intervals = new Map<string, number>();
+  site.levels.forEach((row, i) => {
+    const next = site.levels[i + 1];
+    if (
+      !next ||
+      row.separate ||
+      next.separate ||
+      row.zone !== 'tower' ||
+      next.zone !== row.zone ||
+      row.grid !== next.grid ||
+      !row.vertical_view ||
+      row.vertical_top_mm !== null ||
+      !site.views[row.vertical_view]?.verticals_m.length
+    )
+      return;
+    const end = next.top_mm - (next.thickness_mm ?? 0);
+    if (end > row.top_mm) intervals.set(siteKey(row), end);
+  });
+  return intervals;
+};
+
 export const sitePlan = (
   site: CadMaskSiteRead,
   zone: SiteZone,
@@ -71,6 +94,7 @@ export const sitePlan = (
   trial = false,
   unresolved = false,
   isolatedTop: number | null = null,
+  intervals?: ReadonlyMap<string, number>,
 ): ScenePlan | null => {
   const probes = trial ? site.trial?.views : undefined;
   const rows = site.levels.flatMap((r) => {
@@ -166,6 +190,7 @@ export const sitePlan = (
   const explodedLabels: ScenePlan['labels'][number][] = [];
   const floors = rows.map(({ r, slabs, walls }) => {
     const key = siteKey(r);
+    const intervalEnd = !isolated && layer === 'both' ? intervals?.get(key) : undefined;
     const slabTop = (r.top_mm - zCenterMm) / 1000;
     const wallTop =
       walls.length && r.vertical_top_mm !== null ? (r.vertical_top_mm - zCenterMm) / 1000 : slabTop;
@@ -214,6 +239,7 @@ export const sitePlan = (
       key,
       floor: { base_z_mm: r.top_mm },
       slabTop,
+      ...(intervalEnd !== undefined ? { intervalTop: (intervalEnd - zCenterMm) / 1000 } : {}),
       wallTop,
       volumeTop: maskVerticals.reduce(
         (upper, p) => Math.max(upper, p.top),
