@@ -22,6 +22,8 @@
 !tools/cad_engine/monolith_axis_scale.py
 !tools/cad_engine/monolith_layers.py
 !tools/cad_engine/monolith_line_views.py
+!tools/cad_engine/monolith_opening_reviews.py
+!tools/cad_engine/monolith_stairs.py
 !tools/cad_engine/monolith_axis_series.py
 !tools/cad_engine/monolith_view_masks.py
 !tools/cad_engine/monolith_levels.py

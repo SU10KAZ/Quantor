@@ -159,7 +159,7 @@ ENV CAD_ENGINE_PYTHON=${CAD_ENGINE_HOME}/venv/bin/python \
 USER quantor
 
 # В образ попадают только явно перечисленные модули. Проверяем импорты без дерева исходников.
-RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank"
+RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank, monolith_line_views, monolith_opening_reviews, monolith_stairs"
 
 # Одно задание за раз; исполнитель выходит с кодом != 0, если движок не прошёл проверку.
 CMD ["python", "-m", "app.cad_worker"]
