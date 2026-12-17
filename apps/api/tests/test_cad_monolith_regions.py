@@ -110,6 +110,29 @@ def test_rejected_scale_does_not_claim_successful_fallback() -> None:
     assert not model and "Вид не построен: масштабы по X и Y не совпадают" in notes
 
 
+@pytest.mark.parametrize("has_masks", [True, False])
+def test_raster_limit_locates_failed_view_and_distinguishes_sheet_masks(has_masks: bool) -> None:
+    page = _make_page(
+        elements=[
+            MonolithElementFile(
+                id="wall", element_class="wall", polygons_pt=_rect_poly(10, 10, 60, 30)
+            )
+        ]
+        if has_masks
+        else []
+    )
+    page.diagnostics.view_fallback = "raster_component_budget"
+    assert "raster_limit_roi" not in page.diagnostics.model_dump()
+    _, legacy = check_plan_masks(page, None)
+    assert any("отдельных фрагментов" in n and "Вид 1." not in n for n in legacy)
+    page.diagnostics.raster_limit_roi = 2
+    _, notes = check_plan_masks(page, None)
+    (message,) = [n for n in notes if "Вид 1.2:" in n]
+    assert "узкие вырезы" in message
+    assert ("разбор целого листа" in message) == has_masks
+    assert ("обводка не построена" in message) != has_masks
+
+
 def test_auto_views_exclude_ambiguous_and_open_masks_after_rotation() -> None:
     def wall(name: str, y: float) -> MonolithElementFile:
         shape = _rect_poly(50, y, 100, y + 20)

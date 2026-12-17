@@ -50,6 +50,15 @@ class ScaleError(ValueError):
         self.evidence = evidence
 
 
+class RasterLimit(ValueError):
+    """Адрес отказавшего вида для офлайн-сверки; причина отказа остаётся прежней."""
+
+    def __init__(self, reason: str, roi: int, scales: dict[str, ScaleInfo]) -> None:
+        super().__init__(reason)
+        self.roi = roi
+        self.scales = scales
+
+
 def fit(
     digits: list[float],
     letters: list[float],
@@ -466,9 +475,10 @@ def process(
             claimed: set[str] = set()
             scales = []
             boxes = []
-            for building in sorted(
+            grid_order = sorted(
                 grids, key=lambda key: key != view.get("primary_building")
-            ):
+            )
+            for building in grid_order:
                 grid = grids[building]
                 marks = grid["x_pt"].keys() | grid["y_pt"].keys()
                 if not marks.issubset(view.get("line_confirmed_marks", [])):
@@ -503,9 +513,24 @@ def process(
             if ticks and scales[0].mm_per_pt is not None:
                 bars = dimensions(ticks, scales[0].mm_per_pt)
             if protected_mode is None:
-                layers = extract(
-                    pdf, page, win, exclude, boxes, scales, kind, params, profile
-                )
+                try:
+                    layers = extract(
+                        pdf, page, win, exclude, boxes, scales, kind, params, profile
+                    )
+                except ValueError as exc:
+                    if str(exc) not in {
+                        "raster_budget",
+                        "raster_run_budget",
+                        "raster_component_budget",
+                        "raster_rect_budget",
+                        "raster_review_budget",
+                    }:
+                        raise
+                    raise RasterLimit(
+                        str(exc),
+                        view["roi"],
+                        dict(zip(grid_order, scales, strict=True)),
+                    ) from exc
                 tiled = layers.source == "tiles"
             else:
                 tiled = protected_mode == "revit_raster_tiles"
@@ -1077,6 +1102,9 @@ def main() -> None:
                         if found
                     ]
                 original["diagnostics"]["view_fallback"] = reason
+                original["diagnostics"].pop("raster_limit_roi", None)
+                if isinstance(error, RasterLimit):
+                    original["diagnostics"]["raster_limit_roi"] = error.roi
                 if fallback:
                     original["sheet"].update(kind=fallback[0], title=fallback[1])
                     original["status"] = "no_plan"

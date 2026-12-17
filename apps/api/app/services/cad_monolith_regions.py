@@ -652,10 +652,23 @@ def check_plan_masks(
             "missing_legend": "нет образца заливки вертикальных конструкций",
             "multiple_directed_views": "несколько видов без прямоугольной сетки",
             "unsupported_graphics": "не удалось проверить векторные заливки",
+            "raster_budget": "слишком большое растровое изображение",
+            "raster_run_budget": "слишком много разрывов заливки в строках растра",
+            "raster_component_budget": "слишком много отдельных фрагментов заливки и штрихов",
+            "raster_rect_budget": "слишком сложные границы растровых контуров",
+            "raster_review_budget": "слишком много спорных участков на растре",
             "weak_hatch": "штриховка вертикалей не подтверждена образцом легенды",
         }.get(page.diagnostics.view_fallback.partition(":")[0], "не подтверждены контуры видов")
-        status = "Использован разбор целого листа" if page.elements else "Вид не построен"
-        notes.append(f"{status}: {reason}")
+        failed_roi = page.diagnostics.raster_limit_roi
+        if failed_roi and page.diagnostics.view_fallback.startswith("raster_"):
+            status = "использован разбор целого листа" if page.elements else "обводка не построена"
+            notes.append(
+                f"Вид {page.page}.{failed_roi}: {reason}; {status}. "
+                "Сверьте контуры и узкие вырезы с исходным PDF"
+            )
+        else:
+            status = "Использован разбор целого листа" if page.elements else "Вид не построен"
+            notes.append(f"{status}: {reason}")
     if page.diagnostics.directed_roi is not None:
         notes.append(
             "Масштаб по размерам в двух направлениях. Проверьте границы фрагмента, "

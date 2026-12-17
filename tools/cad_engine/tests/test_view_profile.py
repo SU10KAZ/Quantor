@@ -7,7 +7,7 @@ from pathlib import Path
 import monolith_view_masks
 import pymupdf
 import pytest
-from cad_monolith import cli
+from cad_monolith import cli, raster_tiles
 from cad_monolith.params import DEFAULT_PARAMS_PATH
 from cad_monolith.profile import PROFILE_OPTIONAL_HINTS, PROFILE_SCHEMA
 from outline_control import fixture
@@ -79,6 +79,19 @@ def test_local_profile(
             assert page["diagnostics"]["cache_reads"]["drawings"] == 1
     else:
         assert page["diagnostics"]["view_fallback"].startswith("incomplete_layers")
+    if kind == "rgb":
+        # Отказ локального прохода сохраняет исходный результат и адрес вида.
+        original = json.loads(masks.read_bytes())["pages"][0]
+        view["roi"] = 2
+        axes.write_text(json.dumps(result))
+        with monkeypatch.context() as limits:
+            limits.setattr(raster_tiles, "_MAX_RECTS", 0)
+            monolith_view_masks.main()
+        held = json.loads(out.read_bytes())["pages"][0]
+        assert held["diagnostics"]["view_fallback"] == "raster_rect_budget"
+        assert held["diagnostics"]["raster_limit_roi"] == 2
+        assert held["elements"] == original["elements"]
+        assert held["totals"] == original["totals"]
     profile.write_text(json.dumps({**draft, "name": "other"}))
     with pytest.raises(ValueError, match="different_volume_profile"):
         monolith_view_masks.main()

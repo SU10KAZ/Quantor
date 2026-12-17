@@ -475,6 +475,9 @@ class MonolithDiagnosticsFile(BaseModel):
     rotation: int = 0
     line_warning: str | None = None
     view_fallback: str | None = None
+    raster_limit_roi: int | None = Field(
+        default=None, strict=True, ge=1, le=64, exclude_if=lambda v: v is None
+    )
     axis_series: list[MonolithAxisStudy] = Field(default_factory=list, max_length=64)
     axis_spans: list[CadMonolithAxisSpan] = Field(
         default_factory=list, max_length=512, exclude_if=lambda v: not v
