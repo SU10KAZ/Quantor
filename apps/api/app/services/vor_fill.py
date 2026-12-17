@@ -17,7 +17,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +38,9 @@ from app.contracts.vor_fill import (
 )
 from app.models import CadVorItem
 from app.services import cad_vor as vor_service
+
+if TYPE_CHECKING:
+    from app.services.cad_constructions import SheetResult
 
 KIND_LABELS: Final[Mapping[str, str]] = {
     "masonry": "Кладка",
@@ -127,6 +130,11 @@ class SheetObjects:
     totals: Sequence[CadConstructionGroupRead]
     openings: Sequence[CadOpeningRead]
     door_height_mm: int | None
+
+    @classmethod
+    def from_result(cls, source: SheetSource, result: SheetResult) -> SheetObjects:
+        """Берём двери из сводки: в полных проёмах остаются и исключённые по отделке."""
+        return cls(source, result.totals, result.counted_doors, result.heights.door_height.value_mm)
 
 
 @dataclass(frozen=True, slots=True)

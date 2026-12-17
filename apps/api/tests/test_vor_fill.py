@@ -25,6 +25,8 @@ from app.contracts.cad_zones import CadZoneKind
 from app.contracts.vor_fill import VorObjectRead
 from app.services import vor_fill, vor_fill_export
 from tests.conftest import FakeObjectStorage, make_context
+from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
+from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
 from tests.test_cad_constructions_api import _ready_sheet, walls_settings
 from tests.test_cad_vor_api import _upload, walls_tools  # noqa: F401
 from tests.test_cad_vor_import import workbook_bytes
@@ -307,6 +309,24 @@ def test_doors_group_by_type_and_size_and_skip_non_doors() -> None:
     typed = [k for k in doors if k.startswith("door|") and not k.startswith("door||")]
     assert doors["door||900x2100"] == 2.0 and doors["door||1000x2100"] == 1.0
     assert len(typed) == 1 and typed[0].endswith("|900x2100") and doors[typed[0]] == 1.0
+
+
+def test_shell_core_excludes_only_interior_leaves_before_floor_multiplier() -> None:
+    inside = sheet(partition=ctx(BATH_ZONES, WITHOUT), openings=one_door())
+    entrance = sheet(partition=ctx([LEFT_12, RIGHT_MOP], WITHOUT), openings=one_door())
+    finished = sheet(partition=ctx(BATH_ZONES, WITH), openings=one_door())
+    assert inside.openings == finished.openings
+    assert inside.totals == finished.totals
+    objects = vor_fill.build_objects(
+        [
+            vor_fill.SheetObjects.from_result(TYPICAL, inside),
+            vor_fill.SheetObjects.from_result(TYPICAL, entrance),
+            vor_fill.SheetObjects.from_result(SOURCE, finished),
+        ],
+        [],
+    )
+    (door,) = [o for o in objects if o.kind == "door"]
+    assert quantity(door, "pcs") == 5  # четыре входных и одна внутренняя с отделкой
 
 
 def test_door_without_known_height_gets_n_key() -> None:

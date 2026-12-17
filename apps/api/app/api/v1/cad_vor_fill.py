@@ -137,11 +137,7 @@ async def _collect(
             source = vor_fill.SheetSource(
                 ref.label, ref.job_id, ref.page_index, ref.view, note, floors
             )
-            collected.sheets.append(
-                vor_fill.SheetObjects(
-                    source, result.totals, result.openings, result.heights.door_height.value_mm
-                )
-            )
+            collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
             page = (ref.revision_id, ref.page_index)
             if page in pages_done:
                 continue

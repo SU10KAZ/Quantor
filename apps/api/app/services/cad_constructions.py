@@ -1085,6 +1085,8 @@ class SheetResult:
     heights: CadHeightsRead
     constructions: list[CadConstructionRead]
     openings: list[CadOpeningRead]
+    # Объекты для сводки и сверки. В openings остаются и проёмы без полотна.
+    counted_doors: tuple[CadOpeningRead, ...]
     totals: list[CadConstructionGroupRead]
     summary: CadConstructionsSummaryRead
     # Предупреждения листа (маячный ряд перегородок, окна без высоты): `(код, текст)`.
@@ -1459,6 +1461,31 @@ def compute_sheet(
         len(totals),
     )
     totals[after_monolith:after_monolith] = lintel_totals
+    openings = [
+        CadOpeningRead(
+            id=o.id,
+            kind=o.kind,
+            status="no_data" if o.id in pending else o.status,
+            host_id=o.host_id,
+            adjacent_ids=o.adjacent_ids,
+            width_mm=o.width_mm,
+            width_source=o.width_source,
+            thickness_mm=o.thickness_mm,
+            block_name=o.block_name,
+            handle=o.handle,
+            center=o.center,
+            marker_row_gap=o.id in marker_gaps,
+        )
+        for o in document.openings
+    ]
+    counted_doors = tuple(
+        o
+        for o in openings
+        if o.kind == "door"
+        and o.status != "no_data"
+        and not o.marker_row_gap
+        and o.id not in excluded_doors
+    )
     summary = CadConstructionsSummaryRead(
         total_count=len(items_all) + len(slabs),
         thickness_check_count=check_count,
@@ -1479,36 +1506,16 @@ def compute_sheet(
             for c in constructions
             if c.computed.height_basis == "apartment_partition" and c.computed.height_mm is not None
         ),
-        door_count=sum(
-            1
-            for o in counted.openings
-            if o.kind == "door" and o.status != "no_data" and o.id not in excluded_doors
-        ),
+        door_count=len(counted_doors),
         doors_excluded_without_finish=len(excluded_doors),
     )
-    openings = [
-        CadOpeningRead(
-            id=o.id,
-            kind=o.kind,
-            status="no_data" if o.id in pending else o.status,
-            host_id=o.host_id,
-            adjacent_ids=o.adjacent_ids,
-            width_mm=o.width_mm,
-            width_source=o.width_source,
-            thickness_mm=o.thickness_mm,
-            block_name=o.block_name,
-            handle=o.handle,
-            center=o.center,
-            marker_row_gap=o.id in marker_gaps,
-        )
-        for o in document.openings
-    ]
     return SheetResult(
         heights=heights_read(
             document.heights, levels, None if partition is None else partition.height
         ),
         constructions=constructions,
         openings=openings,
+        counted_doors=counted_doors,
         totals=totals,
         summary=summary,
         partition_warnings=[
