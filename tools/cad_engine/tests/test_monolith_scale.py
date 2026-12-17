@@ -179,3 +179,52 @@ def test_pdf_scale_files_only_confirm_local_consensus(
     assert ok["printed_scale_labels"] == [100] and ok["fit_controls"] == 4
     diag = json.loads((tmp_path / "p0002_diagnostics.json").read_bytes())
     assert len(diag["alternatives"]["Y"]) == 2
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_non_axis_ticks_do_not_corrupt_axis_fit_and_still_check_conflicts(
+    rotation: int,
+) -> None:
+    # Локальный размер с засечками вне осей попадает в центр пролёта снаружи сетки,
+    # но при верном масштабе он не должен срывать подтверждение по осям и засечкам.
+    k = 6000 / S
+    local_len_pt = 1500 / k
+    mid = S / 2
+    axis_labels = chain(-20, 6000)
+    local_tick = Control(
+        False, -10, mid - local_len_pt / 2, mid + local_len_pt / 2, 1500
+    )
+    local_label = (mid, -10, 1500)
+    scale, _ = fit(
+        AXES, AXES, rotation, [*axis_labels, local_label], [100], [local_tick]
+    )
+    assert scale.confirmed and scale.mm_per_pt == pytest.approx(k, rel=1e-4)
+
+    # Конфликтующая засечка внутри сетки по-прежнему проверяется в check_ticks и вызывает scale_conflict.
+    bad_tick = Control(False, S / 2, mid - local_len_pt, mid + local_len_pt, 1500)
+    bad_label = (mid, S / 2, 1500)
+    with pytest.raises(ScaleError, match="scale_conflict"):
+        fit(AXES, AXES, rotation, [*axis_labels, bad_label], [100], [bad_tick])
+
+    # Конкурирующая наружная подпись без засечек по-прежнему вызывает ambiguous_scale.
+    with pytest.raises(ScaleError, match="ambiguous_scale"):
+        fit(
+            AXES,
+            AXES,
+            rotation,
+            [*axis_labels, *chain(-10, 1500)],
+            [100],
+            [],
+        )
+
+    # Неоднозначная привязка (две подписи одного номинала у одной засечки) не снимает подпись с axis_fit.
+    ambiguous_labels = [
+        *axis_labels,
+        (mid, -10, 1500),
+        (mid + 0.5, -10, 1500),
+        (1.5 * S, -10, 1500),
+        (-10, mid, 1500),
+        (-10, 1.5 * S, 1500),
+    ]
+    with pytest.raises(ScaleError, match="ambiguous_scale"):
+        fit(AXES, AXES, rotation, ambiguous_labels, [100], [local_tick])

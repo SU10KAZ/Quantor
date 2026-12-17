@@ -667,3 +667,53 @@ it.each([
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(api.update).toHaveBeenCalledOnce();
 });
+
+it('учитывает depth_groups в счётчике слоя depth_label', async () => {
+  const client = new QueryClient();
+  const sheet = {
+    id: 's',
+    revision_id: 'r',
+    page_index: 1,
+    mask_status: 'ready',
+    updated_at: 'v1',
+    has_masks: true,
+    counts: { slab: 1 },
+    qa_notes: [],
+  };
+  api.sheets.mockResolvedValue({
+    data: {
+      revision_id: 'r',
+      latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded' },
+      sheets: [sheet],
+    },
+  });
+  api.masks.mockResolvedValue({
+    data: {
+      revision_id: 'r',
+      page_index: 1,
+      elements: [{ id: 'p', element_class: 'slab', polygons_pt: [] }],
+      depth_groups: [
+        { bounds_pt: [10, 10, 20, 20], thickness_mm: 200, owners: ['slab'], rows: [], nearby: [] },
+        { bounds_pt: [30, 10, 40, 20], thickness_mm: 250, owners: ['slab'], rows: [], nearby: [] },
+      ],
+      depth_conflict: true,
+    },
+  });
+  function Probe() {
+    const { side } = useWorkspaceCadMonolith({
+      projectId: 'p',
+      revisionId: 'r',
+      pageIndex: 0,
+      load: true,
+      onOpenPage: vi.fn(),
+      onFit: vi.fn(),
+    });
+    return side ? <output data-testid="depth-count">{side.layerCounts.depth_label}</output> : null;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId('depth-count')).toHaveTextContent('2'));
+});

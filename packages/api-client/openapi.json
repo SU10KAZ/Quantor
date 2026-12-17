@@ -12300,6 +12300,24 @@
             "title": "Axis Spans",
             "type": "array"
           },
+          "depth_conflict": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Conflict"
+          },
+          "depth_groups": {
+            "items": {
+              "$ref": "#/components/schemas/MonolithDepthGroup"
+            },
+            "title": "Depth Groups",
+            "type": "array"
+          },
           "elements": {
             "items": {
               "$ref": "#/components/schemas/CadMonolithMaskElementRead"
@@ -37986,6 +38004,176 @@
         ],
         "title": "ModelVersionStatus",
         "type": "string"
+      },
+      "MonolithDepthGroup": {
+        "description": "Локальный столбец над конкретной маркой толщины, даже при конфликте.",
+        "properties": {
+          "bounds_pt": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds Pt",
+            "type": "array"
+          },
+          "nearby": {
+            "items": {
+              "$ref": "#/components/schemas/MonolithLineMark"
+            },
+            "title": "Nearby",
+            "type": "array"
+          },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Owners",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MonolithLineRow"
+            },
+            "maxItems": 64,
+            "title": "Rows",
+            "type": "array"
+          },
+          "thickness_mm": {
+            "maximum": 9999.0,
+            "minimum": 10.0,
+            "title": "Thickness Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bounds_pt",
+          "thickness_mm",
+          "owners",
+          "rows",
+          "nearby"
+        ],
+        "title": "MonolithDepthGroup",
+        "type": "object"
+      },
+      "MonolithLineMark": {
+        "description": "Подпись отметки в видимых pt.",
+        "properties": {
+          "bounds_pt": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds Pt",
+            "type": "array"
+          },
+          "top_mm": {
+            "maximum": 999999.0,
+            "minimum": -999999.0,
+            "title": "Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "top_mm",
+          "bounds_pt"
+        ],
+        "title": "MonolithLineMark",
+        "type": "object"
+      },
+      "MonolithLineRow": {
+        "description": "Отметка и соседние номера этажей одной строки.",
+        "properties": {
+          "bounds_pt": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds Pt",
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "maxItems": 4,
+                  "minItems": 4,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "top_mm": {
+            "maximum": 999999.0,
+            "minimum": -999999.0,
+            "title": "Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "top_mm",
+          "bounds_pt",
+          "labels"
+        ],
+        "title": "MonolithLineRow",
+        "type": "object"
       },
       "NetworkGraphRef": {
         "additionalProperties": false,

@@ -121,7 +121,8 @@ jobs:
           pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
           pip install transformers==5.5.0
           # Р-9: листы PDF в импортёре PlanSwift — тесты рендера на синтетическом PDF.
-          pip install pypdfium2==5.13.0
+          # В vision[mep-discovery] также используется pypdf для чтения текста/метаданных PDF.
+          pip install pypdfium2==5.13.0 pypdf==6.18.0
       - name: Лицензионный гейт по всем манифестам
         working-directory: vision
         run: python -m quantor_vision licenses-check

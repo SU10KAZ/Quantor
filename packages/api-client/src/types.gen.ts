@@ -5968,6 +5968,14 @@ export type CadMonolithSheetMasksRead = {
      */
     axis_spans?: Array<CadMonolithAxisSpan>;
     /**
+     * Depth Conflict
+     */
+    depth_conflict?: boolean | null;
+    /**
+     * Depth Groups
+     */
+    depth_groups?: Array<MonolithDepthGroup>;
+    /**
      * Elements
      */
     elements: Array<CadMonolithMaskElementRead>;
@@ -19311,6 +19319,93 @@ export type ModelVersionStarted = {
  * Версия модели здания (ADR-0053): загрузка, кандидат, утверждена, заменена.
  */
 export type ModelVersionStatus = 'uploading' | 'candidate' | 'approved' | 'superseded';
+
+/**
+ * MonolithDepthGroup
+ *
+ * Локальный столбец над конкретной маркой толщины, даже при конфликте.
+ */
+export type MonolithDepthGroup = {
+    /**
+     * Bounds Pt
+     */
+    bounds_pt: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Nearby
+     */
+    nearby: Array<MonolithLineMark>;
+    /**
+     * Owners
+     */
+    owners: Array<string>;
+    /**
+     * Rows
+     */
+    rows: Array<MonolithLineRow>;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number;
+};
+
+/**
+ * MonolithLineMark
+ *
+ * Подпись отметки в видимых pt.
+ */
+export type MonolithLineMark = {
+    /**
+     * Bounds Pt
+     */
+    bounds_pt: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+};
+
+/**
+ * MonolithLineRow
+ *
+ * Отметка и соседние номера этажей одной строки.
+ */
+export type MonolithLineRow = {
+    /**
+     * Bounds Pt
+     */
+    bounds_pt: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Labels
+     */
+    labels: Array<[
+        number,
+        [
+            number,
+            number,
+            number,
+            number
+        ]
+    ]>;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+};
 
 /**
  * NetworkGraphRef

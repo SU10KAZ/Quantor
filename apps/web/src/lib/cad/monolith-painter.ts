@@ -299,6 +299,20 @@ interface IPreparedAxisLine {
   readonly bounds: NormBounds;
 }
 
+interface IPreparedDepthBox {
+  readonly bounds: NormBounds;
+  readonly dashed?: boolean;
+}
+
+interface IPreparedDepthGroup {
+  readonly label: string;
+  readonly color: string;
+  readonly anchor: NormBounds;
+  readonly boxes: readonly IPreparedDepthBox[];
+}
+
+const DEPTH_GROUP_COLORS = ['#0e7490', '#c2410c', '#6d28d9', '#047857'] as const;
+
 const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
   const { masks, visibleLayers } = data;
   const pageWidth = masks.page_size_pt[0] ?? 0;
@@ -623,6 +637,69 @@ export const monolithAxisLines = (
 const prepareAxesLines = ({ masks, visibleLayers }: IMonolithPaintData) =>
   visibleLayers.axes ? monolithAxisLines(masks) : [];
 
+const prepareDepthGroups = ({
+  masks,
+  visibleLayers,
+}: IMonolithPaintData): readonly IPreparedDepthGroup[] => {
+  if (!visibleLayers.depth_label) return [];
+  const groups = masks.depth_groups;
+  if (!groups || groups.length === 0) return [];
+  const pageWidth = masks.page_size_pt[0] ?? 0;
+  const pageHeight = masks.page_size_pt[1] ?? 0;
+  if (pageWidth <= 0 || pageHeight <= 0) return [];
+
+  const normBox = (raw: readonly [number, number, number, number]): NormBounds | null => {
+    const [x0, y0, x1, y1] = raw;
+    if (
+      !Number.isFinite(x0) ||
+      !Number.isFinite(y0) ||
+      !Number.isFinite(x1) ||
+      !Number.isFinite(y1) ||
+      x0 < 0 ||
+      y0 < 0 ||
+      x1 <= x0 ||
+      y1 <= y0 ||
+      x1 > pageWidth ||
+      y1 > pageHeight
+    ) {
+      return null;
+    }
+    return [x0 / pageWidth, y0 / pageHeight, x1 / pageWidth, y1 / pageHeight];
+  };
+
+  const prepared: IPreparedDepthGroup[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    if (!group) continue;
+    const anchor = normBox(group.bounds_pt);
+    if (!anchor) continue;
+    const boxes: IPreparedDepthBox[] = [{ bounds: anchor }];
+    const rowKeys = new Set<string>();
+    for (const row of group.rows) {
+      rowKeys.add(row.bounds_pt.join(','));
+      const rowBounds = normBox(row.bounds_pt);
+      if (rowBounds) boxes.push({ bounds: rowBounds });
+      for (const [, labelBox] of row.labels) {
+        const normalized = normBox(labelBox);
+        if (normalized) boxes.push({ bounds: normalized });
+      }
+    }
+    for (const mark of group.nearby) {
+      if (rowKeys.has(mark.bounds_pt.join(','))) continue;
+      const markBounds = normBox(mark.bounds_pt);
+      if (markBounds) boxes.push({ bounds: markBounds, dashed: true });
+    }
+    const color = DEPTH_GROUP_COLORS[i % DEPTH_GROUP_COLORS.length] ?? '#0e7490';
+    prepared.push({
+      label: `№${i + 1} · t=${group.thickness_mm}`,
+      color,
+      anchor,
+      boxes,
+    });
+  }
+  return prepared;
+};
+
 type ScreenRects = readonly { x: number; y: number; width: number; height: number }[];
 
 const polygonHits = (bounds: NormBounds, placement: SheetPlacement, rects: ScreenRects): boolean =>
@@ -634,6 +711,22 @@ const polygonHits = (bounds: NormBounds, placement: SheetPlacement, rects: Scree
     rects,
   );
 
+const depthLabelPos = (group: IPreparedDepthGroup, placement: SheetPlacement) => ({
+  x: placement.x + group.anchor[0] * placement.width,
+  y: Math.max(placement.y + 10, placement.y + group.anchor[1] * placement.height - 2),
+});
+
+const depthLabelHits = (
+  group: IPreparedDepthGroup,
+  placement: SheetPlacement,
+  rects: ScreenRects,
+): boolean => {
+  if (placement.width < AXIS_LABEL_MIN_WIDTH) return false;
+  const { x, y } = depthLabelPos(group, placement);
+  const width = Math.max(80, group.label.length * 7);
+  return boundsIntersectAny(x, y - 12, x + width, y, rects);
+};
+
 /**
  * Создаёт Canvas2D-рисовальщик масок монолита КР (полигоны, область плана `plan_roi` и оси `axes`).
  * `clear: true` — слой рисует первым (сам очищает холст); `false` — поверх предыдущих слоёв.
@@ -642,7 +735,13 @@ export const createMonolithPainter = (
   data: IMonolithPaintData,
   options: { readonly clear: boolean },
 ): LayerPainter =>
-  createPlanPainter(prepareLayers(data), options, preparePlanRois(data), prepareAxesLines(data));
+  createPlanPainter(
+    prepareLayers(data),
+    options,
+    preparePlanRois(data),
+    prepareAxesLines(data),
+    prepareDepthGroups(data),
+  );
 
 const differenceKinds = new Set([
   'slab_delta',
@@ -714,6 +813,7 @@ export const createPlanPainter = (
   options: { readonly clear: boolean },
   planRois: readonly IPreparedPlanRoi[] = [],
   axesLines: readonly IPreparedAxisLine[] = [],
+  depthGroups: readonly IPreparedDepthGroup[] = [],
 ): LayerPainter => {
   const indexed = layers.map(indexLayer);
   // Координаты в CSS-пикселях листа. Панорама меняет только перенос, зум сбрасывает кеш.
@@ -722,7 +822,8 @@ export const createPlanPainter = (
   let pathHeight = 0;
   let vertices = 0;
   const hasDifferences = indexed.some((layer) => layer.difference && layer.polygons.length > 0);
-  const hasAnything = layers.length > 0 || planRois.length > 0 || axesLines.length > 0;
+  const hasAnything =
+    layers.length > 0 || planRois.length > 0 || axesLines.length > 0 || depthGroups.length > 0;
   const effectiveMargin =
     axesLines.length > 0 ? Math.max(MARGIN, AXIS_BUBBLE_MAX_RADIUS + 2) : MARGIN;
 
@@ -859,6 +960,34 @@ export const createPlanPainter = (
 
           context.setLineDash([]);
         }
+
+        if (depthGroups.length > 0) {
+          context.lineWidth = lineWidth;
+
+          for (const group of depthGroups) {
+            context.strokeStyle = group.color;
+            for (const box of group.boxes) {
+              if (!polygonHits(box.bounds, placement, rects)) continue;
+              context.setLineDash(box.dashed ? [4, 3] : []);
+              const x = placement.x + box.bounds[0] * placement.width;
+              const y = placement.y + box.bounds[1] * placement.height;
+              const width = (box.bounds[2] - box.bounds[0]) * placement.width;
+              const height = (box.bounds[3] - box.bounds[1]) * placement.height;
+              context.beginPath();
+              context.rect(x, y, width, height);
+              context.stroke();
+            }
+            context.setLineDash([]);
+            if (depthLabelHits(group, placement, rects)) {
+              const { x, y } = depthLabelPos(group, placement);
+              context.fillStyle = group.color;
+              context.font = '10px sans-serif';
+              context.textAlign = 'left';
+              context.textBaseline = 'bottom';
+              context.fillText(group.label, x, y);
+            }
+          }
+        }
       }
 
       context.restore();
@@ -869,7 +998,12 @@ export const createPlanPainter = (
       const rects = visibleRects(area, ratio, effectiveMargin);
       if (
         planRois.some((roi) => polygonHits(roi.bounds, placement, rects)) ||
-        axesLines.some((axis) => polygonHits(axis.bounds, placement, rects))
+        axesLines.some((axis) => polygonHits(axis.bounds, placement, rects)) ||
+        depthGroups.some(
+          (group) =>
+            group.boxes.some((box) => polygonHits(box.bounds, placement, rects)) ||
+            depthLabelHits(group, placement, rects),
+        )
       ) {
         return true;
       }

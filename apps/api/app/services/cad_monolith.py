@@ -36,6 +36,7 @@ from app.contracts.cad_monolith import (
     CadMonolithSheetUpdate,
     CadMonolithStageStatusRead,
     MonolithAxesMeta,
+    MonolithDepthGroup,
     MonolithOpeningReview,
     MonolithPageFile,
     MonolithPagesFile,
@@ -1689,6 +1690,78 @@ async def _read_storage_bytes(storage: ObjectStorage, key: str) -> bytes:
     return b"".join(chunks)
 
 
+def _validated_depth_groups(
+    page_index: int,
+    rotation: int,
+    page_size_pt: list[float],
+    page: MonolithPageFile,
+) -> tuple[list[MonolithDepthGroup], bool | None]:
+    diag = page.diagnostics
+    ev = diag.plan_evidence
+    if (
+        page.page != page_index
+        or page.sheet.mode != "vector_hatch"
+        or diag.rotation != rotation
+        or diag.page_size_pt != page_size_pt
+        or diag.rotation not in (0, 90)
+        or len(page_size_pt) != 2
+        or ev is None
+        or not ev.depth_groups
+        or ev.labels_pt != [group.bounds_pt for group in ev.depth_groups]
+    ):
+        return [], None
+    width, height = page_size_pt
+    for group in ev.depth_groups:
+        boxes = [group.bounds_pt, *(row.bounds_pt for row in group.rows + group.nearby)]
+        boxes.extend(box for row in group.rows for _, box in row.labels)
+        if not all(0 <= x < u <= width and 0 <= y < v <= height for x, y, u, v in boxes):
+            return [], None
+    return list(ev.depth_groups), ev.conflict
+
+
+async def _read_sheet_depth_groups(
+    storage: ObjectStorage,
+    *,
+    sheet: CadMonolithSheet,
+    publication: Job | None,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    page_index: int,
+    rotation: int,
+    page_size_pt: list[float],
+) -> tuple[list[MonolithDepthGroup], bool | None]:
+    if (
+        sheet.extraction_mode != "vector_hatch"
+        or publication is None
+        or publication.payload.get("stage_mode") != "auto_masks"
+    ):
+        return [], None
+    expected_mask_key = masks_storage_key(
+        workspace_id, project_id, revision_id, publication.id, publication.attempt, page_index
+    )
+    if sheet.polygons_storage_key != expected_mask_key:
+        return [], None
+    artifact = cad_service.find_artifact(publication, MONOLITH_PAGES_JSON)
+    expected_key = cad_service.artifact_storage_key(
+        revision_id, publication.id, publication.attempt, MONOLITH_PAGES_JSON
+    )
+    expected_sha = artifact.get("sha256") if artifact else None
+    if not artifact or artifact.get("key") != expected_key or not isinstance(expected_sha, str):
+        return [], None
+    try:
+        data = await _read_storage_bytes(storage, expected_key)
+        if hashlib.sha256(data).hexdigest() != expected_sha:
+            return [], None
+        document = await asyncio.to_thread(MonolithPagesFile.model_validate_json, data)
+    except (DomainError, ObjectNotFoundError, ValidationError, ValueError):
+        return [], None
+    page = next((item for item in document.pages if item.page == page_index), None)
+    if page is None:
+        return [], None
+    return _validated_depth_groups(page_index, rotation, page_size_pt, page)
+
+
 async def read_sheet_masks(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -1805,6 +1878,17 @@ async def read_sheet_masks(
                 },
             )
         )
+    depth_groups, depth_conflict = await _read_sheet_depth_groups(
+        storage,
+        sheet=sheet,
+        publication=publication,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        revision_id=revision_id,
+        page_index=page_index,
+        rotation=payload.rotation,
+        page_size_pt=payload.page_size_pt,
+    )
     return CadMonolithSheetMasksRead(
         revision_id=sheet.revision_id,
         page_index=sheet.page_index,
@@ -1821,6 +1905,8 @@ async def read_sheet_masks(
         plan_regions_norm=list(payload.plan_regions_norm),
         region_grids=payload.region_grids,
         axis_spans=review.axes,
+        depth_groups=depth_groups,
+        depth_conflict=depth_conflict,
     )
 
 

@@ -753,6 +753,8 @@ class CadMonolithSheetMasksRead(BaseModel):
     plan_regions_norm: list[list[float]] = Field(default_factory=list)
     region_grids: list[CadMonolithRegionGridRead] = Field(default_factory=list)
     axis_spans: list[CadMonolithAxisSpan] = Field(default_factory=list, max_length=512)
+    depth_groups: list[MonolithDepthGroup] = Field(default_factory=list)
+    depth_conflict: bool | None = None
 
 
 class CadMonolithSheetUpdate(BaseModel):

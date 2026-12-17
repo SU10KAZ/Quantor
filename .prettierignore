@@ -20,3 +20,7 @@ docs/stage2b/viewer-benchmark-report.md
 docs/stage2b/viewer-benchmark-results.json
 # создаётся командой python -m app.services.calc.rules.legacy_build — правится только генератором
 apps/api/app/services/calc/rules/data/legacy_catalog.json
+# локальные рабочие каталоги и приватные данные вне контура форматирования
+.claude/worktrees
+.quantor-run
+private

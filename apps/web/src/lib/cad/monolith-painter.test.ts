@@ -621,4 +621,61 @@ describe('createMonolithPainter', () => {
     expect(mock.strokeCalls).toBe(0);
     expect(painter.touches(PLACEMENT, 1, [{ x: 100, y: 50, width: 800, height: 400 }])).toBe(false);
   });
+
+  it('рисует рамки depth_groups при rotation=90 без повторного поворота и скрывает при depth_label=false', () => {
+    const masks: CadMonolithSheetMasksRead = {
+      ...sampleMasks(90),
+      elements: [],
+      depth_conflict: true,
+      depth_groups: [
+        {
+          bounds_pt: [100, 50, 200, 100],
+          thickness_mm: 200,
+          owners: ['slab'],
+          rows: [
+            {
+              top_mm: 9000,
+              bounds_pt: [100, 120, 200, 150],
+              labels: [[3, [40, 120, 90, 150]]],
+            },
+          ],
+          nearby: [
+            { top_mm: 9000, bounds_pt: [100, 120, 200, 150] },
+            { top_mm: 12000, bounds_pt: [220, 120, 300, 150] },
+          ],
+        },
+      ],
+    };
+
+    const hidden = createMonolithPainter(
+      { masks, visibleLayers: { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, depth_label: false } },
+      { clear: false },
+    );
+    const hiddenMock = mockContext();
+    hidden.paint(hiddenMock.context, PLACEMENT, 1, null);
+    expect(hiddenMock.strokeCalls).toBe(0);
+    expect(hidden.touches(PLACEMENT, 1, [{ x: 100, y: 50, width: 800, height: 400 }])).toBe(false);
+
+    const visible = createMonolithPainter(
+      { masks, visibleLayers: { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, depth_label: true } },
+      { clear: false },
+    );
+    const mock = mockContext();
+    visible.paint(mock.context, PLACEMENT, 1, null);
+    // group.bounds_pt + row.bounds_pt + row.labels[0] + 1 уникальный nearby = 4 прямоугольника
+    expect(mock.rect).toHaveBeenCalledTimes(4);
+    const [gx, gy, gw, gh] = mock.rect.mock.calls[0] as [number, number, number, number];
+    // [100/1000, 50/500, 200/1000, 100/500] -> [0.1, 0.1, 0.2, 0.2] на PLACEMENT(100, 50, 800, 400)
+    expect(gx).toBeCloseTo(180, 6);
+    expect(gy).toBeCloseTo(90, 6);
+    expect(gw).toBeCloseTo(80, 6);
+    expect(gh).toBeCloseTo(40, 6);
+    expect(mock.setLineDash).toHaveBeenCalledWith([4, 3]);
+    expect(mock.setLineDash).toHaveBeenLastCalledWith([]);
+    expect(mock.fillText.mock.calls.map((c) => c[0])).toEqual(['№1 · t=200']);
+    expect(visible.touches(PLACEMENT, 1, [{ x: 185, y: 95, width: 20, height: 20 }])).toBe(true);
+    // Полоса над узкой рамкой марки задевает только текст подписи №1 · t=200 (ADR-0025: touches не строже paint)
+    expect(visible.touches(PLACEMENT, 1, [{ x: 245, y: 78, width: 10, height: 6 }])).toBe(true);
+    expect(visible.touches(PLACEMENT, 1, [{ x: 750, y: 350, width: 40, height: 40 }])).toBe(false);
+  });
 });

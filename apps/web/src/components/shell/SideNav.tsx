@@ -37,6 +37,8 @@ interface NavItem {
   /** Флаг возможности. Пока он выключен, пункт неактивен. */
   readonly feature?: string;
   readonly stage?: string;
+  /** Отдельной страницы ещё нет: держим пункт неактивным даже при включённом флаге. */
+  readonly implemented?: boolean;
 }
 
 // У «Проектов» нет флага намеренно: это сам продукт. Если сделать его зависимым от
@@ -50,6 +52,8 @@ const PRIMARY: readonly NavItem[] = [
     Icon: IconTemplates,
     feature: 'takeoff.manual',
     stage: 'Этап 2',
+    // Флаг `takeoff.manual` относится к рабочей области; маршрут `/templates` ещё не создан.
+    implemented: false,
   },
   {
     href: '/models',
@@ -118,7 +122,8 @@ export const SideNav = () => {
   const canSeeQueue = useHasPermission(QUEUE_ACCESS_PERMISSION);
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const isEnabled = (item: NavItem) => !item.feature || features[item.feature] === true;
+  const isEnabled = (item: NavItem) =>
+    item.implemented !== false && (!item.feature || features[item.feature] === true);
 
   return (
     <nav

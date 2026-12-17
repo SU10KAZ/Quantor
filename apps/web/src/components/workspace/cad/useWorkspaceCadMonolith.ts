@@ -181,6 +181,7 @@ export const useWorkspaceCadMonolith = ({
     for (const el of masksQuery.data?.elements ?? []) {
       counts[maskLayer(el)] += 1;
     }
+    counts.depth_label += masksQuery.data?.depth_groups?.length ?? 0;
     return counts;
   }, [masksQuery.data]);
 

@@ -75,10 +75,31 @@ def fit(
     from cad_monolith.scale import ScaleInfo
 
     xs, ys = (letters, digits) if rotation == 90 else (digits, letters)
+    unique_words = engine.unique_labels(labels)
+    non_axis_ids: set[str] = set()
+    if dimensions:
+        for word in unique_words:
+            matched = [tick for tick in dimensions if engine.labels_tick(word, tick)]
+            if len(matched) != 1:
+                continue
+            tick = matched[0]
+            if sum(1 for other in unique_words if engine.labels_tick(other, tick)) != 1:
+                continue
+            along = ys if tick.vertical else xs
+            if along and all(
+                min(abs(v - pt) for v in along) <= 0.25 for pt in (tick.start, tick.end)
+            ):
+                continue
+            non_axis_ids.add(word.text_id)
+    axis_labels = (
+        [word for word in unique_words if word.text_id not in non_axis_ids]
+        if non_axis_ids
+        else labels
+    )
     result = engine.fit_axis_grid_scale(
         digits_coords=digits,
         letters_coords=letters,
-        numeric_labels=labels,
+        numeric_labels=axis_labels,
         rotation_deg=rotation,
         printed_denominators=printed,
         view=view,

@@ -1,15 +1,27 @@
 """Перепроверка марки по маскам, включая публикации без групп и неполные owners."""
 
+import hashlib
+from collections.abc import AsyncIterator
+from unittest.mock import MagicMock
+from uuid import UUID
+
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import (
     MonolithDepthGroup,
     MonolithElementFile,
     MonolithLineRow,
     MonolithPageFile,
+    MonolithPagesFile,
 )
+from app.domain import JobStatus, JobType
+from app.models import Job
+from app.services import cad as cad_service
+from app.services import cad_monolith
 from app.services.cad_monolith_estimates import _line_columns, plan_rows
 from app.services.cad_monolith_regions import check_plan_masks
+from app.storage.base import ObjectStat, ObjectStorage, StoredObject
 from tests.test_cad_fresh_masks import _document, _fresh
 
 
@@ -170,3 +182,189 @@ def test_floor_disagreement_is_a_note_not_a_height(case: str) -> None:
         assert not alerts
     assert ev.model_dump() == original
     assert not plan_rows(_document(page), {1})[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rotation", [0, 90])
+async def test_read_sheet_masks_exposes_depth_groups_without_changing_mask_sha(
+    rotation: int,
+) -> None:
+    page = _page(rotation, True)
+    ev = page.diagnostics.plan_evidence
+    assert ev
+    ev.conflict = True
+    ev.floors = [3, 4]
+    ev.thickness_mm = [200, 250]
+    for i, group in enumerate(ev.depth_groups):
+        group.thickness_mm = ev.thickness_mm[i]
+        group.rows[0].labels = [(3, (12 + 20 * i, 68, 28 + 20 * i, 78))]
+        group.rows.append(
+            MonolithLineRow(
+                top_mm=12000 + 100 * i,
+                bounds_pt=(58 + 20 * i, 56, 82 + 20 * i, 66),
+                labels=[(4, (12 + 20 * i, 56, 28 + 20 * i, 66))],
+            )
+        )
+
+    doc = MonolithPagesFile(generator_version="synthetic", pages=[page])
+    doc_bytes = doc.model_dump_json(by_alias=True).encode()
+    doc_sha = hashlib.sha256(doc_bytes).hexdigest()
+
+    objects: dict[str, bytes] = {}
+
+    async def put(key: str, data: bytes, **kwargs: object) -> StoredObject:
+        objects[key] = data
+        return StoredObject(key, len(data), hashlib.sha256(data).hexdigest())
+
+    async def stream(key: str) -> AsyncIterator[bytes]:
+        yield objects[key]
+
+    storage = MagicMock(spec=ObjectStorage)
+    storage.put_bytes.side_effect = put
+    storage.iter_stream.side_effect = stream
+    storage.stat.side_effect = lambda k: ObjectStat(k, len(objects[k]), None, None, {})
+
+    workspace, project_id, revision, job_id = (UUID(int=i) for i in range(1, 5))
+    artifact_key = cad_service.artifact_storage_key(
+        revision, job_id, 1, cad_monolith.MONOLITH_PAGES_JSON
+    )
+    objects[artifact_key] = doc_bytes
+
+    session = MagicMock(spec=AsyncSession)
+    session.scalars.return_value = MagicMock()
+    session.scalars.return_value.one_or_none.return_value = None
+
+    count, hashes = await cad_monolith.publish_pages(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        job_id=job_id,
+        attempt=1,
+        document=doc,
+    )
+    assert count == 1
+    sheet = session.add.call_args_list[0].args[0]
+    mask_key = cad_monolith.masks_storage_key(workspace, project_id, revision, job_id, 1, 1)
+    assert sheet.polygons_storage_key == mask_key
+    assert hashlib.sha256(objects[mask_key]).hexdigest() == hashes[1]
+    assert b"depth_groups" not in objects[mask_key]
+
+    publication = Job(
+        id=job_id,
+        workspace_id=workspace,
+        project_id=project_id,
+        job_type=JobType.CAD_MONOLITH,
+        status=JobStatus.SUCCEEDED,
+        attempt=1,
+        payload={
+            "revision_id": str(revision),
+            "stage_mode": "auto_masks",
+            "cad_result": {
+                "artifacts": [
+                    {
+                        "name": cad_monolith.MONOLITH_PAGES_JSON,
+                        "key": artifact_key,
+                        "sha256": doc_sha,
+                    }
+                ]
+            },
+        },
+    )
+
+    session.scalars.return_value.one_or_none.side_effect = [sheet, publication]
+    read = await cad_monolith.read_sheet_masks(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        page_index=1,
+    )
+    assert read.depth_conflict is True
+    assert [g.thickness_mm for g in read.depth_groups] == [200, 250]
+    assert [r.top_mm for r in read.depth_groups[1].rows] == [9000, 12100]
+    assert hashlib.sha256(objects[mask_key]).hexdigest() == hashes[1]
+
+    # Несовпадение SHA артефакта не ломает чтение маски, но не отдаёт depth_groups.
+    publication.payload["cad_result"]["artifacts"][0]["sha256"] = "0" * 64
+    session.scalars.return_value.one_or_none.side_effect = [sheet, publication]
+    bad_sha = await cad_monolith.read_sheet_masks(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        page_index=1,
+    )
+    assert bad_sha.depth_groups == [] and bad_sha.depth_conflict is None
+
+    # Выход рамки за габариты страницы отклоняет группы.
+    broken_page = page.model_copy(deep=True)
+    assert broken_page.diagnostics.plan_evidence is not None
+    broken_page.diagnostics.plan_evidence.depth_groups[0].rows[0].bounds_pt = (-1, 0, 10, 10)
+    broken_bytes = (
+        MonolithPagesFile(generator_version="synthetic", pages=[broken_page])
+        .model_dump_json(by_alias=True)
+        .encode()
+    )
+    objects[artifact_key] = broken_bytes
+    publication.payload["cad_result"]["artifacts"][0]["sha256"] = hashlib.sha256(
+        broken_bytes
+    ).hexdigest()
+    session.scalars.return_value.one_or_none.side_effect = [sheet, publication]
+    out_of_bounds = await cad_monolith.read_sheet_masks(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        page_index=1,
+    )
+    assert out_of_bounds.depth_groups == [] and out_of_bounds.depth_conflict is None
+
+    # Смена поворота в артефакте или отсутствие plan_evidence отклоняют группы.
+    wrong_rot = page.model_copy(deep=True)
+    wrong_rot.diagnostics.rotation = 90 if rotation == 0 else 0
+    wrong_rot_bytes = (
+        MonolithPagesFile(generator_version="synthetic", pages=[wrong_rot])
+        .model_dump_json(by_alias=True)
+        .encode()
+    )
+    objects[artifact_key] = wrong_rot_bytes
+    publication.payload["cad_result"]["artifacts"][0]["sha256"] = hashlib.sha256(
+        wrong_rot_bytes
+    ).hexdigest()
+    session.scalars.return_value.one_or_none.side_effect = [sheet, publication]
+    rot_mismatch = await cad_monolith.read_sheet_masks(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        page_index=1,
+    )
+    assert rot_mismatch.depth_groups == [] and rot_mismatch.depth_conflict is None
+
+    no_ev = page.model_copy(deep=True)
+    no_ev.diagnostics.plan_evidence = None
+    no_ev_bytes = (
+        MonolithPagesFile(generator_version="synthetic", pages=[no_ev])
+        .model_dump_json(by_alias=True)
+        .encode()
+    )
+    objects[artifact_key] = no_ev_bytes
+    publication.payload["cad_result"]["artifacts"][0]["sha256"] = hashlib.sha256(
+        no_ev_bytes
+    ).hexdigest()
+    session.scalars.return_value.one_or_none.side_effect = [sheet, publication]
+    missing_ev = await cad_monolith.read_sheet_masks(
+        session,
+        storage,
+        workspace_id=workspace,
+        project_id=project_id,
+        revision_id=revision,
+        page_index=1,
+    )
+    assert missing_ev.depth_groups == [] and missing_ev.depth_conflict is None
