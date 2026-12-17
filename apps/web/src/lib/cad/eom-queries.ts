@@ -42,7 +42,15 @@ export const eomKeys = {
   job: (sheet: ICadEomSheet) =>
     ['cad-eom', 'job', sheet.projectId, sheet.revisionId, sheet.pageIndex, sheet.view] as const,
   routes3d: (sheet: ICadEomSheet, mark: string) =>
-    ['cad-eom', 'routes3d', sheet.projectId, sheet.revisionId, sheet.pageIndex, sheet.view, mark] as const,
+    [
+      'cad-eom',
+      'routes3d',
+      sheet.projectId,
+      sheet.revisionId,
+      sheet.pageIndex,
+      sheet.view,
+      mark,
+    ] as const,
 };
 
 const queryOf = (sheet: ICadEomSheet) => ({
@@ -113,7 +121,12 @@ export const useCadEomRoutes3d = (sheet: ICadEomSheet, enabled: boolean): CadEom
     },
     retry: (count, error) => extractCode(error) === 'NETWORK_ERROR' && count < 2,
   });
-  if (mark === 'none') return job.isError ? { status: 'error' } : job.isPending && enabled ? { status: 'loading' } : { status: 'none' };
+  if (mark === 'none')
+    return job.isError
+      ? { status: 'error' }
+      : job.isPending && enabled
+        ? { status: 'loading' }
+        : { status: 'none' };
   if (query.data === null) return { status: 'none' };
   if (query.data !== undefined) return { status: 'ready', data: query.data };
   return query.isError ? { status: 'error' } : { status: 'loading' };
@@ -160,10 +173,7 @@ export const useBuildEom = (
 };
 
 /** 2D ЭОМ и СС листа поверх PDF (формат превью трасс); нет построенных или нет файла - `null`. */
-export const useCadEomPreview = (
-  sheet: ICadEomSheet,
-  enabled: boolean,
-): CadPreviewRead | null => {
+export const useCadEomPreview = (sheet: ICadEomSheet, enabled: boolean): CadPreviewRead | null => {
   const job = useCadEomJob(sheet, enabled);
   const mark = eomMark(job.data);
   const query = useQuery<CadPreviewRead | null>({

@@ -75,7 +75,9 @@ export const CadMepHistory: FC<ICadMepHistoryProps> = ({ params, job }) => {
               <span className="flex flex-wrap items-center gap-[var(--s-3)]">
                 <span className="mono">№{attempt.attempt}</span>
                 <StatusBadge tone={jobTone(attempt.status)}>{jobLabel(attempt.status)}</StatusBadge>
-                {attempt.attempt === job.result_attempt && <span className="text-muted">текущая</span>}
+                {attempt.attempt === job.result_attempt && (
+                  <span className="text-muted">текущая</span>
+                )}
                 {attempt.requested_at && (
                   <span className="text-muted">{formatTime(attempt.requested_at)}</span>
                 )}

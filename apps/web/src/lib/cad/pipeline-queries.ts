@@ -43,7 +43,8 @@ export const useCadPipeline = (
       return pipeline;
     },
     staleTime: (query) => (pipelineHasActive(query.state.data) ? 0 : SETTLED_STALE_MS),
-    refetchInterval: (query) => (pipelineHasActive(query.state.data) ? CAD_PIPELINE_POLL_MS : false),
+    refetchInterval: (query) =>
+      pipelineHasActive(query.state.data) ? CAD_PIPELINE_POLL_MS : false,
   });
 
 /**

@@ -5,6 +5,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 model: opus
 effort: high
 ---
+
 Ты независимый ревьюер проекта Quantor. Тебе дают diff (или список файлов) и, возможно, цель
 изменения — но не выводы автора. Оценивай код сам.
 

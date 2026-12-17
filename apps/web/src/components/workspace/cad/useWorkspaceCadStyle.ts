@@ -148,7 +148,15 @@ export const useWorkspaceCadStyle = ({
       result: null,
       error: text.length > 0 ? text.join(' ') : 'Предпросмотр не получен.',
     };
-  }, [createPreview.isError, createPreview.isPending, createPreview.error, jobId, job.isError, job.error, jobData]);
+  }, [
+    createPreview.isError,
+    createPreview.isPending,
+    createPreview.error,
+    jobId,
+    job.isError,
+    job.error,
+    jobData,
+  ]);
 
   if (revisionId === null || documentId === null) return { side: null, capture: null };
 
@@ -160,11 +168,11 @@ export const useWorkspaceCadStyle = ({
       : null;
 
   const side: IWorkspaceCadStyle = {
-    status:
-      profile.data !== undefined ? 'ready' : profile.isError ? 'error' : 'loading',
+    status: profile.data !== undefined ? 'ready' : profile.isError ? 'error' : 'loading',
     current,
     loadError: profile.isError ? cadErrorText(profile.error) : null,
-    refreshError: profile.isError && profile.data !== undefined ? cadErrorText(profile.error) : null,
+    refreshError:
+      profile.isError && profile.data !== undefined ? cadErrorText(profile.error) : null,
     onReload: () => void profile.refetch(),
     sampling,
     startDisabledReason,

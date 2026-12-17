@@ -35,7 +35,9 @@ export const sourceFloorsOf = (
   groupKey: string,
 ): CadBuilding3dFloorRead[] =>
   distinctSheets(
-    floors.filter((floor) => floor.group_key === groupKey && hasPlanGeometry(floor)).sort(byElevationAsc),
+    floors
+      .filter((floor) => floor.group_key === groupKey && hasPlanGeometry(floor))
+      .sort(byElevationAsc),
   );
 
 /** Площадь контура этажа, мм²: по ней выбирается основной этаж площадки. */
@@ -65,12 +67,18 @@ export const targetFloorsOf = (
   groups: readonly CadBuilding3dGroupRead[],
   sourceGroupKey: string,
 ): ITargetFloors => {
-  const placed = groups.filter((group) => group.placement !== 'none' && group.key !== sourceGroupKey);
+  const placed = groups.filter(
+    (group) => group.placement !== 'none' && group.key !== sourceGroupKey,
+  );
   const placedKeys = new Set(placed.map((group) => group.key));
   const candidates = distinctSheets(
-    floors.filter((floor) => placedKeys.has(floor.group_key) && hasPlanGeometry(floor)).sort(byElevationAsc),
+    floors
+      .filter((floor) => placedKeys.has(floor.group_key) && hasPlanGeometry(floor))
+      .sort(byElevationAsc),
   );
-  const base = new Set(placed.filter((group) => group.placement === 'reference').map((group) => group.key));
+  const base = new Set(
+    placed.filter((group) => group.placement === 'reference').map((group) => group.key),
+  );
   const pool = candidates.filter((floor) => base.has(floor.group_key));
   const from = pool.length > 0 ? pool : candidates;
   let best: CadBuilding3dFloorRead | null = null;

@@ -7,12 +7,7 @@ import type { CadConstructionProps } from '@quantor/api-client';
  */
 
 export type TextField =
-  | 'material_note'
-  | 'density_grade'
-  | 'strength_class'
-  | 'reinforcement'
-  | 'fire_rating'
-  | 'note';
+  'material_note' | 'density_grade' | 'strength_class' | 'reinforcement' | 'fire_rating' | 'note';
 
 export type NumberField =
   | 'block_length_mm'
@@ -148,8 +143,8 @@ export const isEmptyPatch = (patch: CadConstructionProps): boolean =>
 
 /** Параметры равны (порядок ключей не важен; `count_openings` по умолчанию включён). */
 export const samePropsDraft = (a: IPropsDraft, b: IPropsDraft): boolean =>
-  JSON.stringify(propsOfDraft(a).props, sortedKeys) === JSON.stringify(propsOfDraft(b).props, sortedKeys) &&
-  a.count_openings === b.count_openings;
+  JSON.stringify(propsOfDraft(a).props, sortedKeys) ===
+    JSON.stringify(propsOfDraft(b).props, sortedKeys) && a.count_openings === b.count_openings;
 
 const sortedKeys = (_key: string, value: unknown): unknown =>
   value !== null && typeof value === 'object' && !Array.isArray(value)

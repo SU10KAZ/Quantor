@@ -9,9 +9,7 @@ export const apiClientDir = join(repoRoot, 'packages', 'api-client');
 // На Linux-машине разработчика окружение лежит в .venv-linux; .venv — основной вариант.
 const LINUX_VENV_DIR = join(apiDir, '.venv-linux');
 export const venvDir =
-  process.platform !== 'win32' &&
-  !existsSync(join(apiDir, '.venv')) &&
-  existsSync(LINUX_VENV_DIR)
+  process.platform !== 'win32' && !existsSync(join(apiDir, '.venv')) && existsSync(LINUX_VENV_DIR)
     ? LINUX_VENV_DIR
     : join(apiDir, '.venv');
 

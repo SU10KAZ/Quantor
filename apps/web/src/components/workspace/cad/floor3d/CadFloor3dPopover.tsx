@@ -91,7 +91,9 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
 
   if (
     pick.kind === 'prism' &&
-    (pick.category === 'masonry' || pick.category === 'monolith' || pick.category === 'frame_partition')
+    (pick.category === 'masonry' ||
+      pick.category === 'monolith' ||
+      pick.category === 'frame_partition')
   ) {
     const wall = model.walls.find((item) => item.construction_key === pick.id);
     if (!wall) return null;
@@ -107,11 +109,16 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
         <Row label="Семейство" value={WALL_FAMILY_TEXT[wall.family]} />
         <Row
           label="Толщина (номинал)"
-          value={wall.thickness_nominal_mm === null ? 'не определена' : `${wall.thickness_nominal_mm} мм`}
+          value={
+            wall.thickness_nominal_mm === null ? 'не определена' : `${wall.thickness_nominal_mm} мм`
+          }
         />
         <Row label="Низ, м" value={formatMeters(wall.z_bottom_mm)} />
         <Row label="Верх, м" value={top === null ? 'не определён' : formatMeters(top)} />
-        <Row label="Высота стены, м" value={top === null ? 'не определена' : formatMeters(top - wall.z_bottom_mm)} />
+        <Row
+          label="Высота стены, м"
+          value={top === null ? 'не определена' : formatMeters(top - wall.z_bottom_mm)}
+        />
         <Row label="Длина по оси" value={orUndefined(quantities?.lengthM, 2, 'м')} />
         <Row label="Высота в расчёте" value={orUndefined(quantities?.heightMm, 0, 'мм')} />
         <Row label="Площадь стены" value={orUndefined(quantities?.wallAreaM2, 2, 'м²')} />
@@ -150,7 +157,11 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
     if (!lintel) return null;
     const monolith = lintel.material === 'monolith';
     const over =
-      lintel.kind === 'door' ? 'над дверью' : lintel.kind === 'window' ? 'над окном' : 'над проёмом';
+      lintel.kind === 'door'
+        ? 'над дверью'
+        : lintel.kind === 'window'
+          ? 'над окном'
+          : 'над проёмом';
     title = `${monolith ? 'Монолит' : 'Перемычка'} ${over}`;
     body = (
       <>
@@ -158,7 +169,10 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
           label="Материал"
           value={lintel.material ? LINTEL_MATERIAL_TEXT[lintel.material] : 'не определён'}
         />
-        <Row label="Высота двери" value={`${lintel.door_height_mm} мм (${heightSourceText(lintel.door_height_source)})`} />
+        <Row
+          label="Высота двери"
+          value={`${lintel.door_height_mm} мм (${heightSourceText(lintel.door_height_source)})`}
+        />
         <Row label="Низ, м" value={formatMeters(lintel.z_bottom_mm)} />
         <Row label="Верх, м" value={formatMeters(lintel.z_top_mm)} />
         {hostBlock(lintel.host_id)}
@@ -171,7 +185,10 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
     title = manual ? 'Окно по ручному вводу листа' : 'Окно по фасаду';
     const mm = (value: number | null | undefined): string =>
       value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value} мм`;
-    const height = Number.isFinite(win.head_mm) && Number.isFinite(win.sill_mm) ? win.head_mm - win.sill_mm : null;
+    const height =
+      Number.isFinite(win.head_mm) && Number.isFinite(win.sill_mm)
+        ? win.head_mm - win.sill_mm
+        : null;
     body = (
       <>
         <Row label="Подоконник от чистого пола" value={mm(win.sill_mm)} />
@@ -197,7 +214,10 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
                   : win.facade_page_index + 1
               })`}
             />
-            <Row label="Статус" value={win.accepted ? 'вид фасада принят' : 'кандидат: вид фасада не принят'} />
+            <Row
+              label="Статус"
+              value={win.accepted ? 'вид фасада принят' : 'кандидат: вид фасада не принят'}
+            />
           </>
         )}
         {hostBlock(win.host_id)}
@@ -209,7 +229,10 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
     title = 'Дверь';
     body = (
       <>
-        <Row label="Высота двери" value={`${door.door_height_mm} мм (${heightSourceText(door.door_height_source)})`} />
+        <Row
+          label="Высота двери"
+          value={`${door.door_height_mm} мм (${heightSourceText(door.door_height_source)})`}
+        />
         <Row label="Низ, м" value={formatMeters(door.z_bottom_mm)} />
         <Row label="Верх, м" value={formatMeters(door.z_top_mm)} />
         {hostBlock(door.host_id)}
@@ -221,16 +244,27 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
     title = 'Отверстие плиты';
     body = (
       <>
-        <Row label="Площадь" value={`${hole.area_m2.toLocaleString('ru-RU', { maximumFractionDigits: 3 })} м²`} />
+        <Row
+          label="Площадь"
+          value={`${hole.area_m2.toLocaleString('ru-RU', { maximumFractionDigits: 3 })} м²`}
+        />
         <Row label="Состояние" value={HOLE_STATE_TEXT[hole.state]} />
         <div className="flex flex-wrap gap-[var(--s-3)] pt-[var(--s-2)]">
           {hole.state !== 'enabled' && (
-            <Button disabled={saving} className="max-md:h-[44px]" onClick={() => onDecide(hole.key, true)}>
+            <Button
+              disabled={saving}
+              className="max-md:h-[44px]"
+              onClick={() => onDecide(hole.key, true)}
+            >
               Отверстие
             </Button>
           )}
           {hole.state !== 'disabled' && (
-            <Button disabled={saving} className="max-md:h-[44px]" onClick={() => onDecide(hole.key, false)}>
+            <Button
+              disabled={saving}
+              className="max-md:h-[44px]"
+              onClick={() => onDecide(hole.key, false)}
+            >
               Не отверстие
             </Button>
           )}

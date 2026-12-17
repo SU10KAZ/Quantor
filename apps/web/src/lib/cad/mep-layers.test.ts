@@ -67,9 +67,7 @@ describe('слои трасс механики', () => {
     expect(MEP_LAYERS.filter((def) => def.token === '--cad-mep-san')).toHaveLength(7);
     expect(new Set(MEP_LAYERS.map((def) => def.label)).size).toBe(41);
     expect(MEP_LAYERS.every((def) => def.label.trim() !== '')).toBe(true);
-    expect(
-      MEP_LAYERS.every((def) => /^--cad-(mep|eom|ss)-/.test(def.token)),
-    ).toBe(true);
+    expect(MEP_LAYERS.every((def) => /^--cad-(mep|eom|ss)-/.test(def.token))).toBe(true);
   });
 
   it('подписи по-русски: «подпись · код»', () => {
@@ -120,7 +118,11 @@ describe('слои трасс механики', () => {
     expect(isMepLayerHidden(mask, 'M-OV-T1')).toBe(false);
     expect(isMepLayerHidden(mask, 'M-RISER')).toBe(true);
 
-    mask = withMepLayersHidden(mask, MEP_LAYERS.map((def) => def.name), false);
+    mask = withMepLayersHidden(
+      mask,
+      MEP_LAYERS.map((def) => def.name),
+      false,
+    );
     expect(mask).toBe(0);
   });
 
@@ -170,7 +172,9 @@ describe('слои трасс механики', () => {
       ['lowcurrent', ['E-SS-TRAY', 'E-SS-OPT', 'E-SS-UTP', 'E-SS-RAD', 'E-SS-RISER', 'E-SS-DEV']],
     ]);
     expect(all.flatMap((item) => item.layers)).toHaveLength(41);
-    expect(MEP_LAYERS.every((def) => MEP_GROUPS.some((group) => group.key === def.group))).toBe(true);
+    expect(MEP_LAYERS.every((def) => MEP_GROUPS.some((group) => group.key === def.group))).toBe(
+      true,
+    );
   });
 
   it('пустые группы не возвращаются', () => {

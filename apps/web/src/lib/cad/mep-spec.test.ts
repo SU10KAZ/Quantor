@@ -21,7 +21,11 @@ describe('общая спецификация', () => {
   it('механика: системы по генератору, слой по Ø и сечениям, остаток без размера', () => {
     const spec = buildSpec(
       candidate({
-        layers: { 'M-VK-K2': { system: 'storm' }, 'M-OV-VMOP': { system: 'vent' }, 'M-VK-V1': { system: 'water' } },
+        layers: {
+          'M-VK-K2': { system: 'storm' },
+          'M-OV-VMOP': { system: 'vent' },
+          'M-VK-V1': { system: 'water' },
+        },
         by_layer: {
           'M-VK-K2': { len3d_m: 3 },
           'M-OV-VMOP': { len3d_m: 4 },
@@ -50,7 +54,13 @@ describe('общая спецификация', () => {
 
   it('ЭОМ и СС: группы по системе в порядке генератора, после механики', () => {
     const spec = buildSpec(candidate({ by_layer: { 'M-OV-T1': { len3d_m: 1 } } }), [
-      { system: 'ЭОМ: питающие линии', item: 'ППГнг(А)-HF 5×6', unit: 'м', qty: 12.345, formula: 'по трассе' },
+      {
+        system: 'ЭОМ: питающие линии',
+        item: 'ППГнг(А)-HF 5×6',
+        unit: 'м',
+        qty: 12.345,
+        formula: 'по трассе',
+      },
       { system: 'СС: оборудование', item: 'Шкаф СС', unit: 'шт', qty: 1 },
       { system: 'ЭОМ: питающие линии', item: 'Труба ПВХ Ø40', unit: 'м', qty: 10 },
     ]);

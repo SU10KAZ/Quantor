@@ -112,7 +112,9 @@ export const useDecideCadFacadeViews = (
         current
           ? {
               ...current,
-              views: current.views.map((view) => decided.find((item) => item.id === view.id) ?? view),
+              views: current.views.map(
+                (view) => decided.find((item) => item.id === view.id) ?? view,
+              ),
             }
           : current,
       );

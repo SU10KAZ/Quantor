@@ -5,13 +5,24 @@ import { construction } from './constructions-fixtures';
 import { createConstructionsPainter, type IConstructionPaintData } from './constructions-painter';
 import { withoutHiddenCategories } from './layer-categories';
 
-const COLORS = { masonry: 'brown', monolith: 'indigo', slab: 'teal', check: 'amber', accent: 'blue', notInVor: 'red' };
+const COLORS = {
+  masonry: 'brown',
+  monolith: 'indigo',
+  slab: 'teal',
+  check: 'amber',
+  accent: 'blue',
+  notInVor: 'red',
+};
 const FRAME = { originX: 100, originY: 500, mmPerPt: 10 };
 const PAGE = { width: 1000, height: 1000 };
 const PLACEMENT = { x: 0, y: 0, width: 1000, height: 1000, rotation: 0 as const };
 
 const shapes = buildShapes(
-  [construction({ id: 'm' }), construction({ id: 'c', kind: 'monolith_wall' }), construction({ id: 'f', kind: 'frame_partition' })],
+  [
+    construction({ id: 'm' }),
+    construction({ id: 'c', kind: 'monolith_wall' }),
+    construction({ id: 'f', kind: 'frame_partition' }),
+  ],
   FRAME,
   PAGE,
 );
@@ -106,7 +117,10 @@ describe('хит-тест: скрытое не выбирается кликом
       y: (target.bounds.minY + target.bounds.maxY) / 2,
     };
     expect(buildConstructionIndex(shapes).hit(centre, 0.01)).not.toBeNull();
-    const visible = withoutHiddenCategories(shapes, new Set(['masonry', 'monolith_vertical', 'frame_partition']));
+    const visible = withoutHiddenCategories(
+      shapes,
+      new Set(['masonry', 'monolith_vertical', 'frame_partition']),
+    );
     expect(buildConstructionIndex(visible).hit(centre, 0.01)).toBeNull();
   });
 });

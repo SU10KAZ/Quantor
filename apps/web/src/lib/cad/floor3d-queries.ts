@@ -38,7 +38,14 @@ export const floor3dKeys = {
   /** Все модели этажей проекта (после изменения уровня проекта). */
   project: (projectId: string) => ['cad-floor3d', projectId] as const,
   view: (params: ICadViewParams) =>
-    ['cad-floor3d', params.projectId, params.revisionId, params.jobId, params.pageIndex, params.view] as const,
+    [
+      'cad-floor3d',
+      params.projectId,
+      params.revisionId,
+      params.jobId,
+      params.pageIndex,
+      params.view,
+    ] as const,
   projectLevels: (projectId: string) => ['cad-project-levels', projectId] as const,
 };
 
@@ -66,7 +73,8 @@ export const useCadFloor3d = (
   useQuery({
     queryKey: params ? floor3dKeys.view(params) : ['cad-floor3d', 'idle'],
     enabled: enabled && params !== null,
-    queryFn: async () => unwrap(await readCadFloor3D({ throwOnError: true, path: pathOf(need(params)) })),
+    queryFn: async () =>
+      unwrap(await readCadFloor3D({ throwOnError: true, path: pathOf(need(params)) })),
     retry: (count, error) => extractCode(error) === 'NETWORK_ERROR' && count < 2,
     refetchInterval: (query) =>
       query.state.error !== null && isWallsActive(wallsJobStatus(query.state.error))
@@ -109,13 +117,22 @@ export const useSaveFloor3dSheetLevels = (
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (levels) =>
-      unwrap(await putCadSheetLevels({ throwOnError: true, path: pathOf(need(params)), body: levels })),
+      unwrap(
+        await putCadSheetLevels({ throwOnError: true, path: pathOf(need(params)), body: levels }),
+      ),
     onSuccess: () => {
       if (!params) return;
       void client.invalidateQueries({ queryKey: floor3dKeys.view(params) });
       void client.invalidateQueries({ queryKey: building3dKeys.project(params.projectId) });
       void client.invalidateQueries({
-        queryKey: ['cad-constructions', params.projectId, params.revisionId, params.jobId, params.pageIndex, params.view],
+        queryKey: [
+          'cad-constructions',
+          params.projectId,
+          params.revisionId,
+          params.jobId,
+          params.pageIndex,
+          params.view,
+        ],
       });
     },
   });
@@ -167,7 +184,13 @@ export const useSaveCadProjectLevels = (
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (levels) =>
-      unwrap(await putCadProjectLevels({ throwOnError: true, path: { project_id: projectId }, body: levels })),
+      unwrap(
+        await putCadProjectLevels({
+          throwOnError: true,
+          path: { project_id: projectId },
+          body: levels,
+        }),
+      ),
     onSuccess: (saved) => {
       client.setQueryData<CadProjectLevelsRead>(floor3dKeys.projectLevels(projectId), saved);
       void client.invalidateQueries({ queryKey: floor3dKeys.project(projectId) });

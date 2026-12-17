@@ -23,9 +23,9 @@ describe('подоконник и высота окна листа', () => {
     });
     expect(writeOfDraft({ ...base, window_sill_mm: '900' })).toHaveProperty('error');
     expect(writeOfDraft({ ...base, window_head_mm: '2400' })).toHaveProperty('error');
-    expect(writeOfDraft({ ...base, window_sill_mm: '2400', window_head_mm: '2400' })).toHaveProperty(
-      'error',
-    );
+    expect(
+      writeOfDraft({ ...base, window_sill_mm: '2400', window_head_mm: '2400' }),
+    ).toHaveProperty('error');
     expect(writeOfDraft({ ...base, window_sill_mm: '0', window_head_mm: '6001' })).toHaveProperty(
       'error',
     );

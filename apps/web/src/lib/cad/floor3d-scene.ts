@@ -196,7 +196,10 @@ const mergeItems = (
     starts.push(total);
     total += triangleCount(item.geometry);
   }
-  const geometry = mergeGeometries(built.map((item) => item.geometry), false);
+  const geometry = mergeGeometries(
+    built.map((item) => item.geometry),
+    false,
+  );
   for (const item of built) item.geometry.dispose();
   if (geometry === null) return null;
   return { geometry, pick: { kind, category, ids: built.map((item) => item.id), starts, total } };
@@ -267,13 +270,19 @@ export const buildFloor3dScene = (
       }),
     );
   const edgeMaterial = track(
-    new THREE.LineBasicMaterial({ color: new THREE.Color(colors.edge), transparent: true, opacity: 0.35 }),
+    new THREE.LineBasicMaterial({
+      color: new THREE.Color(colors.edge),
+      transparent: true,
+      opacity: 0.35,
+    }),
   );
 
   // Перемычки красятся по материалу: монолит - цветом монолита, кладка и каркасная перегородка -
   // цветом кладки, материал не определён - цветом перемычки. Категория видимости - стены-хозяина (см. `visibilityOf`).
   const isUndefinedMaterial = (item: IPrismSpec): boolean =>
-    item.material !== 'monolith' && item.material !== 'masonry' && item.material !== 'frame_partition';
+    item.material !== 'monolith' &&
+    item.material !== 'masonry' &&
+    item.material !== 'frame_partition';
   const sillColor = `#${new THREE.Color(colors.sill).lerp(new THREE.Color('white'), SILL_LIGHTEN).getHexString()}`;
   const groups: readonly {
     category: PrismCategory;
@@ -322,7 +331,9 @@ export const buildFloor3dScene = (
       const visibility = visibilityOf(item, hostCategoryOf);
       const hostId = item.hostId ?? null;
       const lintelKey =
-        (category === 'lintel' || category === 'sill' || category === 'glass') && hostId !== null && hostCategoryOf?.(hostId) !== undefined
+        (category === 'lintel' || category === 'sill' || category === 'glass') &&
+        hostId !== null &&
+        hostCategoryOf?.(hostId) !== undefined
           ? (groupKeyOf?.(hostId) ?? '')
           : '';
       const key = SPLIT_CATEGORIES.has(category) ? (groupKeyOf?.(item.id) ?? '') : lintelKey;
@@ -339,13 +350,15 @@ export const buildFloor3dScene = (
       );
       if (merged === null) continue;
       track(merged.geometry);
-      const ids =
-        !sub.byIds
-          ? null
-          : category === 'lintel' || category === 'sill' || category === 'glass'
-            ? [...new Set(sub.members.flatMap((item) => (item.hostId == null ? [] : [item.hostId])))]
-            : merged.pick.ids;
-      const mesh = new THREE.Mesh(merged.geometry, solid(color, opacityOf(category, sub.members[0])));
+      const ids = !sub.byIds
+        ? null
+        : category === 'lintel' || category === 'sill' || category === 'glass'
+          ? [...new Set(sub.members.flatMap((item) => (item.hostId == null ? [] : [item.hostId])))]
+          : merged.pick.ids;
+      const mesh = new THREE.Mesh(
+        merged.geometry,
+        solid(color, opacityOf(category, sub.members[0])),
+      );
       mesh.userData.pick = merged.pick;
       group.add(mesh);
       pickables.push(mesh);
@@ -406,11 +419,15 @@ export const buildFloor3dScene = (
   const outline = (hole: IHoleSpec, color: string): void => {
     const points = hole.contour.map(([u, v]) => new THREE.Vector3(u, hole.y + lift, -v));
     const geometry = track(new THREE.BufferGeometry().setFromPoints(points));
-    const loop = new THREE.LineLoop(geometry, track(new THREE.LineBasicMaterial({ color: new THREE.Color(color) })));
+    const loop = new THREE.LineLoop(
+      geometry,
+      track(new THREE.LineBasicMaterial({ color: new THREE.Color(color) })),
+    );
     group.add(loop);
     register('slab', loop);
   };
-  for (const hole of plan.holes) outline(hole, hole.state === 'candidate' ? colors.candidate : colors.enabled);
+  for (const hole of plan.holes)
+    outline(hole, hole.state === 'candidate' ? colors.candidate : colors.enabled);
   for (const hole of plan.disabledHoles) outline(hole, colors.muted);
 
   // «Плита сверху»: полупрозрачная копия плиты на верхе стен, в клик не входит.
@@ -504,7 +521,10 @@ export const buildFloor3dScene = (
         );
       }
       const points = spec.contour.map(([u, v]) => new THREE.Vector3(u, spec.y + lift * 2, -v));
-      const loop = new THREE.LineLoop(own(new THREE.BufferGeometry().setFromPoints(points)), lineMaterial);
+      const loop = new THREE.LineLoop(
+        own(new THREE.BufferGeometry().setFromPoints(points)),
+        lineMaterial,
+      );
       loop.renderOrder = 10;
       next.add(loop);
     }
@@ -540,7 +560,10 @@ export const buildFloor3dScene = (
 };
 
 /** Элемент под гранью, в которую попал луч; `null` - меш не наш или грань вне карты. */
-export const pickOf = (mesh: THREE.Object3D, faceIndex: number | undefined | null): IFloor3dPick | null => {
+export const pickOf = (
+  mesh: THREE.Object3D,
+  faceIndex: number | undefined | null,
+): IFloor3dPick | null => {
   const data = mesh.userData.pick as IFloor3dPickData | undefined;
   if (data === undefined || faceIndex === undefined || faceIndex === null) return null;
   const index = itemAtTriangle(data.starts, data.total, faceIndex);

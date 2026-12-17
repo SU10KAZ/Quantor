@@ -188,14 +188,18 @@ const drawShape = (
     : shape.kind === 'floor_slab'
       ? SLAB_FILL_ALPHA
       : shape.accepted
-      ? ACCEPTED_FILL_ALPHA
-      : FILL_ALPHA;
+        ? ACCEPTED_FILL_ALPHA
+        : FILL_ALPHA;
   context.fillStyle = color;
   // Чётно-нечётное правило: отверстия остаются пустыми.
   context.fill('evenodd');
   context.globalAlpha = 1;
   context.strokeStyle = selected ? data.colors.accent : color;
-  context.lineWidth = selected ? SELECTED_LINE_WIDTH : shape.accepted ? ACCEPTED_LINE_WIDTH : LINE_WIDTH;
+  context.lineWidth = selected
+    ? SELECTED_LINE_WIDTH
+    : shape.accepted
+      ? ACCEPTED_LINE_WIDTH
+      : LINE_WIDTH;
   context.lineJoin = 'round';
   if (shape.kind === 'frame_partition') context.setLineDash([...FRAME_PARTITION_DASH]);
   context.stroke();
@@ -284,7 +288,14 @@ export const createConstructionsPainter = (
     for (const shape of ordered) {
       drawShape(context, shape, placement, data);
       if (hatchView && data.notInVor?.has(shape.id)) {
-        drawNotInVor(context, shape, placement, data.colors.notInVor, hatchView, data.selected.has(shape.id));
+        drawNotInVor(
+          context,
+          shape,
+          placement,
+          data.colors.notInVor,
+          hatchView,
+          data.selected.has(shape.id),
+        );
       }
     }
     context.restore();

@@ -118,14 +118,19 @@ describe('раскладка групп «Весь объект»', () => {
       floor({ job_id: 'b1', group_key: 'b', base_z_mm: 3000, outline: rect(0, 0, 8000, 6000) }),
     ];
     const plan = buildAllGroupsPlan(high, groups);
-    const top = (key: string): number | undefined => plan?.floors.find((spec) => spec.key === key)?.slabTop;
+    const top = (key: string): number | undefined =>
+      plan?.floors.find((spec) => spec.key === key)?.slabTop;
     expect(top('a2:0:0')).toBeCloseTo(top('b1:0:0') ?? NaN);
     expect((top('a2:0:0') ?? 0) - (top('a1:0:0') ?? 0)).toBeCloseTo(3);
   });
 
   it('подпись над верхним этажом группы со своим названием', () => {
     const plan = buildAllGroupsPlan(
-      [floor({ job_id: 'a1', group_key: 'a' }), floor({ job_id: 'a2', group_key: 'a', base_z_mm: 3000 }), floors[1] as CadBuilding3dFloorRead],
+      [
+        floor({ job_id: 'a1', group_key: 'a' }),
+        floor({ job_id: 'a2', group_key: 'a', base_z_mm: 3000 }),
+        floors[1] as CadBuilding3dFloorRead,
+      ],
       groups,
     );
     expect(plan?.labels.map((label) => label.text)).toEqual(['К1', 'К2']);
@@ -151,10 +156,32 @@ describe('раскладка групп «Весь объект»', () => {
 describe('группы, поставленные на объект по осям', () => {
   // Паркинг (опора) 40×30 м внизу, над ним два корпуса на своих местах в системе объекта, третий не поставлен.
   const floors = [
-    floor({ job_id: 'p1', group_key: 'p', group_label: 'Паркинг', base_z_mm: -4000, floor_height_mm: 4000, outline: rect(0, 0, 40000, 30000) }),
-    floor({ job_id: 'k1', group_key: 'k1', group_label: 'К1', outline: rect(2000, 2000, 12000, 8000) }),
-    floor({ job_id: 'k2', group_key: 'k2', group_label: 'К2', outline: rect(25000, 20000, 35000, 26000) }),
-    floor({ job_id: 'k3', group_key: 'k3', group_label: 'К3', outline: rect(900000, 900000, 910000, 906000) }),
+    floor({
+      job_id: 'p1',
+      group_key: 'p',
+      group_label: 'Паркинг',
+      base_z_mm: -4000,
+      floor_height_mm: 4000,
+      outline: rect(0, 0, 40000, 30000),
+    }),
+    floor({
+      job_id: 'k1',
+      group_key: 'k1',
+      group_label: 'К1',
+      outline: rect(2000, 2000, 12000, 8000),
+    }),
+    floor({
+      job_id: 'k2',
+      group_key: 'k2',
+      group_label: 'К2',
+      outline: rect(25000, 20000, 35000, 26000),
+    }),
+    floor({
+      job_id: 'k3',
+      group_key: 'k3',
+      group_label: 'К3',
+      outline: rect(900000, 900000, 910000, 906000),
+    }),
   ];
   const groups = [
     group('k1', 'К1', 1, 'axes'),
@@ -162,7 +189,10 @@ describe('группы, поставленные на объект по осям
     group('k3', 'К3'),
     group('p', 'Паркинг', 1, 'reference'),
   ];
-  const span = (shell: readonly (readonly [number, number])[] | undefined, axis: 0 | 1): [number, number] => {
+  const span = (
+    shell: readonly (readonly [number, number])[] | undefined,
+    axis: 0 | 1,
+  ): [number, number] => {
     const values = (shell ?? []).map((point) => point[axis]);
     return [Math.min(...values), Math.max(...values)];
   };
@@ -222,7 +252,10 @@ describe('группы, поставленные на объект по осям
   });
 
   it('ответ без постановки (ни одной поставленной группы) - все группы в ряд, без пометок', () => {
-    const plan = buildAllGroupsPlan(floors, groups.map((item) => ({ ...item, placement: 'none' as const })));
+    const plan = buildAllGroupsPlan(
+      floors,
+      groups.map((item) => ({ ...item, placement: 'none' as const })),
+    );
     expect(plan?.labels.every((label) => label.note === undefined)).toBe(true);
     expect(plan?.floors.every((spec) => spec.ghost === undefined)).toBe(true);
   });

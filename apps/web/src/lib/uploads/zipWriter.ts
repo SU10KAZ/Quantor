@@ -49,7 +49,8 @@ const crcUpdate = (state: number, bytes: Uint8Array): number => {
   return c >>> 0;
 };
 
-export const crc32 = (bytes: Uint8Array): number => (crcUpdate(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
+export const crc32 = (bytes: Uint8Array): number =>
+  (crcUpdate(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
 
 /** CRC32 Blob потоковым чтением кусками; куски не накапливаются. */
 export const crc32Blob = async (blob: Blob): Promise<number> => {

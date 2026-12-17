@@ -60,7 +60,10 @@ const parseStored = (raw: string | null): IStored | null => {
  * Чтение с защитой: хранилища нет, JSON битый или формат чужой - ничего не скрыто. Записи v2 нет,
  * а есть `legacyKey` (v1 по заданию) - берётся она и разово переписывается в v2.
  */
-export const readLayerVisibility = (key: string | null, legacyKey: string | null = null): IStored => {
+export const readLayerVisibility = (
+  key: string | null,
+  legacyKey: string | null = null,
+): IStored => {
   if (key === null) return EMPTY;
   try {
     const current = parseStored(window.localStorage.getItem(key));
@@ -139,10 +142,7 @@ export const useCadLayerVisibility = (
   const hiddenExtra = useMemo(() => new Set(current.extra), [current.extra]);
 
   const hiddenLayers = useMemo<ReadonlySet<number>>(
-    () =>
-      new Set(
-        layerNames.flatMap((name, index) => (hiddenNames.has(name) ? [index] : [])),
-      ),
+    () => new Set(layerNames.flatMap((name, index) => (hiddenNames.has(name) ? [index] : []))),
     [layerNames, hiddenNames],
   );
   const hiddenCategories = useMemo(

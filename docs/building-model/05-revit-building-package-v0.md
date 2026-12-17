@@ -83,15 +83,15 @@ input_sha256)`: те же входы дают те же байты, времен
 
 ## manifest
 
-| Поле | Смысл |
-|---|---|
-| `building` | `group`; `reference_page`; `added_pages`, `excluded_pages` (решения человека); `skipped_pages` (`page`, `reason`); `missing_floors` — целые номера этажей между наименьшим и наибольшим `floor` включённых уровней, которых нет (этаж с номером 0 не считается: в нумерации чертежей его нет); `input_sha256` — sha256 байтов `set.json` |
-| `sheets[]` | по возрастанию страницы: `page`, `model_sha256`, `scale_status`, `approval` (акт целиком или `null`), `levels` (ключи), `offset_mm` `[dx, dy]`, `axis_match` (`shared` — общих пересечений с опорным листом, `residual_median_mm`, `residual_max_mm`, `outliers`), `coverage` и `review_summary` листа |
-| `tender`, `reader`, `adapter`, `units` | как у листа; `adapter.version` = `0.1.0` |
-| `origin` | оси опорного листа (`axes`, `source`, `y = up`) |
-| `scale_status` | `human`, только если подтверждены все листы, иначе `candidate` |
-| `coverage` | сумма по листам; всегда `exported + not_exported = total` |
-| `assumptions` | `params` — параметры прототипа (у всех листов обязаны быть одинаковыми), `assumed_elements` — сумма по листам |
+| Поле                                   | Смысл                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `building`                             | `group`; `reference_page`; `added_pages`, `excluded_pages` (решения человека); `skipped_pages` (`page`, `reason`); `missing_floors` — целые номера этажей между наименьшим и наибольшим `floor` включённых уровней, которых нет (этаж с номером 0 не считается: в нумерации чертежей его нет); `input_sha256` — sha256 байтов `set.json` |
+| `sheets[]`                             | по возрастанию страницы: `page`, `model_sha256`, `scale_status`, `approval` (акт целиком или `null`), `levels` (ключи), `offset_mm` `[dx, dy]`, `axis_match` (`shared` — общих пересечений с опорным листом, `residual_median_mm`, `residual_max_mm`, `outliers`), `coverage` и `review_summary` листа                                   |
+| `tender`, `reader`, `adapter`, `units` | как у листа; `adapter.version` = `0.1.0`                                                                                                                                                                                                                                                                                                 |
+| `origin`                               | оси опорного листа (`axes`, `source`, `y = up`)                                                                                                                                                                                                                                                                                          |
+| `scale_status`                         | `human`, только если подтверждены все листы, иначе `candidate`                                                                                                                                                                                                                                                                           |
+| `coverage`                             | сумма по листам; всегда `exported + not_exported = total`                                                                                                                                                                                                                                                                                |
+| `assumptions`                          | `params` — параметры прототипа (у всех листов обязаны быть одинаковыми), `assumed_elements` — сумма по листам                                                                                                                                                                                                                            |
 
 ## Когда пакет не строится
 

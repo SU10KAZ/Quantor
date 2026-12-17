@@ -240,9 +240,7 @@ describe('CadStylePanel', () => {
 
   it('старый ответ без новых полей: блоков штриховки и шахт нет', () => {
     render(
-      <CadStylePanel
-        {...props({ preview: { running: false, result: result(), error: null } })}
-      />,
+      <CadStylePanel {...props({ preview: { running: false, result: result(), error: null } })} />,
     );
     expect(screen.queryByTestId('style-hatch-signatures')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Шахты только контуром' })).toBeNull();
@@ -361,7 +359,11 @@ describe('CadStylePanel', () => {
         })}
       />,
     );
-    expect((screen.getByRole('button', { name: /Удалить образец/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Очистить всё' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: /Удалить образец/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Очистить всё' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

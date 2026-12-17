@@ -100,7 +100,10 @@ describe('видимость слоёв листа', () => {
     const broken = renderHook(() => useCadLayerVisibility(KEY, NAMES));
     expect(broken.result.current.hiddenLayers.size).toBe(0);
 
-    window.localStorage.setItem(KEY, JSON.stringify({ layers: [1, null, '01_КЛАДКА'], extra: ['x', 'slab'] }));
+    window.localStorage.setItem(
+      KEY,
+      JSON.stringify({ layers: [1, null, '01_КЛАДКА'], extra: ['x', 'slab'] }),
+    );
     const partial = renderHook(() => useCadLayerVisibility(KEY, NAMES));
     expect([...partial.result.current.hiddenLayers]).toEqual([0]);
     expect([...partial.result.current.hiddenCategories].sort()).toEqual(['masonry', 'slab']);
@@ -144,7 +147,10 @@ describe('видимость слоёв листа', () => {
       layers: ['01_КЛАДКА'],
       extra: ['slab'],
     });
-    expect(JSON.parse(window.localStorage.getItem(KEY) ?? '{}')).toEqual({ layers: [], extra: ['slab'] });
+    expect(JSON.parse(window.localStorage.getItem(KEY) ?? '{}')).toEqual({
+      layers: [],
+      extra: ['slab'],
+    });
   });
 
   it('запись v2 приоритетнее v1', () => {

@@ -105,7 +105,9 @@ describe('CadLayersPanel', () => {
 
   it('слои сгруппированы по типу, пустые группы не показаны', () => {
     mount({ layers: ['A-WALL', 'DOORS', '0', 'WALLS-2'], visibleLayers: new Set([0, 1, 2, 3]) });
-    expect(screen.getByRole('checkbox', { name: 'Группа «Кладка и перегородки»' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('checkbox', { name: 'Группа «Кладка и перегородки»' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Группа «Двери и ворота»' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Группа «Прочее»' })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Группа «Окна»' })).toBeNull();
@@ -144,7 +146,9 @@ describe('CadLayersPanel', () => {
     expect(screen.getByTestId('layer-group-walls')).toHaveTextContent('1 / 1');
     const counts = screen.getAllByTestId('layer-group-count').map((node) => node.textContent);
     expect(counts.map((text) => text?.replace(/\D/g, ''))).toEqual(['1234', '7']);
-    expect(within(screen.getByTestId('layer-group-windows')).queryByTestId('layer-group-count')).toBeNull();
+    expect(
+      within(screen.getByTestId('layer-group-windows')).queryByTestId('layer-group-count'),
+    ).toBeNull();
     fireEvent.click(rows[1] as HTMLElement);
     expect(categories.onChange).toHaveBeenLastCalledWith('monolith_column', true);
   });
@@ -172,7 +176,9 @@ describe('CadLayersPanel', () => {
       layers: ['A-WALL', 'WALLS-2'],
       visibleLayers: new Set([0]),
     });
-    const master = screen.getByRole('checkbox', { name: 'Группа «Кладка и перегородки»' }) as HTMLInputElement;
+    const master = screen.getByRole('checkbox', {
+      name: 'Группа «Кладка и перегородки»',
+    }) as HTMLInputElement;
     expect(master.indeterminate).toBe(true);
     expect(master.checked).toBe(false);
     fireEvent.click(master);
@@ -181,7 +187,9 @@ describe('CadLayersPanel', () => {
 
   it('полностью скрытая группа не неопределённая и показывается целиком', () => {
     const { onSetLayersHidden } = mount({ layers: ['DOORS'], visibleLayers: new Set<number>() });
-    const master = screen.getByRole('checkbox', { name: 'Группа «Двери и ворота»' }) as HTMLInputElement;
+    const master = screen.getByRole('checkbox', {
+      name: 'Группа «Двери и ворота»',
+    }) as HTMLInputElement;
     expect(master.indeterminate).toBe(false);
     fireEvent.click(master);
     expect(onSetLayersHidden).toHaveBeenCalledWith([0], false);

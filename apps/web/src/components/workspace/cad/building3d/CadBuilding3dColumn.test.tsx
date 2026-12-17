@@ -61,9 +61,11 @@ const floor = (patch: Partial<CadBuilding3dFloorRead>): CadBuilding3dFloorRead =
 });
 
 const respond = (floors: CadBuilding3dFloorRead[], groups: CadBuilding3dGroupRead[] = []) =>
-  vi.mocked(client.readCadBuilding3D).mockImplementation(
-    () => Promise.resolve({ data: { floors, groups, units: 'mm', warnings: [] } }) as never,
-  );
+  vi
+    .mocked(client.readCadBuilding3D)
+    .mockImplementation(
+      () => Promise.resolve({ data: { floors, groups, units: 'mm', warnings: [] } }) as never,
+    );
 
 const group = (key: string, label: string, floorCount: number): CadBuilding3dGroupRead => ({
   key,
@@ -79,7 +81,10 @@ const group = (key: string, label: string, floorCount: number): CadBuilding3dGro
 
 type Current = { jobId: string; pageIndex: number; view: number } | null;
 
-const mount = (onSelectFloor = vi.fn(), current: Current = { jobId: 'j1', pageIndex: 0, view: 0 }) => {
+const mount = (
+  onSelectFloor = vi.fn(),
+  current: Current = { jobId: 'j1', pageIndex: 0, view: 0 },
+) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = (value: Current) => (
     <QueryClientProvider client={queryClient}>
@@ -170,12 +175,16 @@ describe('колонка «Здание»', () => {
       const select = await screen.findByRole('combobox', { name: /Корпус и секция/ });
       expect(select).toHaveValue('k2');
       expect(
-        within(screen.getByRole('list')).getAllByRole('button').map((row) => row.textContent),
+        within(screen.getByRole('list'))
+          .getAllByRole('button')
+          .map((row) => row.textContent),
       ).toEqual(['К2 этаж 2по осям 3.1, 3.2, А+3.000', 'К2 этаж 1эталон0.000']);
       fireEvent.change(select, { target: { value: 'k10' } });
       // Здание из одного листа совмещать не с чем: «один лист», а не «совмещён».
       expect(
-        within(screen.getByRole('list')).getAllByRole('button').map((row) => row.textContent),
+        within(screen.getByRole('list'))
+          .getAllByRole('button')
+          .map((row) => row.textContent),
       ).toEqual(['К10 этаж 1один лист0.000']);
     });
 
@@ -185,7 +194,9 @@ describe('колонка «Здание»', () => {
       const select = await screen.findByRole('combobox', { name: /Корпус и секция/ });
       expect(select).toHaveValue('k10');
       expect(
-        within(screen.getByRole('list')).getAllByRole('button').map((row) => row.textContent),
+        within(screen.getByRole('list'))
+          .getAllByRole('button')
+          .map((row) => row.textContent),
       ).toEqual(['К10 этаж 1один лист0.000']);
     });
 
@@ -236,7 +247,9 @@ describe('колонка «Здание»', () => {
       expect(row).toHaveTextContent('не совмещён по осям');
       expect(row).toHaveAttribute('title', 'нет общих осей с эталонным этажом');
       fireEvent.change(screen.getByRole('combobox'), { target: { value: 'k10' } });
-      expect(screen.getByRole('button', { name: /Одиночный/ })).not.toHaveTextContent('не совмещён');
+      expect(screen.getByRole('button', { name: /Одиночный/ })).not.toHaveTextContent(
+        'не совмещён',
+      );
     });
   });
 });

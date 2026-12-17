@@ -257,7 +257,9 @@ describe('панель высот: подоконник и высота окна
   it('пара уходит в запись вместе с остальными полями', () => {
     const props = mount({}, { editing: true });
     fireEvent.change(field('Подоконник, мм'), { target: { value: '900' } });
-    fireEvent.change(field('Высота окна (верх от чистого пола), мм'), { target: { value: '2400' } });
+    fireEvent.change(field('Высота окна (верх от чистого пола), мм'), {
+      target: { value: '2400' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить высоты листа' }));
     expect(props.onSaveSheet).toHaveBeenCalledWith({
       floor_elevation_mm: null,
@@ -346,7 +348,11 @@ describe('панель высот: применить ко всей секции
     const props = mount(section(), { editing: true });
     fireEvent.click(button());
     await screen.findByRole('group', { name: 'Подтверждение' });
-    fireEvent.click(within(screen.getByRole('group', { name: 'Подтверждение' })).getByRole('button', { name: 'Отмена' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Подтверждение' })).getByRole('button', {
+        name: 'Отмена',
+      }),
+    );
     expect(screen.queryByRole('group', { name: 'Подтверждение' })).toBeNull();
     expect(props.onApplySection).not.toHaveBeenCalled();
   });

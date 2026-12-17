@@ -88,7 +88,9 @@ describe('фильтр фигур по скрытым категориям', () 
   ];
 
   it('убирает скрытые; нет скрытых - тот же массив', () => {
-    expect(withoutHiddenCategories(shapes, new Set(['monolith_vertical', 'slab'])).map((s) => s.id)).toEqual(['a']);
+    expect(
+      withoutHiddenCategories(shapes, new Set(['monolith_vertical', 'slab'])).map((s) => s.id),
+    ).toEqual(['a']);
     expect(withoutHiddenCategories(shapes, new Set())).toBe(shapes);
     expect(withoutHiddenCategories(shapes, undefined)).toBe(shapes);
   });
@@ -112,7 +114,11 @@ describe('скрытие конструкций слоями-источника�
     ];
     expect([...hiddenConstructionIdsOf(items, new Set(), hidden)]).toEqual(['a']);
     // Скрытая категория скрывает и конструкции без слоёв.
-    expect([...hiddenConstructionIdsOf(items, new Set(['masonry']), hidden)].sort()).toEqual(['a', 'b', 'c']);
+    expect([...hiddenConstructionIdsOf(items, new Set(['masonry']), hidden)].sort()).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
   });
 
   it('withoutHiddenCategories учитывает слои фигуры', () => {
@@ -152,7 +158,9 @@ describe('плита скрывается своей строкой «Плита
     ];
     const hidden = hiddenCategoriesOf([], new Set(), new Set(['slab']));
     expect(withoutHiddenCategories(shapes, hidden).map((s) => s.id)).toEqual(['a']);
-    expect(withoutHiddenCategories(shapes, hiddenCategoriesOf([], new Set(), new Set())).length).toBe(2);
+    expect(
+      withoutHiddenCategories(shapes, hiddenCategoriesOf([], new Set(), new Set())).length,
+    ).toBe(2);
   });
 
   it('скрытая строка монолита плиту не трогает', () => {
@@ -163,7 +171,12 @@ describe('плита скрывается своей строкой «Плита
 
 describe('служебные слои', () => {
   it('AUX_ и QA_ - служебные без учёта регистра, остальные нет', () => {
-    for (const name of ['AUX_КЛАДКА_ШТРИХОВКА', 'aux_контуры_стен', 'QA_МАРКЕРЫ_НЕ_УЧИТЫВАТЬ', 'qa_x']) {
+    for (const name of [
+      'AUX_КЛАДКА_ШТРИХОВКА',
+      'aux_контуры_стен',
+      'QA_МАРКЕРЫ_НЕ_УЧИТЫВАТЬ',
+      'qa_x',
+    ]) {
       expect(isServiceLayer(name)).toBe(true);
     }
     for (const name of ['01_КЛАДКА', '02_МОНОЛИТ', 'AUXILIARY', 'QAX', 'MY_AUX_X', '']) {
@@ -173,7 +186,12 @@ describe('служебные слои', () => {
   });
 
   it('каркасные C112 в AUX_ - не служебные, категория каркасной перегородки', () => {
-    for (const name of ['AUX_C112_КАРКАСНАЯ_ЗОНА_50', 'AUX_C112_ОБШИВКИ_ГКЛВ', 'aux_с112_x', '07_C112_ОБШИВКИ_ГКЛВ']) {
+    for (const name of [
+      'AUX_C112_КАРКАСНАЯ_ЗОНА_50',
+      'AUX_C112_ОБШИВКИ_ГКЛВ',
+      'aux_с112_x',
+      '07_C112_ОБШИВКИ_ГКЛВ',
+    ]) {
       expect(isServiceLayer(name)).toBe(false);
       expect(categoryOfLayer(name)).toBe('frame_partition');
     }
@@ -200,16 +218,26 @@ describe('монолит: две строки и слой 02_МОНОЛИТ', ()
   it('рисуется рисовальщиком конструкций, когда включена ровно одна строка', () => {
     expect(monolithPaintedByShapes(undefined).size).toBe(0);
     expect(monolithPaintedByShapes(new Set()).size).toBe(0);
-    expect([...monolithPaintedByShapes(new Set(['monolith_column']))]).toEqual(['monolith_vertical']);
-    expect([...monolithPaintedByShapes(new Set(['monolith_vertical']))]).toEqual(['monolith_column']);
+    expect([...monolithPaintedByShapes(new Set(['monolith_column']))]).toEqual([
+      'monolith_vertical',
+    ]);
+    expect([...monolithPaintedByShapes(new Set(['monolith_vertical']))]).toEqual([
+      'monolith_column',
+    ]);
     expect(monolithPaintedByShapes(new Set(['monolith_vertical', 'monolith_column'])).size).toBe(0);
   });
 
   it('слой 02_МОНОЛИТ в плане: рисуется только при обеих включённых строках; служебные - никогда', () => {
     const names = ['01_КЛАДКА_100', '02_МОНОЛИТ', 'AUX_КЛАДКА_ШТРИХОВКА', 'QA_X', '03_ДВЕРИ_БЛОКИ'];
     expect([...paintHiddenLayerIndices(names, new Set(), new Set())]).toEqual([2, 3]);
-    expect([...paintHiddenLayerIndices(names, new Set(), new Set(['monolith_column'])).values()].sort()).toEqual([1, 2, 3]);
-    expect([...paintHiddenLayerIndices(names, new Set([0]), new Set(['monolith_vertical'])).values()].sort()).toEqual([0, 1, 2, 3]);
+    expect(
+      [...paintHiddenLayerIndices(names, new Set(), new Set(['monolith_column'])).values()].sort(),
+    ).toEqual([1, 2, 3]);
+    expect(
+      [
+        ...paintHiddenLayerIndices(names, new Set([0]), new Set(['monolith_vertical'])).values(),
+      ].sort(),
+    ).toEqual([0, 1, 2, 3]);
   });
 
   it('подгруппы 3D: стены/пилоны и колонны одного слоя - разные ключи', () => {
@@ -217,7 +245,9 @@ describe('монолит: две строки и слой 02_МОНОЛИТ', ()
     expect(keys.keyOf('w')).toBe(keys.keyOf('p'));
     expect(keys.keyOf('w')).not.toBe(keys.keyOf('c'));
     expect(keys.keyOf('m')).toBe(layerGroupKeyOf(['01_КЛАДКА']));
-    const bare = layerGroupKeys([{ id: 'c2', kind: 'monolith_column' as const, source_layers: [] }]);
+    const bare = layerGroupKeys([
+      { id: 'c2', kind: 'monolith_column' as const, source_layers: [] },
+    ]);
     expect(bare.keyOf('c2')).toBeDefined();
     expect(keys.categoryOf('w')).toBe('monolith_vertical');
     expect(keys.categoryOf('c')).toBe('monolith_column');

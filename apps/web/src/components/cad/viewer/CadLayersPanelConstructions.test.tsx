@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { CadLayersPanel } from './CadLayersPanel';
 
-const mount = (constructions: { visible: boolean; onVisibleChange: (value: boolean) => void } | null) =>
+const mount = (
+  constructions: { visible: boolean; onVisibleChange: (value: boolean) => void } | null,
+) =>
   render(
     <CadLayersPanel
       layers={['WALLS']}

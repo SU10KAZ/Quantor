@@ -165,9 +165,9 @@ describe('CadSectionsPanel', () => {
     });
     render(<CadSectionsPanel {...props({ data })} />);
     expect(screen.getByRole('button', { name: 'Все 2' }).getAttribute('aria-pressed')).toBe('true');
-    expect((screen.getByRole('button', { name: 'Отклонено 0' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Отклонено 0' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Принято 1' }));
     const rows = screen.getAllByTestId('section-level');
     expect(rows.length).toBe(1);
@@ -190,7 +190,9 @@ describe('CadSectionsPanel', () => {
     expect(screen.getByRole('heading', { name: 'Разрез 2-2', level: 5 })).toBeTruthy();
     // Уровни разных разрезов не перемешаны по отметке: сначала весь 1-1, потом 2-2.
     expect(
-      screen.getAllByTestId('section-level').map((row) => /[+±-]\d+,\d{3}/.exec(row.textContent ?? '')?.[0]),
+      screen
+        .getAllByTestId('section-level')
+        .map((row) => /[+±-]\d+,\d{3}/.exec(row.textContent ?? '')?.[0]),
     ).toEqual(['+47,600', '+44,300', '+50,900']);
   });
 

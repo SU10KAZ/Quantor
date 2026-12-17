@@ -14,10 +14,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "release_id",
-        "manifest_sha256"
-      ],
+      "required": ["release_id", "manifest_sha256"],
       "title": "CalcBaseRef",
       "type": "object"
     },
@@ -38,10 +35,7 @@
           "type": "number"
         },
         "method": {
-          "enum": [
-            "axes_affine",
-            "identity"
-          ],
+          "enum": ["axes_affine", "identity"],
           "title": "Method",
           "type": "string"
         },
@@ -56,12 +50,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "view_key",
-        "method",
-        "rms_mm",
-        "max_mm"
-      ],
+      "required": ["view_key", "method", "rms_mm", "max_mm"],
       "title": "CalcFit",
       "type": "object"
     },
@@ -87,11 +76,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "skill",
-        "skill_ref",
-        "tool"
-      ],
+      "required": ["skill", "skill_ref", "tool"],
       "title": "CalcProducer",
       "type": "object"
     },
@@ -99,11 +84,7 @@
       "additionalProperties": false,
       "properties": {
         "discipline": {
-          "enum": [
-            "mech",
-            "eom",
-            "ss"
-          ],
+          "enum": ["mech", "eom", "ss"],
           "title": "Discipline",
           "type": "string"
         },
@@ -120,11 +101,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "discipline",
-        "system",
-        "title"
-      ],
+      "required": ["discipline", "system", "title"],
       "title": "CalcRef",
       "type": "object"
     },
@@ -155,11 +132,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "label",
-        "author",
-        "created_at"
-      ],
+      "required": ["label", "author", "created_at"],
       "title": "CalcVersionInfo",
       "type": "object"
     }
@@ -206,16 +179,7 @@
       "$ref": "#/$defs/CalcVersionInfo"
     }
   },
-  "required": [
-    "schema",
-    "project_id",
-    "base",
-    "calc",
-    "version",
-    "producer",
-    "fit",
-    "files"
-  ],
+  "required": ["schema", "project_id", "base", "calc", "version", "producer", "fit", "files"],
   "title": "CalcManifest",
   "type": "object"
 }

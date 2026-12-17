@@ -5,12 +5,7 @@ import { useEffect, useState, type FC } from 'react';
 
 import { Button, Dialog, DialogActions } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
-import {
-  suggestReasonsText,
-  vorGroupLabel,
-  vorItemQuantity,
-  vorItemTitle,
-} from '@/lib/cad/vor';
+import { suggestReasonsText, vorGroupLabel, vorItemQuantity, vorItemTitle } from '@/lib/cad/vor';
 import {
   useCadVorItems,
   useCadVorSuggest,
@@ -65,7 +60,12 @@ const parseThickness = (raw: string): number | null => {
  * по строкам. Выбор - полный набор строк группы: «Сохранить» заменяет прежние связи, «Отвязать всё»
  * снимает их. Связь ставит человек; количества ВОР только показаны.
  */
-export const VorLinkDialog: FC<IVorLinkDialogProps> = ({ projectId, documentId, group, onClose }) => {
+export const VorLinkDialog: FC<IVorLinkDialogProps> = ({
+  projectId,
+  documentId,
+  group,
+  onClose,
+}) => {
   const [selected, setSelected] = useState<ReadonlyMap<string, CadVorItemRead>>(
     () => new Map(group.items.map((item) => [item.id, item])),
   );
@@ -143,7 +143,9 @@ export const VorLinkDialog: FC<IVorLinkDialogProps> = ({ projectId, documentId, 
       )}
 
       <section aria-label="Подсказки" className="flex flex-col gap-[var(--s-2)]">
-        <h3 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">Подсказки</h3>
+        <h3 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">
+          Подсказки
+        </h3>
         {suggest.isPending ? (
           <p role="status" className="text-xs text-muted">
             Подбор строк…
@@ -166,7 +168,9 @@ export const VorLinkDialog: FC<IVorLinkDialogProps> = ({ projectId, documentId, 
       </section>
 
       <section aria-label="Поиск по строкам ВОР" className="flex flex-col gap-[var(--s-3)]">
-        <h3 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">Все строки ВОР</h3>
+        <h3 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">
+          Все строки ВОР
+        </h3>
         <div className="flex flex-wrap gap-[var(--s-3)]">
           <ClearableInput
             label="Поиск по наименованию"
@@ -202,7 +206,12 @@ export const VorLinkDialog: FC<IVorLinkDialogProps> = ({ projectId, documentId, 
           <>
             <ul className="m-0 list-none p-0">
               {rows.map((item) => (
-                <ItemRow key={item.id} item={item} checked={selected.has(item.id)} onToggle={toggle} />
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  checked={selected.has(item.id)}
+                  onToggle={toggle}
+                />
               ))}
             </ul>
             {items.data.total > VOR_ITEMS_LIMIT && (

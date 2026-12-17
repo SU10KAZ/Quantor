@@ -24,7 +24,10 @@ const mount = (mode: 'plan' | '3d', onModeChange = vi.fn()) => {
 describe('переключатель «План ⇄ 3D»', () => {
   it('один переключатель; режим «План» — выключен, «Вписать» плана на месте', () => {
     mount('plan');
-    expect(screen.getByRole('switch', { name: 'Режим холста: 3D' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Режим холста: 3D' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
     expect(screen.getByRole('button', { name: 'Вписать' })).toBeInTheDocument();
   });
 

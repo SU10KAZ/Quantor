@@ -20,7 +20,9 @@ const window = (accepted: boolean): CadBuilding3dWindowRead => ({
 
 describe('строка «Окна» панели этажа', () => {
   it('принятые и кандидаты считаются отдельно', () => {
-    expect(windowsSummary([window(true), window(true), window(false)])).toBe('принятые 2, кандидаты 1');
+    expect(windowsSummary([window(true), window(true), window(false)])).toBe(
+      'принятые 2, кандидаты 1',
+    );
   });
 
   it('окон нет - нули, не «—»', () => {

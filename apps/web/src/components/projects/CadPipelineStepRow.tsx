@@ -1,7 +1,11 @@
 import type { FC } from 'react';
 
 import { Button, ButtonLink, buttonClassName, StatusBadge } from '@/components/ui';
-import { isMachineAction, type IPipelineAction, type IPipelineRow } from '@/lib/cad/pipeline-actions';
+import {
+  isMachineAction,
+  type IPipelineAction,
+  type IPipelineRow,
+} from '@/lib/cad/pipeline-actions';
 import { PIPELINE_STATE_TONES, PIPELINE_STATE_WORDS } from '@/lib/cad/pipeline-view';
 
 import { CadPipelineStageError } from './CadPipelineStageError';
@@ -44,7 +48,10 @@ export const CadPipelineStepRow: FC<ICadPipelineStepRowProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-x-[var(--s-4)] gap-y-[var(--s-3)]">
         <div className="flex min-w-0 flex-1 flex-col gap-[var(--s-1)]">
           <div className="flex flex-wrap items-center gap-x-[var(--s-3)] gap-y-[var(--s-2)]">
-            <StatusBadge tone={review.length > 0 ? 'warning' : PIPELINE_STATE_TONES[step.state]} wrap>
+            <StatusBadge
+              tone={review.length > 0 ? 'warning' : PIPELINE_STATE_TONES[step.state]}
+              wrap
+            >
               {review.length > 0 ? 'на проверку' : PIPELINE_STATE_WORDS[step.state]}
             </StatusBadge>
             <span className="text-sm font-medium">{step.label}</span>

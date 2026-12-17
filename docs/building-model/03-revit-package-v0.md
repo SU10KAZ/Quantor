@@ -70,19 +70,19 @@ PDF → plangeom → модель листа (quantor.building_model.v1) → р�
 
 ### manifest
 
-| Поле | Смысл |
-|---|---|
-| `tender` | `number`, `version`, `manifest_sha256` версии тендера; до этапа версий тендера — `null` |
-| `reader` | `name`, `version` читателя PDF (`plangeom`, `0.1.0a2`) и версия нормализатора (`0.2.0`) |
-| `adapter` | `name`, `version` адаптера (`0.1.0`) |
-| `model_sha256` | sha256 байтов файла модели, из которого собран пакет |
-| `page` | номер страницы листа в комплекте (с нуля) |
-| `approval` | акт подтверждения человеком целиком (`page`, `model_sha256`, `mm_per_pt`, `by`, `at`, `note`, `accepted_blockers`) или `null` |
-| `scale_status` | `human` — масштаб и модель подтвердил человек; `candidate` — не подтверждены, пакет тестовый |
-| `units`, `origin` | `mm`; `origin.axes` (метки осей), `origin.source` (`axes`), `origin.y` (`up`) |
-| `coverage` | по видам (`walls`, `openings`, `floors`, `floor_holes`, `columns`, `stacks`, `rooms`): `total`, `exported`, `not_exported`. Всегда `exported + not_exported = total` |
-| `review_summary` | `blocker`, `warning`, `info`: код замечания → число. Это замечания модели как есть: `scale_needs_human` останется в списке и у подтверждённого пакета, подтверждение лежит в `approval` |
-| `assumptions` | `params` — значения параметров прототипа (`door_height_mm`, `window_sill_mm`, `window_head_mm`, `slab_thickness_mm`, `level_height_mm`); `assumed_elements` — сколько выгруженных элементов каждого вида имеет `QTO_Status = assumed` (и сколько уровней с допущенной отметкой или высотой) |
+| Поле              | Смысл                                                                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tender`          | `number`, `version`, `manifest_sha256` версии тендера; до этапа версий тендера — `null`                                                                                                                                                                                                     |
+| `reader`          | `name`, `version` читателя PDF (`plangeom`, `0.1.0a2`) и версия нормализатора (`0.2.0`)                                                                                                                                                                                                     |
+| `adapter`         | `name`, `version` адаптера (`0.1.0`)                                                                                                                                                                                                                                                        |
+| `model_sha256`    | sha256 байтов файла модели, из которого собран пакет                                                                                                                                                                                                                                        |
+| `page`            | номер страницы листа в комплекте (с нуля)                                                                                                                                                                                                                                                   |
+| `approval`        | акт подтверждения человеком целиком (`page`, `model_sha256`, `mm_per_pt`, `by`, `at`, `note`, `accepted_blockers`) или `null`                                                                                                                                                               |
+| `scale_status`    | `human` — масштаб и модель подтвердил человек; `candidate` — не подтверждены, пакет тестовый                                                                                                                                                                                                |
+| `units`, `origin` | `mm`; `origin.axes` (метки осей), `origin.source` (`axes`), `origin.y` (`up`)                                                                                                                                                                                                               |
+| `coverage`        | по видам (`walls`, `openings`, `floors`, `floor_holes`, `columns`, `stacks`, `rooms`): `total`, `exported`, `not_exported`. Всегда `exported + not_exported = total`                                                                                                                        |
+| `review_summary`  | `blocker`, `warning`, `info`: код замечания → число. Это замечания модели как есть: `scale_needs_human` останется в списке и у подтверждённого пакета, подтверждение лежит в `approval`                                                                                                     |
+| `assumptions`     | `params` — значения параметров прототипа (`door_height_mm`, `window_sill_mm`, `window_head_mm`, `slab_thickness_mm`, `level_height_mm`); `assumed_elements` — сколько выгруженных элементов каждого вида имеет `QTO_Status = assumed` (и сколько уровней с допущенной отметкой или высотой) |
 
 ### levels
 
@@ -165,14 +165,14 @@ Revit пока не делается, типов получается много
 `key`, `kind` (`wall`/`opening`/`floor`/`floor_hole`/`column`/`stack`/`room`), `reason`, `at` (точка или
 `null`). Ничего не пропадает молча. Причины:
 
-| `reason` | Когда |
-|---|---|
-| `no_host` | у проёма нет стены-хозяина (или хозяин сам не выгружен); у отверстия нет выгруженной плиты |
-| `ambiguous_host` | хозяин проёма неоднозначен (две равноценные стены), модель его не угадывает |
-| `offset_outside_host` | проём выходит за пределы стены-хозяина больше чем на 50 мм |
-| `wider_than_host` | проём шире стены-хозяина (с запасом 50 мм) |
-| `zero_length_wall` | стена короче 1 мм |
-| `degenerate_polygon` | контур с числом вершин меньше 3 или с нулевой площадью |
+| `reason`              | Когда                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `no_host`             | у проёма нет стены-хозяина (или хозяин сам не выгружен); у отверстия нет выгруженной плиты |
+| `ambiguous_host`      | хозяин проёма неоднозначен (две равноценные стены), модель его не угадывает                |
+| `offset_outside_host` | проём выходит за пределы стены-хозяина больше чем на 50 мм                                 |
+| `wider_than_host`     | проём шире стены-хозяина (с запасом 50 мм)                                                 |
+| `zero_length_wall`    | стена короче 1 мм                                                                          |
+| `degenerate_polygon`  | контур с числом вершин меньше 3 или с нулевой площадью                                     |
 
 Запасы 50 мм и 1 мм — параметры адаптера (`OFFSET_TOLERANCE_MM`, `ZERO_LENGTH_MM` в `revit.py`), не измерения.
 

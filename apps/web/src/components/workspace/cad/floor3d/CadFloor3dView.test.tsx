@@ -73,7 +73,9 @@ const mount = (routeJobId: string | null = 'j2') => {
 
 const ok = <T,>(data: T) => Promise.resolve({ data });
 
-const routes3dFixture = (patch: Partial<client.CadMepRoutes3dOut> = {}): client.CadMepRoutes3dOut => ({
+const routes3dFixture = (
+  patch: Partial<client.CadMepRoutes3dOut> = {},
+): client.CadMepRoutes3dOut => ({
   job_id: 'j2',
   generator_version: 'cad_mep.v7',
   floor_elevation_mm: 3000,
@@ -81,7 +83,15 @@ const routes3dFixture = (patch: Partial<client.CadMepRoutes3dOut> = {}): client.
   levels_elevation_mm: 3000,
   levels_height_mm: 2800,
   heights_match: true,
-  polylines: [{ layer: 'M-OV-T1', pts: [[0, 0, 100], [1000, 0, 100]] }],
+  polylines: [
+    {
+      layer: 'M-OV-T1',
+      pts: [
+        [0, 0, 100],
+        [1000, 0, 100],
+      ],
+    },
+  ],
   ...patch,
 });
 
@@ -94,8 +104,8 @@ beforeEach(() => {
   vi.mocked(client.readCadConstructions).mockImplementation(
     () => ok({ constructions: [] }) as never,
   );
-  vi.mocked(client.readCadProjectLevels).mockImplementation(() =>
-    ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
+  vi.mocked(client.readCadProjectLevels).mockImplementation(
+    () => ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
   );
 });
 
@@ -118,17 +128,20 @@ describe('3D-вид этажа', () => {
   });
 
   it('walls_outdated - просьба пересчитать конструкции', async () => {
-    vi.mocked(client.readCadFloor3D).mockImplementation(() =>
-      ok(
-        floor3dFixture({
-          slab: null,
-          slab_holes: [],
-          walls: [],
-          lintels: [],
-          bbox: null,
-          warnings: [{ code: 'walls_outdated', message: 'Результат устарел. Пересчитайте конструкции.' }],
-        }),
-      ) as never,
+    vi.mocked(client.readCadFloor3D).mockImplementation(
+      () =>
+        ok(
+          floor3dFixture({
+            slab: null,
+            slab_holes: [],
+            walls: [],
+            lintels: [],
+            bbox: null,
+            warnings: [
+              { code: 'walls_outdated', message: 'Результат устарел. Пересчитайте конструкции.' },
+            ],
+          }),
+        ) as never,
     );
     mount();
     const alerts = await screen.findAllByText(/Пересчитайте конструкции/);
@@ -136,8 +149,11 @@ describe('3D-вид этажа', () => {
   });
 
   it('предупреждения ответа - списком; стены без высоты отмечены', async () => {
-    vi.mocked(client.readCadFloor3D).mockImplementation(() =>
-      ok(floor3dFixture({ warnings: [{ code: 'x', message: 'Высота двери — допущение.' }] })) as never,
+    vi.mocked(client.readCadFloor3D).mockImplementation(
+      () =>
+        ok(
+          floor3dFixture({ warnings: [{ code: 'x', message: 'Высота двери — допущение.' }] }),
+        ) as never,
     );
     mount();
     expect(await screen.findByText('Высота двери — допущение.')).toBeInTheDocument();
@@ -191,10 +207,14 @@ describe('3D-вид этажа', () => {
     const toggle = await screen.findByRole('button', { name: /Отверстия плиты \(3\)/ });
     expect(toggle).toHaveTextContent('отверстий 1, не отверстий 1');
     fireEvent.click(toggle);
-    const rows = screen.getAllByTestId(/^floor3d-hole-/).map((row) => row.getAttribute('data-testid'));
+    const rows = screen
+      .getAllByTestId(/^floor3d-hole-/)
+      .map((row) => row.getAttribute('data-testid'));
     expect(rows).toEqual(['floor3d-hole-h2', 'floor3d-hole-h3', 'floor3d-hole-h1']);
 
-    fireEvent.click(within(screen.getByTestId('floor3d-hole-h3')).getByRole('button', { name: 'Отверстие' }));
+    fireEvent.click(
+      within(screen.getByTestId('floor3d-hole-h3')).getByRole('button', { name: 'Отверстие' }),
+    );
     await waitFor(() =>
       expect(client.putCadFloor3dHole).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -203,7 +223,9 @@ describe('3D-вид этажа', () => {
         }),
       ),
     );
-    fireEvent.click(within(screen.getByTestId('floor3d-hole-h2')).getByRole('button', { name: 'Не отверстие' }));
+    fireEvent.click(
+      within(screen.getByTestId('floor3d-hole-h2')).getByRole('button', { name: 'Не отверстие' }),
+    );
     await waitFor(() =>
       expect(client.putCadFloor3dHole).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -264,7 +286,10 @@ describe('3D-вид этажа', () => {
 
   it('заголовок 3D-вида - этаж по заголовку плана; без заголовка подписи нет', async () => {
     vi.mocked(client.readCadFloor3D).mockImplementation(
-      () => ok(floor3dFixture({ title: { corps: '9', section: '3', floors: ['15'], text: null } })) as never,
+      () =>
+        ok(
+          floor3dFixture({ title: { corps: '9', section: '3', floors: ['15'], text: null } }),
+        ) as never,
     );
     mount();
     const heading = await screen.findByTestId('floor3d-title');

@@ -152,7 +152,9 @@ export const useWorkspaceCadTender = ({
             onPick: (ref, anchor) => setPicked(ref === null ? null : { sheetKey, ref, anchor }),
             onDismiss: () =>
               setPicked((current) =>
-                current === null || current.anchor === null ? current : { ...current, anchor: null },
+                current === null || current.anchor === null
+                  ? current
+                  : { ...current, anchor: null },
               ),
             popover:
               selected?.anchor != null

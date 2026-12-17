@@ -85,7 +85,9 @@ export const useBuildingCalc = (
     () =>
       rows
         .filter((row) => selected.has(row.layer.calc_id))
-        .flatMap((row) => floorsOfLayer(row.layer, floors).map((floor) => ({ layer: row.layer, floor }))),
+        .flatMap((row) =>
+          floorsOfLayer(row.layer, floors).map((floor) => ({ layer: row.layer, floor })),
+        ),
     [rows, selected, floors],
   );
 
@@ -132,7 +134,9 @@ export const useBuildingCalc = (
   const state = useMemo<IBuildingCalcRow[]>(
     () =>
       rows.map(({ layer, count }) => {
-        const mine = wanted.flatMap((item, index) => (item.layer.calc_id === layer.calc_id ? [index] : []));
+        const mine = wanted.flatMap((item, index) =>
+          item.layer.calc_id === layer.calc_id ? [index] : [],
+        );
         return {
           layer,
           floors: count,
@@ -157,4 +161,3 @@ export const useBuildingCalc = (
     items,
   };
 };
-

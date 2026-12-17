@@ -53,12 +53,17 @@ beforeEach(() => {
   vi.mocked(client.readCadMepRoutes3D).mockImplementation(
     () => Promise.reject({ detail: { code: 'CAD_ROUTES_NOT_FOUND' } }) as never,
   );
-  vi.mocked(client.readCadConstructions).mockImplementation(() => ok({ constructions: [] }) as never);
-  vi.mocked(client.readCadProjectLevels).mockImplementation(() =>
-    ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
+  vi.mocked(client.readCadConstructions).mockImplementation(
+    () => ok({ constructions: [] }) as never,
+  );
+  vi.mocked(client.readCadProjectLevels).mockImplementation(
+    () => ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
   );
   vi.mocked(client.readCadFloor3D).mockImplementation(
-    () => ok(floor3dFixture({ warnings: [{ code: 'x', message: 'Высота двери — допущение.' }] })) as never,
+    () =>
+      ok(
+        floor3dFixture({ warnings: [{ code: 'x', message: 'Высота двери — допущение.' }] }),
+      ) as never,
   );
 });
 
@@ -66,7 +71,9 @@ describe('3D-вид этажа: только просмотр', () => {
   it('нет выгрузки DXF, высот и списка отверстий; предупреждения и «Измерить» остаются', async () => {
     mount(true);
     // Модель прочитана: в панели просмотра есть кнопка предупреждений.
-    expect(await screen.findByRole('button', { name: 'Предупреждения модели этажа' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Предупреждения модели этажа' }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Скачать 3D DXF' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Высоты и отверстия плиты' })).toBeNull();
     expect(screen.queryByTestId('floor3d-heights')).toBeNull();
@@ -81,7 +88,9 @@ describe('3D-вид этажа: только просмотр', () => {
 
   it('без readOnly выгрузка DXF и высоты на месте', async () => {
     mount(false);
-    expect(await screen.findByRole('button', { name: 'Высоты и отверстия плиты' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Высоты и отверстия плиты' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Скачать 3D DXF' })).toBeInTheDocument();
   });
 });

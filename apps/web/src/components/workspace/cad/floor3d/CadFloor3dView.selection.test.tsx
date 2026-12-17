@@ -37,18 +37,29 @@ vi.mock('./CadFloor3dCanvas', () => ({
       data-local={selected?.id ?? ''}
       data-hidden={[...(hiddenCategories ?? [])].join(',')}
     >
-      <button type="button" onClick={() => onPick({ kind: 'prism', category: 'masonry', id: 'w1' }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPick({ kind: 'prism', category: 'masonry', id: 'w1' }, { x: 20, y: 20 })}
+      >
         стена
       </button>
-      <button type="button" onClick={() => onPick({ kind: 'prism', category: 'slab', id: 'slab' }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPick({ kind: 'prism', category: 'slab', id: 'slab' }, { x: 20, y: 20 })}
+      >
         плита
       </button>
-      <button type="button" onClick={() => onPick({ kind: 'prism', category: 'lintel', id: 'o1' }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPick({ kind: 'prism', category: 'lintel', id: 'o1' }, { x: 20, y: 20 })}
+      >
         перемычка
       </button>
       <button
         type="button"
-        onClick={() => onPick({ kind: 'prism', category: 'frame_partition', id: 'w3' }, { x: 20, y: 20 })}
+        onClick={() =>
+          onPick({ kind: 'prism', category: 'frame_partition', id: 'w3' }, { x: 20, y: 20 })
+        }
       >
         перегородка
       </button>
@@ -87,10 +98,12 @@ const ok = <T,>(data: T) => Promise.resolve({ data });
 
 beforeEach(() => {
   vi.mocked(client.readCadFloor3D).mockImplementation(() => ok(floor3dFixture()) as never);
-  vi.mocked(client.readCadProjectLevels).mockImplementation(() =>
-    ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
+  vi.mocked(client.readCadProjectLevels).mockImplementation(
+    () => ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
   );
-  vi.mocked(client.readCadConstructions).mockImplementation(() => ok({ constructions: [] }) as never);
+  vi.mocked(client.readCadConstructions).mockImplementation(
+    () => ok({ constructions: [] }) as never,
+  );
 });
 
 describe('3D-вид: общий выбор конструкций', () => {
@@ -166,7 +179,11 @@ describe('3D-вид: общий выбор конструкций', () => {
     // Родитель применил общий выбор.
     view.rerender(
       <QueryClientProvider client={new QueryClient()}>
-        <CadFloor3dView params={params} onSelectConstruction={onSelect} selectedIds={new Set(['w1'])} />
+        <CadFloor3dView
+          params={params}
+          onSelectConstruction={onSelect}
+          selectedIds={new Set(['w1'])}
+        />
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'камера' }));
@@ -213,7 +230,14 @@ describe('3D-вид: общий выбор конструкций', () => {
       () =>
         ok(
           floor3dFixture({
-            walls: [{ ...wall, construction_key: 'w3', kind: 'frame_partition', family: 'frame_partition' }],
+            walls: [
+              {
+                ...wall,
+                construction_key: 'w3',
+                kind: 'frame_partition',
+                family: 'frame_partition',
+              },
+            ],
           }),
         ) as never,
     );
@@ -223,7 +247,10 @@ describe('3D-вид: общий выбор конструкций', () => {
         ok({
           ...constructionsRead(),
           constructions: [
-            { ...partition, computed: { ...partition.computed, wall_area_m2: 13.5, volume_m3: null } },
+            {
+              ...partition,
+              computed: { ...partition.computed, wall_area_m2: 13.5, volume_m3: null },
+            },
           ],
         }) as never,
     );

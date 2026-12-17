@@ -13,10 +13,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "floor",
-        "qty"
-      ],
+      "required": ["floor", "qty"],
       "title": "CalcPerFloor",
       "type": "object"
     },
@@ -24,12 +21,7 @@
       "additionalProperties": false,
       "properties": {
         "basis": {
-          "enum": [
-            "geometry",
-            "schedule",
-            "rule",
-            "assumption"
-          ],
+          "enum": ["geometry", "schedule", "rule", "assumption"],
           "title": "Basis",
           "type": "string"
         },
@@ -84,16 +76,7 @@
           "type": "number"
         },
         "unit": {
-          "enum": [
-            "м",
-            "м2",
-            "м3",
-            "шт",
-            "компл",
-            "т",
-            "кг",
-            "точка"
-          ],
+          "enum": ["м", "м2", "м3", "шт", "компл", "т", "кг", "точка"],
           "title": "Unit",
           "type": "string"
         },
@@ -107,13 +90,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "code",
-        "name",
-        "unit",
-        "qty",
-        "basis"
-      ],
+      "required": ["code", "name", "unit", "qty", "basis"],
       "title": "CalcQuantityRow",
       "type": "object"
     }
@@ -136,10 +113,7 @@
       "type": "string"
     }
   },
-  "required": [
-    "schema",
-    "rows"
-  ],
+  "required": ["schema", "rows"],
   "title": "CalcQuantitiesFile",
   "type": "object"
 }

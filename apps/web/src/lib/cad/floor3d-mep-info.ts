@@ -61,7 +61,10 @@ export const routeInfo = (polyline: IFloor3dRoutePolyline): IMepInfo => {
   if (kind !== undefined) rows.push(rowOf('Вид', kind));
   if (polyline.mark) rows.push(rowOf('Марка', polyline.mark));
 
-  const source = polyline.dn_source == null ? DN_SOURCE_UNKNOWN : (DN_SOURCE_LABELS[polyline.dn_source] ?? DN_SOURCE_UNKNOWN);
+  const source =
+    polyline.dn_source == null
+      ? DN_SOURCE_UNKNOWN
+      : (DN_SOURCE_LABELS[polyline.dn_source] ?? DN_SOURCE_UNKNOWN);
   let halfHeightMm = 0;
   if (polyline.shape === 'rect') {
     const known = positive(polyline.w_mm) && positive(polyline.h_mm);
@@ -70,8 +73,11 @@ export const routeInfo = (polyline: IFloor3dRoutePolyline): IMepInfo => {
     if (positive(polyline.h_mm)) halfHeightMm = polyline.h_mm / 2;
   } else if (polyline.shape === 'round') {
     // Условный Ø для отрисовки (DISPLAY_DN_UNKNOWN_MM) в плашке не показывается.
-    rows.push(rowOf('Диаметр', positive(polyline.dn_mm) ? `Ø ${polyline.dn_mm} мм` : 'Ø не определён'));
-    if (item === null) rows.push(rowOf('Источник Ø', positive(polyline.dn_mm) ? source : DN_SOURCE_UNKNOWN));
+    rows.push(
+      rowOf('Диаметр', positive(polyline.dn_mm) ? `Ø ${polyline.dn_mm} мм` : 'Ø не определён'),
+    );
+    if (item === null)
+      rows.push(rowOf('Источник Ø', positive(polyline.dn_mm) ? source : DN_SOURCE_UNKNOWN));
     if (positive(polyline.dn_mm)) halfHeightMm = polyline.dn_mm / 2;
   }
   if (item === null) {
@@ -89,7 +95,9 @@ export const routeInfo = (polyline: IFloor3dRoutePolyline): IMepInfo => {
   }
   if (polyline.apt) rows.push(rowOf('Квартира', polyline.apt));
   rows.push(rowOf('Длина', formatNumber(polylineLengthM(polyline.pts), 2, 'м')));
-  const zs = polyline.pts.flatMap((point) => (Number.isFinite(point[2]) ? [point[2] as number] : []));
+  const zs = polyline.pts.flatMap((point) =>
+    Number.isFinite(point[2]) ? [point[2] as number] : [],
+  );
   if (zs.length > 0) {
     rows.push(rowOf('Низ от чистого пола, м', formatMeters(Math.min(...zs) - halfHeightMm)));
     rows.push(rowOf('Верх от чистого пола, м', formatMeters(Math.max(...zs) + halfHeightMm)));
@@ -116,7 +124,8 @@ const sizeRows = (element: IFloor3dMepElement): IMepInfoRow[] => {
     return rows;
   }
   if (positive(element.dn_mm)) rows.push(rowOf('Диаметр', `Ø ${element.dn_mm} мм`));
-  if (positive(element.outer_d_mm)) rows.push(rowOf('Наружный диаметр', `Ø ${element.outer_d_mm} мм`));
+  if (positive(element.outer_d_mm))
+    rows.push(rowOf('Наружный диаметр', `Ø ${element.outer_d_mm} мм`));
   if (positive(element.w_mm) && positive(element.h_mm)) {
     rows.push(rowOf('Сечение', `${element.w_mm}×${element.h_mm} мм`));
   }

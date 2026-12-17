@@ -62,8 +62,7 @@ export const CadZonesPanel: FC<IWorkspaceCadZones> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const open = pickerOpen || drawing;
   // Сервер отказывает (409 CAD_ZONES_NOT_EMPTY), если на листе уже есть зоны: кнопка - только на пустом листе.
-  const showAuto =
-    autoZones !== null && zones.length === 0 && !loading && loadError === null;
+  const showAuto = autoZones !== null && zones.length === 0 && !loading && loadError === null;
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-5)]">

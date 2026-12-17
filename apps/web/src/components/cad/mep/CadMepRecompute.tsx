@@ -148,11 +148,7 @@ export const CadMepRecompute: FC<ICadMepRecomputeProps> = ({ target, job, accept
             </p>
           )}
           <div className="flex min-w-0 flex-wrap gap-[var(--s-3)]">
-            <Button
-              type="submit"
-              variant="primary"
-              className="max-md:h-[44px] max-md:w-full"
-            >
+            <Button type="submit" variant="primary" className="max-md:h-[44px] max-md:w-full">
               Пересчитать
             </Button>
             {!manualNeeded && (

@@ -8,7 +8,9 @@ export const isRouteJob = (job: Pick<CadJobSummaryRead, 'job_type'>): boolean =>
  * Список заданий без дублей трасс: одно route-задание на вид (новое сверху, его попытки - внутри
  * задания). Преобразования листов не трогаются.
  */
-export const dedupeRouteJobs = <T extends Pick<CadJobSummaryRead, 'job_type' | 'parent_job_id' | 'page_index' | 'view'>>(
+export const dedupeRouteJobs = <
+  T extends Pick<CadJobSummaryRead, 'job_type' | 'parent_job_id' | 'page_index' | 'view'>,
+>(
   jobs: readonly T[],
 ): T[] => {
   const seen = new Set<string>();
@@ -22,9 +24,7 @@ export const dedupeRouteJobs = <T extends Pick<CadJobSummaryRead, 'job_type' | '
 };
 
 /** Подпись route-задания в списке: «Трассы механики · лист 81, вид 1». */
-export const routeJobLabel = (
-  job: Pick<CadJobSummaryRead, 'page_index' | 'view'>,
-): string => {
+export const routeJobLabel = (job: Pick<CadJobSummaryRead, 'page_index' | 'view'>): string => {
   const sheet = job.page_index !== null ? `лист ${job.page_index + 1}` : null;
   const view = job.view !== null ? `вид ${job.view}` : null;
   const place = [sheet, view].filter((part): part is string => part !== null).join(', ');

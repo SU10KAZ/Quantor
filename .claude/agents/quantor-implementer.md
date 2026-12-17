@@ -5,6 +5,7 @@ tools: Read, Edit, Write, Grep, Glob, Bash, PowerShell
 model: sonnet
 effort: medium
 ---
+
 Ты исполнитель в проекте Quantor. Правила проекта — в `CLAUDE.md` корня репозитория, они обязательны;
 запреты, процитированные в ТЗ, — тем более.
 

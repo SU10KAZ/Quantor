@@ -27,7 +27,11 @@ import { CadBuilding3dGroupSelect } from './CadBuilding3dGroupSelect';
 export interface ICadBuilding3dColumnProps {
   readonly projectId: string;
   /** Открытый сейчас лист: этаж с тем же заданием, страницей и видом выделяется акцентом. */
-  readonly current: { readonly jobId: string; readonly pageIndex: number; readonly view: number } | null;
+  readonly current: {
+    readonly jobId: string;
+    readonly pageIndex: number;
+    readonly view: number;
+  } | null;
   readonly onSelectFloor: (floor: CadBuilding3dFloorRead) => void;
 }
 
@@ -64,12 +68,18 @@ export const CadBuilding3dColumn: FC<ICadBuilding3dColumnProps> = ({
   const [hover, setHover] = useState<IHover | null>(null);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   // Ручной выбор помнит лист, при котором он сделан: смена листа его отменяет (без эффекта, при рендере).
-  const [chosen, setChosen] = useState<{ readonly group: string; readonly sheetKey: string | null } | null>(null);
+  const [chosen, setChosen] = useState<{
+    readonly group: string;
+    readonly sheetKey: string | null;
+  } | null>(null);
 
-  const currentKey = current ? floorKey({ job_id: current.jobId, page_index: current.pageIndex, view: current.view }) : null;
+  const currentKey = current
+    ? floorKey({ job_id: current.jobId, page_index: current.pageIndex, view: current.view })
+    : null;
   const groups = useMemo(() => query.data?.groups ?? [], [query.data]);
   const sheetGroup = useMemo(
-    () => (query.data?.floors ?? []).find((item) => floorKey(item) === currentKey)?.group_key ?? null,
+    () =>
+      (query.data?.floors ?? []).find((item) => floorKey(item) === currentKey)?.group_key ?? null,
     [query.data, currentKey],
   );
   // Выбор для другого листа забывается совсем: возврат на прежний лист не вернёт старый выбор.
@@ -178,7 +188,10 @@ export const CadBuilding3dColumn: FC<ICadBuilding3dColumnProps> = ({
             <div
               role="tooltip"
               className="pointer-events-none absolute z-10 max-w-[220px] rounded-[var(--radius-sm)] border border-border bg-surface px-[var(--s-3)] py-[var(--s-2)] text-xs text-text"
-              style={{ left: Math.max(0, hover.anchor.x + 12), top: Math.max(0, hover.anchor.y + 12) }}
+              style={{
+                left: Math.max(0, hover.anchor.x + 12),
+                top: Math.max(0, hover.anchor.y + 12),
+              }}
             >
               {describeFloor(hovered)}
               {hoveredNote?.warn && `, ${hoveredNote.text}`}
@@ -208,7 +221,9 @@ export const CadBuilding3dColumn: FC<ICadBuilding3dColumnProps> = ({
       <div
         className={cx(
           'min-h-0 flex-1 flex-col',
-          open ? cx('flex lg:h-auto', groups.length > 1 ? 'h-[272px]' : 'h-[220px]') : 'hidden lg:flex',
+          open
+            ? cx('flex lg:h-auto', groups.length > 1 ? 'h-[272px]' : 'h-[220px]')
+            : 'hidden lg:flex',
         )}
       >
         <CadBuilding3dGroupSelect

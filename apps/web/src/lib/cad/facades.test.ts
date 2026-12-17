@@ -15,13 +15,18 @@ import {
   mmOrEmpty,
 } from './facades';
 
-const mark = (used: boolean) => ({ bbox: [0, 0, 1, 1] as [number, number, number, number], text: 't', value_mm: 0, used });
+const mark = (used: boolean) => ({
+  bbox: [0, 0, 1, 1] as [number, number, number, number],
+  text: 't',
+  value_mm: 0,
+  used,
+});
 
 describe('facades', () => {
   it('привязка по отметкам: текст по статусу', () => {
-    expect(facadeScaleText({ scale_status: 'fitted', marks: [mark(true), mark(true), mark(false)] })).toBe(
-      'привязан по 2 отметкам',
-    );
+    expect(
+      facadeScaleText({ scale_status: 'fitted', marks: [mark(true), mark(true), mark(false)] }),
+    ).toBe('привязан по 2 отметкам');
     expect(facadeScaleText({ scale_status: 'weak', marks: [] })).toBe('привязан по двум отметкам');
     expect(facadeScaleText({ scale_status: 'text_only', marks: [] })).toBe(
       'отметки без знаков: уровни только числами',

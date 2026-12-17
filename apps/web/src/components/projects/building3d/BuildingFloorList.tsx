@@ -5,7 +5,13 @@ import { cx } from '@quantor/ui';
 import type { FC } from 'react';
 
 import { AlignmentMark } from '@/components/workspace/cad/building3d/AlignmentMark';
-import { alignmentNote, floorKey, formatElevation, sheetCountOf, splitFloors } from '@/lib/cad/building3d-geometry';
+import {
+  alignmentNote,
+  floorKey,
+  formatElevation,
+  sheetCountOf,
+  splitFloors,
+} from '@/lib/cad/building3d-geometry';
 
 import { BuildingGroupPlacement } from './BuildingGroupPlacement';
 
@@ -40,7 +46,10 @@ export const BuildingFloorList: FC<IBuildingFloorListProps> = ({
   onSelect,
   onHover,
 }) => {
-  const renderRow = (floor: CadBuilding3dFloorRead, groupFloors: readonly CadBuilding3dFloorRead[]) => {
+  const renderRow = (
+    floor: CadBuilding3dFloorRead,
+    groupFloors: readonly CadBuilding3dFloorRead[],
+  ) => {
     const key = floorKey(floor);
     const selected = key === selectedKey;
     const note = alignmentNote(floor, sheetCountOf(groupFloors));
@@ -62,7 +71,9 @@ export const BuildingFloorList: FC<IBuildingFloorListProps> = ({
             {note && <AlignmentMark note={note} />}
           </span>
           <span className="flex-none text-xs text-muted">
-            {floor.elevation_known ? formatElevation(floor.base_z_mm) : 'отметка не определена, в 3D нет'}
+            {floor.elevation_known
+              ? formatElevation(floor.base_z_mm)
+              : 'отметка не определена, в 3D нет'}
           </span>
         </button>
       </li>
@@ -89,7 +100,12 @@ export const BuildingFloorList: FC<IBuildingFloorListProps> = ({
             <h3 className="px-[var(--s-4)] pt-[var(--s-3)] pb-[var(--s-2)] text-xs font-medium text-muted [overflow-wrap:anywhere]">
               {group.label}
             </h3>
-            <BuildingGroupPlacement projectId={projectId} group={group} canEdit={canEditPins} onPin={onPin} />
+            <BuildingGroupPlacement
+              projectId={projectId}
+              group={group}
+              canEdit={canEditPins}
+              onPin={onPin}
+            />
             {renderList(items, `Этажи: ${group.label}`)}
           </section>
         );

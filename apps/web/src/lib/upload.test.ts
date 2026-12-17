@@ -30,9 +30,12 @@ describe('принимаемые типы', () => {
     expect(ACCEPT_ATTRIBUTE).toBe('.zip,.pdf,.xlsx,.rvt,.nwd,.nwc,.ifc');
   });
 
-  it.each(['пакет.zip', 'ЧЕРТЁЖ.PDF', 'модель.rvt', 'сводная.NWD', 'ВОР.XLSX'])('%s принимается', (name) => {
-    expect(isAccepted(name)).toBe(true);
-  });
+  it.each(['пакет.zip', 'ЧЕРТЁЖ.PDF', 'модель.rvt', 'сводная.NWD', 'ВОР.XLSX'])(
+    '%s принимается',
+    (name) => {
+      expect(isAccepted(name)).toBe(true);
+    },
+  );
 
   it.each(['скрипт.exe', 'архив.rar', 'отчёт.docx', 'без_расширения', 'план.dwg'])(
     '%s отклоняется',

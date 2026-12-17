@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  EMPTY_SELECTION,
-  parseSelection,
-  viewSelectionKind,
-} from './selection';
+import { EMPTY_SELECTION, parseSelection, viewSelectionKind } from './selection';
 
 const REV = '11111111-1111-4111-8111-111111111111';
 const JOB = '22222222-2222-4222-8222-222222222222';
@@ -22,7 +18,9 @@ describe('выбор в адресе', () => {
       page: 3,
       view: null,
     });
-    expect(parseSelection(new URLSearchParams(`revision=${REV}&job=${JOB}&view=3`)).view).toBeNull();
+    expect(
+      parseSelection(new URLSearchParams(`revision=${REV}&job=${JOB}&view=3`)).view,
+    ).toBeNull();
   });
 
   it('отбрасывает невалидные значения', () => {

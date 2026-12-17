@@ -1,6 +1,11 @@
 'use client';
 
-import { createCadFloor3dDxf, readJob, type CadWallsJobRead, type JobRead } from '@quantor/api-client';
+import {
+  createCadFloor3dDxf,
+  readJob,
+  type CadWallsJobRead,
+  type JobRead,
+} from '@quantor/api-client';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
@@ -35,7 +40,8 @@ export interface IFloor3dDxf {
   readonly start: () => void;
 }
 
-const isActive = (status: string | undefined): boolean => status === 'queued' || status === 'running';
+const isActive = (status: string | undefined): boolean =>
+  status === 'queued' || status === 'running';
 
 const jobFailureText = (job: JobRead): string => {
   const code = job.error_code;
@@ -93,7 +99,8 @@ export const useFloor3dDxf = (
   const poll = useQuery({
     queryKey: ['cad-floor3d-dxf-job', jobId],
     enabled: jobId !== null && isActive(posted?.status),
-    queryFn: async () => unwrap(await readJob({ throwOnError: true, path: { job_id: jobId ?? '' } })),
+    queryFn: async () =>
+      unwrap(await readJob({ throwOnError: true, path: { job_id: jobId ?? '' } })),
     retry: (count, error) => extractCode(error) === 'NETWORK_ERROR' && count < 2,
     refetchInterval: (query) => (isActive(query.state.data?.status) ? WALLS_POLL_MS : false),
   });
@@ -124,7 +131,13 @@ export const useFloor3dDxf = (
   const url =
     readyJobId === null
       ? null
-      : floor3dDxfUrl(params.projectId, params.revisionId, readyJobId, params.pageIndex, params.view);
+      : floor3dDxfUrl(
+          params.projectId,
+          params.revisionId,
+          readyJobId,
+          params.pageIndex,
+          params.view,
+        );
 
   return { phase, url, fileName, error, readyJobId, start };
 };

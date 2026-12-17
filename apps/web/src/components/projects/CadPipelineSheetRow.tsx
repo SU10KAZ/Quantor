@@ -254,7 +254,9 @@ const monolithSteps = (monolith: CadMonolithSheetRead): IPipelineStep[] => {
   ];
 };
 
-const stepSublabel = (step: IPipelineStep): { text: string; tone: 'success' | 'warning' | 'muted' } | null => {
+const stepSublabel = (
+  step: IPipelineStep,
+): { text: string; tone: 'success' | 'warning' | 'muted' } | null => {
   if (step.state === 'running' && step.detail !== null && step.detail.endsWith('%')) {
     return { text: step.detail, tone: 'muted' };
   }
@@ -287,7 +289,8 @@ const SheetPipelineStepper: FC<{ readonly steps: readonly IPipelineStep[] }> = (
       <ol className="m-0 grid list-none grid-cols-6 gap-0 p-0" aria-label="Шаги конвейера">
         {track.map((step, index) => {
           const previous = index > 0 ? track[index - 1] : null;
-          const prevDone = previous !== null && previous !== undefined && isFinished(previous.state);
+          const prevDone =
+            previous !== null && previous !== undefined && isFinished(previous.state);
           const isCurrent = current !== null && current.key === step.key;
           const isActiveStep = step.state === 'running' || step.state === 'queued';
           const human = stepNeedsHumanIcon(step);
@@ -309,11 +312,7 @@ const SheetPipelineStepper: FC<{ readonly steps: readonly IPipelineStep[] }> = (
                     aria-hidden="true"
                     className={cx(
                       'absolute top-1/2 right-1/2 h-[2px] w-full -translate-y-1/2',
-                      prevDone
-                        ? isActiveStep
-                          ? 'bg-accent/70'
-                          : 'bg-success'
-                        : 'bg-border',
+                      prevDone ? (isActiveStep ? 'bg-accent/70' : 'bg-success') : 'bg-border',
                     )}
                   />
                 )}

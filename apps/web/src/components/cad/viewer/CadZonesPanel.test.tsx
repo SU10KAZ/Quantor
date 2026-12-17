@@ -334,7 +334,9 @@ describe('CadZonesPanel', () => {
     });
 
     it('показывает отказ запуска', () => {
-      render(<CadZonesPanel {...props({ autoZones: auto({ error: 'Исполнитель недоступен' }) })} />);
+      render(
+        <CadZonesPanel {...props({ autoZones: auto({ error: 'Исполнитель недоступен' }) })} />,
+      );
       expect(screen.getByRole('alert')).toHaveTextContent('Исполнитель недоступен');
     });
   });

@@ -27,7 +27,13 @@ const keyOf = (params: ICadViewParams) => `${params.jobId}:${params.pageIndex}:$
  * Оверлей «3D» поверх холста. Пока новый этаж грузится, оверлей не снимается: колонка «Здание»
  * остаётся на месте, вместо этажа - заглушка; 2D-план под ним не мелькает.
  */
-export const CadFloor3dOverlay: FC<ICadFloor3dOverlayProps> = ({ projectId, params, link = null, onSelectFloor, onExit }) => {
+export const CadFloor3dOverlay: FC<ICadFloor3dOverlayProps> = ({
+  projectId,
+  params,
+  link = null,
+  onSelectFloor,
+  onExit,
+}) => {
   const [last, setLast] = useState<ICadViewParams | null>(params);
   if (params !== null && (last === null || keyOf(last) !== keyOf(params))) setLast(params);
   const current = params ?? last;
@@ -45,7 +51,10 @@ export const CadFloor3dOverlay: FC<ICadFloor3dOverlayProps> = ({ projectId, para
         {params ? (
           <CadFloor3dLazy key={keyOf(params)} params={params} {...link} />
         ) : (
-          <div role="status" className="absolute inset-0 grid place-items-center bg-bg text-sm text-muted">
+          <div
+            role="status"
+            className="absolute inset-0 grid place-items-center bg-bg text-sm text-muted"
+          >
             <div className="grid justify-items-center gap-[var(--s-3)]">
               <span>Загружаем этаж…</span>
               <Button onClick={onExit}>План</Button>

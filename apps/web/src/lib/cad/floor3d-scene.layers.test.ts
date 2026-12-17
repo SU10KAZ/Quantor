@@ -29,7 +29,10 @@ const idsOf = (mesh: THREE.Mesh): readonly string[] => (mesh.userData.pick as IF
 
 describe('сцена 3D: скрытие конструкций по слоям', () => {
   it('меши кладки делятся по набору слоёв; без ключей - один меш', () => {
-    const split = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false, groupKeyOf: keys.keyOf });
+    const split = buildFloor3dScene(plan, readFloor3dColors(), {
+      showSlabCap: false,
+      groupKeyOf: keys.keyOf,
+    });
     expect(masonryMeshes(split).map(idsOf)).toEqual([['a200', 'b200'], ['c80']]);
     const plain = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false });
     expect(masonryMeshes(plain).map(idsOf)).toEqual([['a200', 'b200', 'c80']]);
@@ -38,7 +41,10 @@ describe('сцена 3D: скрытие конструкций по слоям',
   });
 
   it('подгруппа скрывается и показывается без пересборки', () => {
-    const scene = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false, groupKeyOf: keys.keyOf });
+    const scene = buildFloor3dScene(plan, readFloor3dColors(), {
+      showSlabCap: false,
+      groupKeyOf: keys.keyOf,
+    });
     const [m200, m80] = masonryMeshes(scene) as [THREE.Mesh, THREE.Mesh];
     const children = scene.group.children.length;
     scene.setHiddenIds(new Set(['a200', 'b200']));
@@ -51,7 +57,10 @@ describe('сцена 3D: скрытие конструкций по слоям',
   });
 
   it('скрыта лишь часть id подгруппы - подгруппа видна; категория скрывает всё независимо', () => {
-    const scene = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false, groupKeyOf: keys.keyOf });
+    const scene = buildFloor3dScene(plan, readFloor3dColors(), {
+      showSlabCap: false,
+      groupKeyOf: keys.keyOf,
+    });
     const [m200, m80] = masonryMeshes(scene) as [THREE.Mesh, THREE.Mesh];
     scene.setHiddenIds(new Set(['a200']));
     expect(m200.visible).toBe(true);
@@ -99,8 +108,7 @@ describe('сцена 3D: перемычка скрывается вместе с
   const lintelMesh = (scene: ReturnType<typeof buildFloor3dScene>, id: string): THREE.Mesh =>
     scene.pickables.find(
       (mesh) =>
-        (mesh.userData.pick as IFloor3dPickData).category === 'lintel' &&
-        idsOf(mesh).includes(id),
+        (mesh.userData.pick as IFloor3dPickData).category === 'lintel' && idsOf(mesh).includes(id),
     )!;
 
   it('строка монолита скрывает перемычку монолитной стены и перемычку без хозяина с монолитом', () => {

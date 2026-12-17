@@ -31,8 +31,7 @@ const wrapper = (): FC<{ children: ReactNode }> => {
   return Wrapper;
 };
 
-const refuse = (code: string) =>
-  Promise.reject({ detail: { code } }) as never;
+const refuse = (code: string) => Promise.reject({ detail: { code } }) as never;
 
 const routes3d = {
   job_id: 'j2',

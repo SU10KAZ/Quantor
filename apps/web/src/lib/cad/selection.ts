@@ -17,7 +17,8 @@ export const EMPTY_SELECTION: ICadSelection = { revision: null, job: null, page:
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const asUuid = (value: string | null): string | null => (value && UUID.test(value) ? value : null);
+export const asUuid = (value: string | null): string | null =>
+  value && UUID.test(value) ? value : null;
 
 export const asIndex = (value: string | null): number | null => {
   if (value === null || !/^\d{1,6}$/.test(value)) {

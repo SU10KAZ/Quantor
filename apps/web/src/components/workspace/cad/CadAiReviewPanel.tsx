@@ -171,7 +171,10 @@ export const CadAiReviewPanel = ({ wallsJobId }: { readonly wallsJobId: string }
           )}
           <p className="text-muted">
             Расход: {result.usage.cost_usd != null ? `${result.usage.cost_usd.toFixed(2)} $` : '—'}{' '}
-            · {result.usage.duration_ms != null ? `${Math.round(result.usage.duration_ms / 1000)} с` : '—'}
+            ·{' '}
+            {result.usage.duration_ms != null
+              ? `${Math.round(result.usage.duration_ms / 1000)} с`
+              : '—'}
           </p>
         </div>
       )}

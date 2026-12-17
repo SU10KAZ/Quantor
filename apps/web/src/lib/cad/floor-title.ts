@@ -54,14 +54,45 @@ export const formatFloorTitleFull = (title: FloorTitleLike): string | null => {
   const floors = floorsText(title.floors);
   const level = levelOf(title);
   if (floors === null && level !== null) parts.push(level);
-  if (floors !== null) parts.push(`${floors} ${(title.floors?.length ?? 0) > 1 ? 'этажи' : 'этаж'}`);
+  if (floors !== null)
+    parts.push(`${floors} ${(title.floors?.length ?? 0) > 1 ? 'этажи' : 'этаж'}`);
   return parts.length > 0 ? parts.join(', ') : null;
 };
 
 const TRANSLIT: Readonly<Record<string, string>> = {
-  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y',
-  к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f',
-  х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  а: 'a',
+  б: 'b',
+  в: 'v',
+  г: 'g',
+  д: 'd',
+  е: 'e',
+  ё: 'e',
+  ж: 'zh',
+  з: 'z',
+  и: 'i',
+  й: 'y',
+  к: 'k',
+  л: 'l',
+  м: 'm',
+  н: 'n',
+  о: 'o',
+  п: 'p',
+  р: 'r',
+  с: 's',
+  т: 't',
+  у: 'u',
+  ф: 'f',
+  х: 'h',
+  ц: 'c',
+  ч: 'ch',
+  ш: 'sh',
+  щ: 'sch',
+  ъ: '',
+  ы: 'y',
+  ь: '',
+  э: 'e',
+  ю: 'yu',
+  я: 'ya',
 };
 
 /** Фрагмент имени файла: латиница, цифры и «-»; кириллица транслитерируется, остальное отбрасывается. */

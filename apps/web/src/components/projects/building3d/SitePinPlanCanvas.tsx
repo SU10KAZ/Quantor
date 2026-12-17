@@ -1,11 +1,6 @@
 'use client';
 
-import {
-  useEffect,
-  useRef,
-  type FC,
-  type PointerEvent as ReactPointerEvent,
-} from 'react';
+import { useEffect, useRef, type FC, type PointerEvent as ReactPointerEvent } from 'react';
 
 import {
   fitPlanView,
@@ -47,7 +42,8 @@ interface IColors {
 /** Цвета - токены темы: лист светлый в обеих темах, поэтому чернила листа, а не тематические. */
 const readColors = (): IColors => {
   const style = getComputedStyle(document.documentElement);
-  const token = (name: string, fallback: string): string => style.getPropertyValue(name).trim() || fallback;
+  const token = (name: string, fallback: string): string =>
+    style.getPropertyValue(name).trim() || fallback;
   return {
     paper: token('--canvas', 'Canvas'),
     ink: token('--canvas-ink', 'CanvasText'),
@@ -67,7 +63,14 @@ interface IPointer {
  * панорама, щелчок ставит точку с привязкой к вершине. Зум и сдвиг живут в `ref` и только перерисовывают
  * холст (ADR-0004): состояние React не участвует. Canvas2D (ADR-0015).
  */
-export const SitePinPlanCanvas: FC<ISitePinPlanCanvasProps> = ({ plan, points, armed, fitSeq, label, onPick }) => {
+export const SitePinPlanCanvas: FC<ISitePinPlanCanvasProps> = ({
+  plan,
+  points,
+  armed,
+  fitSeq,
+  label,
+  onPick,
+}) => {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<IPlanView | null>(null);
@@ -167,7 +170,10 @@ export const SitePinPlanCanvas: FC<ISitePinPlanCanvasProps> = ({ plan, points, a
   useEffect(() => {
     const box = host.current;
     if (!box) return undefined;
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => (view.current === null ? fit.current() : draw.current())) : null;
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => (view.current === null ? fit.current() : draw.current()))
+        : null;
     observer?.observe(box);
     // Колесо нужно не пассивным: страница под панелью не должна прокручиваться.
     const onWheel = (event: WheelEvent): void => {

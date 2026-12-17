@@ -55,7 +55,9 @@ export const CadScaleSection: FC<ICadScaleSectionProps> = ({ scale }) => {
         ) : (
           // Таблица контролей нужна при разборе отказа: у подтверждённого масштаба она свёрнута.
           <details open={!confirmed} className="flex min-w-0 flex-col gap-[var(--s-2)]">
-            <summary className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}>
+            <summary
+              className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}
+            >
               Контрольные цепочки ({scale.controls.length})
             </summary>
             <CadControlsTable controls={scale.controls} />

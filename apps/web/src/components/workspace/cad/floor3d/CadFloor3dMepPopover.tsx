@@ -14,7 +14,12 @@ interface ICadFloor3dMepPopoverProps {
 }
 
 /** Карточка выбранной трассы или элемента ВИС: только просмотр. */
-export const CadFloor3dMepPopover: FC<ICadFloor3dMepPopoverProps> = ({ info, anchor, bounds, onClose }) => (
+export const CadFloor3dMepPopover: FC<ICadFloor3dMepPopoverProps> = ({
+  info,
+  anchor,
+  bounds,
+  onClose,
+}) => (
   <CadFloor3dPopoverFrame title={info.title} anchor={anchor} bounds={bounds} onClose={onClose}>
     {info.rows.map((row) => (
       <p key={row.label} className="text-xs [overflow-wrap:anywhere]">

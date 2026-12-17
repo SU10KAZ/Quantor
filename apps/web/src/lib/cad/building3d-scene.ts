@@ -20,7 +20,12 @@ const FALLBACK_COLOR = 'gray';
 
 export const readBuilding3dColors = (): IBuilding3dColors => {
   if (typeof document === 'undefined') {
-    return { accent: FALLBACK_COLOR, muted: FALLBACK_COLOR, border: FALLBACK_COLOR, surface: FALLBACK_COLOR };
+    return {
+      accent: FALLBACK_COLOR,
+      muted: FALLBACK_COLOR,
+      border: FALLBACK_COLOR,
+      surface: FALLBACK_COLOR,
+    };
   }
   const style = getComputedStyle(document.documentElement);
   const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
@@ -73,11 +78,19 @@ const shapesOf = (spec: IBuildingFloorSpec): THREE.Shape[] =>
   );
 
 /** Призма из контура: поворот на -90° вокруг X даёт `(u, высота, -v)`. */
-const prism = (spec: IBuildingFloorSpec, yBottom: number, yTop: number): THREE.BufferGeometry | null => {
+const prism = (
+  spec: IBuildingFloorSpec,
+  yBottom: number,
+  yTop: number,
+): THREE.BufferGeometry | null => {
   const depth = yTop - yBottom;
   if (!(depth > 0)) return null;
   try {
-    const geometry = new THREE.ExtrudeGeometry(shapesOf(spec), { depth, bevelEnabled: false, steps: 1 });
+    const geometry = new THREE.ExtrudeGeometry(shapesOf(spec), {
+      depth,
+      bevelEnabled: false,
+      steps: 1,
+    });
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, yBottom, 0);
     return geometry.getAttribute('position').count > 0 ? geometry : null;
@@ -87,7 +100,10 @@ const prism = (spec: IBuildingFloorSpec, yBottom: number, yTop: number): THREE.B
   }
 };
 
-export const createBuilding3dView = (host: HTMLElement, options: IBuilding3dOptions): IBuilding3dView => {
+export const createBuilding3dView = (
+  host: HTMLElement,
+  options: IBuilding3dOptions,
+): IBuilding3dView => {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(0x000000, 0);
@@ -206,7 +222,10 @@ export const createBuilding3dView = (host: HTMLElement, options: IBuilding3dOpti
   const pickAt = (clientX: number, clientY: number): string | null => {
     const rect = dom.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0 || floors.length === 0) return null;
-    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(pickTargets(), false)[0];
     return hit ? keyOfObject(hit.object) : null;
@@ -233,7 +252,10 @@ export const createBuilding3dView = (host: HTMLElement, options: IBuilding3dOpti
     if (event.pointerType === 'touch') return;
     const rect = dom.getBoundingClientRect();
     const key = pickAt(event.clientX, event.clientY);
-    options.onHover(key, key === null ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    options.onHover(
+      key,
+      key === null ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top },
+    );
   };
   const onUp = (event: PointerEvent): void => {
     const start = down;

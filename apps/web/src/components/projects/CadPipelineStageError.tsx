@@ -40,7 +40,11 @@ export const CadPipelineStageError: FC<ICadPipelineStageErrorProps> = ({
       </div>
       <div id={panelId} className="w-full min-w-0">
         {open && (
-          <CadPipelineStageErrorDetails projectId={projectId} revisionId={revisionId} stage={stage} />
+          <CadPipelineStageErrorDetails
+            projectId={projectId}
+            revisionId={revisionId}
+            stage={stage}
+          />
         )}
       </div>
     </div>

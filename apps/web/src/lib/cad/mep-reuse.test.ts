@@ -25,9 +25,7 @@ describe('reusedRouteNotice', () => {
   });
 
   it('идёт - сообщение о текущем задании', () => {
-    expect(reusedRouteNotice(job({ status: 'running', attempt: 1 }), [])).toContain(
-      'уже строятся',
-    );
+    expect(reusedRouteNotice(job({ status: 'running', attempt: 1 }), [])).toContain('уже строятся');
   });
 
   it('готово - открыт результат, правка через «Пересчитать»', () => {

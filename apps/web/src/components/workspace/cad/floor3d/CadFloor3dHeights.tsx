@@ -143,7 +143,12 @@ const skippedText = (result: CadWindowLevelsApplyRead): string =>
  * «Применить ко всей секции»: сервер берёт сохранённые подоконник и высоту окна листа и пишет их
  * листам того же корпуса и секции. Сначала пробный расчёт - число листов в подтверждении.
  */
-const WindowSectionApply: FC<IWindowSectionProps> = ({ sectionLabel, saved, onPreview, onApply }) => {
+const WindowSectionApply: FC<IWindowSectionProps> = ({
+  sectionLabel,
+  saved,
+  onPreview,
+  onApply,
+}) => {
   const [preview, setPreview] = useState<CadWindowLevelsApplyRead | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +188,11 @@ const WindowSectionApply: FC<IWindowSectionProps> = ({ sectionLabel, saved, onPr
         {hint}
       </p>
       {preview !== null && (
-        <div role="group" aria-label="Подтверждение" className="flex min-w-0 flex-col gap-[var(--s-2)]">
+        <div
+          role="group"
+          aria-label="Подтверждение"
+          className="flex min-w-0 flex-col gap-[var(--s-2)]"
+        >
           <p className="text-xs [overflow-wrap:anywhere]">
             Подоконник {preview.sill_mm} мм и высота окна {preview.head_mm} мм будут записаны листам
             секции ({preview.group_label ?? sectionLabel}). Листов: {preview.updated}.

@@ -36,8 +36,9 @@ export const sourceOf = (layer: TenderSourceFields): ITenderSource => ({
 });
 
 /** Подпись строки слоя в панели: «Отопление жилой части · №3 v3». */
-export const layerTitle = (layer: Pick<TenderViewLayerRead, 'title' | 'number' | 'label'>): string =>
-  `${layer.title} · №${layer.number} ${layer.label}`.trim();
+export const layerTitle = (
+  layer: Pick<TenderViewLayerRead, 'title' | 'number' | 'label'>,
+): string => `${layer.title} · №${layer.number} ${layer.label}`.trim();
 
 const finite = (...values: readonly number[]): boolean => values.every(Number.isFinite);
 

@@ -58,7 +58,9 @@ describe('полигон в нормализованных координата�
       PAGE,
     );
     expect(shape?.rings).toHaveLength(2);
-    expect(shapeOf(construction({ id: 'bad', polygon: { shell: [[0, 0]], holes: [] } }), FRAME, PAGE)).toBeNull();
+    expect(
+      shapeOf(construction({ id: 'bad', polygon: { shell: [[0, 0]], holes: [] } }), FRAME, PAGE),
+    ).toBeNull();
   });
 
   it('buildShapes пропускает конструкции без контура', () => {
@@ -250,7 +252,11 @@ describe('положение карточки у курсора', () => {
   it('не выходит за окно, если не помещается ни так, ни так', () => {
     const at = placePopover({ x: 100, y: 100 }, { width: 340, height: 2000 }, viewport);
     expect(at.top).toBeGreaterThanOrEqual(0);
-    const narrow = placePopover({ x: 50, y: 50 }, { width: 340, height: 100 }, { width: 300, height: 800 });
+    const narrow = placePopover(
+      { x: 50, y: 50 },
+      { width: 340, height: 100 },
+      { width: 300, height: 800 },
+    );
     expect(narrow.left).toBeGreaterThanOrEqual(0);
   });
 });
@@ -258,7 +264,11 @@ describe('положение карточки у курсора', () => {
 describe('группы, двери и свод', () => {
   const a = construction({ id: 'a' });
   const b = construction({ id: 'b', props: { material: 'aerated_concrete' } });
-  const c = construction({ id: 'c', thickness_nominal_mm: 200, computed: { ...a.computed, thickness_mm: 200 } });
+  const c = construction({
+    id: 'c',
+    thickness_nominal_mm: 200,
+    computed: { ...a.computed, thickness_mm: 200 },
+  });
   const d = construction({
     id: 'd',
     kind: 'monolith_wall',
@@ -280,9 +290,9 @@ describe('группы, двери и свод', () => {
 
   it('строка свода подсвечивает конструкции вида, толщины и материала', () => {
     expect(groupIds(all, { kind: 'masonry', thickness_mm: 120, material: null })).toEqual(['a']);
-    expect(groupIds(all, { kind: 'masonry', thickness_mm: 120, material: 'aerated_concrete' })).toEqual([
-      'b',
-    ]);
+    expect(
+      groupIds(all, { kind: 'masonry', thickness_mm: 120, material: 'aerated_concrete' }),
+    ).toEqual(['b']);
   });
 
   it('statusIds и двери конструкции', () => {
@@ -297,9 +307,33 @@ describe('группы, двери и свод', () => {
 
   it('итог по кладке и монолиту считается отдельно', () => {
     const totals = [
-      { kind: 'masonry', thickness_mm: 120, material: null, count: 2, length_m: 3, wall_area_m2: 8, volume_m3: 1 },
-      { kind: 'masonry', thickness_mm: 200, material: null, count: 1, length_m: 2, wall_area_m2: 5, volume_m3: 1.2 },
-      { kind: 'monolith_wall', thickness_mm: 200, material: null, count: 4, length_m: 9, wall_area_m2: 20, volume_m3: 4 },
+      {
+        kind: 'masonry',
+        thickness_mm: 120,
+        material: null,
+        count: 2,
+        length_m: 3,
+        wall_area_m2: 8,
+        volume_m3: 1,
+      },
+      {
+        kind: 'masonry',
+        thickness_mm: 200,
+        material: null,
+        count: 1,
+        length_m: 2,
+        wall_area_m2: 5,
+        volume_m3: 1.2,
+      },
+      {
+        kind: 'monolith_wall',
+        thickness_mm: 200,
+        material: null,
+        count: 4,
+        length_m: 9,
+        wall_area_m2: 20,
+        volume_m3: 4,
+      },
     ] as const;
     expect(sumGroups(totals, (group) => group.kind === 'masonry')).toEqual({
       count: 3,

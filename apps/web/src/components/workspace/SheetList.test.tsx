@@ -23,7 +23,11 @@ beforeAll(() => {
 describe('SheetList', () => {
   it('лист с регионами и CAD показывает оба ярлыка', () => {
     render(
-      <SheetList pages={[page({ regionCount: 5, cad: true })]} activeIndex={0} onSelect={vi.fn()} />,
+      <SheetList
+        pages={[page({ regionCount: 5, cad: true })]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+      />,
     );
     expect(screen.getByText('Распознан')).toBeInTheDocument();
     expect(screen.getByText('CAD')).toBeInTheDocument();
@@ -89,7 +93,12 @@ describe('SheetList', () => {
     render(
       <SheetList
         pages={[
-          page({ id: 'a', index: 81, label: '82', floorTitle: { corps: '9', section: '3', floors: ['14'] } }),
+          page({
+            id: 'a',
+            index: 81,
+            label: '82',
+            floorTitle: { corps: '9', section: '3', floors: ['14'] },
+          }),
           page({ id: 'b', index: 0 }),
         ]}
         activeIndex={0}

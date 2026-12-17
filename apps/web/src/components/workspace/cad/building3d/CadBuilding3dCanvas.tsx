@@ -4,7 +4,11 @@ import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import { useEffect, useMemo, useRef, type FC } from 'react';
 
 import { buildBuildingPlan } from '@/lib/cad/building3d-geometry';
-import { createBuilding3dView, readBuilding3dColors, type IBuilding3dView } from '@/lib/cad/building3d-scene';
+import {
+  createBuilding3dView,
+  readBuilding3dColors,
+  type IBuilding3dView,
+} from '@/lib/cad/building3d-scene';
 import { buildBuildingCalcGroups, type IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
 import { useTheme } from '@/lib/theme';
 

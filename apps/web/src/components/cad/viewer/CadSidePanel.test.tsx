@@ -52,7 +52,7 @@ describe('CadSidePanel', () => {
       <CadSidePanel
         label="Панель вида"
         tabs={TABS}
-       
+
         active="job"
         onActiveChange={(id) => chosen.push(id)}
       />,

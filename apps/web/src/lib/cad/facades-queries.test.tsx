@@ -34,8 +34,7 @@ describe('facades-queries', () => {
     );
     return { client, spy, wrap };
   };
-  const keysOf = (spy: InvalidateSpy): unknown[] =>
-    spy.mock.calls.map((call) => call[0]?.queryKey);
+  const keysOf = (spy: InvalidateSpy): unknown[] => spy.mock.calls.map((call) => call[0]?.queryKey);
 
   it('после запуска и решения перечитываются 3D этажа и 3D здания проекта', async () => {
     api.create.mockResolvedValue({ data: { job_id: 'j' } });

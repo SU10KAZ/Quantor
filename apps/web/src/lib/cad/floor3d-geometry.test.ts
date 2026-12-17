@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { floor3dFixture, windowFixture } from './floor3d-fixtures';
-import { buildFloor3dPlan, highlightListOf, highlightOf, itemAtTriangle, toScenePoint } from './floor3d-geometry';
+import {
+  buildFloor3dPlan,
+  highlightListOf,
+  highlightOf,
+  itemAtTriangle,
+  toScenePoint,
+} from './floor3d-geometry';
 
 describe('перевод координат', () => {
   const center = { x: 5000, y: 3000, z: 4000 };
@@ -21,9 +27,12 @@ describe('перевод координат', () => {
     const b = ey.map((value, i) => value - (o[i] as number));
     const c = ez.map((value, i) => value - (o[i] as number));
     const det =
-      (a[0] as number) * ((b[1] as number) * (c[2] as number) - (b[2] as number) * (c[1] as number)) -
-      (a[1] as number) * ((b[0] as number) * (c[2] as number) - (b[2] as number) * (c[0] as number)) +
-      (a[2] as number) * ((b[0] as number) * (c[1] as number) - (b[1] as number) * (c[0] as number));
+      (a[0] as number) *
+        ((b[1] as number) * (c[2] as number) - (b[2] as number) * (c[1] as number)) -
+      (a[1] as number) *
+        ((b[0] as number) * (c[2] as number) - (b[2] as number) * (c[0] as number)) +
+      (a[2] as number) *
+        ((b[0] as number) * (c[1] as number) - (b[1] as number) * (c[0] as number));
     expect(det).toBeGreaterThan(0);
   });
 });
@@ -241,7 +250,9 @@ describe('окна по фасаду', () => {
 
   it('нет поля windows - окон нет; выбор окна подсвечивает обе части', () => {
     expect(
-      buildFloor3dPlan(floor3dFixture({ windows: undefined })).prisms.some((i) => i.category === 'glass'),
+      buildFloor3dPlan(floor3dFixture({ windows: undefined })).prisms.some(
+        (i) => i.category === 'glass',
+      ),
     ).toBe(false);
     const plan = buildFloor3dPlan(floor3dFixture({ windows: [windowFixture()] }));
     const list = highlightListOf(plan, { kind: 'prism', category: 'glass', id: 'win1' });
@@ -303,7 +314,9 @@ describe('плита из нескольких частей', () => {
 
   it('parts из одной основной части не создаёт лишних частей', () => {
     const plan = buildFloor3dPlan(
-      floor3dFixture({ slab: { shell: main, parts: [main], z_bottom_mm: 2800, z_top_mm: 3000, area_m2: 60 } }),
+      floor3dFixture({
+        slab: { shell: main, parts: [main], z_bottom_mm: 2800, z_top_mm: 3000, area_m2: 60 },
+      }),
     );
     expect(plan.prisms.find((item) => item.category === 'slab')?.extraParts).toBeUndefined();
   });

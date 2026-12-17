@@ -46,7 +46,9 @@ interface ICadScaleValues {
 
 /** «1:N» вида CAD: при калибровке человека - из неё, иначе - масштаб, подобранный движком. */
 export const formatCadScale = (scale: ICadScaleValues): string => {
-  const fromCalibration = formatScaleFromMmPerPt(scale.operator_mm_per_pt ?? scale.mm_per_pdf_point);
+  const fromCalibration = formatScaleFromMmPerPt(
+    scale.operator_mm_per_pt ?? scale.mm_per_pdf_point,
+  );
   const fromEngine = formatScaleDenominator(scale.scale_denominator);
   const text = scale.source ? fromCalibration : fromEngine;
   if (text !== NO_VALUE) return text;

@@ -56,7 +56,16 @@ export interface ICadRoutes3dInput {
 export const routes3dKey = (
   input: Pick<ICadRoutes3dInput, 'projectId' | 'revisionId' | 'pageIndex' | 'view'>,
   mark: string,
-) => ['cad-mep', 'routes3d', input.projectId, input.revisionId, input.pageIndex, input.view, mark] as const;
+) =>
+  [
+    'cad-mep',
+    'routes3d',
+    input.projectId,
+    input.revisionId,
+    input.pageIndex,
+    input.view,
+    mark,
+  ] as const;
 
 /**
  * Отметка route-задания для ключа кэша: id, статус, попытка и время завершения. Пересчёт новой

@@ -81,7 +81,11 @@ export const SheetTabs: FC<ISheetTabsProps> = ({ tabs, active, onActivate, onClo
               role="tab"
               aria-selected={selected}
               title={
-                [tab.fullTitle ?? tab.floorTitle, tab.sheetLabel, closable ? 'средняя кнопка — закрыть' : null]
+                [
+                  tab.fullTitle ?? tab.floorTitle,
+                  tab.sheetLabel,
+                  closable ? 'средняя кнопка — закрыть' : null,
+                ]
                   .filter(Boolean)
                   .join(' · ') || undefined
               }

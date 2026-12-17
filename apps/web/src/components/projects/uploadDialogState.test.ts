@@ -34,7 +34,9 @@ describe('getUploadDialogState', () => {
   });
 
   it('часть с ошибкой осталась в очереди — «Загрузить» активна для повтора', () => {
-    expect(getUploadDialogState({ pendingCount: 1, running: false, items: [done, failed] })).toEqual({
+    expect(
+      getUploadDialogState({ pendingCount: 1, running: false, items: [done, failed] }),
+    ).toEqual({
       primary: 'upload',
       canUpload: true,
     });

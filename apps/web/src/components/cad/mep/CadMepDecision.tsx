@@ -30,9 +30,7 @@ export const CadMepDecision: FC<ICadMepDecisionProps> = ({ title, decision, chil
           : 'Перенесено с прошлого прогона (геометрия не изменилась)'}
       </p>
     )}
-    {decision.comment && (
-      <p className="text-xs [overflow-wrap:anywhere]">{decision.comment}</p>
-    )}
+    {decision.comment && <p className="text-xs [overflow-wrap:anywhere]">{decision.comment}</p>}
     {children}
   </div>
 );
@@ -58,8 +56,7 @@ export const CadMepRevoked: FC<ICadMepRevokedProps> = ({ decisions }) => {
               {decision.decided_by_name ?? 'без имени'} · {formatTime(decision.decided_at)}
             </span>
             <span className="block text-muted">
-              Отозвано:{' '}
-              {decision.revoked_by_name ?? 'без имени'}
+              Отозвано: {decision.revoked_by_name ?? 'без имени'}
               {decision.revoked_at ? ` · ${formatTime(decision.revoked_at)}` : ''}
               {decision.revoke_reason ? ` — ${decision.revoke_reason}` : ''}
             </span>

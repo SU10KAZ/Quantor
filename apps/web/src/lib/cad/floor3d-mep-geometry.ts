@@ -48,7 +48,10 @@ export const DISPLAY_DN_UNKNOWN_MM = 20;
  */
 export const routeSection = (polyline: ISectionFields): RouteSection | null => {
   if (polyline.shape === 'round') {
-    return { shape: 'round', dnMm: positive(polyline.dn_mm) ? polyline.dn_mm : DISPLAY_DN_UNKNOWN_MM };
+    return {
+      shape: 'round',
+      dnMm: positive(polyline.dn_mm) ? polyline.dn_mm : DISPLAY_DN_UNKNOWN_MM,
+    };
   }
   if (polyline.shape === 'rect' && positive(polyline.w_mm) && positive(polyline.h_mm)) {
     return { shape: 'rect', wMm: polyline.w_mm, hMm: polyline.h_mm };

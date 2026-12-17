@@ -41,7 +41,11 @@ export interface ICadRender {
  * виден, пока режим не «PDF». На вкладке CAD: «PDF» - DXF скрыт; «Наложение» - оба, PDF с
  * непрозрачностью ползунка.
  */
-export const cadRender = (mode: CadViewMode, sliderOpacity: number, onCadTab: boolean): ICadRender => {
+export const cadRender = (
+  mode: CadViewMode,
+  sliderOpacity: number,
+  onCadTab: boolean,
+): ICadRender => {
   if (!onCadTab) return { dxfVisible: mode !== 'pdf', pdfOpacity: 1 };
   if (mode === 'pdf') return { dxfVisible: false, pdfOpacity: 1 };
   return { dxfVisible: true, pdfOpacity: clampPdfOpacity(sliderOpacity) };

@@ -99,7 +99,9 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
           {approval ? (
             <CadMepSpec parent={parent} routeParams={route?.params ?? null} />
           ) : (
-            <p className="text-xs text-muted">Спецификация появится после построения по одобренному виду.</p>
+            <p className="text-xs text-muted">
+              Спецификация появится после построения по одобренному виду.
+            </p>
           )}
         </InspectorSection>
       </>

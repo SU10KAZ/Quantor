@@ -32,7 +32,9 @@ export const BuildingFloorTotals: FC<IBuildingFloorTotalsProps> = ({ params, pen
     );
   }
   if (params === null) {
-    return <p className="text-xs text-muted">Итоги недоступны: у листа нет готового результата CAD.</p>;
+    return (
+      <p className="text-xs text-muted">Итоги недоступны: у листа нет готового результата CAD.</p>
+    );
   }
   if (query.isError || query.data === undefined) {
     return (

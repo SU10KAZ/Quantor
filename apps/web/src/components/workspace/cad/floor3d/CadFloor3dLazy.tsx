@@ -13,7 +13,10 @@ export const CadFloor3dLazy = dynamic<ICadFloor3dViewProps>(
   {
     ssr: false,
     loading: () => (
-      <div role="status" className="absolute inset-0 z-20 grid place-items-center bg-bg text-sm text-muted">
+      <div
+        role="status"
+        className="absolute inset-0 z-20 grid place-items-center bg-bg text-sm text-muted"
+      >
         Загружаем 3D-вид…
       </div>
     ),

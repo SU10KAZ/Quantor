@@ -46,16 +46,26 @@ const vorProps = (patch: Partial<IWorkspaceCadVor> = {}): IWorkspaceCadVor => ({
 });
 
 const mount = (ui: ReactNode) => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 };
 
-const SUGGESTED = vorItem({ id: 's1', code: '3.4', name: 'Перегородки 100 мм', quantity: 10, unit: 'м2' });
+const SUGGESTED = vorItem({
+  id: 's1',
+  code: '3.4',
+  name: 'Перегородки 100 мм',
+  quantity: 10,
+  unit: 'м2',
+});
 const FOUND = vorItem({ id: 'f1', name: 'Кладка перегородок из блоков', quantity: null });
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
-  mocks.suggest.mockResolvedValue({ data: [{ item: SUGGESTED, score: 5, reasons: ['thickness', 'kind'] }] });
+  mocks.suggest.mockResolvedValue({
+    data: [{ item: SUGGESTED, score: 5, reasons: ['thickness', 'kind'] }],
+  });
   mocks.items.mockResolvedValue({ data: { total: 1, items: [FOUND] } });
   mocks.put.mockResolvedValue({ data: [] });
   mocks.docs.mockResolvedValue({ data: [] });
@@ -95,13 +105,21 @@ describe('блок «ВОР Заказчика»', () => {
     expect(linked).toHaveTextContent('55 м3 (по ВОР, на весь объект)');
     expect(missing).toHaveAttribute('data-status', 'not_in_vor');
     expect(within(missing as HTMLElement).getByText('не в ВОР')).toHaveClass('text-danger');
-    expect(within(missing as HTMLElement).getByRole('button', { name: 'Сопоставить' })).toBeInTheDocument();
+    expect(
+      within(missing as HTMLElement).getByRole('button', { name: 'Сопоставить' }),
+    ).toBeInTheDocument();
     // Количества CAD и ВОР не сравниваются: ни разницы, ни расхождения, ни процентов.
     expect(screen.queryByText(/разниц|расхожд|отклонени|%/i)).toBeNull();
   });
 
   it('толщины: которых нет в ВОР и толщины в ВОР', () => {
-    mount(<ConstructionsVor vor={vorProps({ coverage: coverage({ thickness_not_in_vor: ['masonry|80|', 'masonry|150|'] }) })} />);
+    mount(
+      <ConstructionsVor
+        vor={vorProps({
+          coverage: coverage({ thickness_not_in_vor: ['masonry|80|', 'masonry|150|'] }),
+        })}
+      />,
+    );
     expect(screen.getByText('Толщины, которых нет в ВОР: 80, 150 мм')).toBeInTheDocument();
     expect(screen.getByText('Толщины в ВОР: 120, 200 мм')).toBeInTheDocument();
   });
@@ -129,7 +147,11 @@ describe('блок «ВОР Заказчика»', () => {
 
   it('импорт идёт: select заблокирован, виден статус', () => {
     const sources = [{ documentId: 'doc1', revisionId: 'rev1', fileName: 'ВОР.xlsx', sha256: 'z' }];
-    mount(<ConstructionsVor vor={vorProps({ sources, importing: true, document: null, coverage: null })} />);
+    mount(
+      <ConstructionsVor
+        vor={vorProps({ sources, importing: true, document: null, coverage: null })}
+      />,
+    );
     expect(screen.getByLabelText('ВОР из документов проекта')).toBeDisabled();
     expect(screen.getByLabelText('ВОР из документов проекта')).toHaveValue('');
     expect(screen.getByRole('status')).toHaveTextContent('разбирается');
@@ -174,7 +196,9 @@ describe('диалог сопоставления', () => {
   it('поиск по наименованию и фильтр по толщине уходят в запрос строк', async () => {
     open();
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Поиск по наименованию'), { target: { value: 'перегородки' } });
+    fireEvent.change(within(dialog).getByLabelText('Поиск по наименованию'), {
+      target: { value: 'перегородки' },
+    });
     fireEvent.change(within(dialog).getByLabelText('Толщина, мм'), { target: { value: '100' } });
     await waitFor(() =>
       expect(mocks.items).toHaveBeenLastCalledWith(

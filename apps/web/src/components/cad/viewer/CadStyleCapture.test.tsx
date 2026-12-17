@@ -47,7 +47,13 @@ describe('CadStyleCapture', () => {
     const onSample = vi.fn();
     const onExit = vi.fn();
     render(
-      <CadStyleCapture camera={new Camera()} page={PAGE} samples={[]} onSample={onSample} onExit={onExit} />,
+      <CadStyleCapture
+        camera={new Camera()}
+        page={PAGE}
+        samples={[]}
+        onSample={onSample}
+        onExit={onExit}
+      />,
     );
     return { layer: screen.getByTestId('style-capture'), onSample, onExit };
   };

@@ -27,11 +27,21 @@ const model = floor3dFixture();
 
 const posted = (status: string) =>
   Promise.resolve({
-    data: { job_id: 'dxf1', status, attempt: 1, created_at: '', page_index: 2, parent_job_id: 'j1', view: 1 },
+    data: {
+      job_id: 'dxf1',
+      status,
+      attempt: 1,
+      created_at: '',
+      page_index: 2,
+      parent_job_id: 'j1',
+      view: 1,
+    },
   }) as never;
 
 const job = (status: string, extra: Record<string, unknown> = {}) =>
-  Promise.resolve({ data: { id: 'dxf1', status, error_code: null, error_message: null, ...extra } }) as never;
+  Promise.resolve({
+    data: { id: 'dxf1', status, error_code: null, error_message: null, ...extra },
+  }) as never;
 
 const mount = (hasCandidates = false, title?: client.CadSheetFloorTitle) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -74,7 +84,11 @@ describe('Скачать 3D DXF', () => {
       expect.objectContaining({ path: { project_id: 'p1', job_id: 'j1', page_index: 2, view: 1 } }),
     );
     expect(await screen.findByRole('button', { name: 'Готовим DXF…' })).toBeDisabled();
-    await waitFor(() => expect(client.readJob).toHaveBeenCalledWith(expect.objectContaining({ path: { job_id: 'dxf1' } })));
+    await waitFor(() =>
+      expect(client.readJob).toHaveBeenCalledWith(
+        expect.objectContaining({ path: { job_id: 'dxf1' } }),
+      ),
+    );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(6000);
     });
@@ -115,7 +129,9 @@ describe('Скачать 3D DXF', () => {
     );
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Скачать 3D DXF' }));
-    expect(await screen.findByText('Движок CAD не выдал проверенный результат.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Движок CAD не выдал проверенный результат.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeEnabled();
   });
 

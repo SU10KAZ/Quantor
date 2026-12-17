@@ -43,7 +43,10 @@ export const measureBetween = (a: IPointMm, b: IPointMm): IMeasurement => {
 /** Целые мм с пробелами тысяч; знак - только у ненулевого значения (после округления). */
 export const formatMm = (valueMm: number, signed = false): string => {
   const rounded = Math.round(valueMm);
-  const text = Math.abs(rounded).toLocaleString('ru-RU', { maximumFractionDigits: 0, useGrouping: true });
+  const text = Math.abs(rounded).toLocaleString('ru-RU', {
+    maximumFractionDigits: 0,
+    useGrouping: true,
+  });
   if (!signed || rounded === 0) return text;
   return `${rounded < 0 ? '−' : '+'}${text}`;
 };
@@ -185,7 +188,11 @@ export const snapPoint = (
       cursor,
       project,
     );
-    if (found !== null && found.distancePx <= edgePx && (best === null || found.distancePx < best.distancePx)) {
+    if (
+      found !== null &&
+      found.distancePx <= edgePx &&
+      (best === null || found.distancePx < best.distancePx)
+    ) {
       best = found;
     }
   }
@@ -214,8 +221,13 @@ export const buildFeatureEdges = (
 ): IFeatureEdges => {
   const triangles = Math.floor((indices === null ? positions.length / 3 : indices.length) / 3);
   const vertexAt = (triangle: number, corner: number): SceneVec3 => {
-    const index = indices === null ? triangle * 3 + corner : (indices[triangle * 3 + corner] as number);
-    return [positions[index * 3] as number, positions[index * 3 + 1] as number, positions[index * 3 + 2] as number];
+    const index =
+      indices === null ? triangle * 3 + corner : (indices[triangle * 3 + corner] as number);
+    return [
+      positions[index * 3] as number,
+      positions[index * 3 + 1] as number,
+      positions[index * 3 + 2] as number,
+    ];
   };
   const keyOf = (v: SceneVec3): string =>
     `${Math.round(v[0] * KEY_SCALE)},${Math.round(v[1] * KEY_SCALE)},${Math.round(v[2] * KEY_SCALE)}`;

@@ -305,11 +305,11 @@ describe('экран «Вопросы к документации»', () => {
     ]);
     await userEvent.click(await screen.findByRole('button', { name: 'Ввести вручную' }));
     const select = screen.getByLabelText('Значение');
-    expect(within(select).getAllByRole('option').map((item) => item.textContent)).toEqual([
-      '— выберите —',
-      'Без отделки (Shell&Core)',
-      'С отделкой',
-    ]);
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((item) => item.textContent),
+    ).toEqual(['— выберите —', 'Без отделки (Shell&Core)', 'С отделкой']);
     await userEvent.type(screen.getByLabelText('Откуда значение'), 'ПЗ АР');
     await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Выберите значение из списка');

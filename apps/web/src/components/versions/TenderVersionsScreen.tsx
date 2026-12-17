@@ -23,7 +23,10 @@ export const TenderVersionsScreen = ({ projectId }: { projectId: string }) => {
   const versions = useTenderVersions(projectId, true);
   const documents = useProjectDocuments(projectId);
   const projectDocuments = documents.data?.items ?? [];
-  const revisions = useProjectRevisions(projectId, projectDocuments.map((document) => document.id));
+  const revisions = useProjectRevisions(
+    projectId,
+    projectDocuments.map((document) => document.id),
+  );
 
   const list = versions.data ?? [];
   // Выбранная версия могла исчезнуть (черновик удалён): тогда открывается версия по умолчанию.

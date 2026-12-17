@@ -42,14 +42,19 @@ describe('SheetTabs', () => {
     await user.click(screen.getByRole('button', { name: 'Закрыть вкладку: Лист 7' }));
     expect(onClose).toHaveBeenLastCalledWith(7);
 
-    await user.pointer({ keys: '[MouseMiddle]', target: screen.getByRole('tab', { name: /15 эт/ }) });
+    await user.pointer({
+      keys: '[MouseMiddle]',
+      target: screen.getByRole('tab', { name: /15 эт/ }),
+    });
     expect(onClose).toHaveBeenLastCalledWith(1);
   });
 });
 
 describe('DrawingScaleBadge', () => {
   it('масштаб, источник и масштаб вида', () => {
-    render(<DrawingScaleBadge scale={{ text: '1:200', source: 'калибровка CAD', zoomPercent: 94 }} />);
+    render(
+      <DrawingScaleBadge scale={{ text: '1:200', source: 'калибровка CAD', zoomPercent: 94 }} />,
+    );
     const badge = screen.getByTestId('drawing-scale');
     expect(badge).toHaveTextContent('Масштаб1:200калибровка CAD');
     expect(badge).toHaveTextContent('вид 94 %');

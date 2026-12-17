@@ -82,7 +82,11 @@ const wallRowsOf = (groups: readonly ConstructionGroup[]): IWallRow[] => {
   }
   for (const group of groups) {
     if (group.element !== 'lintel') {
-      rows.push({ group, lintelVolume: added.has(group) ? (added.get(group) ?? null) : null, lintelOnly: false });
+      rows.push({
+        group,
+        lintelVolume: added.has(group) ? (added.get(group) ?? null) : null,
+        lintelOnly: false,
+      });
     } else if (hostOf(group) === undefined) {
       rows.push({ group, lintelVolume: group.volume_m3, lintelOnly: true });
     }

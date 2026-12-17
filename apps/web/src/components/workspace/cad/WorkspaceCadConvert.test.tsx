@@ -77,7 +77,10 @@ describe('WorkspaceCadConvert', () => {
 
   it('калибровка читается только у этого листа', () => {
     mount();
-    const [sheets, enabled] = mocks.states.mock.calls.at(-1) as [{ id: string; page_index: number }[], boolean];
+    const [sheets, enabled] = mocks.states.mock.calls.at(-1) as [
+      { id: string; page_index: number }[],
+      boolean,
+    ];
     expect(sheets).toEqual([{ id: 's3', page_index: 3 }]);
     expect(enabled).toBe(true);
   });
@@ -104,7 +107,9 @@ describe('WorkspaceCadConvert', () => {
     useWorkspaceStore.setState({ tool: 'scale' });
     mount();
     expect(screen.queryByRole('button', { name: 'Откалибровать' })).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent('Щёлкните две точки на листе с известным расстоянием');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Щёлкните две точки на листе с известным расстоянием',
+    );
   });
 
   it('флаг ручного обмера выключен: вместо кнопки - пояснение', () => {
@@ -112,13 +117,22 @@ describe('WorkspaceCadConvert', () => {
     mocks.calibration.current = 'missing';
     mount();
     expect(screen.queryByRole('button', { name: 'Откалибровать' })).toBeNull();
-    expect(screen.getByText(/Калибровка недоступна: включите в пространстве флаг/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Калибровка недоступна: включите в пространстве флаг/),
+    ).toBeInTheDocument();
   });
 
   it('калибровка проверяется - запуск закрыт; статус не прочитан - решает сервер', () => {
     mocks.calibration.current = 'loading';
     const { unmount } = render(
-      <WorkspaceCadConvert projectId="p" revisionId="r" sheetId="s3" pageIndex={3} onCalibrate={onCalibrate} onJobCreated={vi.fn()} />,
+      <WorkspaceCadConvert
+        projectId="p"
+        revisionId="r"
+        sheetId="s3"
+        pageIndex={3}
+        onCalibrate={onCalibrate}
+        onJobCreated={vi.fn()}
+      />,
     );
     expect(button()).toBeDisabled();
     unmount();

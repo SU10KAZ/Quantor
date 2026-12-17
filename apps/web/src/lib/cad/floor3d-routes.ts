@@ -135,7 +135,9 @@ export const readFloor3dRouteColors = (
   return {
     layers: {
       ...readMepColors(token),
-      ...Object.fromEntries(Object.entries(extraTokens).map(([layer, name]) => [layer, token(name)])),
+      ...Object.fromEntries(
+        Object.entries(extraTokens).map(([layer, name]) => [layer, token(name)]),
+      ),
     },
     fallback: token('--text'),
     insulation: token('--cad-mep-insulation'),
@@ -185,7 +187,10 @@ export const buildFloor3dRoutes = (
   const byLayer = new Map<string, THREE.Object3D[]>();
   const pickables: THREE.Object3D[] = [];
   /** Тела трасс слоя по полилиниям: индекс полилинии и её детали (для карты треугольников). */
-  const solids = new Map<string, { readonly index: number; readonly parts: THREE.BufferGeometry[] }[]>();
+  const solids = new Map<
+    string,
+    { readonly index: number; readonly parts: THREE.BufferGeometry[] }[]
+  >();
   const shells = new Map<string, THREE.BufferGeometry[]>();
   const hasFittingNear = createFittingLookup(elements);
   const layerColor = (layer: string): THREE.Color =>
@@ -319,7 +324,9 @@ export const buildFloor3dRoutes = (
     if (pick.kind === 'element') {
       const element = elements[pick.index];
       const body = element === undefined ? null : mepElementGeometry(element, frame);
-      return element === undefined || body === null ? null : { layer: element.layer, bodies: [body] };
+      return element === undefined || body === null
+        ? null
+        : { layer: element.layer, bodies: [body] };
     }
     const polyline = polylines[pick.index];
     if (polyline === undefined) return null;

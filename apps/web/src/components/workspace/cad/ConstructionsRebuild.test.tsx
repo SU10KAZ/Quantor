@@ -48,7 +48,9 @@ describe('ConstructionsPanel: перестроение по замечаниям
 
   it('нет подходящих замечаний или идёт расчёт - кнопка заблокирована', () => {
     const { rerender } = render(
-      <ConstructionsPanel {...props({ rebuild: { count: 0, pending: false, onRebuild: vi.fn() } })} />,
+      <ConstructionsPanel
+        {...props({ rebuild: { count: 0, pending: false, onRebuild: vi.fn() } })}
+      />,
     );
     expect(screen.getByRole('button', { name: 'Перестроить по замечаниям (0)' })).toBeDisabled();
     rerender(
@@ -68,7 +70,13 @@ describe('ConstructionsPanel: перестроение по замечаниям
   it('блок «Итог подсказок»: тип, статус, добавлено и снято', () => {
     const data = constructionsRead({
       hints_applied: [
-        { id: 'a', type: 'missing_wall', status: 'applied', added_ids: ['w1', 'w2'], removed_ids: [] },
+        {
+          id: 'a',
+          type: 'missing_wall',
+          status: 'applied',
+          added_ids: ['w1', 'w2'],
+          removed_ids: [],
+        },
         {
           id: 'b',
           type: 'missing_door',

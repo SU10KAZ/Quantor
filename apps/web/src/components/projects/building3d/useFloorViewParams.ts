@@ -25,7 +25,13 @@ export const useFloorViewParams = (
   if (floor === null) return { params: null, pending: false };
   if (job.data === undefined) return { params: null, pending: job.isPending && !job.isError };
   return {
-    params: workspaceViewParams(projectId, floor.revision_id, job.data, floor.page_index, floor.view),
+    params: workspaceViewParams(
+      projectId,
+      floor.revision_id,
+      job.data,
+      floor.page_index,
+      floor.view,
+    ),
     pending: false,
   };
 };

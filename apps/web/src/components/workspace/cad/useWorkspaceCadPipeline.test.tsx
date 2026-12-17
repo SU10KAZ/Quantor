@@ -29,7 +29,8 @@ const setup = () => {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   const hook = renderHook(
-    () => useWorkspaceCadPipeline({ projectId: 'p1', revisionId: 'r1', pageIndex: 2, enabled: true }),
+    () =>
+      useWorkspaceCadPipeline({ projectId: 'p1', revisionId: 'r1', pageIndex: 2, enabled: true }),
     { wrapper },
   );
   return { client, invalidate, hook };
@@ -73,7 +74,9 @@ describe('useWorkspaceCadPipeline', () => {
     expect(hook.result.current.summary).toEqual({ tone: 'accent', label: 'CAD обновляется' });
     expect(keysOf(invalidate)).not.toContainEqual(['cad-view']);
 
-    mocks.pipeline.mockResolvedValueOnce({ data: read([pipelineSheet({ convert: stage({ job_id: 'c2' }) })]) });
+    mocks.pipeline.mockResolvedValueOnce({
+      data: read([pipelineSheet({ convert: stage({ job_id: 'c2' }) })]),
+    });
     await act(async () => {
       await hook.result.current.refetch();
     });
@@ -91,7 +94,9 @@ describe('useWorkspaceCadPipeline', () => {
     await act(async () => {
       await hook.result.current.refetch();
     });
-    await waitFor(() => expect(keysOf(invalidate)).toContainEqual(['cad-constructions', 'p1', 'r1']));
+    await waitFor(() =>
+      expect(keysOf(invalidate)).toContainEqual(['cad-constructions', 'p1', 'r1']),
+    );
     expect(keysOf(invalidate)).toContainEqual(['cad-floor3d', 'p1', 'r1']);
     expect(keysOf(invalidate)).toContainEqual(['cad', 'p1', 'r1', 'pipeline']);
   });
@@ -99,7 +104,9 @@ describe('useWorkspaceCadPipeline', () => {
   it('зоны закончились: сбрасываются зоны ревизии; преобразование - список заданий', async () => {
     const zonesRunning = pipelineSheet({
       convert: stage({ job_id: 'c1', status: 'running', progress: 0.5 }),
-      views: [pipelineView({ zones: stage({ job_id: 'z1', job_type: 'cad_zones', status: 'running' }) })],
+      views: [
+        pipelineView({ zones: stage({ job_id: 'z1', job_type: 'cad_zones', status: 'running' }) }),
+      ],
     });
     mocks.pipeline.mockResolvedValueOnce({ data: read([zonesRunning]) });
     const { hook, invalidate } = setup();

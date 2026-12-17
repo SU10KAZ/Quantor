@@ -67,7 +67,9 @@ const layerRows = (candidate: MepCandidate, layer: string): ISpecRow[] => {
   const dims = candidate.routes.by_layer_dims[layer];
   const rows: ISpecRow[] = [];
   let known = 0;
-  for (const [dn, value] of Object.entries(dims?.by_dn_mm ?? {}).sort(([a], [b]) => Number(a) - Number(b))) {
+  for (const [dn, value] of Object.entries(dims?.by_dn_mm ?? {}).sort(
+    ([a], [b]) => Number(a) - Number(b),
+  )) {
     rows.push(meterRow(`${layer}|dn|${dn}`, `${label}, Ø${dn} мм`, value.length_m));
     known += value.length_m;
   }
@@ -77,7 +79,8 @@ const layerRows = (candidate: MepCandidate, layer: string): ISpecRow[] => {
   }
   if (rows.length === 0) return total > 0 ? [meterRow(layer, label, total)] : [];
   const rest = total - known;
-  if (rest > REMAINDER_M) rows.push(meterRow(`${layer}|rest`, `${label}, размер не определён`, rest));
+  if (rest > REMAINDER_M)
+    rows.push(meterRow(`${layer}|rest`, `${label}, размер не определён`, rest));
   return rows;
 };
 
@@ -104,7 +107,10 @@ export const mepSpecSystems = (candidate: MepCandidate): ISpecSystem[] => {
     const rows = (layers.get(system) ?? []).flatMap((layer) => layerRows(candidate, layer));
     const length =
       candidate.routes.by_system[system]?.length_m ??
-      (layers.get(system) ?? []).reduce((sum, layer) => sum + (candidate.routes.by_layer[layer]?.length_m ?? 0), 0);
+      (layers.get(system) ?? []).reduce(
+        (sum, layer) => sum + (candidate.routes.by_layer[layer]?.length_m ?? 0),
+        0,
+      );
     if (rows.length === 0 && length <= 0) return [];
     return [
       {
@@ -141,4 +147,7 @@ export const eomSpecSystems = (quantities: readonly CadEomQuantity[]): ISpecSyst
 export const buildSpec = (
   candidate: MepCandidate | null,
   quantities: readonly CadEomQuantity[],
-): ISpecSystem[] => [...(candidate ? mepSpecSystems(candidate) : []), ...eomSpecSystems(quantities)];
+): ISpecSystem[] => [
+  ...(candidate ? mepSpecSystems(candidate) : []),
+  ...eomSpecSystems(quantities),
+];

@@ -46,13 +46,23 @@ export const groupGap = (widths: readonly number[]): number =>
   Math.max(MIN_GROUP_GAP_M, GROUP_GAP_FACTOR * Math.max(0, ...widths));
 
 /** Сдвиг этажа: `dx` и `dv` - в плане (м), `dy` - по высоте; `ghost` - здание не поставлено на объект. */
-const shiftSpec = (spec: IViewerFloorSpec, dx: number, dy: number, dv = 0, ghost = false): IViewerFloorSpec => ({
+const shiftSpec = (
+  spec: IViewerFloorSpec,
+  dx: number,
+  dy: number,
+  dv = 0,
+  ghost = false,
+): IViewerFloorSpec => ({
   ...spec,
   ...(ghost ? { ghost: true } : {}),
   shell: spec.shell.map(([u, v]) => [u + dx, v + dv] as const),
   ...(spec.extraShells === undefined
     ? {}
-    : { extraShells: spec.extraShells.map((ring) => ring.map(([u, v]) => [u + dx, v + dv] as const)) }),
+    : {
+        extraShells: spec.extraShells.map((ring) =>
+          ring.map(([u, v]) => [u + dx, v + dv] as const),
+        ),
+      }),
   walls: spec.walls.map((wall) => ({
     ...wall,
     shell: wall.shell.map(([u, v]) => [u + dx, v + dv] as const),
@@ -125,12 +135,28 @@ export const layoutGroupPlans = (
       const shifted = plan.floors.map((spec) => shiftSpec(spec, dx, dy, dv, ghost));
       const note = ghost ? { note: NOT_PLACED_NOTE } : {};
       if (part.labels !== undefined) {
-        labels.push(...part.labels.map((item) => ({ ...item, ...note, x: item.x + dx, y: item.y + dy, z: item.z - dv })));
+        labels.push(
+          ...part.labels.map((item) => ({
+            ...item,
+            ...note,
+            x: item.x + dx,
+            y: item.y + dy,
+            z: item.z - dv,
+          })),
+        );
       } else {
         let top: IViewerFloorSpec | null = null;
         for (const spec of shifted) if (top === null || spec.volumeTop > top.volumeTop) top = spec;
         if (top !== null) {
-          labels.push({ key, text: label, ...note, x: dx, y: top.volumeTop + LABEL_LIFT_M, z: -dv, floorKey: top.key });
+          labels.push({
+            key,
+            text: label,
+            ...note,
+            x: dx,
+            y: top.volumeTop + LABEL_LIFT_M,
+            z: -dv,
+            floorKey: top.key,
+          });
         }
       }
       floors.push(...shifted);

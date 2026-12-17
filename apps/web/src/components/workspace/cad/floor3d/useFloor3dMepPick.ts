@@ -47,7 +47,10 @@ export const useFloor3dMepPick = (
   const live = state !== null && state.data === routesData ? state : null;
   const clear = useCallback(() => setState(null), []);
   const hidePopup = useCallback(
-    () => setState((current) => (current === null || current.popup === null ? current : { ...current, popup: null })),
+    () =>
+      setState((current) =>
+        current === null || current.popup === null ? current : { ...current, popup: null },
+      ),
     [],
   );
   return {

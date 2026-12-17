@@ -46,7 +46,10 @@ const LengthTable: FC<{
       <tbody>
         {rows.map((row) => (
           <tr key={row.key} className="border-b border-border last:border-b-0">
-            <th scope="row" className="px-[var(--s-3)] py-[var(--s-2)] text-left font-normal [overflow-wrap:anywhere]">
+            <th
+              scope="row"
+              className="px-[var(--s-3)] py-[var(--s-2)] text-left font-normal [overflow-wrap:anywhere]"
+            >
               {row.label}
             </th>
             <td className={CELL}>{formatMeters(row.length)}</td>
@@ -96,8 +99,8 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
     label: `${mepLayerDef(name)?.label ?? name} · ${name}`,
     length: value.length_m,
   }));
-  const withApartments = apartments.filter((apartment) =>
-    Object.keys(apartment.lengths_own_lines).length > 0,
+  const withApartments = apartments.filter(
+    (apartment) => Object.keys(apartment.lengths_own_lines).length > 0,
   );
 
   return (
@@ -122,10 +125,7 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
 
       <LengthTable
         caption="Итого по системам"
-        rows={[
-          ...systems,
-          { key: 'total', label: 'Всего', length: routes.totals.length_m },
-        ]}
+        rows={[...systems, { key: 'total', label: 'Всего', length: routes.totals.length_m }]}
       />
       <LengthTable caption="По слоям" rows={layers} />
 
@@ -166,7 +166,10 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
           </ul>
         )}
         {notes.length > 0 && (
-          <ul className="list-disc pl-[var(--s-6)] text-xs text-muted" aria-label="Примечания генератора">
+          <ul
+            className="list-disc pl-[var(--s-6)] text-xs text-muted"
+            aria-label="Примечания генератора"
+          >
             {notes.map((note, index) => (
               <li key={`${index}-${note}`} className="[overflow-wrap:anywhere]">
                 {note}

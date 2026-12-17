@@ -48,7 +48,10 @@ vi.mock('./CadFloor3dCanvas', () => ({
       data-tokens={Object.values(routes?.layerTokens ?? {}).join(',')}
       data-hidden={[...(hiddenLayerNames ?? [])].join(',')}
     >
-      <button type="button" onClick={() => onPickMep({ kind: 'route', index: 0 }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPickMep({ kind: 'route', index: 0 }, { x: 20, y: 20 })}
+      >
         первая трасса
       </button>
     </div>
@@ -74,7 +77,15 @@ const routes3d = {
   levels_elevation_mm: 3000,
   levels_height_mm: 2800,
   heights_match: true,
-  polylines: [{ layer: 'M-OV-T1', pts: [[0, 0, 100], [1000, 0, 100]] }],
+  polylines: [
+    {
+      layer: 'M-OV-T1',
+      pts: [
+        [0, 0, 100],
+        [1000, 0, 100],
+      ],
+    },
+  ],
 } as unknown as client.CadMepRoutes3dOut;
 
 const mount = (hidden?: ReadonlySet<string>) => {
@@ -91,10 +102,12 @@ beforeEach(() => {
   flags.layers = undefined;
   window.localStorage.clear();
   vi.mocked(client.readCadFloor3D).mockImplementation(() => ok(floor3dFixture()) as never);
-  vi.mocked(client.readCadProjectLevels).mockImplementation(() =>
-    ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
+  vi.mocked(client.readCadProjectLevels).mockImplementation(
+    () => ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
   );
-  vi.mocked(client.readCadConstructions).mockImplementation(() => ok({ constructions: [] }) as never);
+  vi.mocked(client.readCadConstructions).mockImplementation(
+    () => ok({ constructions: [] }) as never,
+  );
   vi.mocked(client.listCadJobs).mockImplementation(() => ok({ items: [] }) as never);
   vi.mocked(client.readCadMepRoutes3D).mockImplementation(() => ok(routes3d) as never);
   vi.mocked(client.readCadEomJob).mockImplementation(

@@ -20,7 +20,10 @@ beforeEach(() => {
     // Любой метод контекста - пустышка: проверяется протокол слоя, а не пиксели.
     return new Proxy(
       { canvas: this },
-      { get: (target, key) => (key in target ? Reflect.get(target, key) : () => undefined), set: () => true },
+      {
+        get: (target, key) => (key in target ? Reflect.get(target, key) : () => undefined),
+        set: () => true,
+      },
     ) as unknown as CanvasRenderingContext2D;
   } as unknown as typeof HTMLCanvasElement.prototype.getContext);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800);

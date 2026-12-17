@@ -77,7 +77,9 @@ describe('groupLayers', () => {
   });
 
   it('прежние группы (оси, размеры, тексты, штриховка…) удалены: такие слои - «Прочее»', () => {
-    expect(keysOf(['GRID', 'DIMS', 'TEXT', 'HATCH', 'ROOMS', 'A-STAIR', 'S-COLS', 'Проёмы'])).toEqual({
+    expect(
+      keysOf(['GRID', 'DIMS', 'TEXT', 'HATCH', 'ROOMS', 'A-STAIR', 'S-COLS', 'Проёмы']),
+    ).toEqual({
       GRID: 'other',
       DIMS: 'other',
       TEXT: 'other',
@@ -94,7 +96,15 @@ describe('groupLayers', () => {
   });
 
   it('порядок групп фиксирован, индексы по возрастанию, пустые группы не показываются', () => {
-    const groups = groupLayers(['0', '09_ШАХТЫ', 'WALLS', 'A-WALL-2', 'DOORS', '05_УТЕПЛИТЕЛЬ', '04_ОКНА']);
+    const groups = groupLayers([
+      '0',
+      '09_ШАХТЫ',
+      'WALLS',
+      'A-WALL-2',
+      'DOORS',
+      '05_УТЕПЛИТЕЛЬ',
+      '04_ОКНА',
+    ]);
     expect(groups.map((group) => group.key)).toEqual([
       'walls',
       'doors',

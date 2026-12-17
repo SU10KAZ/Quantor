@@ -16,7 +16,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/cad/style-profile-queries', () => ({
-  useStyleProfile: () => ({ data: { current: { version: 2 } }, isError: false, error: null, refetch: vi.fn() }),
+  useStyleProfile: () => ({
+    data: { current: { version: 2 } },
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
   useCreateStylePreview: () => ({
     mutate: mocks.createMutate,
     reset: mocks.createReset,

@@ -38,11 +38,7 @@ export interface IConstructionShape {
   readonly bounds: NormalizedBounds;
 }
 
-const ringOf = (
-  points: readonly (readonly number[])[],
-  frame: ICadFrame,
-  page: IPageSize,
-): Ring =>
+const ringOf = (points: readonly (readonly number[])[], frame: ICadFrame, page: IPageSize): Ring =>
   points.map((point) => {
     const [x, y] = cadToNormalized(frame, page, point[0] ?? 0, point[1] ?? 0);
     return { x, y };
@@ -100,7 +96,11 @@ export const buildShapes = (
 /** Точка внутри кольца (чётно-нечётное правило, луч вправо). */
 export const pointInRing = (point: NormalizedPoint, ring: Ring): boolean => {
   let inside = false;
-  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+  for (
+    let index = 0, previous = ring.length - 1;
+    index < ring.length;
+    previous = index, index += 1
+  ) {
     const a = ring[index];
     const b = ring[previous];
     if (!a || !b) continue;
@@ -140,7 +140,11 @@ const distanceToSegment = (
 export const distanceToRings = (point: NormalizedPoint, rings: readonly Ring[]): number => {
   let best = Number.POSITIVE_INFINITY;
   for (const ring of rings) {
-    for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    for (
+      let index = 0, previous = ring.length - 1;
+      index < ring.length;
+      previous = index, index += 1
+    ) {
       const a = ring[index];
       const b = ring[previous];
       if (a && b) best = Math.min(best, distanceToSegment(point, a, b));
@@ -267,9 +271,7 @@ export const sameGroupIds = (
   target: CadConstructionRead,
 ): string[] =>
   constructions
-    .filter(
-      (item) => item.kind === target.kind && nominalOf(item) === nominalOf(target),
-    )
+    .filter((item) => item.kind === target.kind && nominalOf(item) === nominalOf(target))
     .map((item) => item.id);
 
 /** Конструкции группы итогов: вид, номинал, материал; в итог входят только посчитанные. */
@@ -323,9 +325,18 @@ export const sumGroups = (
   if (picked.length === 0) return null;
   return {
     count: picked.reduce((total, group) => total + group.count, 0),
-    length_m: round(picked.reduce((total, group) => total + group.length_m, 0), 3),
-    wall_area_m2: round(picked.reduce((total, group) => total + group.wall_area_m2, 0), 3),
-    volume_m3: round(picked.reduce((total, group) => total + (group.volume_m3 ?? 0), 0), 4),
+    length_m: round(
+      picked.reduce((total, group) => total + group.length_m, 0),
+      3,
+    ),
+    wall_area_m2: round(
+      picked.reduce((total, group) => total + group.wall_area_m2, 0),
+      3,
+    ),
+    volume_m3: round(
+      picked.reduce((total, group) => total + (group.volume_m3 ?? 0), 0),
+      4,
+    ),
   };
 };
 

@@ -5,10 +5,10 @@
 
 ## Два пакета
 
-| Пакет | Направление | Кто создаёт | Схема |
-|---|---|---|---|
+| Пакет        | Направление      | Кто создаёт                                                                                                     | Схема                    |
+| ------------ | ---------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | База объекта | Quantor → TENDER | координатор кнопкой «Выпустить базу», дальше ZIP скачивается и кладётся в `TENDER/Работа/Quantor/Базы/` вручную | `quantor.object_base.v1` |
-| Расчёт | TENDER → Quantor | навык `quantor-obmen` (`calc_push.py`) прямой загрузкой на портал по токену | `quantor.tender_calc.v1` |
+| Расчёт       | TENDER → Quantor | навык `quantor-obmen` (`calc_push.py`) прямой загрузкой на портал по токену                                     | `quantor.tender_calc.v1` |
 
 База — «исходный код» объекта: кадр листа, оси, уровни, зоны, конструкции, стояки, размещение этажа в здании.
 Расчёт — «коммит» системы: трассы и приборы в координатах базы, объёмы по этажам, вопросы. Повторная загрузка
@@ -56,19 +56,39 @@ coordination.ifc                 # он же в IFC4
 ```json
 {
   "schema": "quantor.object_base.v1",
-  "release": {"id": "uuid", "number": 3, "released_at": "2026-11-16T10:00:00Z",
-              "released_by": "Фамилия И.О.", "comment": "Корп. 9 сек. 3, этажи 2–28"},
-  "project": {"id": "uuid", "name": "342. ЖК Знаки"},
-  "engine": {"version": "2026.11.13+…", "cad_walls": "cad_walls.v1.15", "cad_mep": "cad_mep.v16.5"},
+  "release": {
+    "id": "uuid",
+    "number": 3,
+    "released_at": "2026-11-16T10:00:00Z",
+    "released_by": "Фамилия И.О.",
+    "comment": "Корп. 9 сек. 3, этажи 2–28"
+  },
+  "project": { "id": "uuid", "name": "342. ЖК Знаки" },
+  "engine": {
+    "version": "2026.11.13+…",
+    "cad_walls": "cad_walls.v1.15",
+    "cad_mep": "cad_mep.v16.5"
+  },
   "units": "mm",
   "frame": "view_dxf_mm",
   "z_reference": "finished_floor",
   "views": [
-    {"key": "rev:81:0", "dir": "views/p0081-v0-1a2b3c4d", "revision_id": "uuid", "document_id": "uuid",
-     "document_title": "АР1.1", "page_index": 81, "view": 0, "sheet_label": "План 15 этажа",
-     "dxf_sha256": "…", "corps": "9", "section": "3", "floors": ["15"]}
+    {
+      "key": "rev:81:0",
+      "dir": "views/p0081-v0-1a2b3c4d",
+      "revision_id": "uuid",
+      "document_id": "uuid",
+      "document_title": "АР1.1",
+      "page_index": 81,
+      "view": 0,
+      "sheet_label": "План 15 этажа",
+      "dxf_sha256": "…",
+      "corps": "9",
+      "section": "3",
+      "floors": ["15"]
+    }
   ],
-  "files": {"building.json": "<sha256>", "views/p0081-v0-1a2b3c4d/zones.json": "<sha256>"}
+  "files": { "building.json": "<sha256>", "views/p0081-v0-1a2b3c4d/zones.json": "<sha256>" }
 }
 ```
 
@@ -81,12 +101,28 @@ coordination.ifc                 # он же в IFC4
 {
   "schema": "quantor.object_base.view.v1",
   "key": "rev:81:0",
-  "frame": {"mm_per_pdf_point": 70.556, "origin_pt": [120.5, 1610.25], "page_size_pt": [2384.0, 1684.0],
-            "confirmed": true},
-  "level": {"floor_elevation_mm": 50900, "floor_height_mm": 3000, "slab_thickness_mm": 200,
-            "elevation_known": true, "floor_height_known": true, "slab_thickness_known": false},
-  "placement": {"group_key": "9|3", "group_label": "Корпус 9, секция 3", "offset_mm": [0, 0],
-                "rotation_deg": 0, "alignment": "reference", "alignment_axes": ["1", "9", "А", "Г"]},
+  "frame": {
+    "mm_per_pdf_point": 70.556,
+    "origin_pt": [120.5, 1610.25],
+    "page_size_pt": [2384.0, 1684.0],
+    "confirmed": true
+  },
+  "level": {
+    "floor_elevation_mm": 50900,
+    "floor_height_mm": 3000,
+    "slab_thickness_mm": 200,
+    "elevation_known": true,
+    "floor_height_known": true,
+    "slab_thickness_known": false
+  },
+  "placement": {
+    "group_key": "9|3",
+    "group_label": "Корпус 9, секция 3",
+    "offset_mm": [0, 0],
+    "rotation_deg": 0,
+    "alignment": "reference",
+    "alignment_axes": ["1", "9", "А", "Г"]
+  },
   "bbox": [0, 0, 42000, 18000]
 }
 ```
@@ -96,9 +132,13 @@ coordination.ifc                 # он же в IFC4
 ### axes.json
 
 ```json
-{"schema": "quantor.object_base.axes.v1",
- "axes": [{"label": "1", "orient": "vertical", "pos_mm": 0},
-          {"label": "А", "orient": "horizontal", "pos_mm": 0}]}
+{
+  "schema": "quantor.object_base.axes.v1",
+  "axes": [
+    { "label": "1", "orient": "vertical", "pos_mm": 0 },
+    { "label": "А", "orient": "horizontal", "pos_mm": 0 }
+  ]
+}
 ```
 
 Вертикальная ось — линия `x = pos_mm`, горизонтальная — `y = pos_mm`. Только принятые движком оси.
@@ -106,10 +146,26 @@ coordination.ifc                 # он же в IFC4
 ### zones.json — зоны (квартиры, помещения МОП, машино-места)
 
 ```json
-{"schema": "quantor.object_base.zones.v1",
- "zones": [{"id": "uuid", "kind": "room_apartment", "apartment_no": "15.1", "room_mark": "1",
-            "name": "Кухня-гостиная", "room_type": "living", "area_m2": 24.6,
-            "points": [[0, 0], [6000, 0], [6000, 4100], [0, 4100]]}]}
+{
+  "schema": "quantor.object_base.zones.v1",
+  "zones": [
+    {
+      "id": "uuid",
+      "kind": "room_apartment",
+      "apartment_no": "15.1",
+      "room_mark": "1",
+      "name": "Кухня-гостиная",
+      "room_type": "living",
+      "area_m2": 24.6,
+      "points": [
+        [0, 0],
+        [6000, 0],
+        [6000, 4100],
+        [0, 4100]
+      ]
+    }
+  ]
+}
 ```
 
 `kind`: `room_apartment` | `room_mop` | `parking_space` (двери как зоны в базу не входят). `points` — одно
@@ -121,12 +177,42 @@ coordination.ifc                 # он же в IFC4
 человеком (номинал или принятое переопределение), иначе `null`.
 
 ```json
-{"schema": "quantor.object_base.constructions.v1",
- "constructions": [{"id": "c12", "kind": "masonry", "material": "газобетон",
-                    "thickness_mm": 200, "shell": [[0,0],[6000,0],[6000,200],[0,200]], "holes": []}],
- "openings": [{"id": "o3", "kind": "door", "host_id": "c12", "width_mm": 900,
-               "center": [3000, 100], "direction": [1000, 0]}],
- "slab": {"shell": [[0,0],[42000,0],[42000,18000],[0,18000]]}}
+{
+  "schema": "quantor.object_base.constructions.v1",
+  "constructions": [
+    {
+      "id": "c12",
+      "kind": "masonry",
+      "material": "газобетон",
+      "thickness_mm": 200,
+      "shell": [
+        [0, 0],
+        [6000, 0],
+        [6000, 200],
+        [0, 200]
+      ],
+      "holes": []
+    }
+  ],
+  "openings": [
+    {
+      "id": "o3",
+      "kind": "door",
+      "host_id": "c12",
+      "width_mm": 900,
+      "center": [3000, 100],
+      "direction": [1000, 0]
+    }
+  ],
+  "slab": {
+    "shell": [
+      [0, 0],
+      [42000, 0],
+      [42000, 18000],
+      [0, 18000]
+    ]
+  }
+}
 ```
 
 `slab.shell` — основная (самая большая) часть плиты; `slab.parts` — все части плиты, включая основную,
@@ -135,18 +221,41 @@ coordination.ifc                 # он же в IFC4
 ### risers.json — реестр стояков листа (ADR-0041), как в портале
 
 ```json
-{"schema": "quantor.object_base.risers.v1",
- "risers": [{"system": "K1", "mark": "Ст К1-3", "dn_mm": 110, "role": "riser", "count": 1,
-             "shaft_id": "ш5", "source": "ИОС3.1 л.4", "note": null}]}
+{
+  "schema": "quantor.object_base.risers.v1",
+  "risers": [
+    {
+      "system": "K1",
+      "mark": "Ст К1-3",
+      "dn_mm": 110,
+      "role": "riser",
+      "count": 1,
+      "shaft_id": "ш5",
+      "source": "ИОС3.1 л.4",
+      "note": null
+    }
+  ]
+}
 ```
 
 ### building.json — размещение всех видов выпуска
 
 ```json
-{"schema": "quantor.object_base.building.v1",
- "floors": [{"view_key": "rev:81:0", "label": "15", "group_key": "9|3", "base_z_mm": 50900,
-             "floor_height_mm": 3000, "offset_mm": [0, 0], "rotation_deg": 0,
-             "alignment": "reference"}]}
+{
+  "schema": "quantor.object_base.building.v1",
+  "floors": [
+    {
+      "view_key": "rev:81:0",
+      "label": "15",
+      "group_key": "9|3",
+      "base_z_mm": 50900,
+      "floor_height_mm": 3000,
+      "offset_mm": [0, 0],
+      "rotation_deg": 0,
+      "alignment": "reference"
+    }
+  ]
+}
 ```
 
 ### coordination.json и coordination.ifc — координационный файл
@@ -158,13 +267,36 @@ coordination.ifc                 # он же в IFC4
 ничего не распознаётся. Несовмещённые виды (`alignment = none`) в сетку не входят, их этаж остаётся.
 
 ```json
-{"schema": "quantor.object_base.coordination.v1", "units": "mm", "frame": "building_mm",
- "groups": [{"group_key": "9|3", "group_label": "Корпус 9, секция 3",
-   "axes": [{"label": "1", "orient": "vertical", "point_mm": [0, 0], "direction": [0.0, 1.0],
-             "views": 11, "spread_mm": 0}],
-   "storeys": [{"label": "План 1 этажа", "base_z_mm": 0, "floor_height_mm": 4080,
-                "view_keys": ["rev:5:1"]}]}],
- "doubts": ["Корпус 9, секция 3: ось Д расходится между этажами на 120 мм"]}
+{
+  "schema": "quantor.object_base.coordination.v1",
+  "units": "mm",
+  "frame": "building_mm",
+  "groups": [
+    {
+      "group_key": "9|3",
+      "group_label": "Корпус 9, секция 3",
+      "axes": [
+        {
+          "label": "1",
+          "orient": "vertical",
+          "point_mm": [0, 0],
+          "direction": [0.0, 1.0],
+          "views": 11,
+          "spread_mm": 0
+        }
+      ],
+      "storeys": [
+        {
+          "label": "План 1 этажа",
+          "base_z_mm": 0,
+          "floor_height_mm": 4080,
+          "view_keys": ["rev:5:1"]
+        }
+      ]
+    }
+  ],
+  "doubts": ["Корпус 9, секция 3: ось Д расходится между этажами на 120 мм"]
+}
 ```
 
 - `point_mm` + `direction` — ось линией в мм системы здания (оси под углом к осям X/Y тоже бывают: поворот
@@ -197,14 +329,29 @@ views/<любое>.json    # геометрия по видам; один фай
 {
   "schema": "quantor.tender_calc.v1",
   "project_id": "uuid",
-  "base": {"release_id": "uuid", "manifest_sha256": "<sha256 manifest.json базы>"},
-  "calc": {"discipline": "mech", "system": "heating", "title": "Отопление жилой части"},
-  "version": {"label": "v3", "message": "Перестроены лучи 15 этажа",
-              "author": "Кузьмин А.А.", "created_at": "2026-11-16T12:00:00Z"},
-  "producer": {"skill": "raschet-otopleniya", "skill_ref": "2026-11-16", "tool": "quantor-obmen 1.0"},
-  "fit": [{"view_key": "rev:81:0", "method": "axes_affine", "axes": ["1", "9", "А", "Г"],
-           "rms_mm": 12, "max_mm": 31}],
-  "files": {"quantities.json": "<sha256>", "views/p0081.json": "<sha256>"}
+  "base": { "release_id": "uuid", "manifest_sha256": "<sha256 manifest.json базы>" },
+  "calc": { "discipline": "mech", "system": "heating", "title": "Отопление жилой части" },
+  "version": {
+    "label": "v3",
+    "message": "Перестроены лучи 15 этажа",
+    "author": "Кузьмин А.А.",
+    "created_at": "2026-11-16T12:00:00Z"
+  },
+  "producer": {
+    "skill": "raschet-otopleniya",
+    "skill_ref": "2026-11-16",
+    "tool": "quantor-obmen 1.0"
+  },
+  "fit": [
+    {
+      "view_key": "rev:81:0",
+      "method": "axes_affine",
+      "axes": ["1", "9", "А", "Г"],
+      "rms_mm": 12,
+      "max_mm": 31
+    }
+  ],
+  "files": { "quantities.json": "<sha256>", "views/p0081.json": "<sha256>" }
 }
 ```
 
@@ -229,14 +376,40 @@ views/<любое>.json    # геометрия по видам; один фай
   "dxf_sha256": "…",
   "floors": ["4", "5", "6"],
   "polylines": [
-    {"id": "T1-15.1-a", "system": "heating", "layer": "T-OV-T1", "kind": "route", "shape": "round",
-     "dn_mm": 20, "pts": [[1200, 3400, 300], [5200, 3400, 300]], "insulation_mm": 0, "slope": null,
-     "mark": null, "apt": "15.1", "note": "луч к конвектору КВ-2"}
+    {
+      "id": "T1-15.1-a",
+      "system": "heating",
+      "layer": "T-OV-T1",
+      "kind": "route",
+      "shape": "round",
+      "dn_mm": 20,
+      "pts": [
+        [1200, 3400, 300],
+        [5200, 3400, 300]
+      ],
+      "insulation_mm": 0,
+      "slope": null,
+      "mark": null,
+      "apt": "15.1",
+      "note": "луч к конвектору КВ-2"
+    }
   ],
   "elements": [
-    {"id": "KV-15.1-2", "system": "heating", "type": "terminal", "subtype": "convector", "layer": "T-OV-T1",
-     "pos": [5200, 3400, 100], "axis": [1000, 0, 0], "w_mm": 1500, "length_mm": 300, "h_mm": 110,
-     "dn_mm": null, "mark": "КВ-2", "apt": "15.1"}
+    {
+      "id": "KV-15.1-2",
+      "system": "heating",
+      "type": "terminal",
+      "subtype": "convector",
+      "layer": "T-OV-T1",
+      "pos": [5200, 3400, 100],
+      "axis": [1000, 0, 0],
+      "w_mm": 1500,
+      "length_mm": 300,
+      "h_mm": 110,
+      "dn_mm": null,
+      "mark": "КВ-2",
+      "apt": "15.1"
+    }
   ]
 }
 ```
@@ -260,9 +433,17 @@ views/<любое>.json    # геометрия по видам; один фай
 {
   "schema": "quantor.tender_calc.quantities.v1",
   "rows": [
-    {"code": "OV-PEX-16", "group": "Трубы", "name": "Труба PE-Xa 16×2,0", "unit": "м", "qty": 1234.5,
-     "basis": "geometry", "per_floor": [{"floor": "15", "qty": 45.2}], "view_keys": ["rev:81:0"],
-     "note": "запас 10 % включён"}
+    {
+      "code": "OV-PEX-16",
+      "group": "Трубы",
+      "name": "Труба PE-Xa 16×2,0",
+      "unit": "м",
+      "qty": 1234.5,
+      "basis": "geometry",
+      "per_floor": [{ "floor": "15", "qty": 45.2 }],
+      "view_keys": ["rev:81:0"],
+      "note": "запас 10 % включён"
+    }
   ]
 }
 ```
@@ -276,9 +457,16 @@ views/<любое>.json    # геометрия по видам; один фай
 ### questions.json
 
 ```json
-{"schema": "quantor.tender_calc.questions.v1",
- "rows": [{"text": "Шаг конвекторов на витражах не задан, принят 1,5 м", "ref": "АР1.1 л.82",
-           "ids": ["KV-15.1-2"]}]}
+{
+  "schema": "quantor.tender_calc.questions.v1",
+  "rows": [
+    {
+      "text": "Шаг конвекторов на витражах не задан, принят 1,5 м",
+      "ref": "АР1.1 л.82",
+      "ids": ["KV-15.1-2"]
+    }
+  ]
+}
 ```
 
 ## Проверки портала при загрузке

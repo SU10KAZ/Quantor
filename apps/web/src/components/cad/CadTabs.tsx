@@ -50,7 +50,9 @@ export const CadTabs = <TId extends string>({
       className={cx(
         'flex flex-col',
         // Узкая панель занимает всю высоту родителя: содержимое вкладки тянется до низа.
-        bare ? 'min-h-0 flex-1' : 'rounded-[var(--radius-md)] border border-border-strong bg-surface',
+        bare
+          ? 'min-h-0 flex-1'
+          : 'rounded-[var(--radius-md)] border border-border-strong bg-surface',
       )}
     >
       <div role="tablist" aria-label={label} className="flex border-b border-border">
@@ -89,7 +91,9 @@ export const CadTabs = <TId extends string>({
         aria-labelledby={`${idPrefix}-tab-${active}`}
         className={cx(
           'flex flex-col',
-          bare ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[var(--s-5)]' : 'p-[var(--s-6)]',
+          bare
+            ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[var(--s-5)]'
+            : 'p-[var(--s-6)]',
         )}
       >
         {children}

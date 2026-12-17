@@ -44,7 +44,11 @@ export const CadFloor3dDxfButton: FC<ICadFloor3dDxfButtonProps> = ({
   }, [dxf.readyJobId]);
 
   const preparing = dxf.phase === 'preparing';
-  const label = preparing ? 'Готовим DXF…' : dxf.phase === 'failed' ? 'Повторить' : 'Скачать 3D DXF';
+  const label = preparing
+    ? 'Готовим DXF…'
+    : dxf.phase === 'failed'
+      ? 'Повторить'
+      : 'Скачать 3D DXF';
   const hint =
     hasCandidates && dxf.phase !== 'failed'
       ? 'отверстия-кандидаты войдут в DXF как отверстия'
@@ -61,7 +65,13 @@ export const CadFloor3dDxfButton: FC<ICadFloor3dDxfButtonProps> = ({
           Скачать ещё раз
         </a>
       ) : (
-        <ToolButton wide label={label} hint={hint} disabled={disabled || preparing} onClick={dxf.start}>
+        <ToolButton
+          wide
+          label={label}
+          hint={hint}
+          disabled={disabled || preparing}
+          onClick={dxf.start}
+        >
           {label}
         </ToolButton>
       )}

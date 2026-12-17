@@ -68,12 +68,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "system",
-        "mark",
-        "role",
-        "count"
-      ],
+      "required": ["system", "mark", "role", "count"],
       "title": "ObjectBaseRiser",
       "type": "object"
     }
@@ -95,10 +90,7 @@
       "type": "string"
     }
   },
-  "required": [
-    "schema",
-    "risers"
-  ],
+  "required": ["schema", "risers"],
   "title": "ObjectBaseRisers",
   "type": "object"
 }

@@ -25,22 +25,19 @@ const dataOf = (patch: Partial<Parameters<typeof buildTenderPaintData>[0]> = {})
 /** Холст-подставка: записывает вызовы, рисует ничего. */
 const fakeContext = (size = { width: 1200, height: 900 }) => {
   const calls: string[] = [];
-  const context = new Proxy(
-    { canvas: size, calls } as Record<string, unknown>,
-    {
-      get: (target, key: string) => {
-        if (key in target) return target[key];
-        return (...args: unknown[]) => {
-          calls.push(key === 'fillText' ? `fillText:${String(args[0])}` : key);
-        };
-      },
-      set: (target, key: string, value: unknown) => {
-        target[key] = value;
-        if (key === 'strokeStyle') calls.push(`strokeStyle:${String(value)}`);
-        return true;
-      },
+  const context = new Proxy({ canvas: size, calls } as Record<string, unknown>, {
+    get: (target, key: string) => {
+      if (key in target) return target[key];
+      return (...args: unknown[]) => {
+        calls.push(key === 'fillText' ? `fillText:${String(args[0])}` : key);
+      };
     },
-  );
+    set: (target, key: string, value: unknown) => {
+      target[key] = value;
+      if (key === 'strokeStyle') calls.push(`strokeStyle:${String(value)}`);
+      return true;
+    },
+  });
   return { context: context as unknown as CanvasRenderingContext2D, calls };
 };
 
@@ -93,10 +90,18 @@ describe('рисовальщик слоя «Расчёты»', () => {
   });
 
   it('стояк в одной точке плана - круг, а не линия нулевой длины', () => {
-    const riser = polyline({ kind: 'riser', pts: [[1000, 2000, 0], [1000, 2000, 2800]] });
+    const riser = polyline({
+      kind: 'riser',
+      pts: [
+        [1000, 2000, 0],
+        [1000, 2000, 2800],
+      ],
+    });
     const { context, calls } = fakeContext();
     createTenderPainter(
-      dataOf({ layers: [layer({ polylines: [riser], elements: [element({ pos: [9000, 100, 0] })] })] }),
+      dataOf({
+        layers: [layer({ polylines: [riser], elements: [element({ pos: [9000, 100, 0] })] })],
+      }),
       { clear: false },
     ).paint(context, placement(1000), 1, null);
     expect(calls).toContain('arc');

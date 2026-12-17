@@ -52,7 +52,9 @@ describe('замер', () => {
     const text = measureLabel(a, b, center);
     expect(text.distance).toBe('5 731 мм');
     expect(text.deltas).toBe('Δx +3 000 · Δy +4 000 · Δz +2 800 мм');
-    expect(measureText(measureBetween({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 })).distance).toBe('0 мм');
+    expect(measureText(measureBetween({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 })).distance).toBe(
+      '0 мм',
+    );
   });
 
   it('середина отрезка', () => {
@@ -76,13 +78,18 @@ describe('привязка к вершине', () => {
   });
 
   it('все вершины дальше 12 px - остаётся точка попадания', () => {
-    expect(snapToNearestVertex(hit, vertices, { x: 50, y: 50 }, project)).toEqual({ point: hit, snapped: false });
+    expect(snapToNearestVertex(hit, vertices, { x: 50, y: 50 }, project)).toEqual({
+      point: hit,
+      snapped: false,
+    });
   });
 
   it('из нескольких выбирается ближайшая; невидимая вершина пропускается', () => {
     const near = snapToNearestVertex(hit, vertices, { x: 96, y: 4 }, project);
     expect(near.point).toEqual([1, 0, 0]);
-    const hidden = snapToNearestVertex(hit, vertices, { x: 0, y: 0 }, (p) => (p[0] === 0 && p[1] === 0 ? null : project(p)));
+    const hidden = snapToNearestVertex(hit, vertices, { x: 0, y: 0 }, (p) =>
+      p[0] === 0 && p[1] === 0 ? null : project(p),
+    );
     expect(hidden.snapped).toBe(false);
   });
 });
@@ -112,7 +119,10 @@ describe('привязка при наведении: угол -> ребро -> 
   });
 
   it('дальше 8 px от ребра - точка попадания на грани', () => {
-    expect(snapPoint(hit, triangle, flags, { x: 50, y: 20 }, project)).toEqual({ kind: 'face', point: hit });
+    expect(snapPoint(hit, triangle, flags, { x: 50, y: 20 }, project)).toEqual({
+      kind: 'face',
+      point: hit,
+    });
   });
 
   it('диагональ не считается ребром', () => {
@@ -134,14 +144,23 @@ describe('привязка при наведении: угол -> ребро -> 
   });
 
   it('ребро с концом за камерой пропускается', () => {
-    expect(closestPointOnEdge([0, 0, 0], [1, 0, 0], { x: 50, y: 0 }, (p) => (p[0] === 1 ? null : project(p)))).toBeNull();
+    expect(
+      closestPointOnEdge([0, 0, 0], [1, 0, 0], { x: 50, y: 0 }, (p) =>
+        p[0] === 1 ? null : project(p),
+      ),
+    ).toBeNull();
   });
 });
 
 describe('рёбра сетки', () => {
   // Куб 1x1x1: 6 граней по 2 треугольника без индекса.
   const quad = (a: number[], b: number[], c: number[], d: number[]): number[] => [
-    ...a, ...b, ...c, ...a, ...c, ...d,
+    ...a,
+    ...b,
+    ...c,
+    ...a,
+    ...c,
+    ...d,
   ];
   const cube = new Float32Array([
     ...quad([0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]),

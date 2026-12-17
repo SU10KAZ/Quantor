@@ -17,7 +17,11 @@ vi.mock('@quantor/api-client', () => ({
   createStyleVersionFromPreview: api.accept,
 }));
 
-import { STYLE_PREVIEW_POLL_MS, useStylePreviewJob, useStyleProfile } from './style-profile-queries';
+import {
+  STYLE_PREVIEW_POLL_MS,
+  useStylePreviewJob,
+  useStyleProfile,
+} from './style-profile-queries';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

@@ -13,7 +13,13 @@ const PAGE = { width: 1000, height: 1000 };
 const FRAME = { originX: 100, originY: 500, mmPerPt: 10 };
 
 const press = (target: Element, x: number, y: number, type: 'pointerDown' | 'pointerUp') =>
-  fireEvent[type](target, { pointerId: 1, clientX: x, clientY: y, button: 0, pointerType: 'mouse' });
+  fireEvent[type](target, {
+    pointerId: 1,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    pointerType: 'mouse',
+  });
 
 const mount = (disabled = false) => {
   const camera = new Camera();

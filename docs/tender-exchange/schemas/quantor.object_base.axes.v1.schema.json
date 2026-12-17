@@ -8,10 +8,7 @@
           "type": "string"
         },
         "orient": {
-          "enum": [
-            "vertical",
-            "horizontal"
-          ],
+          "enum": ["vertical", "horizontal"],
           "title": "Orient",
           "type": "string"
         },
@@ -20,11 +17,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "label",
-        "orient",
-        "pos_mm"
-      ],
+      "required": ["label", "orient", "pos_mm"],
       "title": "ObjectBaseAxis",
       "type": "object"
     }
@@ -46,10 +39,7 @@
       "type": "string"
     }
   },
-  "required": [
-    "schema",
-    "axes"
-  ],
+  "required": ["schema", "axes"],
   "title": "ObjectBaseAxes",
   "type": "object"
 }

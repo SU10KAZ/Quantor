@@ -86,7 +86,8 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
   const allSelected = launchableCount > 0 && selectedCount >= launchableCount;
   const partial = selectedCount > 0 && !allSelected;
   const processedPlans = Math.max(0, plansCount - withoutCadCount);
-  const plansPercent = plansCount > 0 ? Math.min(100, Math.round((processedPlans / plansCount) * 100)) : 0;
+  const plansPercent =
+    plansCount > 0 ? Math.min(100, Math.round((processedPlans / plansCount) * 100)) : 0;
   const batchPercent = total > 0 ? Math.min(100, Math.round((finished / total) * 100)) : 0;
 
   // `indeterminate` задаётся только свойством элемента.
@@ -94,7 +95,11 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
     if (checkRef.current) checkRef.current.indeterminate = partial;
   }, [partial]);
 
-  const filterOptions: readonly { readonly id: CadSheetFilter; readonly label: string; readonly count: number }[] = [
+  const filterOptions: readonly {
+    readonly id: CadSheetFilter;
+    readonly label: string;
+    readonly count: number;
+  }[] = [
     { id: 'all', label: 'Все', count: totalSheetsCount ?? plansCount },
     { id: 'launchable', label: 'Требуют запуска', count: launchableCount },
     { id: 'done', label: 'Готовые', count: doneCount },
@@ -112,7 +117,9 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
             {staleCount > 0 && ` · устарело: ${staleCount}`}
           </p>
           <div className="flex flex-wrap items-center gap-[var(--s-2)]">
-            {runningCount > 0 && <StatusBadge tone="accent">{`В работе: ${runningCount}`}</StatusBadge>}
+            {runningCount > 0 && (
+              <StatusBadge tone="accent">{`В работе: ${runningCount}`}</StatusBadge>
+            )}
             {doneCount > 0 && <StatusBadge tone="success">{`Готово: ${doneCount}`}</StatusBadge>}
             {failedCount > 0 && <StatusBadge tone="danger">{`Ошибки: ${failedCount}`}</StatusBadge>}
             {plansCount > 0 && (
@@ -241,7 +248,10 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
               : `Листов: готово ${finished} из ${total}`}
           </p>
           {running && (
-            <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted" aria-hidden="true">
+            <div
+              className="h-1 w-full overflow-hidden rounded-full bg-surface-muted"
+              aria-hidden="true"
+            >
               <div
                 className="h-full rounded-full bg-accent transition-[width] duration-300 motion-safe:animate-pulse motion-reduce:transition-none"
                 style={{ width: `${Math.max(8, batchPercent)}%` }}

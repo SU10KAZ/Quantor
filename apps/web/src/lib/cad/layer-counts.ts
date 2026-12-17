@@ -36,7 +36,7 @@ export const layerCountsOf = (
     monolithVertical: count('monolith_wall', 'monolith_pylon'),
     monolithColumn: count('monolith_column'),
     slab: count('floor_slab'),
-      masonry: count('masonry'),
+    masonry: count('masonry'),
     doors: data.openings.filter((item) => item.kind === 'door').length,
   };
 };

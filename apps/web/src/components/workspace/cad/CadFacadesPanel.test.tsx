@@ -129,7 +129,12 @@ describe('CadFacadesPanel', () => {
       <CadFacadesPanel
         {...props({
           onDecide,
-          data: read({ views: [view({ id: 'a' }), view({ id: 'r', status: 'rejected', seq: 1, title: 'Фасад Р' })] }),
+          data: read({
+            views: [
+              view({ id: 'a' }),
+              view({ id: 'r', status: 'rejected', seq: 1, title: 'Фасад Р' }),
+            ],
+          }),
         })}
       />,
     );
@@ -192,7 +197,9 @@ describe('CadFacadesPanel', () => {
       view({ id: 'b', scale_status: 'none', title: 'Фасад Г-А', seq: 1 }),
       view({ id: 'c', title: 'Фасад В', seq: 2 }),
     ];
-    const { rerender } = render(<CadFacadesPanel {...props({ onDecide, data: read({ views }) })} />);
+    const { rerender } = render(
+      <CadFacadesPanel {...props({ onDecide, data: read({ views }) })} />,
+    );
     expect(screen.getByTestId('review-summary').textContent).toBe('Осталось проверить: 3 из 3');
     fireEvent.click(screen.getByRole('button', { name: 'Принять все (2)' }));
     expect(onDecide).toHaveBeenLastCalledWith(['a', 'c'], 'accept');
@@ -222,9 +229,9 @@ describe('CadFacadesPanel', () => {
     render(<CadFacadesPanel {...props({ data })} />);
     expect(screen.getByText('Выполняется')).toBeTruthy();
     expect(screen.getByText(/попытка 2/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Разобрать заново' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Разобрать заново' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it('упавшее задание показывает ошибку, без заданий - предложение запуска', () => {
@@ -236,7 +243,9 @@ describe('CadFacadesPanel', () => {
     const { unmount } = render(<CadFacadesPanel {...props({ data: failed })} />);
     expect(screen.getByRole('alert').textContent).toContain('сбой');
     unmount();
-    render(<CadFacadesPanel {...props({ data: read({ job: null, result_job_id: null, views: [] }) })} />);
+    render(
+      <CadFacadesPanel {...props({ data: read({ job: null, result_job_id: null, views: [] }) })} />,
+    );
     expect(screen.getByRole('button', { name: 'Разобрать фасады' })).toBeTruthy();
   });
 });

@@ -27,7 +27,8 @@ export const floorViewKey = (
 export const floorsOfLayer = (
   layer: Pick<TenderBuildingLayerRead, 'view_keys'>,
   floors: readonly CadBuilding3dFloorRead[],
-): CadBuilding3dFloorRead[] => floors.filter((floor) => layer.view_keys.includes(floorViewKey(floor)));
+): CadBuilding3dFloorRead[] =>
+  floors.filter((floor) => layer.view_keys.includes(floorViewKey(floor)));
 
 /** Геометрия одного расчёта на одном этаже здания. */
 export interface IBuildingCalcItem {

@@ -19,6 +19,4 @@ export const isTenderLayerKey = (name: string): boolean => name.startsWith(LAYER
 
 /** Расчёты, скрытые человеком: из набора скрытых имён слоёв листа остаются только слои расчётов. */
 export const hiddenCalcIds = (hiddenNames: ReadonlySet<string>): ReadonlySet<string> =>
-  new Set(
-    [...hiddenNames].filter(isTenderLayerKey).map((name) => name.slice(LAYER_PREFIX.length)),
-  );
+  new Set([...hiddenNames].filter(isTenderLayerKey).map((name) => name.slice(LAYER_PREFIX.length)));

@@ -64,12 +64,20 @@ export const CadFloor3dHoleList: FC<ICadFloor3dHoleListProps> = ({ holes, saving
               </span>
               <span className="flex flex-wrap gap-[var(--s-2)]">
                 {hole.state !== 'enabled' && (
-                  <Button disabled={saving} className="max-md:h-[44px]" onClick={() => onDecide(hole.key, true)}>
+                  <Button
+                    disabled={saving}
+                    className="max-md:h-[44px]"
+                    onClick={() => onDecide(hole.key, true)}
+                  >
                     Отверстие
                   </Button>
                 )}
                 {hole.state !== 'disabled' && (
-                  <Button disabled={saving} className="max-md:h-[44px]" onClick={() => onDecide(hole.key, false)}>
+                  <Button
+                    disabled={saving}
+                    className="max-md:h-[44px]"
+                    onClick={() => onDecide(hole.key, false)}
+                  >
                     Не отверстие
                   </Button>
                 )}

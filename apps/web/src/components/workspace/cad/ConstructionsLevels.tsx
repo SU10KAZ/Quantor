@@ -51,7 +51,10 @@ const parse = (raw: string, [min, max]: readonly [number, number]): number | nul
  */
 export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, saving, onSave }) => {
   const initial = Object.fromEntries(
-    LEVELS.map(({ key }) => [key, data.sheet_levels[key] === null ? '' : String(data.sheet_levels[key])]),
+    LEVELS.map(({ key }) => [
+      key,
+      data.sheet_levels[key] === null ? '' : String(data.sheet_levels[key]),
+    ]),
   ) as Record<LevelKey, string>;
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +84,9 @@ export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, savin
 
   return (
     <section aria-label="Высоты листа" className="flex min-w-0 flex-col gap-[var(--s-3)]">
-      <h4 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">Высоты листа</h4>
+      <h4 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">
+        Высоты листа
+      </h4>
       {missing && (
         <p role="alert" className="text-xs font-medium text-danger">
           Нужна высота этажа: без неё объём стен не считается.
@@ -105,7 +110,10 @@ export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, savin
         {LEVELS.map((spec) => {
           const level = valueOf(data, spec.key);
           return (
-            <label key={spec.key} className="flex min-w-0 flex-col gap-[var(--s-2)] text-xs text-muted">
+            <label
+              key={spec.key}
+              className="flex min-w-0 flex-col gap-[var(--s-2)] text-xs text-muted"
+            >
               {spec.label}
               <ClearableInput
                 label={spec.label}
@@ -114,7 +122,9 @@ export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, savin
                 maxLength={5}
                 placeholder={level.default_mm === null ? 'не определено' : String(level.default_mm)}
                 wrapperClassName="w-full"
-                onChange={(event) => setDraft((current) => ({ ...current, [spec.key]: event.target.value }))}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, [spec.key]: event.target.value }))
+                }
                 onClear={() => setDraft((current) => ({ ...current, [spec.key]: '' }))}
               />
               <span>

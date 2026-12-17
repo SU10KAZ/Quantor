@@ -4,8 +4,10 @@ import { elementInfo, mepInfoOf, polylineLengthM, routeInfo } from './floor3d-me
 import { mepElementTitle } from './floor3d-mep-labels';
 import type { IFloor3dRoutePolyline } from './floor3d-routes';
 
-const value = (info: { rows: readonly { label: string; value: string }[] }, label: string): string | undefined =>
-  info.rows.find((row) => row.label === label)?.value;
+const value = (
+  info: { rows: readonly { label: string; value: string }[] },
+  label: string,
+): string | undefined => info.rows.find((row) => row.label === label)?.value;
 
 const riser: IFloor3dRoutePolyline = {
   layer: 'M-VK-K1',
@@ -61,7 +63,10 @@ describe('плашка трассы', () => {
   it('воздуховод: сечение w×h и изоляция', () => {
     const info = routeInfo({
       layer: 'M-OV-VMOP',
-      pts: [[0, 0, 2500], [1000, 0, 2500]],
+      pts: [
+        [0, 0, 2500],
+        [1000, 0, 2500],
+      ],
       shape: 'rect',
       w_mm: 400,
       h_mm: 200,
@@ -76,7 +81,13 @@ describe('плашка трассы', () => {
   });
 
   it('файл v1 без новых полей: без вида, марки, квартиры и сечения', () => {
-    const info = routeInfo({ layer: 'M-OV-T1', pts: [[0, 0, 0], [1000, 0, 0]] });
+    const info = routeInfo({
+      layer: 'M-OV-T1',
+      pts: [
+        [0, 0, 0],
+        [1000, 0, 0],
+      ],
+    });
     expect(info.title).toBe('Трасса');
     expect(value(info, 'Вид')).toBeUndefined();
     expect(value(info, 'Марка')).toBeUndefined();
@@ -85,7 +96,13 @@ describe('плашка трассы', () => {
   });
 
   it('длина - сумма 3D-сегментов', () => {
-    expect(polylineLengthM([[0, 0, 0], [3000, 4000, 0], [3000, 4000, 12000]])).toBeCloseTo(17, 9);
+    expect(
+      polylineLengthM([
+        [0, 0, 0],
+        [3000, 4000, 0],
+        [3000, 4000, 12000],
+      ]),
+    ).toBeCloseTo(17, 9);
     expect(polylineLengthM([[0, 0, 0]])).toBe(0);
   });
 });
@@ -127,29 +144,71 @@ describe('плашка элемента', () => {
 
   it('ороситель: Ø и высота; арматура: Ø; ОЗК: сечение', () => {
     const sprinkler = elementInfo({
-      type: 'terminal', subtype: 'sprinkler', layer: 'M-PT-AUP', pos: [0, 0, 0], axis: [0, 0, 1000], dn_mm: 15, h_mm: 50,
+      type: 'terminal',
+      subtype: 'sprinkler',
+      layer: 'M-PT-AUP',
+      pos: [0, 0, 0],
+      axis: [0, 0, 1000],
+      dn_mm: 15,
+      h_mm: 50,
     });
     expect(value(sprinkler, 'Диаметр')).toBe('Ø 15 мм');
     expect(value(sprinkler, 'Высота')).toBe('50 мм');
-    const valve = elementInfo({ type: 'valve', subtype: 'ball_valve', layer: 'M-VK-V1', pos: [0, 0, 0], axis: [1000, 0, 0], dn_mm: 25 });
+    const valve = elementInfo({
+      type: 'valve',
+      subtype: 'ball_valve',
+      layer: 'M-VK-V1',
+      pos: [0, 0, 0],
+      axis: [1000, 0, 0],
+      dn_mm: 25,
+    });
     expect(valve.title).toBe('Кран шаровой');
     expect(value(valve, 'Диаметр')).toBe('Ø 25 мм');
-    const damper = elementInfo({ type: 'valve', subtype: 'fire_damper', layer: 'M-OV-VMOP', pos: [0, 0, 0], axis: [1000, 0, 0], w_mm: 400, h_mm: 200 });
+    const damper = elementInfo({
+      type: 'valve',
+      subtype: 'fire_damper',
+      layer: 'M-OV-VMOP',
+      pos: [0, 0, 0],
+      axis: [1000, 0, 0],
+      w_mm: 400,
+      h_mm: 200,
+    });
     expect(value(damper, 'Сечение')).toBe('400×200 мм');
   });
 
   it('ЭОМ и СС: прибор - по названию генератора и размеру короба, линия - по изделию', () => {
     const panel = elementInfo({
-      type: 'device', subtype: 'panel_floor', layer: 'E-EO-DEV', pos: [0, 0, 0], axis: [0, 1000, 0],
-      w_mm: 800, h_mm: 1400, d_mm: 160, name: 'ЩЭ 1400×800',
+      type: 'device',
+      subtype: 'panel_floor',
+      layer: 'E-EO-DEV',
+      pos: [0, 0, 0],
+      axis: [0, 1000, 0],
+      w_mm: 800,
+      h_mm: 1400,
+      d_mm: 160,
+      name: 'ЩЭ 1400×800',
     });
     expect(panel.title).toBe('ЩЭ 1400×800');
     expect(value(panel, 'Система')).toBe('Щиты и приборы ЭОМ');
     expect(value(panel, 'Размеры')).toBe('800×1400×160 мм');
-    const unnamed = elementInfo({ type: 'box', subtype: 'junction', layer: 'E-EO-DEV', pos: [0, 0, 0], axis: [0, 0, -1000] });
+    const unnamed = elementInfo({
+      type: 'box',
+      subtype: 'junction',
+      layer: 'E-EO-DEV',
+      pos: [0, 0, 0],
+      axis: [0, 0, -1000],
+    });
     expect(unnamed.title).toBe('junction');
     const tray = routeInfo({
-      layer: 'E-SS-TRAY', pts: [[0, 0, 2800], [1000, 0, 2800]], shape: 'rect', w_mm: 100, h_mm: 50, item: 'Лоток СБ 100×50',
+      layer: 'E-SS-TRAY',
+      pts: [
+        [0, 0, 2800],
+        [1000, 0, 2800],
+      ],
+      shape: 'rect',
+      w_mm: 100,
+      h_mm: 50,
+      item: 'Лоток СБ 100×50',
     });
     expect(tray.title).toBe('Лоток СБ 100×50');
     expect(value(tray, 'Система')).toBe('Лоток СБ');

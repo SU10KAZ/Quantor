@@ -40,7 +40,9 @@ const GroupRow: FC<IGroupRowProps> = ({ group, onMatch }) => (
     className="flex min-w-0 flex-col gap-[var(--s-2)] border-t border-border py-[var(--s-3)] first:border-t-0"
   >
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-[var(--s-3)]">
-      <span className="min-w-0 text-xs font-medium [overflow-wrap:anywhere]">{vorGroupLabel(group)}</span>
+      <span className="min-w-0 text-xs font-medium [overflow-wrap:anywhere]">
+        {vorGroupLabel(group)}
+      </span>
       <span className="flex items-center gap-[var(--s-3)]">
         {group.status === 'linked' ? (
           <span className="text-xs text-muted">в ВОР</span>
@@ -129,7 +131,8 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
             </span>
           </p>
           <p className="text-xs text-muted">
-            ВОР — только для сверки, на расчёт не влияет. Выбор другой книги сбрасывает сопоставления.
+            ВОР — только для сверки, на расчёт не влияет. Выбор другой книги сбрасывает
+            сопоставления.
           </p>
           {picker}
           <div className="flex flex-wrap gap-[var(--s-3)]">
@@ -159,7 +162,9 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
                 Не в ВОР
               </label>
               {coverage.groups.length === 0 ? (
-                <p className="text-xs text-muted">Посчитанных групп на листе нет: сверять нечего.</p>
+                <p className="text-xs text-muted">
+                  Посчитанных групп на листе нет: сверять нечего.
+                </p>
               ) : (
                 <ul aria-label="Группы и ВОР" className="m-0 flex list-none flex-col p-0">
                   {coverage.groups.map((group) => (

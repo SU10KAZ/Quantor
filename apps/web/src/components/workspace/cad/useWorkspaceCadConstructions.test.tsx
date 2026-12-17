@@ -32,7 +32,14 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 
 import { useWorkspaceCadConstructions } from './useWorkspaceCadConstructions';
 
-const PARAMS = { projectId: 'p1', revisionId: 'r1', jobId: 'j1', attempt: 1, pageIndex: 0, view: 1 };
+const PARAMS = {
+  projectId: 'p1',
+  revisionId: 'r1',
+  jobId: 'j1',
+  attempt: 1,
+  pageIndex: 0,
+  view: 1,
+};
 const FRAME = { originX: 100, originY: 500, mmPerPt: 10 };
 const PAGE = { width: 1000, height: 1000 };
 
@@ -48,7 +55,9 @@ const DATA = constructionsRead({ constructions: [A, B, OTHER] });
 const camera = new Camera();
 
 const wrapper = ({ children }: { children: ReactNode }) => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 };
 
@@ -76,7 +85,9 @@ describe('useWorkspaceCadConstructions', () => {
     for (const mock of Object.values(mocks)) mock.mockReset();
     mocks.read.mockResolvedValue({ data: DATA });
     mocks.vorDocs.mockResolvedValue({ data: [] });
-    mocks.vorCoverage.mockResolvedValue({ data: coverage({ has_vor: false, not_in_vor_keys: ['a'] }) });
+    mocks.vorCoverage.mockResolvedValue({
+      data: coverage({ has_vor: false, not_in_vor_keys: ['a'] }),
+    });
   });
 
   it('данные листа: слой, выбор и свод', async () => {
@@ -102,7 +113,9 @@ describe('useWorkspaceCadConstructions', () => {
     mocks.vorDocs.mockResolvedValue({ data: [vorDocument()] });
     mocks.vorCoverage.mockResolvedValue({ data: coverage({ not_in_vor_keys: ['a', 'b'] }) });
     const { result } = mount();
-    await waitFor(() => expect([...(result.current.paintData?.notInVor ?? [])]).toEqual(['a', 'b']));
+    await waitFor(() =>
+      expect([...(result.current.paintData?.notInVor ?? [])]).toEqual(['a', 'b']),
+    );
     expect(result.current.side?.vor?.document?.file_name).toBe('ВОР.xlsx');
     act(() => result.current.side?.vor?.onShowNotInVorChange(false));
     await waitFor(() => expect(result.current.paintData?.notInVor).toBeUndefined());

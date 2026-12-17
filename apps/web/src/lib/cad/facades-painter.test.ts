@@ -67,12 +67,10 @@ describe('createFacadesPainter', () => {
 
   it('рисует рамку вида и рамки окон своим цветом', () => {
     const { context, strokes } = mockContext();
-    createFacadesPainter({ views: [view('a', 'accepted')], colors, activeId: null }, { clear: true }).paint(
-      context,
-      placement,
-      1,
-      null,
-    );
+    createFacadesPainter(
+      { views: [view('a', 'accepted')], colors, activeId: null },
+      { clear: true },
+    ).paint(context, placement, 1, null);
     expect(strokes).toHaveLength(2);
     expect(strokes[0]?.rect).toEqual([100, 100, 400, 400]);
     expect(strokes[0]?.style).toBe('green');
@@ -97,6 +95,8 @@ describe('createFacadesPainter', () => {
       { clear: true },
     );
     expect(painter.touches(placement, 1, area)).toBe(true);
-    expect(painter.touches(placement, 1, [{ x: 800, y: 800, width: 100, height: 100 }])).toBe(false);
+    expect(painter.touches(placement, 1, [{ x: 800, y: 800, width: 100, height: 100 }])).toBe(
+      false,
+    );
   });
 });

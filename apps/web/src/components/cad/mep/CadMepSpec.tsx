@@ -34,7 +34,10 @@ const SpecSystem: FC<{ system: ISpecSystem }> = ({ system }) => (
       <p className="pb-[var(--s-3)] text-xs text-muted">Разбивки по позициям нет.</p>
     ) : (
       <div className="min-w-0 overflow-x-auto pb-[var(--s-3)]">
-        <table className="w-full min-w-[220px] border-collapse text-xs" aria-label={`Спецификация: ${system.label}`}>
+        <table
+          className="w-full min-w-[220px] border-collapse text-xs"
+          aria-label={`Спецификация: ${system.label}`}
+        >
           <thead>
             <tr className="border-b border-border">
               <th scope="col" className={`${HEAD} text-left`}>
@@ -47,7 +50,11 @@ const SpecSystem: FC<{ system: ISpecSystem }> = ({ system }) => (
           </thead>
           <tbody>
             {system.rows.map((row) => (
-              <tr key={row.key} className="border-b border-border last:border-b-0" title={row.hint ?? undefined}>
+              <tr
+                key={row.key}
+                className="border-b border-border last:border-b-0"
+                title={row.hint ?? undefined}
+              >
                 <th
                   scope="row"
                   className="px-[var(--s-3)] py-[var(--s-2)] text-left font-normal [overflow-wrap:anywhere]"
@@ -78,12 +85,20 @@ export const CadMepSpec: FC<ICadMepSpecProps> = ({ parent, routeParams }) => {
   const job = eomJob.data ?? null;
   const quantities = eom.status === 'ready' ? (eom.data.quantities ?? []) : [];
   const issues = eom.status === 'ready' ? (eom.data.issues ?? []) : [];
-  const systems = buildSpec(routeParams !== null && candidate.data ? candidate.data : null, quantities);
+  const systems = buildSpec(
+    routeParams !== null && candidate.data ? candidate.data : null,
+    quantities,
+  );
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-4)]" data-testid="mep-spec">
-      <p className="text-xs text-muted">Кандидат генераторов: до принятия человеком в работу не идёт.</p>
-      <ul className="flex flex-col gap-[var(--s-1)] text-xs text-muted" aria-label="Состав спецификации">
+      <p className="text-xs text-muted">
+        Кандидат генераторов: до принятия человеком в работу не идёт.
+      </p>
+      <ul
+        className="flex flex-col gap-[var(--s-1)] text-xs text-muted"
+        aria-label="Состав спецификации"
+      >
         <li>
           Трассы:{' '}
           {routeParams === null
@@ -102,7 +117,9 @@ export const CadMepSpec: FC<ICadMepSpecProps> = ({ parent, routeParams }) => {
               : 'ещё не строились.'
             : `${EOM_STATUS_TEXT[job.status] ?? job.status}${job.generator_version ? ` · ${job.generator_version}` : ''}`}
           {job?.status === 'failed' && job.error_message ? ` — ${job.error_message}` : ''}
-          {eom.status === 'ready' && eom.data.apartments != null ? ` · квартир: ${eom.data.apartments}` : ''}
+          {eom.status === 'ready' && eom.data.apartments != null
+            ? ` · квартир: ${eom.data.apartments}`
+            : ''}
         </li>
       </ul>
       {systems.length === 0 ? (

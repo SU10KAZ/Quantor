@@ -52,7 +52,8 @@ export const CadSectionsPanel: FC<IWorkspaceCadSections> = ({
   const jobActive = isSectionsJobActive(job?.status);
   const running = starting || jobActive;
   const hasResult = data.result_job_id !== null;
-  const page = pageIndex === null ? undefined : data.pages.find((item) => item.page_index === pageIndex);
+  const page =
+    pageIndex === null ? undefined : data.pages.find((item) => item.page_index === pageIndex);
 
   // Под сводкой - там, где человек только что нажал: отказ действия и флажок разметки.
   const underSummary = (
@@ -130,12 +131,7 @@ export const CadSectionsPanel: FC<IWorkspaceCadSections> = ({
 
       {/* Повторный запуск - редкое действие: внизу и вторичной кнопкой. */}
       {hasResult && (
-        <Button
-          compact
-          loading={running}
-          onClick={onStart}
-          className="self-start max-md:h-[44px]"
-        >
+        <Button compact loading={running} onClick={onStart} className="self-start max-md:h-[44px]">
           Распознать заново
         </Button>
       )}

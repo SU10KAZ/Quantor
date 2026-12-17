@@ -108,9 +108,10 @@ export const ProjectAiStages: FC<IProjectAiStagesProps> = ({ projectId }) => {
         <div className="flex items-center gap-[var(--s-2)]">
           {data.active && <StatusBadge tone="accent">Идёт обработка</StatusBadge>}
           {!data.active && hasErrors && <StatusBadge tone="danger">Есть ошибки</StatusBadge>}
-          {!data.active && !hasErrors && doneStages === data.stages.length && data.stages.length > 0 && (
-            <StatusBadge tone="success">Все этапы готовы</StatusBadge>
-          )}
+          {!data.active &&
+            !hasErrors &&
+            doneStages === data.stages.length &&
+            data.stages.length > 0 && <StatusBadge tone="success">Все этапы готовы</StatusBadge>}
         </div>
       </header>
       <ol className="m-0 grid list-none grid-cols-1 divide-y divide-border p-0 md:grid-cols-4 md:divide-x md:divide-y-0">

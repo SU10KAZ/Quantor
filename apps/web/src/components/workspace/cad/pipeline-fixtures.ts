@@ -23,7 +23,9 @@ export const stage = (overrides: Partial<CadPipelineStageRead> = {}): CadPipelin
   ...overrides,
 });
 
-export const pipelineView = (overrides: Partial<CadPipelineViewRead> = {}): CadPipelineViewRead => ({
+export const pipelineView = (
+  overrides: Partial<CadPipelineViewRead> = {},
+): CadPipelineViewRead => ({
   page: 2,
   view: 0,
   has_dxf: true,
@@ -61,7 +63,13 @@ export const pipelineOfSheet = (
   steps: sheet
     ? sheetSteps(sheet)
     : sheetSteps(
-        pipelineSheet({ page_label: null, calibrated: false, convert: null, views: [], scale_source: null }),
+        pipelineSheet({
+          page_label: null,
+          calibrated: false,
+          convert: null,
+          views: [],
+          scale_source: null,
+        }),
       ),
   summary: sheet ? sheetSummary(sheet) : null,
   isPending: false,

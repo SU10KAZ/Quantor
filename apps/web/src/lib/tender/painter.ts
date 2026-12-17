@@ -132,7 +132,8 @@ const drawPath = (
   const { points } = path;
   const count = points.length / 2;
   const px = (index: number): number => placement.x + (points[index * 2] ?? 0) * placement.width;
-  const py = (index: number): number => placement.y + (points[index * 2 + 1] ?? 0) * placement.height;
+  const py = (index: number): number =>
+    placement.y + (points[index * 2 + 1] ?? 0) * placement.height;
   const width = LINE_WIDTHS[path.kind] + (selected ? SELECTED_EXTRA_PX : 0);
 
   // Все вершины в одной точке плана (стояк): круг, а не штрих нулевой длины.
@@ -160,7 +161,14 @@ const drawPath = (
     context.stroke();
   }
   if (showLabels && path.label !== null) {
-    drawLabel(context, path.label, px(0) + LABEL_OFFSET_PX, py(0) - LABEL_OFFSET_PX, color, data.halo);
+    drawLabel(
+      context,
+      path.label,
+      px(0) + LABEL_OFFSET_PX,
+      py(0) - LABEL_OFFSET_PX,
+      color,
+      data.halo,
+    );
   }
 };
 
@@ -226,13 +234,15 @@ export const createTenderPainter = (
     const late: (() => void)[] = [];
     for (const path of data.paths) {
       if (!hitsBounds(path.bounds, placement, rects)) continue;
-      if (sameObject(path.ref, data.selected)) late.push(() => drawPath(context, path, placement, data, showLabels));
+      if (sameObject(path.ref, data.selected))
+        late.push(() => drawPath(context, path, placement, data, showLabels));
       else drawPath(context, path, placement, data, showLabels);
     }
     for (const mark of data.marks) {
       const bounds = [mark.x, mark.y, mark.x, mark.y] as const;
       if (!hitsBounds(bounds, placement, rects)) continue;
-      if (sameObject(mark.ref, data.selected)) late.push(() => drawMark(context, mark, placement, data, showLabels));
+      if (sameObject(mark.ref, data.selected))
+        late.push(() => drawMark(context, mark, placement, data, showLabels));
       else drawMark(context, mark, placement, data, showLabels);
     }
     for (const draw of late) draw();
@@ -259,7 +269,8 @@ const segmentDistance = (
   const abx = bx - ax;
   const aby = by - ay;
   const lengthSq = abx * abx + aby * aby;
-  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lengthSq));
+  const t =
+    lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lengthSq));
   return Math.hypot(px - (ax + t * abx), py - (ay + t * aby));
 };
 

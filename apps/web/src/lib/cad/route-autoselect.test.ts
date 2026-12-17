@@ -70,9 +70,14 @@ describe('pickAutoRoute', () => {
   });
 
   it('новое завершённое задание подхватывается', () => {
-    const before = [route('old', { created_at: '2026-11-10T09:00:00Z' }), route('next', { status: 'running', created_at: '2026-11-10T11:00:00Z' })];
+    const before = [
+      route('old', { created_at: '2026-11-10T09:00:00Z' }),
+      route('next', { status: 'running', created_at: '2026-11-10T11:00:00Z' }),
+    ];
     expect(pickAutoRoute(before, scope)?.job_id).toBe('old');
-    const after = before.map((job) => (job.job_id === 'next' ? { ...job, status: 'succeeded' as const } : job));
+    const after = before.map((job) =>
+      job.job_id === 'next' ? { ...job, status: 'succeeded' as const } : job,
+    );
     expect(pickAutoRoute(after, scope)?.job_id).toBe('next');
   });
 });

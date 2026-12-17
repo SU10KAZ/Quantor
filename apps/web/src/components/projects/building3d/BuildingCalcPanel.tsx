@@ -11,7 +11,10 @@ import type { IBuildingCalc } from './useBuildingCalc';
  * Переключатель расчётов TENDER в панели просмотрщика объекта (ADR-0051): список расчётов с геометрией на
  * этажах здания, галочка - показать на этажах. Виды грузятся по включению.
  */
-export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = ({ rows, onToggle }) => {
+export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = ({
+  rows,
+  onToggle,
+}) => {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const shown = rows.filter((row) => row.selected).length;
@@ -39,7 +42,10 @@ export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = (
         className="flex min-h-0 flex-col overflow-y-auto border-t border-border px-[var(--s-3)] [overscroll-behavior:contain]"
       >
         {rows.map((row) => (
-          <label key={row.layer.calc_id} className="flex min-h-[44px] items-center gap-[var(--s-3)] text-sm">
+          <label
+            key={row.layer.calc_id}
+            className="flex min-h-[44px] items-center gap-[var(--s-3)] text-sm"
+          >
             <input
               type="checkbox"
               checked={row.selected}

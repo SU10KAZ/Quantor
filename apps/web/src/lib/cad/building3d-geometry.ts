@@ -55,7 +55,9 @@ export const floorKey = (
     Partial<Pick<CadBuilding3dFloorRead, 'typical_of' | 'base_z_mm'>>,
 ): string => {
   const sheet = `${floor.job_id}:${floor.page_index}:${floor.view}`;
-  return floor.typical_of === undefined || floor.typical_of === null ? sheet : `${sheet}@${floor.base_z_mm ?? 0}`;
+  return floor.typical_of === undefined || floor.typical_of === null
+    ? sheet
+    : `${sheet}@${floor.base_z_mm ?? 0}`;
 };
 
 /** Отметка в метрах: «+3.000», «-3.200», «0.000». */
@@ -68,7 +70,9 @@ export const formatElevation = (baseZMm: number): string => {
 /** Откуда высота этажа, когда она не определена: по отметке следующего этажа или типовая. */
 export const heightNote = (floor: CadBuilding3dFloorRead): string | null => {
   if (floor.floor_height_known) return null;
-  return floor.floor_height_source === 'derived_stack' ? 'высота по отметке следующего этажа' : 'высота типовая';
+  return floor.floor_height_source === 'derived_stack'
+    ? 'высота по отметке следующего этажа'
+    : 'высота типовая';
 };
 
 /** Подпись этажа: отметка и пометка, если высота этажа не прочитана, а принята для отрисовки. */
@@ -96,7 +100,8 @@ export const resolveGroupKey = (
 ): string | null => {
   const first = groups[0];
   if (first === undefined) return null;
-  const exists = (key: string | null): key is string => key !== null && groups.some((group) => group.key === key);
+  const exists = (key: string | null): key is string =>
+    key !== null && groups.some((group) => group.key === key);
   if (exists(chosen)) return chosen;
   if (exists(sheetGroup)) return sheetGroup;
   return first.key;
@@ -149,7 +154,9 @@ export const alignmentQuality = (floor: CadBuilding3dFloorRead): string => {
   const rms = floor.alignment_rms_mm;
   const max = floor.alignment_max_mm;
   if (rms !== undefined && rms !== null) {
-    parts.push(`остаток ${decimal(rms, 1)} мм${max !== undefined && max !== null ? ` (до ${decimal(max, 1)})` : ''}`);
+    parts.push(
+      `остаток ${decimal(rms, 1)} мм${max !== undefined && max !== null ? ` (до ${decimal(max, 1)})` : ''}`,
+    );
   }
   const common = floor.alignment_axes_common;
   parts.push(
@@ -171,12 +178,28 @@ export const alignmentNote = (
   floor: CadBuilding3dFloorRead,
   sheetCount: number,
 ): IAlignmentNote | null => {
-  if (sheetCount <= 1) return { text: 'один лист', title: 'В здании один лист: совмещать не с чем', warn: false, grade: null };
+  if (sheetCount <= 1)
+    return {
+      text: 'один лист',
+      title: 'В здании один лист: совмещать не с чем',
+      warn: false,
+      grade: null,
+    };
   if (floor.alignment === 'none') {
-    return { text: 'не совмещён по осям', title: floor.alignment_message, warn: true, grade: 'red' };
+    return {
+      text: 'не совмещён по осям',
+      title: floor.alignment_message,
+      warn: true,
+      grade: 'red',
+    };
   }
   if (floor.alignment === 'reference') {
-    return { text: 'эталон', title: 'Эталонный этаж: остальные совмещены с ним', warn: false, grade: null };
+    return {
+      text: 'эталон',
+      title: 'Эталонный этаж: остальные совмещены с ним',
+      warn: false,
+      grade: null,
+    };
   }
   if (floor.alignment_axes.length > 0) {
     const shown = floor.alignment_axes.slice(0, AXES_SHOWN).join(', ');
@@ -217,13 +240,16 @@ export const cleanOutline = (outline: readonly (readonly number[])[]): Point2[] 
   }
   const first = points[0];
   const last = points[points.length - 1];
-  if (points.length > 1 && first && last && first[0] === last[0] && first[1] === last[1]) points.pop();
+  if (points.length > 1 && first && last && first[0] === last[0] && first[1] === last[1])
+    points.pop();
   return points.length >= 3 ? points : null;
 };
 
 const positive = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);
 
-export const buildBuildingPlan = (floors: readonly CadBuilding3dFloorRead[]): IBuildingPlan | null => {
+export const buildBuildingPlan = (
+  floors: readonly CadBuilding3dFloorRead[],
+): IBuildingPlan | null => {
   const raw: { floor: CadBuilding3dFloorRead; outline: Point2[]; extras: Point2[][] }[] = [];
   for (const floor of splitFloors(floors).known) {
     const outline = cleanOutline(floor.outline);

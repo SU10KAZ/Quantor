@@ -13,17 +13,17 @@
 
 ## Production
 
-| Что             | Значение                                                                             |
-| --------------- | ------------------------------------------------------------------------------------ |
-| Портал          | <https://quantor.meridianai.ru>                                                      |
-| Админка         | <https://admin.quantor.meridianai.ru>                                                |
+| Что             | Значение                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| Портал          | <https://quantor.meridianai.ru>                                                               |
+| Админка         | <https://admin.quantor.meridianai.ru>                                                         |
 | Сервер          | `suvpn`: 4 vCPU / 16 ГБ / 493 ГБ, Ubuntu 24.04 — `ssh suvpn` (адрес только в `~/.ssh/config`) |
-| Каталог портала | `/opt/portals/quantor` — compose-проект `quantor`, `.env`, `RELEASE`, скрипты        |
-| Вход (ingress)  | `/opt/infra/nginx` — infra-nginx и certbot, сайт в `conf.d/quantor.conf`             |
-| Образы          | `ghcr.io/baldmaxim/quantor-{api,web,admin}` с тегом git-sha, зеркало `quantor-minio` |
-| Текущий выпуск  | `/opt/portals/quantor/RELEASE`                                                       |
-| Резервная копия | cron 03:17 UTC → `/opt/portals/quantor/backups`, база, 7 дней; файлы MinIO не копируются |
-| Сертификат      | Let's Encrypt на оба имени, certbot продлевает сам                                   |
+| Каталог портала | `/opt/portals/quantor` — compose-проект `quantor`, `.env`, `RELEASE`, скрипты                 |
+| Вход (ingress)  | `/opt/infra/nginx` — infra-nginx и certbot, сайт в `conf.d/quantor.conf`                      |
+| Образы          | `ghcr.io/baldmaxim/quantor-{api,web,admin}` с тегом git-sha, зеркало `quantor-minio`          |
+| Текущий выпуск  | `/opt/portals/quantor/RELEASE`                                                                |
+| Резервная копия | cron 03:17 UTC → `/opt/portals/quantor/backups`, база, 7 дней; файлы MinIO не копируются      |
+| Сертификат      | Let's Encrypt на оба имени, certbot продлевает сам                                            |
 
 ## Обычный деплой
 

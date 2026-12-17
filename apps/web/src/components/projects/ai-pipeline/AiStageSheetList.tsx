@@ -31,9 +31,7 @@ export const AiStageSheetList: FC<IAiStageSheetListProps> = ({ projectId, stageT
         <span className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">
           {stageTitle}
         </span>
-        <span className="font-mono text-micro text-muted tabular">
-          Листов: {rows.length}
-        </span>
+        <span className="font-mono text-micro text-muted tabular">Листов: {rows.length}</span>
       </div>
       <ul
         aria-label={`Листы этапа «${stageTitle}»`}

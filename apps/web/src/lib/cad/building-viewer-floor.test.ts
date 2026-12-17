@@ -69,7 +69,12 @@ const entryOf = (floor: CadBuilding3dFloorRead) => {
   return { entry, spec };
 };
 
-const yRange = (mesh: { geometry: { computeBoundingBox: () => void; boundingBox: { min: { y: number }; max: { y: number } } | null } }) => {
+const yRange = (mesh: {
+  geometry: {
+    computeBoundingBox: () => void;
+    boundingBox: { min: { y: number }; max: { y: number } } | null;
+  };
+}) => {
   mesh.geometry.computeBoundingBox();
   const box = mesh.geometry.boundingBox;
   if (box === null) throw new Error('нет габарита');
@@ -79,7 +84,13 @@ const yRange = (mesh: { geometry: { computeBoundingBox: () => void; boundingBox:
 describe('окна этажа в мешах просмотрщика', () => {
   it('подоконная часть и перемычка - один меш, стекло принятых высот и кандидатов - отдельные', () => {
     const { entry } = entryOf(FLOOR);
-    expect([...entry.meshes.keys()].sort()).toEqual(['glass', 'glassCandidate', 'masonry', 'sill', 'slab']);
+    expect([...entry.meshes.keys()].sort()).toEqual([
+      'glass',
+      'glassCandidate',
+      'masonry',
+      'sill',
+      'slab',
+    ]);
     for (const mesh of entry.meshes.values()) expect(mesh.userData.floorKey).toBe(entry.key);
   });
 
@@ -88,7 +99,8 @@ describe('окна этажа в мешах просмотрщика', () => {
     const sill = entry.meshes.get('sill');
     const glass = entry.meshes.get('glass');
     const candidate = entry.meshes.get('glassCandidate');
-    if (sill === undefined || glass === undefined || candidate === undefined) throw new Error('нет мешей окон');
+    if (sill === undefined || glass === undefined || candidate === undefined)
+      throw new Error('нет мешей окон');
     const [sillMin, sillMax] = yRange(sill);
     expect(sillMin).toBeCloseTo(spec.slabTop);
     expect(sillMax).toBeCloseTo(spec.wallTop);
@@ -108,7 +120,12 @@ describe('окна этажа в мешах просмотрщика', () => {
   });
 });
 
-const xRange = (mesh: { geometry: { computeBoundingBox: () => void; boundingBox: { min: { x: number }; max: { x: number } } | null } }) => {
+const xRange = (mesh: {
+  geometry: {
+    computeBoundingBox: () => void;
+    boundingBox: { min: { x: number }; max: { x: number } } | null;
+  };
+}) => {
   mesh.geometry.computeBoundingBox();
   const box = mesh.geometry.boundingBox;
   if (box === null) throw new Error('нет габарита');

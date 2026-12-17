@@ -137,11 +137,7 @@ export const useWorkspaceCadJob = ({
   const pick = useMemo(
     () =>
       job && pageIndex !== null
-        ? pickWorkspaceView(
-            job,
-            pageIndex,
-            routeSummary !== null ? routeSummary.view : viewParam,
-          )
+        ? pickWorkspaceView(job, pageIndex, routeSummary !== null ? routeSummary.view : viewParam)
         : null,
     [job, pageIndex, viewParam, routeSummary],
   );

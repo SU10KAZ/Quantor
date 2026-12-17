@@ -74,7 +74,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
           // Сервер сам ставит новую попытку упавшего по сбою инфраструктуры; неповторяемый отказ
           // (движок детерминирован) возвращается как есть: показываем причину, а не открываем задание.
           if (job.status === 'failed' && !job.retryable) {
-            setProblem(job.retry_blocked_reason ?? 'Преобразование завершилось отказом, повтор недоступен.');
+            setProblem(
+              job.retry_blocked_reason ?? 'Преобразование завершилось отказом, повтор недоступен.',
+            );
             return;
           }
           // Тот же ключ идемпотентности: сервер вернул текущее задание, повтор ничего не меняет.
@@ -97,7 +99,10 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
   };
 
   return (
-    <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]" data-testid="workspace-cad-convert">
+    <div
+      className="flex min-w-0 flex-col items-start gap-[var(--s-3)]"
+      data-testid="workspace-cad-convert"
+    >
       {again ? (
         <Button
           compact
@@ -124,7 +129,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
             Уже актуально
           </StatusBadge>
           <p className="m-0 text-xs [overflow-wrap:anywhere]">
-            Лист уже преобразован текущей версией движка с этой калибровкой — CAD не перезапускался. Изменения стен, плиты и зон применяются пересчётом шага «Конструкции» или «Зоны», упавший шаг — кнопкой «Повторить» у шага.
+            Лист уже преобразован текущей версией движка с этой калибровкой — CAD не перезапускался.
+            Изменения стен, плиты и зон применяются пересчётом шага «Конструкции» или «Зоны»,
+            упавший шаг — кнопкой «Повторить» у шага.
           </p>
         </div>
       )}
@@ -134,7 +141,8 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
             Нет калибровки
           </StatusBadge>
           <p className="m-0 min-w-0 text-xs text-muted [overflow-wrap:anywhere]">
-            Масштаб определит движок по размерам чертежа; если не подтвердится — откалибруйте вручную.
+            Масштаб определит движок по размерам чертежа; если не подтвердится — откалибруйте
+            вручную.
           </p>
           {manualEnabled ? (
             scaleToolActive ? (
@@ -178,7 +186,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
           }
         >
           <p className="text-sm">
-            Лист будет преобразован текущей версией CAD-движка. Конструкции пересчитаются автоматически, зоны листа сохранятся. Одобрение вида и трассы нужно будет сделать заново; ручные параметры части конструкций могут сброситься.
+            Лист будет преобразован текущей версией CAD-движка. Конструкции пересчитаются
+            автоматически, зоны листа сохранятся. Одобрение вида и трассы нужно будет сделать
+            заново; ручные параметры части конструкций могут сброситься.
           </p>
         </Dialog>
       )}

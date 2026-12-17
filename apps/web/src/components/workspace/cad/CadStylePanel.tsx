@@ -2,7 +2,13 @@
 
 import { useState, type FC } from 'react';
 
-import { Button, ErrorState, SegmentedControl, SkeletonRows, type ISegmentedOption } from '@/components/ui';
+import {
+  Button,
+  ErrorState,
+  SegmentedControl,
+  SkeletonRows,
+  type ISegmentedOption,
+} from '@/components/ui';
 import { formatTime } from '@/lib/cad/format';
 import {
   MAX_STYLE_SAMPLES,
@@ -79,16 +85,20 @@ export const CadStylePanel: FC<IWorkspaceCadStyle> = ({
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-5)]" data-testid="cad-style">
       {refreshError !== null && (
-        <div role="alert" className="flex flex-wrap items-center gap-[var(--s-3)] text-xs text-danger">
-          <span className="[overflow-wrap:anywhere]">
-            Профиль не обновился: {refreshError}
-          </span>
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-[var(--s-3)] text-xs text-danger"
+        >
+          <span className="[overflow-wrap:anywhere]">Профиль не обновился: {refreshError}</span>
           <Button compact onClick={onReload} className="max-md:h-[44px]">
             Повторить
           </Button>
         </div>
       )}
-      <section className="flex min-w-0 flex-col gap-[var(--s-2)] text-xs" aria-label="Текущий профиль">
+      <section
+        className="flex min-w-0 flex-col gap-[var(--s-2)] text-xs"
+        aria-label="Текущий профиль"
+      >
         {current === null ? (
           <p className="text-muted">Профиль не задан — движок выбирает оформление сам.</p>
         ) : (
@@ -140,7 +150,11 @@ export const CadStylePanel: FC<IWorkspaceCadStyle> = ({
             onChange={onClassChange}
             layout="wrap"
           />
-          {!info.engineSupported && <p className="text-xs text-muted">{info.label}: {ENGINE_NOTE}.</p>}
+          {!info.engineSupported && (
+            <p className="text-xs text-muted">
+              {info.label}: {ENGINE_NOTE}.
+            </p>
+          )}
           <label className="flex min-h-[44px] items-center gap-[var(--s-3)] text-sm">
             <input
               type="checkbox"

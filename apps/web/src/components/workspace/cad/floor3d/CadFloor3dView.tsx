@@ -4,7 +4,12 @@ import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'r
 
 import { Button } from '@/components/ui';
 import { ToolButton, ToolDivider } from '@/components/workspace/Toolbar';
-import { WALLS_NOT_READY, isWallsActive, useCadConstructions, wallsJobStatus } from '@/lib/cad/constructions-queries';
+import {
+  WALLS_NOT_READY,
+  isWallsActive,
+  useCadConstructions,
+  wallsJobStatus,
+} from '@/lib/cad/constructions-queries';
 import { cadErrorText } from '@/lib/cad/errors';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 import { buildFloor3dPlan, isWindowPart } from '@/lib/cad/floor3d-geometry';
@@ -30,7 +35,11 @@ import { tenderFloor3dInput } from '@/lib/tender/floor3d';
 import { useMepEngineEnabled, useTenderViewLayers } from '@/lib/tender/layers';
 
 import { layerVisibilityKey, readLayerVisibility } from '../useCadLayerVisibility';
-import { CadFloor3dCanvas, type ICadFloor3dRoutes, type IFloor3dViewRequest } from './CadFloor3dCanvas';
+import {
+  CadFloor3dCanvas,
+  type ICadFloor3dRoutes,
+  type IFloor3dViewRequest,
+} from './CadFloor3dCanvas';
 import { CadFloor3dDxfButton } from './CadFloor3dDxfButton';
 import { CadFloor3dHeights } from './CadFloor3dHeights';
 import { CadFloor3dHoleList } from './CadFloor3dHoleList';
@@ -69,7 +78,12 @@ export interface ICadFloor3dViewProps {
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
 export type ICadFloor3dLink = Pick<
   ICadFloor3dViewProps,
-  'selectedIds' | 'onSelectConstruction' | 'hiddenCategories' | 'hiddenConstructionIds' | 'routeJobId' | 'hiddenLayerNames'
+  | 'selectedIds'
+  | 'onSelectConstruction'
+  | 'hiddenCategories'
+  | 'hiddenConstructionIds'
+  | 'routeJobId'
+  | 'hiddenLayerNames'
 >;
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -168,27 +182,24 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       new Set(readLayerVisibility(layerVisibilityKey(params.revisionId, params.pageIndex)).layers),
     [hiddenLayerNames, params.revisionId, params.pageIndex],
   );
-  const routes = useMemo<ICadFloor3dRoutes | null>(
-    () => {
-      const polylines = [
-        ...(routesData?.polylines ?? []),
-        ...(eomData?.polylines ?? []),
-        ...(tenderInput?.polylines ?? []),
-      ];
-      if (!model || polylines.length === 0) return null;
-      return {
-        polylines,
-        elements: [
-          ...(routesData?.elements ?? []),
-          ...(eomData?.elements ?? []),
-          ...(tenderInput?.elements ?? []),
-        ],
-        baseZMm: routesBaseZMm(model),
-        layerTokens: tenderInput?.layerTokens,
-      };
-    },
-    [routesData, eomData, tenderInput, model],
-  );
+  const routes = useMemo<ICadFloor3dRoutes | null>(() => {
+    const polylines = [
+      ...(routesData?.polylines ?? []),
+      ...(eomData?.polylines ?? []),
+      ...(tenderInput?.polylines ?? []),
+    ];
+    if (!model || polylines.length === 0) return null;
+    return {
+      polylines,
+      elements: [
+        ...(routesData?.elements ?? []),
+        ...(eomData?.elements ?? []),
+        ...(tenderInput?.elements ?? []),
+      ],
+      baseZMm: routesBaseZMm(model),
+      layerTokens: tenderInput?.layerTokens,
+    };
+  }, [routesData, eomData, tenderInput, model]);
 
   const [showSlabCap, setShowSlabCap] = useState(false);
   const [viewRequest, setViewRequest] = useState<IFloor3dViewRequest | null>(null);
@@ -231,7 +242,13 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   };
 
   useEffect(() => {
-    if (picked === null && selected === null && mep.pick === null && selectedIds.size === 0 && !measuring) {
+    if (
+      picked === null &&
+      selected === null &&
+      mep.pick === null &&
+      selectedIds.size === 0 &&
+      !measuring
+    ) {
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
@@ -263,7 +280,8 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     mep.clear();
     // Стена и плита выбираются общим выбором (его подсвечивает холст), остальное - локально. Без общего
     // выбора (страница объекта) и стена подсвечивается локально.
-    const construction = pick !== null && onSelectConstruction !== undefined && isConstructionPick(pick);
+    const construction =
+      pick !== null && onSelectConstruction !== undefined && isConstructionPick(pick);
     // Повторный клик по уже выбранному элементу снимает выбор и в 3D, и в плане. Признак - сам выбор, а не
     // плашка: движение камеры плашку закрывает, а выделение оставляет.
     const again =
@@ -280,7 +298,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     if (pick === null || construction) onSelectConstruction?.(pick === null ? null : pick.id);
     const rect = stage.current?.getBoundingClientRect();
     setPicked(
-      pick === null || !rect ? null : { pick, anchor, bounds: { width: rect.width, height: rect.height } },
+      pick === null || !rect
+        ? null
+        : { pick, anchor, bounds: { width: rect.width, height: rect.height } },
     );
   };
 
@@ -304,7 +324,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   // плашка переключается на неё в той же точке.
   const selectHost = (id: string) => {
     const prism = plan?.prisms.find(
-      (item) => item.id === id && item.category !== 'lintel' &&
+      (item) =>
+        item.id === id &&
+        item.category !== 'lintel' &&
         item.category !== 'door' &&
         !isWindowPart(item.category),
     );
@@ -367,7 +389,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   } else if (plan.prisms.length === 0) {
     content = (
       <p role="status" className="p-[var(--s-6)] text-sm text-muted">
-        {outdated ? 'Пересчитайте конструкции: в прежнем результате нет модели этажа.' : 'В модели этажа нет элементов для показа.'}
+        {outdated
+          ? 'Пересчитайте конструкции: в прежнем результате нет модели этажа.'
+          : 'В модели этажа нет элементов для показа.'}
       </p>
     );
   } else {
@@ -399,7 +423,12 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
           onError={setCanvasError}
         />
         {mep.popup !== null && mep.info !== null && (
-          <CadFloor3dMepPopover info={mep.info} anchor={mep.popup.anchor} bounds={mep.popup.bounds} onClose={closePick} />
+          <CadFloor3dMepPopover
+            info={mep.info}
+            anchor={mep.popup.anchor}
+            bounds={mep.popup.bounds}
+            onClose={closePick}
+          />
         )}
         {popup !== null && (
           <CadFloor3dPopover
@@ -427,13 +456,11 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
 
   // Подпись этажом из заголовка плана; заголовка нет - без подписи, как раньше.
   const floorTitle = formatFloorTitle(model?.title, '');
-  const interactive = model !== null && plan !== null && plan.prisms.length > 0 && canvasError === null;
+  const interactive =
+    model !== null && plan !== null && plan.prisms.length > 0 && canvasError === null;
 
   return (
-    <div
-      data-testid="floor3d-view"
-      className="absolute inset-0 z-20 flex min-h-0 flex-col bg-bg"
-    >
+    <div data-testid="floor3d-view" className="absolute inset-0 z-20 flex min-h-0 flex-col bg-bg">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="relative z-30 flex flex-none flex-wrap items-center gap-x-[var(--s-2)] gap-y-[var(--s-1)] border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-2)]">
           {floorTitle !== '' && (
@@ -448,13 +475,31 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
               <ToolDivider />
             </>
           )}
-          <ToolButton wide label="Сверху" hint="вид сверху на план" disabled={!interactive} onClick={() => request('top')}>
+          <ToolButton
+            wide
+            label="Сверху"
+            hint="вид сверху на план"
+            disabled={!interactive}
+            onClick={() => request('top')}
+          >
             Сверху
           </ToolButton>
-          <ToolButton wide label="Изометрия" hint="вид под углом" disabled={!interactive} onClick={() => request('iso')}>
+          <ToolButton
+            wide
+            label="Изометрия"
+            hint="вид под углом"
+            disabled={!interactive}
+            onClick={() => request('iso')}
+          >
             Изометрия
           </ToolButton>
-          <ToolButton wide label="Вписать" hint="весь этаж в экран" disabled={!interactive} onClick={() => request('fit')}>
+          <ToolButton
+            wide
+            label="Вписать"
+            hint="весь этаж в экран"
+            disabled={!interactive}
+            onClick={() => request('fit')}
+          >
             Вписать
           </ToolButton>
           <ToolButton
@@ -486,7 +531,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
                 model={model}
                 title={model?.title}
                 disabled={!interactive}
-                hasCandidates={model?.slab_holes.some((hole) => hole.state === 'candidate') ?? false}
+                hasCandidates={
+                  model?.slab_holes.some((hole) => hole.state === 'candidate') ?? false
+                }
               />
             </>
           )}
@@ -509,11 +556,15 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
                 onApplySection={() => applySection.mutateAsync({ dryRun: false })}
                 onSaveSheet={(write) => {
                   setPanelError(null);
-                  saveSheet.mutate(write, { onError: (error) => setPanelError(cadErrorText(error)) });
+                  saveSheet.mutate(write, {
+                    onError: (error) => setPanelError(cadErrorText(error)),
+                  });
                 }}
                 onSaveProject={(write) => {
                   setPanelError(null);
-                  saveProject.mutate(write, { onError: (error) => setPanelError(cadErrorText(error)) });
+                  saveProject.mutate(write, {
+                    onError: (error) => setPanelError(cadErrorText(error)),
+                  });
                 }}
               />
               <CadFloor3dHoleList
@@ -521,7 +572,10 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
                 saving={setHole.isPending}
                 onDecide={(key, enabled) => {
                   setPanelError(null);
-                  setHole.mutate({ key, enabled }, { onError: (error) => setPanelError(cadErrorText(error)) });
+                  setHole.mutate(
+                    { key, enabled },
+                    { onError: (error) => setPanelError(cadErrorText(error)) },
+                  );
                 }}
               />
               <CadFloor3dWarnings warnings={model.warnings} />
@@ -532,7 +586,8 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
           <div className="flex flex-none flex-col gap-[var(--s-2)] border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-3)]">
             {outdated && (
               <p role="alert" className="text-xs text-danger">
-                Пересчитайте конструкции: результат построен прежней версией, плиты и перемычек в нём нет.
+                Пересчитайте конструкции: результат построен прежней версией, плиты и перемычек в
+                нём нет.
               </p>
             )}
             {routesStale && (

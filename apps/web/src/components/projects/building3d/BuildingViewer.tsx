@@ -1,6 +1,10 @@
 'use client';
 
-import type { CadBuilding3dFloorRead, CadBuilding3dGroupRead, CadSitePinRead } from '@quantor/api-client';
+import type {
+  CadBuilding3dFloorRead,
+  CadBuilding3dGroupRead,
+  CadSitePinRead,
+} from '@quantor/api-client';
 import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
@@ -60,7 +64,10 @@ const SIDE =
   'min-w-0 flex-none divide-y divide-border border-t border-border bg-surface lg:min-h-0 lg:w-[var(--bv-side)] lg:overflow-y-auto lg:border-t-0 lg:[overscroll-behavior:contain]';
 
 const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert = false }) => (
-  <p role={alert ? 'alert' : 'status'} className={alert ? 'p-[var(--s-5)] text-sm text-danger' : 'p-[var(--s-5)] text-sm text-muted'}>
+  <p
+    role={alert ? 'alert' : 'status'}
+    className={alert ? 'p-[var(--s-5)] text-sm text-danger' : 'p-[var(--s-5)] text-sm text-muted'}
+  >
     {children}
   </p>
 );
@@ -74,7 +81,12 @@ const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert
  * пустоту или Esc снимают выбор. Конструкции выбираются только в детальном 3D этажа. Правая панель
  * тянется разделителем, внизу неё - замечания сборки и служебные листы.
  */
-export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection, onSelectionChange, onOpenSheet }) => {
+export const BuildingViewer: FC<IBuildingViewerProps> = ({
+  projectId,
+  selection,
+  onSelectionChange,
+  onOpenSheet,
+}) => {
   const query = useCadBuilding3dWalls(projectId);
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
@@ -110,7 +122,10 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection,
   const view = useFloorViewParams(projectId, selected);
   const detail = selection.detail && selected !== null;
   const groupSheetCount = useMemo(
-    () => (selected === null ? 0 : sheetCountOf(floors.filter((item) => item.group_key === selected.group_key))),
+    () =>
+      selected === null
+        ? 0
+        : sheetCountOf(floors.filter((item) => item.group_key === selected.group_key)),
     [floors, selected],
   );
   const currentGroup = groups.find((group) => group.key === groupKey) ?? null;
@@ -130,7 +145,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection,
     if (detail || selection.floor === null) return undefined;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
+        return;
       onSelectionChange({ ...selection, floor: null, detail: false });
     };
     window.addEventListener('keydown', onKey);
@@ -143,7 +159,9 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection,
   if (detail && selected !== null) {
     stage =
       view.params === null ? (
-        <Message>{view.pending ? 'Загружаем лист этажа…' : 'У листа этажа нет готового результата CAD.'}</Message>
+        <Message>
+          {view.pending ? 'Загружаем лист этажа…' : 'У листа этажа нет готового результата CAD.'}
+        </Message>
       ) : (
         <CadFloor3dLazy key={floorKey(selected)} params={view.params} readOnly />
       );
@@ -237,7 +255,9 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection,
             onOpenDetail={() => selected !== null && openDetail(floorKey(selected))}
             onOpenSheet={onOpenSheet}
           />
-          {createdPin !== null && <BuildingSitePinResult pin={createdPin} onDismiss={() => setCreatedPin(null)} />}
+          {createdPin !== null && (
+            <BuildingSitePinResult pin={createdPin} onDismiss={() => setCreatedPin(null)} />
+          )}
           {!isAll && currentGroup !== null && (
             <BuildingGroupPlacement
               projectId={projectId}
@@ -266,7 +286,10 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({ projectId, selection,
   }
 
   return (
-    <section aria-label="Просмотрщик объекта" className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface">
+    <section
+      aria-label="Просмотрщик объекта"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface"
+    >
       <BuildingViewerToolbar
         groups={groups}
         groupValue={isAll ? ALL_GROUPS_KEY : (groupKey ?? '')}

@@ -48,7 +48,9 @@ export const canAcceptFacade = (view: Pick<FacadeViewRead, 'scale_status' | 'sta
 
 /** Кандидаты с привязкой по отметкам: что принимает «Принять все». */
 export const acceptableFacadeCandidateIds = (views: readonly FacadeViewRead[]): string[] =>
-  views.filter((view) => view.status === 'candidate' && isFacadeScaled(view)).map((view) => view.id);
+  views
+    .filter((view) => view.status === 'candidate' && isFacadeScaled(view))
+    .map((view) => view.id);
 
 /** Сводка видов по статусам решения. */
 export const countFacades = (views: readonly FacadeViewRead[]): ISectionCounts => {

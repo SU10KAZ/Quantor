@@ -49,8 +49,7 @@ export type StyleSample = CadStyleSample;
 export const addStyleSample = (
   samples: readonly StyleSample[],
   sample: StyleSample,
-): readonly StyleSample[] =>
-  samples.length >= MAX_STYLE_SAMPLES ? samples : [...samples, sample];
+): readonly StyleSample[] => (samples.length >= MAX_STYLE_SAMPLES ? samples : [...samples, sample]);
 
 export const removeStyleSample = (
   samples: readonly StyleSample[],
@@ -88,9 +87,7 @@ const monolithClass = areaClass.extend({
   hatch_segments: count.optional(),
 });
 
-const sampleRecord = z
-  .object({ index: z.number().optional(), class: z.string() })
-  .passthrough();
+const sampleRecord = z.object({ index: z.number().optional(), class: z.string() }).passthrough();
 
 export const stylePreviewSchema = z.object({
   classes: z
@@ -105,7 +102,9 @@ export const stylePreviewSchema = z.object({
   unclassified_fill_share: z.number().min(0).max(1).nullable(),
   rejected_samples: z.array(z.object({ sample: sampleRecord, reason: z.string() }).passthrough()),
   outline_only_samples: z
-    .array(z.object({ sample: sampleRecord, reason: z.string(), area_pt2: z.number() }).passthrough())
+    .array(
+      z.object({ sample: sampleRecord, reason: z.string(), area_pt2: z.number() }).passthrough(),
+    )
     .optional(),
   unsupported_samples: z.array(sampleRecord.extend({ reason: z.string() }).passthrough()),
   warnings: z.array(z.object({ code: z.string(), message: z.string() }).passthrough()),

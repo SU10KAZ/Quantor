@@ -52,27 +52,63 @@ const rayDown = (xMm: number, yMm: number): THREE.Raycaster => {
 
 describe('выбор трасс кликом', () => {
   it('слитый меш слоя находит полилинию по треугольнику луча', () => {
-    const routes = buildFloor3dRoutes([pipe(0), pipe(2000), pipe(4000, { layer: 'M-OV-T1' })], COLORS, frame);
+    const routes = buildFloor3dRoutes(
+      [pipe(0), pipe(2000), pipe(4000, { layer: 'M-OV-T1' })],
+      COLORS,
+      frame,
+    );
     expect(routes.pickables).toHaveLength(2);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'route', index: 0 } });
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'route', index: 1 } });
-    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'route', index: 2 } });
+    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'route', index: 0 },
+    });
+    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'route', index: 1 },
+    });
+    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'route', index: 2 },
+    });
     expect(hitScene(rayDown(500, 3000), null, routes)).toBeNull();
     routes.dispose();
   });
 
   it('индекс - номер полилинии в файле, даже если предыдущие без тела', () => {
-    const empty: IFloor3dRoutePolyline = { layer: 'M-VK-V1', pts: [[0, 0, 0]], shape: 'round', dn_mm: 50 };
-    const line: IFloor3dRoutePolyline = { layer: 'M-VK-V1', pts: [[0, 500, 0], [10, 500, 0]] };
+    const empty: IFloor3dRoutePolyline = {
+      layer: 'M-VK-V1',
+      pts: [[0, 0, 0]],
+      shape: 'round',
+      dn_mm: 50,
+    };
+    const line: IFloor3dRoutePolyline = {
+      layer: 'M-VK-V1',
+      pts: [
+        [0, 500, 0],
+        [10, 500, 0],
+      ],
+    };
     const routes = buildFloor3dRoutes([empty, line, pipe(2000)], COLORS, frame);
     expect(hitScene(rayDown(500, 2000), null, routes)?.kind).toBe('mep');
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'route', index: 2 } });
+    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'route', index: 2 },
+    });
     routes.dispose();
   });
 
   it('оболочка изоляции не цель: клик попадает в трубу, линии v1 не выбираются', () => {
     const routes = buildFloor3dRoutes(
-      [pipe(0, { insulation_mm: 30 }), { layer: 'M-VK-V1', pts: [[0, 1000, 500], [1000, 1000, 500]] }],
+      [
+        pipe(0, { insulation_mm: 30 }),
+        {
+          layer: 'M-VK-V1',
+          pts: [
+            [0, 1000, 500],
+            [1000, 1000, 500],
+          ],
+        },
+      ],
       COLORS,
       frame,
     );
@@ -80,7 +116,10 @@ describe('выбор трасс кликом', () => {
       (object) => object instanceof THREE.Mesh && (object.material as THREE.Material).transparent,
     );
     expect(transparent).toHaveLength(0);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'route', index: 0 } });
+    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'route', index: 0 },
+    });
     expect(hitScene(rayDown(500, 1000), null, routes)).toBeNull();
     routes.dispose();
   });
@@ -102,16 +141,34 @@ describe('выбор трасс кликом', () => {
 describe('выбор элементов ВИС кликом', () => {
   it('экземпляр InstancedMesh -> индекс элемента в файле', () => {
     const elements = [
-      { ...terminal(0), type: 'valve' as const, subtype: 'ball_valve', dn_mm: 50, pos: [5000, 5000, 400] },
+      {
+        ...terminal(0),
+        type: 'valve' as const,
+        subtype: 'ball_valve',
+        dn_mm: 50,
+        pos: [5000, 5000, 400],
+      },
       terminal(0),
       terminal(2000, { subtype: 'sprinkler', dn_mm: 15, h_mm: 50, w_mm: null, length_mm: null }),
       terminal(4000, { layer: 'M-SAN-WC' }),
     ];
     const routes = buildFloor3dRoutes([], COLORS, frame, elements);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'element', index: 1 } });
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'element', index: 2 } });
-    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'element', index: 3 } });
-    expect(hitScene(rayDown(5000, 5000), null, routes)).toEqual({ kind: 'mep', pick: { kind: 'element', index: 0 } });
+    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'element', index: 1 },
+    });
+    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'element', index: 2 },
+    });
+    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'element', index: 3 },
+    });
+    expect(hitScene(rayDown(5000, 5000), null, routes)).toEqual({
+      kind: 'mep',
+      pick: { kind: 'element', index: 0 },
+    });
     routes.dispose();
   });
 
@@ -135,7 +192,9 @@ describe('выбор элементов ВИС кликом', () => {
 
 describe('выделение выбранной трассы или элемента', () => {
   const overlayOf = (group: THREE.Group, before: number): THREE.Group | undefined =>
-    group.children.length > before ? (group.children[group.children.length - 1] as THREE.Group) : undefined;
+    group.children.length > before
+      ? (group.children[group.children.length - 1] as THREE.Group)
+      : undefined;
 
   it('трасса: оверлей из заливки и контура, снимается и освобождается', () => {
     const routes = buildFloor3dRoutes([pipe(0)], COLORS, frame);

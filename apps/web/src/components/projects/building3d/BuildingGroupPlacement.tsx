@@ -23,7 +23,12 @@ export const MANUAL_PLACEMENT_LABEL = 'Привязан вручную';
  * подпись, сообщение сервера (с невязкой) и «Снять привязку» с подтверждением. Остальные способы
  * посадки ничего не показывают.
  */
-export const BuildingGroupPlacement: FC<IBuildingGroupPlacementProps> = ({ projectId, group, canEdit, onPin }) => {
+export const BuildingGroupPlacement: FC<IBuildingGroupPlacementProps> = ({
+  projectId,
+  group,
+  canEdit,
+  onPin,
+}) => {
   const [confirming, setConfirming] = useState(false);
   const revoke = useRevokeSitePin(projectId);
   const message = group.placement_message ? `: ${group.placement_message}` : '';
@@ -31,7 +36,9 @@ export const BuildingGroupPlacement: FC<IBuildingGroupPlacementProps> = ({ proje
   if (group.placement === 'none') {
     return (
       <div className="flex flex-col items-start gap-[var(--s-2)] px-[var(--s-4)] pb-[var(--s-2)]">
-        <p className="text-xs text-warning [overflow-wrap:anywhere]">Не поставлен на объект{message}</p>
+        <p className="text-xs text-warning [overflow-wrap:anywhere]">
+          Не поставлен на объект{message}
+        </p>
         {canEdit && (
           <Button className="min-h-[44px] md:min-h-8" onClick={() => onPin(group)}>
             Привязать вручную
@@ -69,7 +76,11 @@ export const BuildingGroupPlacement: FC<IBuildingGroupPlacementProps> = ({ proje
           description={`${group.label} вернётся к посадке по осям и ядрам; если посадить его так нельзя, он станет не поставленным.`}
           footer={
             <DialogActions>
-              <Button className="min-h-[44px] md:min-h-8" disabled={revoke.isPending} onClick={() => setConfirming(false)}>
+              <Button
+                className="min-h-[44px] md:min-h-8"
+                disabled={revoke.isPending}
+                onClick={() => setConfirming(false)}
+              >
                 Отмена
               </Button>
               <Button

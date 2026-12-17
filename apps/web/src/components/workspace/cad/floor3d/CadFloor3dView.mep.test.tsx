@@ -44,20 +44,37 @@ vi.mock('./CadFloor3dCanvas', () => ({
     <div
       data-testid="canvas"
       data-routes={routes === null ? '' : 'yes'}
-      data-elements={routes?.elements?.length ?? 0} data-mep={selectedMep === null ? '' : `${selectedMep.kind}:${selectedMep.index}`}>
-      <button type="button" onClick={() => onPickMep({ kind: 'route', index: 0 }, { x: 20, y: 20 })}>
+      data-elements={routes?.elements?.length ?? 0}
+      data-mep={selectedMep === null ? '' : `${selectedMep.kind}:${selectedMep.index}`}
+    >
+      <button
+        type="button"
+        onClick={() => onPickMep({ kind: 'route', index: 0 }, { x: 20, y: 20 })}
+      >
         трасса
       </button>
-      <button type="button" onClick={() => onPickMep({ kind: 'element', index: 0 }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPickMep({ kind: 'element', index: 0 }, { x: 20, y: 20 })}
+      >
         прибор
       </button>
-      <button type="button" onClick={() => onPickMep({ kind: 'route', index: 1 }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPickMep({ kind: 'route', index: 1 }, { x: 20, y: 20 })}
+      >
         линия ЭОМ
       </button>
-      <button type="button" onClick={() => onPickMep({ kind: 'element', index: 1 }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPickMep({ kind: 'element', index: 1 }, { x: 20, y: 20 })}
+      >
         прибор ЭОМ
       </button>
-      <button type="button" onClick={() => onPick({ kind: 'prism', category: 'masonry', id: 'w1' }, { x: 20, y: 20 })}>
+      <button
+        type="button"
+        onClick={() => onPick({ kind: 'prism', category: 'masonry', id: 'w1' }, { x: 20, y: 20 })}
+      >
         стена
       </button>
       <button type="button" onClick={() => onPick(null, { x: 1, y: 1 })}>
@@ -70,7 +87,14 @@ vi.mock('./CadFloor3dCanvas', () => ({
   ),
 }));
 
-const params: ICadViewParams = { projectId: 'p1', revisionId: 'r1', jobId: 'j1', attempt: 1, pageIndex: 2, view: 1 };
+const params: ICadViewParams = {
+  projectId: 'p1',
+  revisionId: 'r1',
+  jobId: 'j1',
+  attempt: 1,
+  pageIndex: 2,
+  view: 1,
+};
 
 const ok = <T,>(data: T) => Promise.resolve({ data });
 
@@ -85,7 +109,10 @@ const routes3d: client.CadMepRoutes3dOut = {
   polylines: [
     {
       layer: 'M-VK-K1',
-      pts: [[0, 0, 0], [0, 0, 2000]],
+      pts: [
+        [0, 0, 0],
+        [0, 0, 2000],
+      ],
       kind: 'riser',
       shape: 'round',
       dn_mm: 110,
@@ -133,7 +160,10 @@ const eom3d: client.CadEomRoutes3dOut = {
   polylines: [
     {
       layer: 'E-EO-LT',
-      pts: [[0, 0, 2600], [2000, 0, 2600]],
+      pts: [
+        [0, 0, 2600],
+        [2000, 0, 2600],
+      ],
       shape: 'round',
       dn_mm: 16,
       item: 'Кабель ВВГнг(А)-LS 3×1,5 в трубе Ø16',
@@ -179,10 +209,12 @@ const canvas = () => screen.getByTestId('canvas');
 
 beforeEach(() => {
   vi.mocked(client.readCadFloor3D).mockImplementation(() => ok(floor3dFixture()) as never);
-  vi.mocked(client.readCadProjectLevels).mockImplementation(() =>
-    ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
+  vi.mocked(client.readCadProjectLevels).mockImplementation(
+    () => ok({ slab_thickness_mm: null, slab_source_ref: null, updated_at: null }) as never,
   );
-  vi.mocked(client.readCadConstructions).mockImplementation(() => ok({ constructions: [] }) as never);
+  vi.mocked(client.readCadConstructions).mockImplementation(
+    () => ok({ constructions: [] }) as never,
+  );
   vi.mocked(client.listCadJobs).mockImplementation(() => ok({ items: [] }) as never);
   vi.mocked(client.readCadMepRoutes3D).mockImplementation(() => ok(routes3d) as never);
   vi.mocked(client.readCadEomJob).mockImplementation(
@@ -251,7 +283,9 @@ describe('3D-вид: выбор трасс и элементов ВИС', () => 
     expect(panel).toHaveTextContent('300×400×120 мм');
     expect(canvas()).toHaveAttribute('data-mep', 'element:1');
     fireEvent.click(screen.getByRole('button', { name: 'линия ЭОМ' }));
-    const line = await screen.findByRole('dialog', { name: 'Кабель ВВГнг(А)-LS 3×1,5 в трубе Ø16' });
+    const line = await screen.findByRole('dialog', {
+      name: 'Кабель ВВГнг(А)-LS 3×1,5 в трубе Ø16',
+    });
     expect(line).toHaveTextContent('Временное освещение квартир');
     expect(line).toHaveTextContent('Ø 16 мм');
     expect(line).not.toHaveTextContent('Изоляция');

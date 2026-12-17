@@ -12,7 +12,13 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 
 // Canvas2D и жесты проверяются отдельно: панель плана - подставка, щелчок ставит заданную точку.
 vi.mock('./SitePinPlanCanvas', () => ({
-  SitePinPlanCanvas: ({ label, onPick }: { label: string; onPick: (point: [number, number]) => void }) => (
+  SitePinPlanCanvas: ({
+    label,
+    onPick,
+  }: {
+    label: string;
+    onPick: (point: [number, number]) => void;
+  }) => (
     <div data-testid="plan" data-label={label}>
       <button type="button" onClick={() => onPick([0, 0])}>
         {`${label.split('.')[0]}: поставить A`}
@@ -36,14 +42,27 @@ const floor = (patch: Partial<client.CadBuilding3dFloorRead>): client.CadBuildin
     base_z_mm: 0,
     rotation_deg: 0,
     offset_mm: [0, 0],
-    outline: [[0, 0], [10000, 0], [10000, 5000], [0, 5000]],
+    outline: [
+      [0, 0],
+      [10000, 0],
+      [10000, 5000],
+      [0, 5000],
+    ],
     walls: [],
     ...patch,
   }) as client.CadBuilding3dFloorRead;
 
 const floors = [
   floor({ job_id: 'src', revision_id: 'r-src', page_index: 4, view: 1 }),
-  floor({ job_id: 'dst', revision_id: 'r-dst', page_index: 9, view: 0, group_key: 'base', group_label: 'База', label: 'Подземка' }),
+  floor({
+    job_id: 'dst',
+    revision_id: 'r-dst',
+    page_index: 9,
+    view: 0,
+    group_key: 'base',
+    group_label: 'База',
+    label: 'Подземка',
+  }),
 ];
 const groups = [
   { key: 'k2', label: 'К2', placement: 'none' },
@@ -79,7 +98,14 @@ const placeAll = () => {
 
 beforeEach(() => {
   vi.mocked(client.createSitePin).mockResolvedValue({
-    data: { id: 'pin-1', rotation_deg: 90, offset_x_mm: 1000, offset_y_mm: -2000, residual_mm: 3, baseline_mm: 10000 },
+    data: {
+      id: 'pin-1',
+      rotation_deg: 90,
+      offset_x_mm: 1000,
+      offset_y_mm: -2000,
+      residual_mm: 3,
+      baseline_mm: 10000,
+    },
   } as never);
 });
 afterEach(cleanup);
@@ -100,7 +126,11 @@ describe('диалог ручной привязки', () => {
   it('под панелями - длины отрезков и расхождение как предварительная подсказка', async () => {
     mount();
     placeAll();
-    expect(await screen.findByText(/отрезок 1-2 на корпусе 10,00 м, на площадке 10,00 м, расхождение 0,00 %/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /отрезок 1-2 на корпусе 10,00 м, на площадке 10,00 м, расхождение 0,00 %/,
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -110,15 +140,25 @@ describe('диалог ручной привязки', () => {
     fireEvent.change(screen.getByLabelText('Примечание'), { target: { value: ' по оси А ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'pin-1', rotation_deg: 90 })));
+    await waitFor(() =>
+      expect(onCreated).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'pin-1', rotation_deg: 90 }),
+      ),
+    );
     expect(client.createSitePin).toHaveBeenCalledWith(
       expect.objectContaining({
         path: { project_id: 'p1' },
         body: {
           source: { revision_id: 'r-src', page_index: 4, view: 1 },
           target: { revision_id: 'r-dst', page_index: 9, view: 0 },
-          source_points: [{ x_mm: 0, y_mm: 0 }, { x_mm: 10000, y_mm: 0 }],
-          target_points: [{ x_mm: 0, y_mm: 0 }, { x_mm: 10000, y_mm: 0 }],
+          source_points: [
+            { x_mm: 0, y_mm: 0 },
+            { x_mm: 10000, y_mm: 0 },
+          ],
+          target_points: [
+            { x_mm: 0, y_mm: 0 },
+            { x_mm: 10000, y_mm: 0 },
+          ],
           note: 'по оси А',
         },
       }),
@@ -129,12 +169,17 @@ describe('диалог ручной привязки', () => {
 
   it('422: текст сервера в диалоге, точки не сброшены, диалог открыт', async () => {
     vi.mocked(client.createSitePin).mockRejectedValue({
-      detail: { code: 'CAD_SITE_PIN_INVALID', message: 'База слишком короткая: нужно не меньше 5 м.' },
+      detail: {
+        code: 'CAD_SITE_PIN_INVALID',
+        message: 'База слишком короткая: нужно не меньше 5 м.',
+      },
     });
     const { onClose, onCreated } = mount();
     placeAll();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
-    expect(await screen.findByText('База слишком короткая: нужно не меньше 5 м.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('База слишком короткая: нужно не меньше 5 м.'),
+    ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Привязать' })).toBeEnabled();

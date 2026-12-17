@@ -38,10 +38,19 @@ import {
   useCadVorSources,
 } from './vor-queries';
 
-const PARAMS = { projectId: 'p1', revisionId: 'r1', jobId: 'j1', attempt: 1, pageIndex: 0, view: 1 };
+const PARAMS = {
+  projectId: 'p1',
+  revisionId: 'r1',
+  jobId: 'j1',
+  attempt: 1,
+  pageIndex: 0,
+  view: 1,
+};
 
 const mount = () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -96,7 +105,8 @@ describe('запросы ВОР', () => {
     return hook;
   };
 
-  const calls = () => [mocks.docs, mocks.links, mocks.coverage].map((mock) => mock.mock.calls.length);
+  const calls = () =>
+    [mocks.docs, mocks.links, mocks.coverage].map((mock) => mock.mock.calls.length);
 
   it('импорт из ревизии: тело с id ревизии, список, связи и сверка перечитываются', async () => {
     const { result } = await loaded();
@@ -114,7 +124,10 @@ describe('запросы ВОР', () => {
   it('замена: прежние документы удаляются после импорта нового', async () => {
     const { result } = await loaded();
     await act(async () => {
-      await result.current.importRevision.mutateAsync({ revisionId: 'rev-new', replaceIds: ['d1'] });
+      await result.current.importRevision.mutateAsync({
+        revisionId: 'rev-new',
+        replaceIds: ['d1'],
+      });
     });
     expect(mocks.remove).toHaveBeenCalledWith({
       throwOnError: true,

@@ -86,7 +86,10 @@ export const CadLayerGroup: FC<ICadLayerGroupProps> = ({
             {shown} / {group.indices.length}
           </span>
           {groupCount !== null && (
-            <span className="tabular text-xs font-normal text-muted" data-testid="layer-group-count">
+            <span
+              className="tabular text-xs font-normal text-muted"
+              data-testid="layer-group-count"
+            >
               {formatInt(groupCount)}
             </span>
           )}
@@ -146,9 +149,7 @@ export const CadLayerGroup: FC<ICadLayerGroupProps> = ({
               >
                 {name}
               </span>
-              {noteOf?.(index) != null && (
-                <StatusBadge tone="warning">{noteOf(index)}</StatusBadge>
-              )}
+              {noteOf?.(index) != null && <StatusBadge tone="warning">{noteOf(index)}</StatusBadge>}
               {unavailable && disabledNote !== '' && (
                 <span className="ml-auto text-xs text-muted">{disabledNote}</span>
               )}

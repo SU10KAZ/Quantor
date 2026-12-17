@@ -25,7 +25,10 @@ const timeOf = (job: Pick<CadJobSummaryRead, 'created_at'>): number => {
 };
 
 const newest = <T extends RouteCandidate>(jobs: readonly T[]): T | null =>
-  jobs.reduce<T | null>((best, job) => (best === null || timeOf(job) > timeOf(best) ? job : best), null);
+  jobs.reduce<T | null>(
+    (best, job) => (best === null || timeOf(job) > timeOf(best) ? job : best),
+    null,
+  );
 
 /**
  * Самое новое успешное route-задание показанного вида листа; если успешных нет - самое новое

@@ -35,7 +35,10 @@ const goodPreview = {
   field_sources: { monolith_fill_gray: 'samples', shaft_fill_gray: 'base:default' },
   unclassified_fill_share: null,
   rejected_samples: [
-    { sample: { index: 1, class: 'door', x: 0.1, y: 0.2, negative: false }, reason: 'no_arc_at_point' },
+    {
+      sample: { index: 1, class: 'door', x: 0.1, y: 0.2, negative: false },
+      reason: 'no_arc_at_point',
+    },
   ],
   unsupported_samples: [],
   warnings: [{ code: 'conflict', message: 'Серый совпал', klass: 'monolith' }],
@@ -82,7 +85,11 @@ describe('разбор preview', () => {
       ...goodPreview,
       classes: {
         ...goodPreview.classes,
-        monolith: { ...goodPreview.classes.monolith, hatch_signatures: [signature], hatch_segments: 9 },
+        monolith: {
+          ...goodPreview.classes.monolith,
+          hatch_signatures: [signature],
+          hatch_segments: 9,
+        },
       },
       outline_only_samples: [
         {

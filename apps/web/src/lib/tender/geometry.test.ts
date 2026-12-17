@@ -36,7 +36,19 @@ describe('перевод геометрии расчёта в кадр лист�
 
   it('ось Y вида смотрит вверх: больший y - выше на листе', () => {
     const paint = data({
-      layers: [layer({ polylines: [polyline({ pts: [[0, 0, 0], [0, 1000, 0]] })], elements: [] })],
+      layers: [
+        layer({
+          polylines: [
+            polyline({
+              pts: [
+                [0, 0, 0],
+                [0, 1000, 0],
+              ],
+            }),
+          ],
+          elements: [],
+        }),
+      ],
     });
     const points = paint?.paths[0]?.points;
     expect(points?.[3]).toBeLessThan(points?.[1] ?? 0);
@@ -57,10 +69,7 @@ describe('перевод геометрии расчёта в кадр лист�
     const paint = data({
       layers: [
         layer({
-          polylines: [
-            polyline({ id: 'bad', pts: [[Number.NaN, 0, 0]] }),
-            polyline({ id: 'ok' }),
-          ],
+          polylines: [polyline({ id: 'bad', pts: [[Number.NaN, 0, 0]] }), polyline({ id: 'ok' })],
           elements: [],
         }),
       ],

@@ -42,10 +42,7 @@ const placePoint = (
   const radians = (placement.rotationDeg * Math.PI) / 180;
   const cos = Math.cos(radians);
   const sin = Math.sin(radians);
-  return [
-    cos * x - sin * y + placement.offsetMm[0],
-    sin * x + cos * y + placement.offsetMm[1],
-  ];
+  return [cos * x - sin * y + placement.offsetMm[0], sin * x + cos * y + placement.offsetMm[1]];
 };
 
 /** Точка вида `[x, y, z]` в системе здания; `z` не меняется. */

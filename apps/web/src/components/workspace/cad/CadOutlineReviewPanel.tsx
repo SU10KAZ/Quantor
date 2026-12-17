@@ -57,9 +57,14 @@ export const CadOutlineReviewPanel = ({ wallsJobId }: { readonly wallsJobId: str
   if (!available && !review) return null;
   const result = review?.result;
   return (
-    <section aria-label="Проверка обводки Codex" className="min-w-0 rounded-md border border-border p-3">
+    <section
+      aria-label="Проверка обводки Codex"
+      className="min-w-0 rounded-md border border-border p-3"
+    >
       <h3 className="text-sm font-semibold text-text">Проверка обводки Codex</h3>
-      <p className="mt-1 text-xs text-muted">Ручной этап после движка: проверка по SSH, 5–8 минут</p>
+      <p className="mt-1 text-xs text-muted">
+        Ручной этап после движка: проверка по SSH, 5–8 минут
+      </p>
       {available && !isActive(review) && (
         <button
           type="button"
@@ -76,24 +81,35 @@ export const CadOutlineReviewPanel = ({ wallsJobId }: { readonly wallsJobId: str
         </p>
       )}
       {review && (
-        <p className="mt-1 text-xs text-muted" role="status">{label(review)}</p>
+        <p className="mt-1 text-xs text-muted" role="status">
+          {label(review)}
+        </p>
       )}
       {review?.error_message && <p className="mt-2 text-xs text-danger">{review.error_message}</p>}
       {review && result && (
         <>
-          <p className="mt-1 text-xs text-muted">{result.floor}-й этаж · стр. {result.pdf_page} PDF</p>
+          <p className="mt-1 text-xs text-muted">
+            {result.floor}-й этаж · стр. {result.pdf_page} PDF
+          </p>
           <div className="mt-3 space-y-3 text-xs">
             <h4 className="font-semibold">Замечания ({result.report.findings.length})</h4>
             {result.report.findings.length === 0 && <p>Замечаний нет.</p>}
             {result.report.findings.map((item, index) => (
-              <details key={`${index}-${item.location}`} className="min-w-0 border-b border-border pb-2">
+              <details
+                key={`${index}-${item.location}`}
+                className="min-w-0 border-b border-border pb-2"
+              >
                 <summary className="cursor-pointer break-words font-medium">
                   {priority[item.priority]} · {item.location}
                 </summary>
                 <div className="mt-2 space-y-2 break-words">
                   <p>{item.observation}</p>
-                  <p><strong>Основание</strong> {item.evidence}</p>
-                  <p><strong>Исправление</strong> {item.suggested_fix}</p>
+                  <p>
+                    <strong>Основание</strong> {item.evidence}
+                  </p>
+                  <p>
+                    <strong>Исправление</strong> {item.suggested_fix}
+                  </p>
                 </div>
               </details>
             ))}

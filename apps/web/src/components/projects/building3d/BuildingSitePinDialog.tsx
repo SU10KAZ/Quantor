@@ -56,7 +56,10 @@ export const BuildingSitePinDialog: FC<IBuildingSitePinDialogProps> = ({
   onCreated,
 }) => {
   const sourceFloors = useMemo(() => sourceFloorsOf(floors, group.key), [floors, group.key]);
-  const target = useMemo(() => targetFloorsOf(floors, groups, group.key), [floors, groups, group.key]);
+  const target = useMemo(
+    () => targetFloorsOf(floors, groups, group.key),
+    [floors, groups, group.key],
+  );
   const [sourceKey, setSourceKey] = useState(() => {
     const first = sourceFloors[0];
     return first === undefined ? '' : floorKey(first);
@@ -74,7 +77,9 @@ export const BuildingSitePinDialog: FC<IBuildingSitePinDialogProps> = ({
       ? null
       : buildSitePinBody(sourceFloor, targetFloor, sourcePoints, targetPoints, note);
   const hint =
-    isComplete(sourcePoints) && isComplete(targetPoints) ? pinHint(sourcePoints, targetPoints) : null;
+    isComplete(sourcePoints) && isComplete(targetPoints)
+      ? pinHint(sourcePoints, targetPoints)
+      : null;
 
   const submit = (): void => {
     if (body === null) return;
@@ -145,26 +150,29 @@ export const BuildingSitePinDialog: FC<IBuildingSitePinDialogProps> = ({
             />
           </div>
 
-          <div aria-label="Предварительная проверка" className="flex flex-col gap-[var(--s-2)] text-sm">
+          <div
+            aria-label="Предварительная проверка"
+            className="flex flex-col gap-[var(--s-2)] text-sm"
+          >
             {hint === null ? (
               <p className="text-muted">Поставьте по две точки на каждом плане.</p>
             ) : (
               <>
                 <p>
                   Предварительно: отрезок 1-2 на корпусе {meters(hint.sourceMm)}, на площадке{' '}
-                  {meters(hint.targetMm)}, расхождение {formatPercent(hint.mismatch)}. Поворот, сдвиг и невязку
-                  посчитает сервер.
+                  {meters(hint.targetMm)}, расхождение {formatPercent(hint.mismatch)}. Поворот,
+                  сдвиг и невязку посчитает сервер.
                 </p>
                 {hint.shortBaseline && (
                   <p role="alert" className="text-warning">
-                    База короче {SITE_PIN_MIN_BASELINE_MM / 1000} м: угол получится неточным, сервер такую
-                    привязку не примет. Возьмите точки подальше друг от друга.
+                    База короче {SITE_PIN_MIN_BASELINE_MM / 1000} м: угол получится неточным, сервер
+                    такую привязку не примет. Возьмите точки подальше друг от друга.
                   </p>
                 )}
                 {hint.mismatchTooBig && (
                   <p role="alert" className="text-warning">
-                    Отрезки различаются больше чем на {formatPercent(SITE_PIN_MAX_MISMATCH)}: проверьте, что точки
-                    указаны одни и те же, а масштаб листов верный.
+                    Отрезки различаются больше чем на {formatPercent(SITE_PIN_MAX_MISMATCH)}:
+                    проверьте, что точки указаны одни и те же, а масштаб листов верный.
                   </p>
                 )}
               </>

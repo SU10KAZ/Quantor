@@ -13,12 +13,20 @@ const floor = (patch: Partial<CadBuilding3dFloorRead>): CadBuilding3dFloorRead =
     group_key: 'k1',
     group_label: 'К1',
     base_z_mm: 0,
-    outline: [[0, 0], [10000, 0], [10000, 5000], [0, 5000]],
+    outline: [
+      [0, 0],
+      [10000, 0],
+      [10000, 5000],
+      [0, 5000],
+    ],
     walls: [],
     ...patch,
   }) as CadBuilding3dFloorRead;
 
-const group = (key: string, placement: CadBuilding3dGroupRead['placement']): CadBuilding3dGroupRead =>
+const group = (
+  key: string,
+  placement: CadBuilding3dGroupRead['placement'],
+): CadBuilding3dGroupRead =>
   ({ key, label: key.toUpperCase(), placement }) as CadBuilding3dGroupRead;
 
 describe('этажи диалога привязки', () => {
@@ -36,18 +44,56 @@ describe('этажи диалога привязки', () => {
   it('площадка: поставленные здания, кроме своего; по умолчанию - самый большой этаж базового', () => {
     const floors = [
       floor({ job_id: 'own', group_key: 'k1', page_index: 1 }),
-      floor({ job_id: 'small', group_key: 'base', page_index: 2, outline: [[0, 0], [1000, 0], [1000, 1000], [0, 1000]] }),
-      floor({ job_id: 'big', group_key: 'base', page_index: 3, outline: [[0, 0], [50000, 0], [50000, 20000], [0, 20000]] }),
-      floor({ job_id: 'huge-other', group_key: 'axes', page_index: 4, outline: [[0, 0], [90000, 0], [90000, 90000], [0, 90000]] }),
+      floor({
+        job_id: 'small',
+        group_key: 'base',
+        page_index: 2,
+        outline: [
+          [0, 0],
+          [1000, 0],
+          [1000, 1000],
+          [0, 1000],
+        ],
+      }),
+      floor({
+        job_id: 'big',
+        group_key: 'base',
+        page_index: 3,
+        outline: [
+          [0, 0],
+          [50000, 0],
+          [50000, 20000],
+          [0, 20000],
+        ],
+      }),
+      floor({
+        job_id: 'huge-other',
+        group_key: 'axes',
+        page_index: 4,
+        outline: [
+          [0, 0],
+          [90000, 0],
+          [90000, 90000],
+          [0, 90000],
+        ],
+      }),
       floor({ job_id: 'lost', group_key: 'lost', page_index: 5 }),
     ];
-    const groups = [group('k1', 'none'), group('base', 'reference'), group('axes', 'axes'), group('lost', 'none')];
+    const groups = [
+      group('k1', 'none'),
+      group('base', 'reference'),
+      group('axes', 'axes'),
+      group('lost', 'none'),
+    ];
     const result = targetFloorsOf(floors, groups, 'k1');
     expect(result.floors.map((item) => item.job_id).sort()).toEqual(['big', 'huge-other', 'small']);
     expect(result.defaultKey).toBe('big:3:0');
   });
 
   it('нет поставленных зданий - предлагать нечего', () => {
-    expect(targetFloorsOf([floor({})], [group('k1', 'none')], 'k1')).toEqual({ floors: [], defaultKey: null });
+    expect(targetFloorsOf([floor({})], [group('k1', 'none')], 'k1')).toEqual({
+      floors: [],
+      defaultKey: null,
+    });
   });
 });

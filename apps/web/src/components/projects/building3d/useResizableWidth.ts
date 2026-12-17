@@ -15,7 +15,9 @@ export const clampWidth = (value: number, min: number, max: number, fallback: nu
 const readStored = (key: string, options: IResizableWidthOptions): number => {
   try {
     const raw = window.localStorage.getItem(key);
-    return raw === null ? options.initial : clampWidth(Number(raw), options.min, options.max, options.initial);
+    return raw === null
+      ? options.initial
+      : clampWidth(Number(raw), options.min, options.max, options.initial);
   } catch {
     // Хранилище закрыто (приватный режим, запрет): ширина по умолчанию.
     return options.initial;

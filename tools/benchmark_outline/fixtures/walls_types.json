@@ -1,430 +1,268 @@
 {
- "schema": "synthetic.types.v1",
- "generator": "synthetic.types.v1",
- "units": "mm",
- "legend": {
-  "heading_found": true,
-  "masonry": {
-   "80": {
-    "code": "gypsum_tongue_groove",
-    "thickness_mm": 80
-   },
-   "190": {
-    "code": "expanded_clay_block",
-    "thickness_mm": 190
-   }
+  "schema": "synthetic.types.v1",
+  "generator": "synthetic.types.v1",
+  "units": "mm",
+  "legend": {
+    "heading_found": true,
+    "masonry": {
+      "80": {
+        "code": "gypsum_tongue_groove",
+        "thickness_mm": 80
+      },
+      "190": {
+        "code": "expanded_clay_block",
+        "thickness_mm": 190
+      }
+    },
+    "monolith": {
+      "code": "monolith_concrete",
+      "thickness_mm": null
+    }
   },
-  "monolith": {
-   "code": "monolith_concrete",
-   "thickness_mm": null
-  }
- },
- "constructions": [
-  {
-   "id": "M1",
-   "kind": "monolith_wall",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      0
-     ],
-     [
-      4000,
-      0
-     ],
-     [
-      4000,
-      200
-     ],
-     [
-      0,
-      200
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 800000.0,
-   "thickness_nominal_mm": 200.0,
-   "length_axis_mm": 4000.0,
-   "material_hint": {
-    "value": "monolith_concrete",
-    "source": "legend",
-    "status": "matched"
-   }
-  },
-  {
-   "id": "P1",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      1000
-     ],
-     [
-      2000,
-      1000
-     ],
-     [
-      2000,
-      1200
-     ],
-     [
-      0,
-      1200
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 400000.0,
-   "thickness_nominal_mm": 190.0,
-   "length_axis_mm": 2000.0,
-   "material_hint": {
-    "value": "expanded_clay_block",
-    "source": "legend",
-    "status": "matched"
-   }
-  },
-  {
-   "id": "G1",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      2000
-     ],
-     [
-      3000,
-      2000
-     ],
-     [
-      3000,
-      2080
-     ],
-     [
-      0,
-      2080
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 240000.0,
-   "thickness_nominal_mm": 80.0,
-   "length_axis_mm": 3000.0,
-   "material_hint": {
-    "value": "gypsum_tongue_groove",
-    "source": "legend",
-    "status": "matched"
-   }
-  },
-  {
-   "id": "G2",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      3000
-     ],
-     [
-      1000,
-      3000
-     ],
-     [
-      1000,
-      3080
-     ],
-     [
-      0,
-      3080
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 80000.0,
-   "thickness_nominal_mm": 80.0,
-   "length_axis_mm": 1000.0,
-   "material_hint": {
-    "value": "gypsum_tongue_groove",
-    "source": "legend",
-    "status": "matched"
-   }
-  },
-  {
-   "id": "X1",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      4000
-     ],
-     [
-      500,
-      4000
-     ],
-     [
-      500,
-      4120
-     ],
-     [
-      0,
-      4120
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 60000.0,
-   "thickness_nominal_mm": 120.0,
-   "length_axis_mm": 500.0,
-   "material_hint": {
-    "value": null,
-    "source": "legend",
-    "status": "not_in_legend"
-   }
-  },
-  {
-   "id": "X2",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      5000
-     ],
-     [
-      400,
-      5000
-     ],
-     [
-      400,
-      5100
-     ],
-     [
-      0,
-      5100
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 40000.0,
-   "thickness_nominal_mm": null,
-   "length_axis_mm": 400.0,
-   "material_hint": {
-    "value": null,
-    "source": "legend",
-    "status": "not_in_legend"
-   }
-  }
- ],
- "frame_partitions": [],
- "glazing": [],
- "insulation": [
-  {
-   "id": "I1",
-   "kind": "insulation",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      7000
-     ],
-     [
-      1000,
-      7000
-     ],
-     [
-      1000,
-      7100
-     ],
-     [
-      0,
-      7100
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 100000.0,
-   "length_mm": 1000.0
-  }
- ],
- "ai_rejected": [
-  {
-   "id": "R1",
-   "kind": "masonry",
-   "polygon": {
-    "shell": [
-     [
-      0,
-      8000
-     ],
-     [
-      1000,
-      8000
-     ],
-     [
-      1000,
-      8080
-     ],
-     [
-      0,
-      8080
-     ]
-    ],
-    "holes": []
-   },
-   "area_plan_mm2": 80000.0,
-   "thickness_nominal_mm": 80.0,
-   "length_axis_mm": 1000.0,
-   "material_hint": {
-    "value": null,
-    "source": "legend",
-    "status": "not_in_legend"
-   }
-  }
- ],
- "openings": [
-  {
-   "id": "D1",
-   "kind": "door",
-   "status": "ok",
-   "width_mm": 800.0,
-   "center": [
-    1000,
-    500
-   ],
-   "leaf": [
-    [
-     600,
-     1080
-    ],
-    [
-     1400,
-     1080
-    ],
-    [
-     1400,
-     1120
-    ],
-    [
-     600,
-     1120
+  "constructions": [
+    {
+      "id": "M1",
+      "kind": "monolith_wall",
+      "polygon": {
+        "shell": [
+          [0, 0],
+          [4000, 0],
+          [4000, 200],
+          [0, 200]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 800000.0,
+      "thickness_nominal_mm": 200.0,
+      "length_axis_mm": 4000.0,
+      "material_hint": {
+        "value": "monolith_concrete",
+        "source": "legend",
+        "status": "matched"
+      }
+    },
+    {
+      "id": "P1",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 1000],
+          [2000, 1000],
+          [2000, 1200],
+          [0, 1200]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 400000.0,
+      "thickness_nominal_mm": 190.0,
+      "length_axis_mm": 2000.0,
+      "material_hint": {
+        "value": "expanded_clay_block",
+        "source": "legend",
+        "status": "matched"
+      }
+    },
+    {
+      "id": "G1",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 2000],
+          [3000, 2000],
+          [3000, 2080],
+          [0, 2080]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 240000.0,
+      "thickness_nominal_mm": 80.0,
+      "length_axis_mm": 3000.0,
+      "material_hint": {
+        "value": "gypsum_tongue_groove",
+        "source": "legend",
+        "status": "matched"
+      }
+    },
+    {
+      "id": "G2",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 3000],
+          [1000, 3000],
+          [1000, 3080],
+          [0, 3080]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 80000.0,
+      "thickness_nominal_mm": 80.0,
+      "length_axis_mm": 1000.0,
+      "material_hint": {
+        "value": "gypsum_tongue_groove",
+        "source": "legend",
+        "status": "matched"
+      }
+    },
+    {
+      "id": "X1",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 4000],
+          [500, 4000],
+          [500, 4120],
+          [0, 4120]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 60000.0,
+      "thickness_nominal_mm": 120.0,
+      "length_axis_mm": 500.0,
+      "material_hint": {
+        "value": null,
+        "source": "legend",
+        "status": "not_in_legend"
+      }
+    },
+    {
+      "id": "X2",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 5000],
+          [400, 5000],
+          [400, 5100],
+          [0, 5100]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 40000.0,
+      "thickness_nominal_mm": null,
+      "length_axis_mm": 400.0,
+      "material_hint": {
+        "value": null,
+        "source": "legend",
+        "status": "not_in_legend"
+      }
+    }
+  ],
+  "frame_partitions": [],
+  "glazing": [],
+  "insulation": [
+    {
+      "id": "I1",
+      "kind": "insulation",
+      "polygon": {
+        "shell": [
+          [0, 7000],
+          [1000, 7000],
+          [1000, 7100],
+          [0, 7100]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 100000.0,
+      "length_mm": 1000.0
+    }
+  ],
+  "ai_rejected": [
+    {
+      "id": "R1",
+      "kind": "masonry",
+      "polygon": {
+        "shell": [
+          [0, 8000],
+          [1000, 8000],
+          [1000, 8080],
+          [0, 8080]
+        ],
+        "holes": []
+      },
+      "area_plan_mm2": 80000.0,
+      "thickness_nominal_mm": 80.0,
+      "length_axis_mm": 1000.0,
+      "material_hint": {
+        "value": null,
+        "source": "legend",
+        "status": "not_in_legend"
+      }
+    }
+  ],
+  "openings": [
+    {
+      "id": "D1",
+      "kind": "door",
+      "status": "ok",
+      "width_mm": 800.0,
+      "center": [1000, 500],
+      "leaf": [
+        [600, 1080],
+        [1400, 1080],
+        [1400, 1120],
+        [600, 1120]
+      ]
+    },
+    {
+      "id": "D2",
+      "kind": "door",
+      "status": "ok",
+      "width_mm": 900.0,
+      "center": [3000, 500],
+      "leaf": [
+        [2600, 1080],
+        [3400, 1080],
+        [3400, 1120],
+        [2600, 1120]
+      ]
+    },
+    {
+      "id": "D3",
+      "kind": "door",
+      "status": "no_data",
+      "width_mm": 750.0,
+      "center": [5000, 2000]
+    },
+    {
+      "id": "D4",
+      "kind": "door",
+      "status": "ok",
+      "width_mm": 800.0,
+      "center": [7000, 500],
+      "leaf": [
+        [6600, 1080],
+        [7400, 1080],
+        [7400, 1120],
+        [6600, 1120]
+      ]
+    },
+    {
+      "id": "D5",
+      "kind": "door",
+      "status": "ok",
+      "width_mm": 800.0,
+      "center": [11000, 1300],
+      "leaf": [
+        [10600, 1880],
+        [11400, 1880],
+        [11400, 1920],
+        [10600, 1920]
+      ]
+    },
+    {
+      "id": "G1",
+      "kind": "gap",
+      "center": [500, 500]
+    }
+  ],
+  "slab": {},
+  "slab_holes": [],
+  "checks": {
+    "warnings": [
+      {
+        "code": "door_without_gap",
+        "message": "дверь D3: разрыв стены не найден, перемычка и полотно не построены"
+      }
     ]
-   ]
-  },
-  {
-   "id": "D2",
-   "kind": "door",
-   "status": "ok",
-   "width_mm": 900.0,
-   "center": [
-    3000,
-    500
-   ],
-   "leaf": [
-    [
-     2600,
-     1080
-    ],
-    [
-     3400,
-     1080
-    ],
-    [
-     3400,
-     1120
-    ],
-    [
-     2600,
-     1120
-    ]
-   ]
-  },
-  {
-   "id": "D3",
-   "kind": "door",
-   "status": "no_data",
-   "width_mm": 750.0,
-   "center": [
-    5000,
-    2000
-   ]
-  },
-  {
-   "id": "D4",
-   "kind": "door",
-   "status": "ok",
-   "width_mm": 800.0,
-   "center": [
-    7000,
-    500
-   ],
-   "leaf": [
-    [
-     6600,
-     1080
-    ],
-    [
-     7400,
-     1080
-    ],
-    [
-     7400,
-     1120
-    ],
-    [
-     6600,
-     1120
-    ]
-   ]
-  },
-  {
-   "id": "D5",
-   "kind": "door",
-   "status": "ok",
-   "width_mm": 800.0,
-   "center": [
-    11000,
-    1300
-   ],
-   "leaf": [
-    [
-     10600,
-     1880
-    ],
-    [
-     11400,
-     1880
-    ],
-    [
-     11400,
-     1920
-    ],
-    [
-     10600,
-     1920
-    ]
-   ]
-  },
-  {
-   "id": "G1",
-   "kind": "gap",
-   "center": [
-    500,
-    500
-   ]
   }
- ],
- "slab": {},
- "slab_holes": [],
- "checks": {
-  "warnings": [
-   {
-    "code": "door_without_gap",
-    "message": "дверь D3: разрыв стены не найден, перемычка и полотно не построены"
-   }
-  ]
- }
 }

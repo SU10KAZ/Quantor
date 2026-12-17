@@ -46,7 +46,9 @@ export const CadMepRouteList: FC<ICadMepRouteListProps> = ({ routeJobs, selected
                   Одобрение вида отозвано
                 </StatusBadge>
               )}
-              {route.error_code && <span className="mono text-xs text-danger">{route.error_code}</span>}
+              {route.error_code && (
+                <span className="mono text-xs text-danger">{route.error_code}</span>
+              )}
             </span>
             <span className="text-xs text-muted [overflow-wrap:anywhere]">
               {formatTime(route.created_at)}

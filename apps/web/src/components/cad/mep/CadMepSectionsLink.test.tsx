@@ -49,7 +49,15 @@ const read = (over: Partial<SectionsRead> = {}): SectionsRead => ({
   levels: [level('a', 'accepted'), level('b', 'candidate'), level('c', 'rejected')],
   issues: [],
   pages: [
-    { page_index: 3, title: 'Разрез 1-1', corps: '9', section: '3', cuts: ['1-1'], page_size_pt: [10, 10], rotation: 0 },
+    {
+      page_index: 3,
+      title: 'Разрез 1-1',
+      corps: '9',
+      section: '3',
+      cuts: ['1-1'],
+      page_size_pt: [10, 10],
+      rotation: 0,
+    },
   ],
   ...over,
 });

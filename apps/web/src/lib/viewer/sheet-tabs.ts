@@ -30,7 +30,11 @@ export const openSheetTabs = (tabs: readonly number[], active: number | null): n
  * Переход на лист в той же вкладке: уже открытый лист просто становится активным, иначе
  * он занимает место активной вкладки.
  */
-export const replaceSheetTab = (tabs: readonly number[], active: number, next: number): number[] => {
+export const replaceSheetTab = (
+  tabs: readonly number[],
+  active: number,
+  next: number,
+): number[] => {
   const open = openSheetTabs(tabs, active);
   if (open.includes(next)) return open;
   return open.map((value) => (value === active ? next : value));

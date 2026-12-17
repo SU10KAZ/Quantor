@@ -46,11 +46,21 @@ describe('черновик параметров', () => {
   });
 
   it('draftOf возвращает то, что сохранено', () => {
-    const draft = draftOf({ material: 'brick_solid', joint_mm: 10, note: 'х', count_openings: false });
+    const draft = draftOf({
+      material: 'brick_solid',
+      joint_mm: 10,
+      note: 'х',
+      count_openings: false,
+    });
     expect(draft.material).toBe('brick_solid');
     expect(draft.numbers.joint_mm).toBe('10');
     expect(draft.count_openings).toBe(false);
-    expect(samePropsDraft(draft, draftOf({ material: 'brick_solid', joint_mm: 10, note: 'х', count_openings: false }))).toBe(true);
+    expect(
+      samePropsDraft(
+        draft,
+        draftOf({ material: 'brick_solid', joint_mm: 10, note: 'х', count_openings: false }),
+      ),
+    ).toBe(true);
     expect(samePropsDraft(draft, blank)).toBe(false);
   });
 });
@@ -62,7 +72,10 @@ describe('патч «применить ко всем»', () => {
 
   it('только заполненные поля; признак надпроёмных частей - когда он изменён', () => {
     const draft = { ...blank, purpose: 'interior', count_openings: false };
-    expect(patchOfDraft(draft, blank).props).toEqual({ purpose: 'interior', count_openings: false });
+    expect(patchOfDraft(draft, blank).props).toEqual({
+      purpose: 'interior',
+      count_openings: false,
+    });
     expect(patchOfDraft({ ...blank, purpose: 'mop' }, blank).props).toEqual({ purpose: 'mop' });
   });
 });

@@ -43,7 +43,8 @@ export const floorHeightError = (text: string): string | null => {
 };
 
 /** Число из поля: пусто - `null` («по документации»); неверное сюда не доходит (см. проверки). */
-export const optionalMm = (text: string): number | null => (text.trim() === '' ? null : parseMm(text));
+export const optionalMm = (text: string): number | null =>
+  text.trim() === '' ? null : parseMm(text);
 
 /** Замечания ещё не прочитаны (`null`) - действие отложено; открытые - блокируют. */
 export const openRemarksBlock = (openRemarks: number | null): string | null => {
@@ -82,7 +83,11 @@ export interface IRecomputeState {
 }
 
 /** «Пересчитать»: в работе, приняты или одобрение отозвано - нельзя; иначе доступно. */
-export const recomputeBlock = ({ status, accepted, approvalRevoked }: IRecomputeState): string | null => {
+export const recomputeBlock = ({
+  status,
+  accepted,
+  approvalRevoked,
+}: IRecomputeState): string | null => {
   if (status === 'queued' || status === 'running') return 'Трассы считаются: дождитесь результата.';
   if (status !== 'succeeded' && status !== 'failed') return 'Задание отменено.';
   if (accepted) return 'Трассы приняты: сначала отзовите принятие.';

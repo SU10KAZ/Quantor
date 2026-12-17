@@ -42,7 +42,10 @@ const mount = (hidden: string[], patch: { tenderParam?: string | null; shown?: b
 };
 
 beforeEach(() => {
-  state.layers = [layer(), layer({ calc_id: 'c2', version_id: 'v2', title: 'Вентиляция', system: 'ventilation' })];
+  state.layers = [
+    layer(),
+    layer({ calc_id: 'c2', version_id: 'v2', title: 'Вентиляция', system: 'ventilation' }),
+  ];
 });
 
 describe('слой «Расчёты» на плане', () => {

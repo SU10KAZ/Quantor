@@ -52,7 +52,10 @@ export const SitePinPlanPanel: FC<ISitePinPlanPanelProps> = ({
 }) => {
   const [armed, setArmed] = useState<PinSlot | null>(null);
   const [fitSeq, setFitSeq] = useState(0);
-  const floor = useMemo(() => floors.find((item) => floorKey(item) === floorValue) ?? null, [floors, floorValue]);
+  const floor = useMemo(
+    () => floors.find((item) => floorKey(item) === floorValue) ?? null,
+    [floors, floorValue],
+  );
   const plan = useMemo(() => (floor === null ? null : buildSitePlan(floor)), [floor]);
   const selectId = `site-pin-floor-${title}`;
 
@@ -81,7 +84,10 @@ export const SitePinPlanPanel: FC<ISitePinPlanPanelProps> = ({
             </option>
           ))}
         </select>
-        <Button className="min-h-[44px] flex-none md:min-h-8" onClick={() => setFitSeq((value) => value + 1)}>
+        <Button
+          className="min-h-[44px] flex-none md:min-h-8"
+          onClick={() => setFitSeq((value) => value + 1)}
+        >
           Вписать
         </Button>
       </div>
@@ -109,10 +115,15 @@ export const SitePinPlanPanel: FC<ISitePinPlanPanelProps> = ({
             onClick={() => setArmed((value) => (value === slot ? null : slot))}
             className={cx(
               SLOT_BUTTON,
-              armed === slot ? 'border-accent bg-bg text-accent' : 'border-border-control text-text',
+              armed === slot
+                ? 'border-accent bg-bg text-accent'
+                : 'border-border-control text-text',
             )}
           >
-            <span aria-hidden="true" className={cx('inline-block size-3 rounded-full', SLOT_DOT[slot])} />
+            <span
+              aria-hidden="true"
+              className={cx('inline-block size-3 rounded-full', SLOT_DOT[slot])}
+            />
             Точка {slot + 1}
             <span className="text-xs text-muted">{points[slot] === null ? 'нет' : 'есть'}</span>
           </button>

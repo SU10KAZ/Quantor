@@ -6,11 +6,7 @@ import { useCadRemarks, type IRemarkDraft } from '@/components/cad/viewer/useCad
 import type { BboxPt, IRemarkBinding } from '@/lib/cad/remarks';
 import type { IRemarkMark } from '@/lib/cad/remarks-painter';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
-import {
-  IDLE_REMARK_BINDING,
-  WORKSPACE_DRAFT_ID,
-  workspaceMarks,
-} from '@/lib/cad/workspace-cad';
+import { IDLE_REMARK_BINDING, WORKSPACE_DRAFT_ID, workspaceMarks } from '@/lib/cad/workspace-cad';
 import type { Camera, Viewport } from '@/lib/viewer/camera';
 
 import type { IWorkspaceCadRemarks } from './types';
@@ -133,8 +129,6 @@ export const useWorkspaceCadRemarks = ({
     capturing: markingOn && pageSize !== null,
     onDrawn,
     layers:
-      store.remarks.length > 0
-        ? { visible: marksVisible, onVisibleChange: setMarksVisible }
-        : null,
+      store.remarks.length > 0 ? { visible: marksVisible, onVisibleChange: setMarksVisible } : null,
   };
 };

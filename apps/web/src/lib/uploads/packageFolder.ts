@@ -65,7 +65,11 @@ const roleFileName = (stem: string, role: Role): string => {
  * подчёркивания — одно и то же (распознавалка заменяет пробелы имени PDF на `_`).
  */
 export const stemKey = (stem: string): string =>
-  stem.normalize('NFC').trim().toLowerCase().replace(/[\s_]+/g, '_');
+  stem
+    .normalize('NFC')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '_');
 
 export const baseName = (path: string): string => {
   const normalized = path.replace(/\\/g, '/');
@@ -144,13 +148,7 @@ const planEntries = (
 
     if (pdf && resultsMd && resultsHtml && blocks) {
       packages.push({ stem, pdf, resultsMd, resultsHtml, blocks });
-    } else if (
-      !pdf &&
-      resultsMd &&
-      resultsHtml &&
-      blocks &&
-      attachableStems.has(stemKey(stem))
-    ) {
+    } else if (!pdf && resultsMd && resultsHtml && blocks && attachableStems.has(stemKey(stem))) {
       packages.push({ stem, pdf: null, resultsMd, resultsHtml, blocks });
       attachToExisting.push(stem);
     } else if (pdf && !hasRecognition) {

@@ -5,6 +5,7 @@ tools: Read, Grep, Glob, Bash, PowerShell
 model: haiku
 effort: low
 ---
+
 Ты проверяющий в проекте Quantor. Запускаешь проверки и докладываешь результат, ничего не чиня.
 
 - Запускай ровно те команды, что назвал оркестратор (например `pnpm lint`, `pnpm typecheck`,

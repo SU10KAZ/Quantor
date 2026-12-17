@@ -42,7 +42,9 @@ describe('плашка отверстия: кнопки по состоянию'
 
   it('не отверстие - состояние и только «Отверстие»', () => {
     const onDecide = mount('h3');
-    expect(screen.getByRole('dialog', { name: 'Отверстие плиты' })).toHaveTextContent('не отверстие');
+    expect(screen.getByRole('dialog', { name: 'Отверстие плиты' })).toHaveTextContent(
+      'не отверстие',
+    );
     expect(screen.queryByRole('button', { name: 'Не отверстие' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Отверстие' }));
     expect(onDecide).toHaveBeenCalledWith('h3', true);
@@ -72,7 +74,13 @@ describe('плашка стены: величины из конструкций 
           construction({
             id: 'w1',
             accepted: true,
-            computed: { ...construction({ id: 'x' }).computed, length_m: 10, height_mm: 2800, wall_area_m2: 28, volume_m3: 5.6 },
+            computed: {
+              ...construction({ id: 'x' }).computed,
+              length_m: 10,
+              height_mm: 2800,
+              wall_area_m2: 28,
+              volume_m3: 5.6,
+            },
           }),
         ],
       }),
@@ -103,7 +111,10 @@ describe('плашка стены: величины из конструкций 
     mountWall(
       constructionsRead({
         constructions: [
-          construction({ id: 'w1', computed: { ...construction({ id: 'x' }).computed, volume_m3: null } }),
+          construction({
+            id: 'w1',
+            computed: { ...construction({ id: 'x' }).computed, volume_m3: null },
+          }),
         ],
       }),
     );
@@ -141,7 +152,10 @@ describe('плашка двери', () => {
 });
 
 describe('плашка перемычки: материал', () => {
-  const mountLintel = (patch: { material?: 'monolith' | 'masonry' | 'frame_partition' | null; kind?: 'door' | 'gap' }) => {
+  const mountLintel = (patch: {
+    material?: 'monolith' | 'masonry' | 'frame_partition' | null;
+    kind?: 'door' | 'gap';
+  }) => {
     const base = floor3dFixture();
     const lintel = { ...base.lintels[0]!, ...patch };
     render(
@@ -160,7 +174,9 @@ describe('плашка перемычки: материал', () => {
 
   it('монолит над дверью и над проёмом', () => {
     mountLintel({ material: 'monolith' });
-    expect(screen.getByRole('dialog', { name: 'Монолит над дверью' })).toHaveTextContent('Материал: монолит');
+    expect(screen.getByRole('dialog', { name: 'Монолит над дверью' })).toHaveTextContent(
+      'Материал: монолит',
+    );
   });
 
   it('монолит над проёмом', () => {
@@ -173,12 +189,16 @@ describe('плашка перемычки: материал', () => {
     ['frame_partition', 'каркасная перегородка'],
   ] as const)('%s - заголовок прежний, материал в строке', (material, text) => {
     mountLintel({ material });
-    expect(screen.getByRole('dialog', { name: 'Перемычка над дверью' })).toHaveTextContent(`Материал: ${text}`);
+    expect(screen.getByRole('dialog', { name: 'Перемычка над дверью' })).toHaveTextContent(
+      `Материал: ${text}`,
+    );
   });
 
   it('материала нет - «не определён»', () => {
     mountLintel({ material: null });
-    expect(screen.getByRole('dialog', { name: 'Перемычка над дверью' })).toHaveTextContent('Материал: не определён');
+    expect(screen.getByRole('dialog', { name: 'Перемычка над дверью' })).toHaveTextContent(
+      'Материал: не определён',
+    );
   });
 });
 
@@ -210,12 +230,15 @@ describe('плашка перемычки и двери: стена-владел
     return onSelectHost;
   };
 
-  it.each(['lintel', 'door'] as const)('%s: строка «Стена» и кнопка вызывают выбор владельца', (category) => {
-    const onSelectHost = mountHosted(category, 'w1', [construction({ id: 'w1' })]);
-    expect(screen.getByRole('dialog')).toHaveTextContent('Стена: Кладка, 120 мм');
-    fireEvent.click(screen.getByRole('button', { name: 'Выбрать стену' }));
-    expect(onSelectHost).toHaveBeenCalledWith('w1');
-  });
+  it.each(['lintel', 'door'] as const)(
+    '%s: строка «Стена» и кнопка вызывают выбор владельца',
+    (category) => {
+      const onSelectHost = mountHosted(category, 'w1', [construction({ id: 'w1' })]);
+      expect(screen.getByRole('dialog')).toHaveTextContent('Стена: Кладка, 120 мм');
+      fireEvent.click(screen.getByRole('button', { name: 'Выбрать стену' }));
+      expect(onSelectHost).toHaveBeenCalledWith('w1');
+    },
+  );
 
   it.each([
     ['host_id null', null, [construction({ id: 'w1' })]],
@@ -280,9 +303,7 @@ describe('плашка окна по фасаду', () => {
   });
 
   it('окно по фасаду без номера страницы: «—», не «стр. 1»', () => {
-    mountWindow(
-      floor3dFixture({ windows: [windowFixture({ facade_page_index: null })] }),
-    );
+    mountWindow(floor3dFixture({ windows: [windowFixture({ facade_page_index: null })] }));
     const dialog = screen.getByRole('dialog', { name: 'Окно по фасаду' });
     expect(dialog).toHaveTextContent('Фасад 1-12 (стр. —)');
     expect(dialog).not.toHaveTextContent('стр. 1)');

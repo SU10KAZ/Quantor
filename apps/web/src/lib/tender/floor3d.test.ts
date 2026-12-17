@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { element, layer, polyline } from './fixtures';
-import { elementOf, placementOf, polylineOf, tenderFloor3dInput, type ITenderPlacement } from './floor3d';
+import {
+  elementOf,
+  placementOf,
+  polylineOf,
+  tenderFloor3dInput,
+  type ITenderPlacement,
+} from './floor3d';
 import { sourceOf } from './geometry';
 import { tenderInfo } from './info';
 
@@ -28,7 +34,16 @@ describe('геометрия расчёта -> вход построителей
   });
 
   it('поворот этажа поворачивает вершины и ось, а у коробки меняет w и length', () => {
-    const point = polylineOf(polyline({ pts: [[1000, 0, 50], [2000, 0, 50]] }), SOURCE, TURNED);
+    const point = polylineOf(
+      polyline({
+        pts: [
+          [1000, 0, 50],
+          [2000, 0, 50],
+        ],
+      }),
+      SOURCE,
+      TURNED,
+    );
     expect(point.pts[0]?.[0]).toBeCloseTo(0);
     expect(point.pts[0]?.[1]).toBeCloseTo(1000);
     const box = elementOf(element({ axis: [1000, 0, 0] }), SOURCE, TURNED);
@@ -40,7 +55,16 @@ describe('геометрия расчёта -> вход построителей
 
   it('поворот идёт до сдвига: p = R(rotation_deg) · p_вида + offset_mm, z не меняется', () => {
     const placement: ITenderPlacement = { offsetMm: [5000, 7000], rotationDeg: 90 };
-    const converted = polylineOf(polyline({ pts: [[1000, 2000, 300], [3000, 0, 50]] }), SOURCE, placement);
+    const converted = polylineOf(
+      polyline({
+        pts: [
+          [1000, 2000, 300],
+          [3000, 0, 50],
+        ],
+      }),
+      SOURCE,
+      placement,
+    );
     // R(90): (x, y) -> (-y, x); потом + (5000, 7000).
     expect(converted.pts[0]?.[0]).toBeCloseTo(3000);
     expect(converted.pts[0]?.[1]).toBeCloseTo(8000);
@@ -67,7 +91,13 @@ describe('геометрия расчёта -> вход построителей
   it('вход собирается по нескольким расчётам: слой и токен цвета на расчёт', () => {
     const input = tenderFloor3dInput([
       layer(),
-      layer({ calc_id: 'c2', version_id: 'v2', system: 'ventilation', polylines: [polyline({ id: 'V' })], elements: [] }),
+      layer({
+        calc_id: 'c2',
+        version_id: 'v2',
+        system: 'ventilation',
+        polylines: [polyline({ id: 'V' })],
+        elements: [],
+      }),
     ]);
     expect(input.polylines.map((line) => line.layer)).toEqual(['tender:c1', 'tender:c2']);
     expect(input.elements).toHaveLength(1);

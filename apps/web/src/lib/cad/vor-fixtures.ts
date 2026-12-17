@@ -58,7 +58,12 @@ export const coverageGroup = (
 
 export const coverage = (patch: Partial<CadVorCoverageRead> = {}): CadVorCoverageRead => ({
   groups: [
-    coverageGroup({ group_key: 'masonry|120|', thickness_mm: 120, status: 'linked', items: [LINKED_ITEM] }),
+    coverageGroup({
+      group_key: 'masonry|120|',
+      thickness_mm: 120,
+      status: 'linked',
+      items: [LINKED_ITEM],
+    }),
     coverageGroup(),
   ],
   has_vor: true,

@@ -98,7 +98,12 @@ export const attachPivotOrbit = (options: IPivotOrbitOptions): { dispose: () => 
   // успело выставиться до обработчика OrbitControls (иначе он начнёт панораму по Shift).
   const onDown = (event: PointerEvent): void => {
     if (rotating) return;
-    if (event.pointerType !== 'mouse' || !event.shiftKey || (event.button !== 0 && event.button !== 1)) return;
+    if (
+      event.pointerType !== 'mouse' ||
+      !event.shiftKey ||
+      (event.button !== 0 && event.button !== 1)
+    )
+      return;
     const picked = pickPoint(event.clientX, event.clientY);
     pivot = picked ?? controls.target.clone();
     markerMaterial.color.set(markerColor());

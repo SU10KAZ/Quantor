@@ -29,12 +29,7 @@ const TAB_BASE =
  * Рамки, ширины и сворачивания у панели нет: она стоит в правой панели рабочей области, а её
  * ширину и свёртывание ведёт каркас рабочей области.
  */
-export const CadSidePanel: FC<ICadSidePanelProps> = ({
-  label,
-  tabs,
-  active,
-  onActiveChange,
-}) => {
+export const CadSidePanel: FC<ICadSidePanelProps> = ({ label, tabs, active, onActiveChange }) => {
   const [inner, setInner] = useState(tabs[0]?.id ?? '');
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const wanted = active ?? inner;

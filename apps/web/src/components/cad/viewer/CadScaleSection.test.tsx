@@ -41,7 +41,9 @@ describe('CadScaleSection', () => {
   });
 
   it('масштаб не подтверждён: контрольные цепочки раскрыты', () => {
-    render(<CadScaleSection scale={scale({ passed: false, hold_reasons: ['Проверьте калибровку'] })} />);
+    render(
+      <CadScaleSection scale={scale({ passed: false, hold_reasons: ['Проверьте калибровку'] })} />,
+    );
     expect(screen.getByText('Контрольные цепочки (2)').closest('details')).toHaveAttribute('open');
     expect(screen.getByRole('table')).toBeVisible();
   });

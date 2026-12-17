@@ -20,8 +20,9 @@ export const BuildingSitePinResult: FC<IBuildingSitePinResultProps> = ({ pin, on
     className="flex items-start justify-between gap-[var(--s-3)] px-[var(--s-4)] py-[var(--s-3)] text-sm"
   >
     <p className="min-w-0 [overflow-wrap:anywhere]">
-      Привязка принята: поворот {degrees(pin.rotation_deg)}, сдвиг {formatMm(pin.offset_x_mm, true)} /{' '}
-      {formatMm(pin.offset_y_mm, true)} мм, невязка {formatMm(pin.residual_mm)} мм (база {formatMm(pin.baseline_mm)} мм).
+      Привязка принята: поворот {degrees(pin.rotation_deg)}, сдвиг {formatMm(pin.offset_x_mm, true)}{' '}
+      / {formatMm(pin.offset_y_mm, true)} мм, невязка {formatMm(pin.residual_mm)} мм (база{' '}
+      {formatMm(pin.baseline_mm)} мм).
     </p>
     <Button className="min-h-[44px] flex-none md:min-h-8" onClick={onDismiss}>
       Скрыть

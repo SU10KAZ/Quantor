@@ -78,7 +78,10 @@ export const CadFacadesPage: FC<ICadFacadesPageProps> = ({
         </summary>
         <ul className="m-0 flex list-none flex-col gap-[var(--s-2)] p-0">
           {issues.map((issue, index) => (
-            <li key={`${issue.code}:${index}`} className="text-xs text-danger [overflow-wrap:anywhere]">
+            <li
+              key={`${issue.code}:${index}`}
+              className="text-xs text-danger [overflow-wrap:anywhere]"
+            >
               {issue.message}
             </li>
           ))}

@@ -18,14 +18,7 @@ export const MM_IN_M = 1000;
 export type Point2 = readonly [number, number];
 
 export type PrismCategory =
-  | 'slab'
-  | 'masonry'
-  | 'monolith'
-  | 'frame_partition'
-  | 'lintel'
-  | 'door'
-  | 'sill'
-  | 'glass';
+  'slab' | 'masonry' | 'monolith' | 'frame_partition' | 'lintel' | 'door' | 'sill' | 'glass';
 
 /** Части окна по фасаду (ADR-0048): подоконная часть и стекло; выбираются как одно окно. */
 export const isWindowPart = (category: PrismCategory | 'hole'): boolean =>
@@ -153,16 +146,22 @@ const cleanRing = (ring: Ring): Point2[] | null => {
 
 /** Контуры совпадают по числу точек и координатам. */
 const sameRing = (a: Ring, b: Ring): boolean =>
-  a.length === b.length && a.every((point, index) => point[0] === b[index]?.[0] && point[1] === b[index]?.[1]);
+  a.length === b.length &&
+  a.every((point, index) => point[0] === b[index]?.[0] && point[1] === b[index]?.[1]);
 
 /** Точка внутри кольца (чётно-нечётное правило, луч вправо). */
 const insideRing = ([x, y]: Point2, polygon: readonly Point2[]): boolean => {
   let inside = false;
-  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index, index += 1) {
+  for (
+    let index = 0, previous = polygon.length - 1;
+    index < polygon.length;
+    previous = index, index += 1
+  ) {
     const a = polygon[index];
     const b = polygon[previous];
     if (!a || !b) continue;
-    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0])
+      inside = !inside;
   }
   return inside;
 };
@@ -185,7 +184,9 @@ const bboxOfRings = (rings: readonly Ring[]): readonly [number, number, number, 
   return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null;
 };
 
-const validBbox = (bbox: readonly number[] | null): readonly [number, number, number, number] | null =>
+const validBbox = (
+  bbox: readonly number[] | null,
+): readonly [number, number, number, number] | null =>
   bbox !== null && bbox.length === 4 && bbox.every(Number.isFinite)
     ? [bbox[0] as number, bbox[1] as number, bbox[2] as number, bbox[3] as number]
     : null;
@@ -250,7 +251,9 @@ export const buildFloor3dPlan = (model: CadFloor3dRead): IFloor3dPlan => {
         const owner =
           extraParts.length === 0
             ? main
-            : [main, ...extraParts].find((part) => contour.some((point) => insideRing(point, part.shell)));
+            : [main, ...extraParts].find((part) =>
+                contour.some((point) => insideRing(point, part.shell)),
+              );
         owner?.holes.push(contour);
       }
       raw.push({
@@ -353,7 +356,10 @@ export const buildFloor3dPlan = (model: CadFloor3dRead): IFloor3dPlan => {
   const bbox =
     validBbox(model.bbox) ??
     bboxOfRings(
-      raw.flatMap((item) => [item.shell, ...(item.extraParts ?? []).map((part) => part.shell)]) as unknown as Ring[],
+      raw.flatMap((item) => [
+        item.shell,
+        ...(item.extraParts ?? []).map((part) => part.shell),
+      ]) as unknown as Ring[],
     );
   if (raw.length === 0 || bbox === null) {
     return {
@@ -418,9 +424,7 @@ export const buildFloor3dPlan = (model: CadFloor3dRead): IFloor3dPlan => {
   const disabledHoles = holeSpecs(allHoles.filter(({ hole }) => hole.state === 'disabled'));
 
   // «Плита сверху»: толщина та же, что у плиты этажа, лежит на верхе самых высоких стен.
-  const wallTops = prisms
-    .filter((item) => isWallCategory(item.category))
-    .map((item) => item.yTop);
+  const wallTops = prisms.filter((item) => isWallCategory(item.category)).map((item) => item.yTop);
   const slabCap =
     slab !== null && wallTops.length > 0
       ? {
@@ -513,23 +517,22 @@ const isSlabSelected = (ids: ReadonlySet<string>): boolean =>
  * панели - вся группа), и перемычки и двери этих стен (`hostId` в `ids`). Сами перемычки и двери
  * в общий выбор не входят: у них свои ключи, совпадение по `id` для них не берётся.
  */
-export const highlightsOf = (
-  plan: IFloor3dPlan,
-  ids: ReadonlySet<string>,
-): IFloor3dHighlight[] =>
+export const highlightsOf = (plan: IFloor3dPlan, ids: ReadonlySet<string>): IFloor3dHighlight[] =>
   ids.size === 0
     ? []
     : plan.prisms
-        .filter(
-          (item) =>
-            item.category === 'lintel' || item.category === 'door' || isWindowPart(item.category)
-              ? item.hostId != null && ids.has(item.hostId)
-              : item.category === 'slab'
-                ? isSlabSelected(ids)
-                : ids.has(item.id) && isWallCategory(item.category),
+        .filter((item) =>
+          item.category === 'lintel' || item.category === 'door' || isWindowPart(item.category)
+            ? item.hostId != null && ids.has(item.hostId)
+            : item.category === 'slab'
+              ? isSlabSelected(ids)
+              : ids.has(item.id) && isWallCategory(item.category),
         )
         .map((spec) => ({ kind: 'prism' as const, spec }));
 
 /** Метры с двумя знаками для отметок в карточке. */
 export const formatMeters = (valueMm: number): string =>
-  (valueMm / MM_IN_M).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  (valueMm / MM_IN_M).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });

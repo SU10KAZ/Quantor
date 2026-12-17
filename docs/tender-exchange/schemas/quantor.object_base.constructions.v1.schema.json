@@ -67,12 +67,7 @@
           "title": "Thickness Mm"
         }
       },
-      "required": [
-        "id",
-        "kind",
-        "shell",
-        "holes"
-      ],
+      "required": ["id", "kind", "shell", "holes"],
       "title": "ObjectBaseConstruction",
       "type": "object"
     },
@@ -130,12 +125,7 @@
           "type": "integer"
         }
       },
-      "required": [
-        "id",
-        "kind",
-        "width_mm",
-        "center"
-      ],
+      "required": ["id", "kind", "width_mm", "center"],
       "title": "ObjectBaseOpening",
       "type": "object"
     },
@@ -183,9 +173,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "shell"
-      ],
+      "required": ["shell"],
       "title": "ObjectBaseSlab",
       "type": "object"
     }
@@ -225,11 +213,7 @@
       "default": null
     }
   },
-  "required": [
-    "schema",
-    "constructions",
-    "openings"
-  ],
+  "required": ["schema", "constructions", "openings"],
   "title": "ObjectBaseConstructions",
   "type": "object"
 }

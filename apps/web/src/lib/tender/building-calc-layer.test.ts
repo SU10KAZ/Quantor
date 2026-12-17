@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 
 import { buildBuildingPlan, floorKey } from '@/lib/cad/building3d-geometry';
 
-import { buildBuildingCalcGroups, floorViewKey, floorsOfLayer, sceneShiftOf } from './building-calc-layer';
+import {
+  buildBuildingCalcGroups,
+  floorViewKey,
+  floorsOfLayer,
+  sceneShiftOf,
+} from './building-calc-layer';
 import { layer, polyline } from './fixtures';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): number[][] => [
@@ -63,7 +68,14 @@ describe('слой «Расчёты» в 3D здания', () => {
   it('геометрия встаёт на этаж: +offset_mm по плану, z + base_z_mm по высоте', () => {
     const plan = buildBuildingPlan([floor()]);
     if (!plan) throw new Error('нет плана');
-    const line = polyline({ shape: null, dn_mm: null, pts: [[1000, 2000, 300], [3000, 2000, 300]] });
+    const line = polyline({
+      shape: null,
+      dn_mm: null,
+      pts: [
+        [1000, 2000, 300],
+        [3000, 2000, 300],
+      ],
+    });
     const built = buildBuildingCalcGroups(plan, [
       { floorKey: floorKey(floor()), layer: layer({ polylines: [line], elements: [] }) },
     ]);
@@ -85,7 +97,14 @@ describe('слой «Расчёты» в 3D здания', () => {
     const turned = floor({ rotation_deg: 90 });
     const plan = buildBuildingPlan([turned]);
     if (!plan) throw new Error('нет плана');
-    const line = polyline({ shape: null, dn_mm: null, pts: [[1000, 2000, 300], [3000, 2000, 300]] });
+    const line = polyline({
+      shape: null,
+      dn_mm: null,
+      pts: [
+        [1000, 2000, 300],
+        [3000, 2000, 300],
+      ],
+    });
     const built = buildBuildingCalcGroups(plan, [
       { floorKey: floorKey(turned), layer: layer({ polylines: [line], elements: [] }) },
     ]);

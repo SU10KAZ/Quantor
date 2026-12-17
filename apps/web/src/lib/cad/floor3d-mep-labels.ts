@@ -64,7 +64,9 @@ export const TERMINAL_LABELS: Readonly<Record<string, string>> = {
   ac_inlet: 'Ввод фреона',
 };
 
-const ELEMENT_LABELS: Readonly<Record<string, { readonly labels: Readonly<Record<string, string>>; readonly fallback: string }>> = {
+const ELEMENT_LABELS: Readonly<
+  Record<string, { readonly labels: Readonly<Record<string, string>>; readonly fallback: string }>
+> = {
   fitting: { labels: FITTING_LABELS, fallback: 'Фасонина' },
   valve: { labels: VALVE_LABELS, fallback: 'Арматура' },
   sleeve: { labels: SLEEVE_LABELS, fallback: 'Гильза' },

@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildViewerPlan } from './building-viewer-geometry';
 import { readBuildingViewerColors } from './building-viewer-colors';
-import { createBuildingViewer, type IBuildingViewer, type IBuildingViewerOptions } from './building-viewer-scene';
+import {
+  createBuildingViewer,
+  type IBuildingViewer,
+  type IBuildingViewerOptions,
+} from './building-viewer-scene';
 
 // WebGL в jsdom нет: renderer подменяется заглушкой, камера, OrbitControls и луч - настоящие.
 vi.mock('three', async (importOriginal) => {
@@ -22,11 +26,14 @@ vi.mock('three', async (importOriginal) => {
 });
 
 const pointer = (type: string, x: number, y: number, buttons = 0): Event =>
-  Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons }), {
-    pointerId: 1,
-    pointerType: 'mouse',
-    isPrimary: true,
-  });
+  Object.assign(
+    new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons }),
+    {
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    },
+  );
 
 const rect = (x0: number, y0: number, x1: number, y1: number): number[][] => [
   [x0, y0],

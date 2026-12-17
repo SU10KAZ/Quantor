@@ -112,23 +112,24 @@ const PersonIcon: FC = () => (
 );
 
 const progressOf = (step: IPipelineStep): string | null =>
-  step.state === 'running' && step.detail !== null && step.detail.endsWith('%') ? step.detail : null;
+  step.state === 'running' && step.detail !== null && step.detail.endsWith('%')
+    ? step.detail
+    : null;
 
 const titleOf = (step: IPipelineStep): string =>
   `${step.label}: ${PIPELINE_STATE_WORDS[step.state]}${step.detail ? ` · ${step.detail}` : ''}`;
 
 export const PipelineStepper: FC<IPipelineStepperProps> = ({ steps, size = 'md' }) => {
-  const track = steps.filter((step) => (MAIN_STEP_KEYS as readonly PipelineStepKey[]).includes(step.key));
+  const track = steps.filter((step) =>
+    (MAIN_STEP_KEYS as readonly PipelineStepKey[]).includes(step.key),
+  );
   const current = track.find((step) => !isFinished(step.state)) ?? null;
   const nodeSize = size === 'sm' ? 'size-5' : 'size-6';
   const rowHeight = size === 'sm' ? 'h-5' : 'h-6';
 
   return (
     <div className="@container w-full">
-      <ol
-        className="m-0 grid list-none grid-cols-6 gap-0 p-0"
-        aria-label="Шаги конвейера"
-      >
+      <ol className="m-0 grid list-none grid-cols-6 gap-0 p-0" aria-label="Шаги конвейера">
         {track.map((step, index) => {
           const previous = index > 0 ? track[index - 1] : null;
           const filled = previous !== null && previous !== undefined && isFinished(previous.state);
@@ -177,7 +178,9 @@ export const PipelineStepper: FC<IPipelineStepperProps> = ({ steps, size = 'md' 
           className="m-0 mt-1 hidden text-center text-[11px] leading-tight font-semibold @max-[399px]:block"
         >
           {current.label}
-          {current.detail ? <span className="font-normal text-muted"> · {current.detail}</span> : null}
+          {current.detail ? (
+            <span className="font-normal text-muted"> · {current.detail}</span>
+          ) : null}
         </p>
       )}
     </div>

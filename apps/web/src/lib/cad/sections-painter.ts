@@ -35,7 +35,12 @@ export interface ISectionPaintData {
 /** Цвета по токенам чернил листа (вне темы): принят - зелёный, кандидат - синий, отклонён - серый. */
 export const readSectionColors = (): ISectionColors => {
   if (typeof window === 'undefined') {
-    return { accepted: 'CanvasText', candidate: 'CanvasText', rejected: 'CanvasText', danger: 'CanvasText' };
+    return {
+      accepted: 'CanvasText',
+      candidate: 'CanvasText',
+      rejected: 'CanvasText',
+      danger: 'CanvasText',
+    };
   }
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => style.getPropertyValue(name).trim() || 'CanvasText';
@@ -126,7 +131,8 @@ const drawLevel = (
   draw(level.markup.upper_mark, (box) => stroke(context, box, color, width, dash));
   draw(level.markup.lower_mark, (box) => stroke(context, box, color, width, dash));
   for (const dim of level.markup.dims) {
-    const style = dim.role === 'clear' ? [] : dim.role === 'structure' ? STRUCTURE_DASH : OTHER_DASH;
+    const style =
+      dim.role === 'clear' ? [] : dim.role === 'structure' ? STRUCTURE_DASH : OTHER_DASH;
     draw(dim.bbox, (box) => stroke(context, box, color, width, style));
   }
 };

@@ -60,7 +60,10 @@ export const sheetOverridesOf = (heights: CadHeightsRead): Record<SheetLevelKey,
 };
 
 /** Текст поля -> число; пусто = `null` (снять переопределение); `undefined` - ошибка ввода. */
-export const parseLevel = (raw: string, [min, max]: readonly [number, number]): number | null | undefined => {
+export const parseLevel = (
+  raw: string,
+  [min, max]: readonly [number, number],
+): number | null | undefined => {
   const text = raw.trim();
   if (text === '') return null;
   const value = Number(text.replace(',', '.'));
@@ -70,9 +73,11 @@ export const parseLevel = (raw: string, [min, max]: readonly [number, number]): 
 export type LevelsDraft = Readonly<Record<SheetLevelKey, string>>;
 
 export const draftOf = (overrides: Record<SheetLevelKey, number | null>): LevelsDraft => ({
-  floor_elevation_mm: overrides.floor_elevation_mm === null ? '' : String(overrides.floor_elevation_mm),
+  floor_elevation_mm:
+    overrides.floor_elevation_mm === null ? '' : String(overrides.floor_elevation_mm),
   floor_height_mm: overrides.floor_height_mm === null ? '' : String(overrides.floor_height_mm),
-  slab_thickness_mm: overrides.slab_thickness_mm === null ? '' : String(overrides.slab_thickness_mm),
+  slab_thickness_mm:
+    overrides.slab_thickness_mm === null ? '' : String(overrides.slab_thickness_mm),
   door_height_mm: overrides.door_height_mm === null ? '' : String(overrides.door_height_mm),
   window_sill_mm: overrides.window_sill_mm === null ? '' : String(overrides.window_sill_mm),
   window_head_mm: overrides.window_head_mm === null ? '' : String(overrides.window_head_mm),

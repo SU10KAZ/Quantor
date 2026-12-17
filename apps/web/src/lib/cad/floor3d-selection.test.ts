@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest';
 
 import { floor3dFixture, windowFixture } from './floor3d-fixtures';
 import { buildFloor3dPlan, highlightOf, highlightsOf, visibilityOf } from './floor3d-geometry';
-import { buildFloor3dScene, pickOf, readFloor3dColors, type IFloor3dPickData } from './floor3d-scene';
+import {
+  buildFloor3dScene,
+  pickOf,
+  readFloor3dColors,
+  type IFloor3dPickData,
+} from './floor3d-scene';
 
 const withWalls = () => {
   const base = floor3dFixture();
@@ -80,7 +85,11 @@ describe('подсветка нескольких конструкций', () =>
       ],
     });
     const hostCategoryOf = (id: string) => (id === 'w4' ? ('monolith_column' as const) : undefined);
-    const of = (id: string) => visibilityOf(hosted.prisms.find((item) => item.id === id)!, hostCategoryOf);
+    const of = (id: string) =>
+      visibilityOf(
+        hosted.prisms.find((item) => item.id === id)!,
+        hostCategoryOf,
+      );
     expect(of('l1')).toBe('monolith_column');
     expect(of('l2')).toBe('monolith_vertical');
     expect(of('l3')).toBe('masonry');
@@ -93,7 +102,10 @@ describe('подсветка нескольких конструкций', () =>
     expect(scene.group.children).toHaveLength(before + 1);
     const overlay = scene.group.children[before] as THREE.Group;
     expect(overlay.children.filter((child) => child instanceof THREE.Mesh)).toHaveLength(1);
-    scene.setHighlight([highlightOf(plan, { kind: 'hole', category: 'hole', id: 'h2' })!, ...highlightsOf(plan, new Set(['w1']))]);
+    scene.setHighlight([
+      highlightOf(plan, { kind: 'hole', category: 'hole', id: 'h2' })!,
+      ...highlightsOf(plan, new Set(['w1'])),
+    ]);
     expect(scene.group.children).toHaveLength(before + 1);
     scene.setHighlight([]);
     expect(scene.group.children).toHaveLength(before);
@@ -104,7 +116,9 @@ describe('подсветка нескольких конструкций', () =>
 describe('видимость категорий в сцене', () => {
   const plan = buildFloor3dPlan(withWalls());
   const categoryMeshes = (scene: ReturnType<typeof buildFloor3dScene>, category: string) =>
-    scene.pickables.filter((mesh) => (mesh.userData.pick as IFloor3dPickData).category === category);
+    scene.pickables.filter(
+      (mesh) => (mesh.userData.pick as IFloor3dPickData).category === category,
+    );
 
   it('меш каркасных перегородок отдельный, клик отдаёт категорию frame_partition и id перегородки', () => {
     const scene = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false });
@@ -148,31 +162,47 @@ describe('сцена 3D: окна по фасаду', () => {
     floor3dFixture({
       windows: [
         windowFixture(),
-        windowFixture({ opening_id: 'win2', shell: [[6000, 0], [7000, 0], [7000, 200], [6000, 200]], accepted: false }),
+        windowFixture({
+          opening_id: 'win2',
+          shell: [
+            [6000, 0],
+            [7000, 0],
+            [7000, 200],
+            [6000, 200],
+          ],
+          accepted: false,
+        }),
       ],
     }),
   );
   const scene = buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap: false });
   const meshesOf = (category: string) =>
-    scene.pickables.filter((mesh) => (mesh.userData.pick as IFloor3dPickData).category === category);
+    scene.pickables.filter(
+      (mesh) => (mesh.userData.pick as IFloor3dPickData).category === category,
+    );
   const opacityOf = (mesh: THREE.Mesh): number => (mesh.material as THREE.Material).opacity;
 
   it('стекло принятого вида и кандидат - разные меши с разной прозрачностью', () => {
     const glass = meshesOf('glass');
     expect(glass).toHaveLength(2);
-    const byId = (id: string) => glass.find((mesh) => (mesh.userData.pick as IFloor3dPickData).ids.includes(id))!;
+    const byId = (id: string) =>
+      glass.find((mesh) => (mesh.userData.pick as IFloor3dPickData).ids.includes(id))!;
     expect(opacityOf(byId('win2'))).toBeLessThan(opacityOf(byId('win1')));
     expect(opacityOf(byId('win1'))).toBeLessThan(1);
     expect(meshesOf('sill')).toHaveLength(1);
   });
 
   it('клик по стеклу выбирает окно по opening_id', () => {
-    const mesh = meshesOf('glass').find((item) => (item.userData.pick as IFloor3dPickData).ids.includes('win1'))!;
+    const mesh = meshesOf('glass').find((item) =>
+      (item.userData.pick as IFloor3dPickData).ids.includes('win1'),
+    )!;
     expect(pickOf(mesh, 0)).toEqual({ kind: 'prism', category: 'glass', id: 'win1' });
   });
 
   it('видимость части окна следует за категорией стены-хозяина или кладкой', () => {
     expect(visibilityOf({ category: 'glass', hostId: 'nope' })).toBe('masonry');
-    expect(visibilityOf({ category: 'sill', hostId: 'h' }, () => 'monolith_vertical')).toBe('monolith_vertical');
+    expect(visibilityOf({ category: 'sill', hostId: 'h' }, () => 'monolith_vertical')).toBe(
+      'monolith_vertical',
+    );
   });
 });

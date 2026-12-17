@@ -15,7 +15,10 @@ import { useWorkspaceStore } from '@/store/workspace';
 
 import { pipelineOfSheet, pipelineSheet, pipelineView, stage } from './pipeline-fixtures';
 import type { IWorkspaceCadConvert } from './types';
-import { WorkspacePipelineBadge, type IWorkspacePipelineBadgeProps } from './WorkspacePipelineBadge';
+import {
+  WorkspacePipelineBadge,
+  type IWorkspacePipelineBadgeProps,
+} from './WorkspacePipelineBadge';
 
 const CONVERT: IWorkspaceCadConvert = {
   projectId: 'p1',
@@ -47,7 +50,9 @@ const monolithSheet = (patch: Partial<CadMonolithSheetRead> = {}): CadMonolithSh
 /** Лист на шаге «Принять трассы»: преобразование готово, поэтому есть «Преобразовать заново». */
 const routesReviewSheet = () =>
   pipelineSheet({
-    views: [pipelineView({ approved: true, routes: stage({ job_id: 'rt1', job_type: 'cad_mep_route' }) })],
+    views: [
+      pipelineView({ approved: true, routes: stage({ job_id: 'rt1', job_type: 'cad_mep_route' }) }),
+    ],
   });
 
 const mount = (patch: Partial<IWorkspacePipelineBadgeProps> = {}) => {
@@ -78,12 +83,16 @@ describe('WorkspacePipelineBadge', () => {
   it('ошибка этапа - в подписи', () => {
     const sheet = pipelineSheet({ convert: stage({ status: 'failed' }), views: [] });
     mount({ pipeline: pipelineOfSheet(sheet) });
-    expect(screen.getByRole('button', { name: 'Обработка листа: Ошибка: Вектор CAD' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Обработка листа: Ошибка: Вектор CAD' }),
+    ).toBeInTheDocument();
   });
 
   it('лист не в конвейере: «Лист не обрабатывался»', () => {
     mount({ pipeline: pipelineOfSheet(null) });
-    expect(screen.getByRole('button', { name: 'Обработка листа: Лист не обрабатывался' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Обработка листа: Лист не обрабатывался' }),
+    ).toBeInTheDocument();
   });
 
   it('лист без CAD, но с маской КР: показывает статус КР и по нажатию открывает окно', () => {
@@ -161,7 +170,9 @@ describe('WorkspacePipelineBadge', () => {
       expect(badge()).toHaveAttribute('aria-expanded', 'true');
       expect(popover()).toBeInTheDocument();
       expect(popover()).toHaveFocus();
-      expect(within(popover() as HTMLElement).getByRole('list', { name: 'Шаги обработки листа' })).toBeInTheDocument();
+      expect(
+        within(popover() as HTMLElement).getByRole('list', { name: 'Шаги обработки листа' }),
+      ).toBeInTheDocument();
     });
 
     it('повторное нажатие на бейдж закрывает окно', () => {

@@ -205,7 +205,9 @@ describe('ConstructionsTotals: монолитные перемычки', () => {
       ],
     });
     render(<ConstructionsTotals data={merged} activeGroup={null} onSelectGroup={vi.fn()} />);
-    const row = screen.getByRole('button', { name: 'Монолит — стена' }).closest('tr') as HTMLElement;
+    const row = screen
+      .getByRole('button', { name: 'Монолит — стена' })
+      .closest('tr') as HTMLElement;
     expect(within(row).getByText('4,28')).toBeInTheDocument();
     expect(within(row).getByText('в т.ч. перемычки 0,28 м³')).toBeInTheDocument();
     expect(within(row).getByText('4')).toBeInTheDocument();

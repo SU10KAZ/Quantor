@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import { constructionsRead } from './constructions-fixtures';
-import { isWallsActive, latestWallsFailure, latestWallsStatus, wallsJobStatus } from './constructions-queries';
+import {
+  isWallsActive,
+  latestWallsFailure,
+  latestWallsStatus,
+  wallsJobStatus,
+} from './constructions-queries';
 
 describe('статус расчёта из отказа 404', () => {
   it('читает detail.issue.job_status в обеих формах ответа клиента', () => {
-    expect(wallsJobStatus({ detail: { code: 'CAD_WALLS_NOT_READY', issue: { job_status: 'running' } } })).toBe(
-      'running',
-    );
     expect(
-      wallsJobStatus({ error: { detail: { issue: { job_status: 'failed' } } } }),
-    ).toBe('failed');
+      wallsJobStatus({ detail: { code: 'CAD_WALLS_NOT_READY', issue: { job_status: 'running' } } }),
+    ).toBe('running');
+    expect(wallsJobStatus({ error: { detail: { issue: { job_status: 'failed' } } } })).toBe(
+      'failed',
+    );
     expect(wallsJobStatus({ detail: { code: 'CAD_WALLS_NOT_READY' } })).toBeNull();
     expect(wallsJobStatus(null)).toBeNull();
   });
@@ -43,7 +48,9 @@ describe('свежее задание пересчёта в ответе', () =>
   });
 
   it('текст отказа - только у упавшего задания: сообщение, иначе текст по коду', () => {
-    expect(latestWallsFailure(latest('failed', { error_message: 'скрипт упал' }))).toBe('скрипт упал');
+    expect(latestWallsFailure(latest('failed', { error_message: 'скрипт упал' }))).toBe(
+      'скрипт упал',
+    );
     expect(latestWallsFailure(latest('failed', { error_code: 'CAD_ENGINE_FAILED' }))).toBeTruthy();
     expect(latestWallsFailure(latest('failed'))).toBe('причина не указана');
     expect(latestWallsFailure(latest('running'))).toBeNull();

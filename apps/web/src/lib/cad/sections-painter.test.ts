@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { SectionLevelRead } from '@quantor/api-client';
 
-import { bandAlpha, createSectionsPainter, levelColor, type ISectionColors } from './sections-painter';
+import {
+  bandAlpha,
+  createSectionsPainter,
+  levelColor,
+  type ISectionColors,
+} from './sections-painter';
 
 const colors: ISectionColors = {
   accepted: 'green',
@@ -70,6 +75,8 @@ describe('createSectionsPainter', () => {
       { clear: true },
     );
     expect(painter.touches(placement, 1, area)).toBe(true);
-    expect(painter.touches(placement, 1, [{ x: 800, y: 800, width: 100, height: 100 }])).toBe(false);
+    expect(painter.touches(placement, 1, [{ x: 800, y: 800, width: 100, height: 100 }])).toBe(
+      false,
+    );
   });
 });

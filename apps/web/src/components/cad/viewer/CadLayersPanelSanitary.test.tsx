@@ -51,13 +51,23 @@ describe('CadLayersPanel: группа «Сантехника»', () => {
     const headers = within(screen.getByTestId('mep-layers'))
       .getAllByRole('checkbox', { name: /^Группа «/ })
       .map((box) => box.getAttribute('aria-label'));
-    expect(headers).toEqual(['Группа «Водоснабжение»', 'Группа «Узлы и стояки»', 'Группа «Сантехника»']);
+    expect(headers).toEqual([
+      'Группа «Водоснабжение»',
+      'Группа «Узлы и стояки»',
+      'Группа «Сантехника»',
+    ]);
     const group = screen.getByTestId('layer-group-mep-sanitary');
-    const bath = within(group).getByRole('checkbox', { name: /Ванна · M-SAN-BATH/ }).closest('label');
+    const bath = within(group)
+      .getByRole('checkbox', { name: /Ванна · M-SAN-BATH/ })
+      .closest('label');
     expect(within(bath as HTMLElement).getByTestId('layer-count')).toHaveTextContent('2');
-    const wc = within(group).getByRole('checkbox', { name: /Унитаз · M-SAN-WC/ }).closest('label');
+    const wc = within(group)
+      .getByRole('checkbox', { name: /Унитаз · M-SAN-WC/ })
+      .closest('label');
     expect(within(wc as HTMLElement).getByTestId('layer-count')).toHaveTextContent('1');
     // У слоёв трасс чисел нет.
-    expect(within(screen.getByTestId('layer-group-mep-water')).queryByTestId('layer-count')).toBeNull();
+    expect(
+      within(screen.getByTestId('layer-group-mep-water')).queryByTestId('layer-count'),
+    ).toBeNull();
   });
 });

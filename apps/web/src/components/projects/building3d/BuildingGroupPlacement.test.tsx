@@ -59,7 +59,11 @@ describe('посадка здания в списке', () => {
   });
 
   it('привязан вручную: подпись с сообщением; кнопка «Снять привязку» только с правом записи', () => {
-    const manual = group({ placement: 'manual', site_pin_id: 'pin-1', placement_message: 'невязка 12 мм' });
+    const manual = group({
+      placement: 'manual',
+      site_pin_id: 'pin-1',
+      placement_message: 'невязка 12 мм',
+    });
     mount(manual, false);
     expect(screen.getByText('Привязан вручную: невязка 12 мм')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Снять привязку' })).toBeNull();
@@ -91,7 +95,9 @@ describe('посадка здания в списке', () => {
   });
 
   it('ошибка сервера при снятии показана в окне подтверждения', async () => {
-    vi.mocked(client.revokeSitePin).mockRejectedValue({ detail: { code: 'CAD_SITE_PIN_ALREADY_REVOKED', message: 'Привязка уже снята.' } });
+    vi.mocked(client.revokeSitePin).mockRejectedValue({
+      detail: { code: 'CAD_SITE_PIN_ALREADY_REVOKED', message: 'Привязка уже снята.' },
+    });
     mount(group({ placement: 'manual', site_pin_id: 'pin-1' }), true);
     fireEvent.click(screen.getByRole('button', { name: 'Снять привязку' }));
     const dialog = await screen.findByRole('dialog', { name: 'Снять привязку?' });

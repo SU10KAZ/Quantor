@@ -1,10 +1,6 @@
 'use client';
 
-import {
-  listRevisionSheets,
-  readCadBuilding3D,
-  type CadBuilding3dRead,
-} from '@quantor/api-client';
+import { listRevisionSheets, readCadBuilding3D, type CadBuilding3dRead } from '@quantor/api-client';
 import { useQuery, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 
 import { extractCode } from '@/lib/errors';
@@ -44,7 +40,10 @@ export const useCadBuilding3d = (
  * Страница запускает тот же запрос сама, параллельно с загрузкой чанка просмотрщика (`three`),
  * а не после неё: ключ общий, второго чтения нет.
  */
-export const useCadBuilding3dWalls = (projectId: string, enabled = true): UseQueryResult<CadBuilding3dRead> =>
+export const useCadBuilding3dWalls = (
+  projectId: string,
+  enabled = true,
+): UseQueryResult<CadBuilding3dRead> =>
   useQuery({
     queryKey: building3dKeys.projectWalls(projectId),
     enabled,

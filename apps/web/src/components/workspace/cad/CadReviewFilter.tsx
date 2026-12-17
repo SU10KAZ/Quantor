@@ -37,7 +37,11 @@ export const CadReviewFilter: FC<ICadReviewFilterProps> = ({
 }) => {
   const options: readonly ISegmentedOption<ReviewFilter>[] = [
     { value: 'all', label: `Все ${counts.total}` },
-    { value: 'candidate', label: `Проверить ${counts.candidate}`, disabled: counts.candidate === 0 },
+    {
+      value: 'candidate',
+      label: `Проверить ${counts.candidate}`,
+      disabled: counts.candidate === 0,
+    },
     { value: 'accepted', label: `Принято ${counts.accepted}`, disabled: counts.accepted === 0 },
     { value: 'rejected', label: `Отклонено ${counts.rejected}`, disabled: counts.rejected === 0 },
   ];

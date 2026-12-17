@@ -15,9 +15,7 @@ describe('левая вкладка рабочей области', () => {
   });
 
   it('вкладка распознавания закрыта, пока показ блоков выключен', () => {
-    expect(resolveLeftTab('recognition', { takeoff: true, recognition: false })).toBe(
-      'documents',
-    );
+    expect(resolveLeftTab('recognition', { takeoff: true, recognition: false })).toBe('documents');
     expect(resolveLeftTab('documents', { takeoff: true, recognition: false })).toBe('documents');
   });
 

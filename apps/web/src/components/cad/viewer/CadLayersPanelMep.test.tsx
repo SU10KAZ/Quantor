@@ -43,7 +43,9 @@ describe('CadLayersPanel: группа «Трассы механики»', () =>
     const { group } = mount();
     expect(screen.getByText('Чертёж (DXF вида)')).toBeInTheDocument();
     expect(within(group).getByText('Отопление')).toBeInTheDocument();
-    expect(within(group).getByRole('checkbox', { name: 'Отопление подача Т1 · M-OV-T1' })).toBeChecked();
+    expect(
+      within(group).getByRole('checkbox', { name: 'Отопление подача Т1 · M-OV-T1' }),
+    ).toBeChecked();
     expect(within(group).getByText('2 / 2')).toBeInTheDocument();
     const headers = within(screen.getByTestId('mep-layers'))
       .getAllByRole('checkbox', { name: /^Группа «/ })
@@ -53,7 +55,9 @@ describe('CadLayersPanel: группа «Трассы механики»', () =>
 
   it('число у пункта слоя трасс - по индексу names; null и отсутствие - без числа', () => {
     const { group } = mount([0, 1, 2], [42, null, 5]);
-    const first = within(group).getByRole('checkbox', { name: /Отопление подача Т1 · M-OV-T1/ }).closest('label');
+    const first = within(group)
+      .getByRole('checkbox', { name: /Отопление подача Т1 · M-OV-T1/ })
+      .closest('label');
     expect(within(first as HTMLElement).getByTestId('layer-count')).toHaveTextContent('42');
     expect(within(group).getAllByTestId('layer-count')).toHaveLength(1);
     expect(within(screen.getByTestId('mep-layers')).getAllByTestId('layer-count')).toHaveLength(2);
@@ -86,7 +90,9 @@ describe('CadLayersPanel: группа «Трассы механики»', () =>
 
   it('слой включается и выключается своим чекбоксом', () => {
     const { onToggle, group } = mount();
-    fireEvent.click(within(group).getByRole('checkbox', { name: 'Отопление обратка Т2 · M-OV-T2' }));
+    fireEvent.click(
+      within(group).getByRole('checkbox', { name: 'Отопление обратка Т2 · M-OV-T2' }),
+    );
     expect(onToggle).toHaveBeenCalledWith(1);
   });
 
@@ -139,7 +145,9 @@ describe('CadLayersPanel: группа «Трассы механики»', () =>
       />,
     );
     const group = screen.getByTestId('mep-layers');
-    const checkbox = within(group).getByRole('checkbox', { name: 'Отопление обратка Т2 · M-OV-T2' });
+    const checkbox = within(group).getByRole('checkbox', {
+      name: 'Отопление обратка Т2 · M-OV-T2',
+    });
     expect(checkbox).not.toBeDisabled();
     fireEvent.click(checkbox);
     expect(onToggle).toHaveBeenCalledWith(1);

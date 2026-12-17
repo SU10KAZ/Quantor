@@ -85,8 +85,7 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
                 preview.classes.monolith.hatch_signatures.length > 0 && (
                   <div data-testid="style-hatch-signatures">
                     <p>
-                      Штриховка монолита: {preview.classes.monolith.hatch_signatures.length}{' '}
-                      подп.
+                      Штриховка монолита: {preview.classes.monolith.hatch_signatures.length} подп.
                       {preview.classes.monolith.hatch_segments !== undefined &&
                         `, ${preview.classes.monolith.hatch_segments} отрезков`}
                     </p>
@@ -101,7 +100,9 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
                             className="inline-block h-3 w-3 shrink-0 rounded-sm border border-border-strong"
                             style={{ background: hatchColorCss(item.color) }}
                           />
-                          <span className="[overflow-wrap:anywhere]">{hatchSignatureText(item)}</span>
+                          <span className="[overflow-wrap:anywhere]">
+                            {hatchSignatureText(item)}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -125,9 +126,7 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
                 Двери: {preview.classes.door.candidates_not_doors} кандидатов по перу не больше{' '}
                 {preview.classes.door.pen_max_width} pt
               </p>
-              <p>
-                Неразобранные заливки: {shareText(preview.unclassified_fill_share)}
-              </p>
+              <p>Неразобранные заливки: {shareText(preview.unclassified_fill_share)}</p>
             </section>
           )}
           {preview.field_sources !== null && (
@@ -155,21 +154,22 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
               </ul>
             </section>
           )}
-          {preview.outline_only_samples !== undefined && preview.outline_only_samples.length > 0 && (
-            <section className={LIST} aria-label="Шахты только контуром">
-              <h4 className="text-xs font-medium">
-                Шахты только контуром: {preview.outline_only_samples.length} — профиль по ним не
-                меняется
-              </h4>
-              <ul className="flex flex-col gap-[var(--s-1)]">
-                {preview.outline_only_samples.map((item, index) => (
-                  <li key={`${item.reason}:${index}`} className="[overflow-wrap:anywhere]">
-                    {rejectedLabel(item.sample, samples)}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          {preview.outline_only_samples !== undefined &&
+            preview.outline_only_samples.length > 0 && (
+              <section className={LIST} aria-label="Шахты только контуром">
+                <h4 className="text-xs font-medium">
+                  Шахты только контуром: {preview.outline_only_samples.length} — профиль по ним не
+                  меняется
+                </h4>
+                <ul className="flex flex-col gap-[var(--s-1)]">
+                  {preview.outline_only_samples.map((item, index) => (
+                    <li key={`${item.reason}:${index}`} className="[overflow-wrap:anywhere]">
+                      {rejectedLabel(item.sample, samples)}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           {preview.unsupported_samples.length > 0 && (
             <section className={LIST} aria-label="Неподдерживаемые классы">
               <h4 className="text-xs font-medium">Движок пока не учитывает</h4>

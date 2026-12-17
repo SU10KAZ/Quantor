@@ -21,14 +21,14 @@
 → кандидаты plan_alignments → принятие человеком → проверка «план ↔ уровень» в каркасе
 ```
 
-| Часть | Где |
-|---|---|
-| Правило `consistency.align.v1`, без БД: повороты, сдвиг, невязка, эталон секции | `services/consistency/plan_alignment.py` |
-| Проверка `consistency.checks.align.v1`, без БД | `services/consistency/align_checks.py` |
+| Часть                                                                                                                                            | Где                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Правило `consistency.align.v1`, без БД: повороты, сдвиг, невязка, эталон секции                                                                  | `services/consistency/plan_alignment.py`                    |
+| Проверка `consistency.checks.align.v1`, без БД                                                                                                   | `services/consistency/align_checks.py`                      |
 | Таблица `plan_alignments` (паспорт, вид, задание CAD, эталон, итог, поворот, сдвиг, оси, невязка, источник масштаба, кадр вида, причины, статус) | `models/plan_alignment.py`, миграция `0038_plan_alignments` |
-| Задание `plan_align` в основном исполнителе, выдача, пачка статусов | `services/plan_alignments.py` |
-| API: `POST /plan-alignments/run`, `GET /plan-alignments`, `POST /plan-alignments/bulk-status` | `api/v1/plan_alignments.py` |
-| Экран «Каркас здания»: панель «Совмещение планов с уровнем» | `components/consistency/FramePlanAlignPanel.tsx` |
+| Задание `plan_align` в основном исполнителе, выдача, пачка статусов                                                                              | `services/plan_alignments.py`                               |
+| API: `POST /plan-alignments/run`, `GET /plan-alignments`, `POST /plan-alignments/bulk-status`                                                    | `api/v1/plan_alignments.py`                                 |
+| Экран «Каркас здания»: панель «Совмещение планов с уровнем»                                                                                      | `components/consistency/FramePlanAlignPanel.tsx`            |
 
 ### Система координат уровня
 
@@ -57,13 +57,13 @@
   равенстве — 0°.
 - **Невязка** — среднеквадратичное и наибольшее отклонение согласных марок от найденного сдвига.
 
-| Итог | Когда |
-|---|---|
-| `reference` | эталон секции |
-| `aligned` | совмещён, замечаний нет |
-| `check` | совмещён, но есть хотя бы одна из причин ниже |
-| `failed` | оси есть, общего сдвига нет: нет общих марок или марки расходятся |
-| `not_run` | совмещать нечем: лист не прошёл CAD, конструкции вида не посчитаны, кадр вида не установлен, оси только одного направления, в секции нет эталона |
+| Итог        | Когда                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reference` | эталон секции                                                                                                                                    |
+| `aligned`   | совмещён, замечаний нет                                                                                                                          |
+| `check`     | совмещён, но есть хотя бы одна из причин ниже                                                                                                    |
+| `failed`    | оси есть, общего сдвига нет: нет общих марок или марки расходятся                                                                                |
+| `not_run`   | совмещать нечем: лист не прошёл CAD, конструкции вида не посчитаны, кадр вида не установлен, оси только одного направления, в секции нет эталона |
 
 Причины итога `check`:
 
@@ -93,16 +93,16 @@
 
 ## Проверки
 
-| Что | Итог |
-|---|---|
-| `ruff check app tests` | чисто |
-| `mypy app` | только 8 прежних ошибок POSIX-модулей под Windows (`resource`, `os.killpg`) |
-| pytest в Docker (python 3.12 + PostGIS 17): `test_consistency_plan_alignment.py` (14), `test_plan_alignments_api.py` (4) и смежные (каркас, ведомости, схема ↔ миграции, OpenAPI) | 60 passed |
-| `test_contracts.py`: список типов заданий устарел ещё до С3 (не было `cad_eom_route`, `sheet_passport_extract`, `doc_questions_search`, `sheet_register_extract`), приведён к перечню с `plan_align` | 38 passed |
-| Полный набор pytest | новых падений нет. Падают и на чистом HEAD 32b0939 со свежей базой: `TestNoQueryGrowth` (3), `test_cad_summary`, `test_cad_zones_auto`. Падают из-за окружения контейнера (нет `docs/`, `_prompts/`, фикстур веба): `test_calc_rules`, `test_mep_contracts`, `test_mep_experiment_api`, `test_security_matrix`, `test_coordinate_transform` |
-| `tsc --noEmit` | чисто, кроме старых ошибок `.next/dev/types/validator.ts` |
-| vitest | 2254 passed, в том числе 2 новых теста экрана каркаса |
-| eslint, prettier (изменённые файлы) | чисто |
+| Что                                                                                                                                                                                                  | Итог                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ruff check app tests`                                                                                                                                                                               | чисто                                                                                                                                                                                                                                                                                                                                       |
+| `mypy app`                                                                                                                                                                                           | только 8 прежних ошибок POSIX-модулей под Windows (`resource`, `os.killpg`)                                                                                                                                                                                                                                                                 |
+| pytest в Docker (python 3.12 + PostGIS 17): `test_consistency_plan_alignment.py` (14), `test_plan_alignments_api.py` (4) и смежные (каркас, ведомости, схема ↔ миграции, OpenAPI)                    | 60 passed                                                                                                                                                                                                                                                                                                                                   |
+| `test_contracts.py`: список типов заданий устарел ещё до С3 (не было `cad_eom_route`, `sheet_passport_extract`, `doc_questions_search`, `sheet_register_extract`), приведён к перечню с `plan_align` | 38 passed                                                                                                                                                                                                                                                                                                                                   |
+| Полный набор pytest                                                                                                                                                                                  | новых падений нет. Падают и на чистом HEAD 32b0939 со свежей базой: `TestNoQueryGrowth` (3), `test_cad_summary`, `test_cad_zones_auto`. Падают из-за окружения контейнера (нет `docs/`, `_prompts/`, фикстур веба): `test_calc_rules`, `test_mep_contracts`, `test_mep_experiment_api`, `test_security_matrix`, `test_coordinate_transform` |
+| `tsc --noEmit`                                                                                                                                                                                       | чисто, кроме старых ошибок `.next/dev/types/validator.ts`                                                                                                                                                                                                                                                                                   |
+| vitest                                                                                                                                                                                               | 2254 passed, в том числе 2 новых теста экрана каркаса                                                                                                                                                                                                                                                                                       |
+| eslint, prettier (изменённые файлы)                                                                                                                                                                  | чисто                                                                                                                                                                                                                                                                                                                                       |
 
 API-тест собирает синтетику целиком. Задания CAD с артефактами (масштаб, проверки вида, walls.json с осями)
 пишутся напрямую. План ИОС2 сдвинут на (100, −250) мм и совмещается с эталоном АР с нулевой невязкой. План

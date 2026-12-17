@@ -19,7 +19,9 @@ export const hitScene = (
   model: Pick<IFloor3dScene, 'pickables'> | null,
   routes: Pick<IFloor3dRoutes, 'pickables'> | null,
 ): Floor3dHit | null => {
-  const targets = [...(model?.pickables ?? []), ...(routes?.pickables ?? [])].filter(isEffectivelyVisible);
+  const targets = [...(model?.pickables ?? []), ...(routes?.pickables ?? [])].filter(
+    isEffectivelyVisible,
+  );
   for (const hit of raycaster.intersectObjects(targets, false)) {
     const mep = mepPickOf(hit);
     if (mep !== null) return { kind: 'mep', pick: mep };

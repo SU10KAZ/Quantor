@@ -101,7 +101,11 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
 
   if (isPending) {
     return (
-      <div role="status" aria-label="Загрузка обработки листа" className="flex flex-col gap-[var(--s-3)]">
+      <div
+        role="status"
+        aria-label="Загрузка обработки листа"
+        className="flex flex-col gap-[var(--s-3)]"
+      >
         <Skeleton className="h-[20px] w-[60%]" />
         <Skeleton className="h-[16px] w-[80%]" />
         <Skeleton className="h-[16px] w-[70%]" />
@@ -160,7 +164,11 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
             />
           )}
           {canOpen(PIPELINE_PANEL_CONSTRUCTIONS) && (
-            <Button compact onClick={() => onOpenPanel(PIPELINE_PANEL_CONSTRUCTIONS)} className={BUTTON}>
+            <Button
+              compact
+              onClick={() => onOpenPanel(PIPELINE_PANEL_CONSTRUCTIONS)}
+              className={BUTTON}
+            >
               Открыть Конструкции
             </Button>
           )}
@@ -168,7 +176,10 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
       );
     }
     const view = sheet?.views.find((row) => row.has_dxf);
-    if (key === 'zones' && (state === 'failed' || (state === 'todo' && (view?.zones_count ?? 0) === 0))) {
+    if (
+      key === 'zones' &&
+      (state === 'failed' || (state === 'todo' && (view?.zones_count ?? 0) === 0))
+    ) {
       return (
         <div className="flex flex-col gap-[var(--s-2)]">
           <Button
@@ -190,14 +201,24 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
     }
     if (key === 'approval' && state === 'review' && canOpen(PIPELINE_PANEL_MEP)) {
       return (
-        <Button variant="primary" compact onClick={() => onOpenPanel(PIPELINE_PANEL_MEP)} className={BUTTON}>
+        <Button
+          variant="primary"
+          compact
+          onClick={() => onOpenPanel(PIPELINE_PANEL_MEP)}
+          className={BUTTON}
+        >
           Перейти к одобрению
         </Button>
       );
     }
     if (key === 'routes' && state === 'review' && canOpen(PIPELINE_PANEL_MEP)) {
       return (
-        <Button variant="primary" compact onClick={() => onOpenPanel(PIPELINE_PANEL_MEP)} className={BUTTON}>
+        <Button
+          variant="primary"
+          compact
+          onClick={() => onOpenPanel(PIPELINE_PANEL_MEP)}
+          className={BUTTON}
+        >
           Проверить трассы
         </Button>
       );
@@ -224,7 +245,10 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
           </span>
         </p>
       )}
-      <ol className="m-0 flex list-none flex-col gap-[var(--s-4)] p-0" aria-label="Шаги обработки листа">
+      <ol
+        className="m-0 flex list-none flex-col gap-[var(--s-4)] p-0"
+        aria-label="Шаги обработки листа"
+      >
         {steps.map((step) => {
           // Порог качества: готовый шаг с замечаниями показывается «на проверку» с причинами.
           const review = step.review ?? [];
@@ -241,7 +265,9 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
             <li key={step.key} className="flex min-w-0 flex-col gap-[var(--s-2)]">
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-[var(--s-3)]">
                 <span aria-hidden="true" className={`w-[1.25em] flex-none text-center ${tone}`}>
-                  {review.length > 0 ? PIPELINE_STATE_GLYPHS.review : PIPELINE_STATE_GLYPHS[step.state]}
+                  {review.length > 0
+                    ? PIPELINE_STATE_GLYPHS.review
+                    : PIPELINE_STATE_GLYPHS[step.state]}
                 </span>
                 <span className="text-sm font-medium">{step.label}</span>
                 <span className={`text-xs ${tone}`}>
@@ -276,9 +302,11 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
                 </p>
               )}
               {step.detail && (
-                <p className={`m-0 pl-[calc(1.25em+var(--s-3))] text-xs [overflow-wrap:anywhere] ${
-                  step.state === 'failed' ? 'text-danger' : 'text-muted'
-                }`}>
+                <p
+                  className={`m-0 pl-[calc(1.25em+var(--s-3))] text-xs [overflow-wrap:anywhere] ${
+                    step.state === 'failed' ? 'text-danger' : 'text-muted'
+                  }`}
+                >
                   {step.detail}
                 </p>
               )}

@@ -31,9 +31,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "text"
-      ],
+      "required": ["text"],
       "title": "CalcQuestionRow",
       "type": "object"
     }
@@ -56,10 +54,7 @@
       "type": "string"
     }
   },
-  "required": [
-    "schema",
-    "rows"
-  ],
+  "required": ["schema", "rows"],
   "title": "CalcQuestionsFile",
   "type": "object"
 }

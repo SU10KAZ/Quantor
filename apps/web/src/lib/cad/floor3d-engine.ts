@@ -164,13 +164,22 @@ export const createFloor3dEngine = (
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const pivotOrbit = attachPivotOrbit({
-    camera, controls, dom, scene,
+    camera,
+    controls,
+    dom,
+    scene,
     pickPoint: (clientX, clientY) => {
       const rect = dom.getBoundingClientRect();
       if (model === null || rect.width === 0 || rect.height === 0) return null;
-      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      ndc.set(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
       raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects(model.pickables.filter((mesh) => mesh.visible), false)[0];
+      const hit = raycaster.intersectObjects(
+        model.pickables.filter((mesh) => mesh.visible),
+        false,
+      )[0];
       return hit === undefined ? null : hit.point.clone();
     },
     markerColor: () => readFloor3dColors().accent,
@@ -196,7 +205,10 @@ export const createFloor3dEngine = (
   const clearMeasureObjects = (): void => {
     for (const child of [...measureGroup.children]) {
       measureGroup.remove(child);
-      const item = child as THREE.Object3D & { geometry?: THREE.BufferGeometry; material?: THREE.Material };
+      const item = child as THREE.Object3D & {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material;
+      };
       item.geometry?.dispose();
       item.material?.dispose();
     }
@@ -239,7 +251,12 @@ export const createFloor3dEngine = (
     const positions = points.map((point) => new THREE.Vector3(point[0], point[1], point[2]));
     const dots = new THREE.Points(
       new THREE.BufferGeometry().setFromPoints(positions),
-      new THREE.PointsMaterial({ color: accent, size: 10, sizeAttenuation: false, depthTest: false }),
+      new THREE.PointsMaterial({
+        color: accent,
+        size: 10,
+        sizeAttenuation: false,
+        depthTest: false,
+      }),
     );
     dots.renderOrder = 20;
     measureGroup.add(dots);
@@ -300,7 +317,10 @@ export const createFloor3dEngine = (
       addMeasurePoint(event.clientX, event.clientY);
       return;
     }
-    ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    ndc.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
     raycaster.setFromCamera(ndc, camera);
     const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const hit = hitScene(raycaster, model, routes);
@@ -313,7 +333,10 @@ export const createFloor3dEngine = (
     const cached = featureCache.get(mesh);
     if (cached !== undefined) return cached;
     const geometry = mesh.geometry;
-    const built = buildFeatureEdges(geometry.getAttribute('position').array, geometry.index?.array ?? null);
+    const built = buildFeatureEdges(
+      geometry.getAttribute('position').array,
+      geometry.index?.array ?? null,
+    );
     featureCache.set(mesh, built);
     return built;
   };
@@ -324,7 +347,10 @@ export const createFloor3dEngine = (
     if (model === null) return null;
     const rect = dom.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
-    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
     raycaster.setFromCamera(ndc, camera);
     const prisms = model.pickables.filter(
       (mesh) => mesh.visible && (mesh.userData.pick as IFloor3dPickData).kind === 'prism',
@@ -333,7 +359,9 @@ export const createFloor3dEngine = (
     if (hit === undefined || !(hit.object instanceof THREE.Mesh) || !hit.face) return null;
     const position = hit.object.geometry.getAttribute('position');
     const vertex = (index: number): SceneVec3 => {
-      const v = new THREE.Vector3().fromBufferAttribute(position, index).applyMatrix4(hit.object.matrixWorld);
+      const v = new THREE.Vector3()
+        .fromBufferAttribute(position, index)
+        .applyMatrix4(hit.object.matrixWorld);
       return [v.x, v.y, v.z];
     };
     const triangle: Triangle3 = [vertex(hit.face.a), vertex(hit.face.b), vertex(hit.face.c)];
@@ -390,7 +418,12 @@ export const createFloor3dEngine = (
     const markers = { vertex: marker('vertex'), edge: marker('edge'), face: marker('face') };
     const rubberGeometry = new THREE.BufferGeometry();
     rubberGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
-    const rubberMaterial = new THREE.LineDashedMaterial({ color: hoverAccent, dashSize: 0.1, gapSize: 0.06, depthTest: false });
+    const rubberMaterial = new THREE.LineDashedMaterial({
+      color: hoverAccent,
+      dashSize: 0.1,
+      gapSize: 0.06,
+      depthTest: false,
+    });
     const rubber = new THREE.Line(rubberGeometry, rubberMaterial);
     rubber.renderOrder = 21;
     rubber.frustumCulled = false;
@@ -403,7 +436,10 @@ export const createFloor3dEngine = (
     if (hoverObjects === null) return;
     for (const child of [...hoverGroup.children]) {
       hoverGroup.remove(child);
-      const item = child as THREE.Object3D & { geometry?: THREE.BufferGeometry; material?: THREE.Material };
+      const item = child as THREE.Object3D & {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material;
+      };
       item.geometry?.dispose();
       item.material?.dispose();
     }

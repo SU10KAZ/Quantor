@@ -48,7 +48,15 @@ export const vorKeys = {
     ['cad-vor', projectId, 'suggest', groupKey, documentId] as const,
   /** `stamp` - момент последнего чтения конструкций листа: сверка зависит от их параметров. */
   coverage: (params: ICadViewParams, stamp: number) =>
-    ['cad-vor', params.projectId, 'coverage', params.jobId, params.pageIndex, params.view, stamp] as const,
+    [
+      'cad-vor',
+      params.projectId,
+      'coverage',
+      params.jobId,
+      params.pageIndex,
+      params.view,
+      stamp,
+    ] as const,
 };
 
 export interface IVorItemsFilter {
@@ -72,7 +80,9 @@ export const useCadVorDocuments = (
     queryKey: projectId ? vorKeys.documents(projectId) : ['cad-vor', 'idle', 'documents'],
     enabled: enabled && projectId !== null,
     queryFn: async () =>
-      unwrap(await listCadVorDocuments({ throwOnError: true, path: { project_id: projectId ?? '' } })),
+      unwrap(
+        await listCadVorDocuments({ throwOnError: true, path: { project_id: projectId ?? '' } }),
+      ),
     retry: retryNetworkOnly,
   });
 

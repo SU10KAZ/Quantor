@@ -121,7 +121,9 @@ export const CadLayersPanel: FC<ICadLayersPanelProps> = ({
   const planOnly = useMemo<ReadonlySet<number>>(
     () =>
       new Set(
-        mode3d ? layers.flatMap((name, index) => (categoryOfLayer(name) === null ? [index] : [])) : [],
+        mode3d
+          ? layers.flatMap((name, index) => (categoryOfLayer(name) === null ? [index] : []))
+          : [],
       ),
     [mode3d, layers],
   );

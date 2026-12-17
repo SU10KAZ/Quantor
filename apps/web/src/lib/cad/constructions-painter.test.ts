@@ -4,13 +4,27 @@ import { construction } from './constructions-fixtures';
 import { buildShapes } from './constructions';
 import { createConstructionsPainter, type IConstructionPaintData } from './constructions-painter';
 
-const COLORS = { masonry: 'brown', monolith: 'indigo', slab: 'teal', check: 'amber', accent: 'blue', notInVor: 'red' };
+const COLORS = {
+  masonry: 'brown',
+  monolith: 'indigo',
+  slab: 'teal',
+  check: 'amber',
+  accent: 'blue',
+  notInVor: 'red',
+};
 const FRAME = { originX: 100, originY: 500, mmPerPt: 10 };
 const PAGE = { width: 1000, height: 1000 };
 const PLACEMENT = { x: 0, y: 0, width: 1000, height: 1000, rotation: 0 as const };
 
 const recording = () => {
-  const calls: { name: string; args: unknown[]; fill: unknown; stroke: unknown; alpha: number; width: number }[] = [];
+  const calls: {
+    name: string;
+    args: unknown[];
+    fill: unknown;
+    stroke: unknown;
+    alpha: number;
+    width: number;
+  }[] = [];
   const state = { fill: '', stroke: '', alpha: 1, width: 1 };
   const context = new Proxy(
     { canvas: { width: 1000, height: 1000 } },
@@ -18,7 +32,14 @@ const recording = () => {
       get: (target, key) => {
         if (key in target) return Reflect.get(target, key);
         return (...args: unknown[]) =>
-          void calls.push({ name: String(key), args, fill: state.fill, stroke: state.stroke, alpha: state.alpha, width: state.width });
+          void calls.push({
+            name: String(key),
+            args,
+            fill: state.fill,
+            stroke: state.stroke,
+            alpha: state.alpha,
+            width: state.width,
+          });
       },
       set: (_target, key, value) => {
         if (key === 'fillStyle') state.fill = value;
@@ -70,7 +91,9 @@ describe('рисовальщик конструкций', () => {
     const strokes = calls.filter((call) => call.name === 'stroke');
     const selectedStroke = strokes.find((call) => call.stroke === 'blue');
     expect(selectedStroke).toBeDefined();
-    expect(selectedStroke?.width).toBeGreaterThan(Math.max(...strokes.filter((c) => c.stroke !== 'blue').map((c) => c.width)));
+    expect(selectedStroke?.width).toBeGreaterThan(
+      Math.max(...strokes.filter((c) => c.stroke !== 'blue').map((c) => c.width)),
+    );
     // Выделенная рисуется последней.
     expect(calls.filter((call) => call.name === 'stroke').at(-1)?.stroke).toBe('blue');
   });
@@ -136,7 +159,12 @@ describe('плита перекрытия', () => {
 
   it('выбранная плита - подсветка как у стены, но под выбранной стеной', () => {
     const { context, calls } = recording();
-    createConstructionsPainter(slabData(['s', 'm']), { clear: true }).paint(context, PLACEMENT, 1, null);
+    createConstructionsPainter(slabData(['s', 'm']), { clear: true }).paint(
+      context,
+      PLACEMENT,
+      1,
+      null,
+    );
     const fills = calls.filter((call) => call.name === 'fill');
     expect(fills.map((call) => call.fill)).toEqual(['teal', 'brown']);
     expect(fills.map((call) => call.alpha)).toEqual([0.45, 0.45]);
@@ -147,7 +175,12 @@ describe('плита перекрытия', () => {
 
   it('при showAll = false рисуется только выбранная плита', () => {
     const { context, calls } = recording();
-    createConstructionsPainter(slabData(['s'], false), { clear: true }).paint(context, PLACEMENT, 1, null);
+    createConstructionsPainter(slabData(['s'], false), { clear: true }).paint(
+      context,
+      PLACEMENT,
+      1,
+      null,
+    );
     expect(calls.filter((call) => call.name === 'fill').map((call) => call.fill)).toEqual(['teal']);
   });
 });
@@ -177,12 +210,10 @@ describe('показ только выбранных (showAll = false)', () => {
 
   it('«не в ВОР» при showAll = false не рисуется даже у выбранной', () => {
     const { context, calls } = recording();
-    createConstructionsPainter({ ...data(['m'], false), notInVor: new Set(['m']) }, { clear: true }).paint(
-      context,
-      PLACEMENT,
-      1,
-      null,
-    );
+    createConstructionsPainter(
+      { ...data(['m'], false), notInVor: new Set(['m']) },
+      { clear: true },
+    ).paint(context, PLACEMENT, 1, null);
     expect(calls.some((call) => call.stroke === 'red')).toBe(false);
     expect(calls.some((call) => call.name === 'clip')).toBe(false);
   });
@@ -191,7 +222,12 @@ describe('показ только выбранных (showAll = false)', () => {
 describe('подсветка «не в ВОР»', () => {
   const hatched = (notInVor: ReadonlySet<string> | undefined) => {
     const { context, calls } = recording();
-    createConstructionsPainter({ ...data(), notInVor }, { clear: true }).paint(context, PLACEMENT, 1, null);
+    createConstructionsPainter({ ...data(), notInVor }, { clear: true }).paint(
+      context,
+      PLACEMENT,
+      1,
+      null,
+    );
     return calls.filter((call) => call.stroke === 'red' && call.name === 'stroke');
   };
 
@@ -212,7 +248,10 @@ describe('подсветка «не в ВОР»', () => {
     // Штриховка и контур - по одной конструкции 'm'.
     expect(strokes).toHaveLength(2);
     expect(calls.some((call) => call.name === 'clip')).toBe(true);
-    expect(calls.filter((call) => call.name === 'setLineDash').some((call) => (call.args[0] as number[]).length > 0)).toBe(true);
+    expect(
+      calls
+        .filter((call) => call.name === 'setLineDash')
+        .some((call) => (call.args[0] as number[]).length > 0),
+    ).toBe(true);
   });
 });
-

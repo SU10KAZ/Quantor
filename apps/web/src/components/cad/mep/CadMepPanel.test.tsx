@@ -200,7 +200,9 @@ describe('вкладка «Трассы»: построение', () => {
   });
 
   it('по умолчанию полей нет: отметка и высота определяются по документации', async () => {
-    api.createCadMepRoutes.mockResolvedValue({ data: { job_id: 'job-route', status: 'queued', attempt: 0 } });
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
     expect(
@@ -215,7 +217,9 @@ describe('вкладка «Трассы»: построение', () => {
   });
 
   it('одна кнопка ставит и трассы, и ЭОМ и СС: тот же вид, те же отметка и высота', async () => {
-    api.createCadMepRoutes.mockResolvedValue({ data: { job_id: 'job-route', status: 'queued', attempt: 0 } });
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
     fireEvent.click(screen.getByRole('button', { name: 'Задать вручную' }));
@@ -243,7 +247,9 @@ describe('вкладка «Трассы»: построение', () => {
   });
 
   it('отказ ЭОМ и СС показан отдельно, трассы при этом открыты', async () => {
-    api.createCadMepRoutes.mockResolvedValue({ data: { job_id: 'job-route', status: 'queued', attempt: 0 } });
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
     api.createCadEomRoutes.mockRejectedValue(failure('CAD_VIEW_NOT_APPROVED'));
     const value = mep({ approval: decision('view_approval') });
     mount(value);
@@ -284,7 +290,9 @@ describe('вкладка «Трассы»: построение', () => {
     mount(value);
     fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
     expect(
-      await screen.findByText(/несколько принятых уровней с разной высотой — уточните уровни на листе разреза/),
+      await screen.findByText(
+        /несколько принятых уровней с разной высотой — уточните уровни на листе разреза/,
+      ),
     ).toBeInTheDocument();
   });
 
@@ -309,7 +317,9 @@ describe('вкладка «Трассы»: построение', () => {
   });
 
   it('вводы уходят целыми мм, созданное задание открывается', async () => {
-    api.createCadMepRoutes.mockResolvedValue({ data: { job_id: 'job-route', status: 'queued', attempt: 0 } });
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
     fireEvent.click(screen.getByRole('button', { name: 'Задать вручную' }));
@@ -388,7 +398,9 @@ describe('вкладка «Трассы»: выбранные трассы', () 
     expect(await screen.findByTestId('mep-route-levels')).toHaveTextContent(
       'Высота в свету: 3000 мм — по разрезам',
     );
-    expect(screen.getByTestId('mep-route-warning')).toHaveTextContent(/уточните уровни на листе разреза/);
+    expect(screen.getByTestId('mep-route-warning')).toHaveTextContent(
+      /уточните уровни на листе разреза/,
+    );
   });
 
   it('ответ к документации и его предупреждение показываются в задании трасс', async () => {
@@ -486,17 +498,25 @@ describe('вкладка «Трассы»: выбранные трассы', () 
     expect(screen.queryByRole('button', { name: /^(Построить|Перестроить) ЭОМ и СС$/ })).toBeNull();
     const spec = await screen.findByTestId('mep-spec');
     await waitFor(() => expect(within(spec).getAllByTestId('spec-system')).toHaveLength(3));
-    const [heating, feed, ss] = within(spec).getAllByTestId('spec-system') as [HTMLElement, HTMLElement, HTMLElement];
+    const [heating, feed, ss] = within(spec).getAllByTestId('spec-system') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
     expect(heating).toHaveTextContent('Отопление');
     expect(heating).toHaveTextContent('5,00 м');
     expect(feed).toHaveTextContent('ЭОМ: питающие линии');
     expect(feed).toHaveTextContent('1 поз.');
     expect(ss).toHaveTextContent('СС: оборудование');
-    expect(within(spec).getByTestId('spec-eom-status')).toHaveTextContent('ЭОМ и СС: построены · cad_eom.v0.1 · квартир: 2');
+    expect(within(spec).getByTestId('spec-eom-status')).toHaveTextContent(
+      'ЭОМ и СС: построены · cad_eom.v0.1 · квартир: 2',
+    );
     fireEvent.click(within(heating).getByText('Отопление'));
     expect(heating).toHaveAttribute('open');
     const rows = within(heating).getByRole('table', { name: 'Спецификация: Отопление' });
-    expect(within(rows).getByRole('row', { name: 'Отопление подача Т1, Ø20 мм 2,00 м' })).toBeInTheDocument();
+    expect(
+      within(rows).getByRole('row', { name: 'Отопление подача Т1, Ø20 мм 2,00 м' }),
+    ).toBeInTheDocument();
     expect(
       within(rows).getByRole('row', { name: 'Отопление подача Т1, размер не определён 0,50 м' }),
     ).toBeInTheDocument();
@@ -724,7 +744,12 @@ describe('вкладка «Трассы»: пересчёт и история', 
         floor_height_mm: 3300,
         floor_height_source: 'derived',
         route_attempts: [
-          { attempt: 1, status: 'succeeded', requested_elevation_mm: null, requested_height_mm: null },
+          {
+            attempt: 1,
+            status: 'succeeded',
+            requested_elevation_mm: null,
+            requested_height_mm: null,
+          },
         ],
       }),
     );
@@ -749,7 +774,12 @@ describe('вкладка «Трассы»: пересчёт и история', 
     mount(
       routeWith({
         route_attempts: [
-          { attempt: 1, status: 'succeeded', requested_elevation_mm: 10000, requested_height_mm: 3000 },
+          {
+            attempt: 1,
+            status: 'succeeded',
+            requested_elevation_mm: 10000,
+            requested_height_mm: 3000,
+          },
         ],
       }),
     );
@@ -771,7 +801,9 @@ describe('вкладка «Трассы»: пересчёт и история', 
         { params: null },
       ),
     );
-    expect(screen.getByText(/задайте отметку и высоту вручную/, { selector: '[role="note"]' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/задайте отметку и высоту вручную/, { selector: '[role="note"]' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Отметка пола, мм' })).toBeInTheDocument();
   });
 

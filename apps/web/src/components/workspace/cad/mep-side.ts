@@ -1,11 +1,7 @@
 import type { CadJobSummaryRead, CadViewDiagnosticsRead } from '@quantor/api-client';
 
 import { mepLayerCounts, type IMepCountSource } from '@/lib/cad/mep-layer-counts';
-import {
-  isMepLayerHidden,
-  mepLayerTitle,
-  presentMepLayers,
-} from '@/lib/cad/mep-layers';
+import { isMepLayerHidden, mepLayerTitle, presentMepLayers } from '@/lib/cad/mep-layers';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 
 import type { IWorkspaceCadMep, IWorkspaceCadMepLayers, IWorkspaceCadSectionsLink } from './types';
@@ -33,7 +29,9 @@ export const mepLayersOf = (
     titles: defs.map(mepLayerTitle),
     ...(countSource ? { counts: mepLayerCounts(countSource, names) } : {}),
     visible: new Set(
-      names.map((name, index) => index).filter((index) => !isMepLayerHidden(hiddenMask, names[index] ?? '')),
+      names
+        .map((name, index) => index)
+        .filter((index) => !isMepLayerHidden(hiddenMask, names[index] ?? '')),
     ),
     onToggle: (index) => {
       const name = names[index];

@@ -29,7 +29,14 @@ const rotate = (point: MmPoint, degrees: number): MmPoint => {
   const turns = degrees / QUARTER_DEG;
   if (turns === Math.round(turns)) {
     const quarter = ((Math.round(turns) % 4) + 4) % 4;
-    return ([[x, y], [-y, x], [-x, -y], [y, -x]] as const)[quarter] as MmPoint;
+    return (
+      [
+        [x, y],
+        [-y, x],
+        [-x, -y],
+        [y, -x],
+      ] as const
+    )[quarter] as MmPoint;
   }
   const radians = (degrees * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -43,7 +50,10 @@ const clean = (value: number): number => Math.round(value * 1000) / 1000 + 0;
  * Точка этажа из его итоговых координат в сборке (`R(rotation_deg) · p + offset_mm`) обратно в кадр
  * вида листа: `p = R(-rotation_deg) · (q - offset_mm)`.
  */
-export const toViewFrame = (point: MmPoint, floor: Pick<CadBuilding3dFloorRead, 'rotation_deg' | 'offset_mm'>): MmPoint => {
+export const toViewFrame = (
+  point: MmPoint,
+  floor: Pick<CadBuilding3dFloorRead, 'rotation_deg' | 'offset_mm'>,
+): MmPoint => {
   const [ox, oy] = floor.offset_mm;
   const [x, y] = rotate([point[0] - ox, point[1] - oy], -(floor.rotation_deg ?? 0));
   return [clean(x), clean(y)];
@@ -127,12 +137,20 @@ export const screenToMm = (screen: IScreenXY, view: IPlanView): MmPoint => [
 ];
 
 /** Вид, вписывающий габарит плана в холст с отступом; холст нулевого размера - вид по умолчанию. */
-export const fitPlanView = (bounds: IPlanBounds, width: number, height: number, paddingPx = 16): IPlanView => {
+export const fitPlanView = (
+  bounds: IPlanBounds,
+  width: number,
+  height: number,
+  paddingPx = 16,
+): IPlanView => {
   const spanX = Math.max(bounds.maxX - bounds.minX, 1);
   const spanY = Math.max(bounds.maxY - bounds.minY, 1);
   const availableX = Math.max(width - 2 * paddingPx, 1);
   const availableY = Math.max(height - 2 * paddingPx, 1);
-  const scale = Math.min(MAX_PLAN_SCALE, Math.max(MIN_PLAN_SCALE, Math.min(availableX / spanX, availableY / spanY)));
+  const scale = Math.min(
+    MAX_PLAN_SCALE,
+    Math.max(MIN_PLAN_SCALE, Math.min(availableX / spanX, availableY / spanY)),
+  );
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
   return { scale, originX: width / 2 - centerX * scale, originY: height / 2 + centerY * scale };
@@ -180,7 +198,9 @@ export const snapToVertex2d = (
       bestDistance = distance;
     }
   }
-  return best === null ? { point: screenToMm(click, view), snapped: false } : { point: best, snapped: true };
+  return best === null
+    ? { point: screenToMm(click, view), snapped: false }
+    : { point: best, snapped: true };
 };
 
 // --------------------------------------------------------------------------- точки и подсказка
@@ -214,7 +234,10 @@ export interface IPinHint {
 }
 
 /** Предварительная сверка отрезков 1-2 на корпусе и на площадке; окончательно считает сервер. */
-export const pinHint = (source: readonly [MmPoint, MmPoint], target: readonly [MmPoint, MmPoint]): IPinHint => {
+export const pinHint = (
+  source: readonly [MmPoint, MmPoint],
+  target: readonly [MmPoint, MmPoint],
+): IPinHint => {
   const sourceMm = distanceMm(source[0], source[1]);
   const targetMm = distanceMm(target[0], target[1]);
   const mismatch = sourceMm > 0 ? Math.abs(targetMm - sourceMm) / sourceMm : Infinity;

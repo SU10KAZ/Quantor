@@ -113,7 +113,6 @@ source/ledger доказательства оставлять неизменны
 зависимостями. Авторский replay независимо написанных fixtures не заменяет
 новую независимую проверку изменённого кандидата.
 
-
 ### Эквивалентные формы source refs перед coalescing
 
 Если adapter поддерживает `source_path/part`, `source_references` и `source_parts`,

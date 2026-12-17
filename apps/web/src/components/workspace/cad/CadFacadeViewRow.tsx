@@ -81,12 +81,7 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
             </span>
           </span>
           <span className="text-micro text-muted [overflow-wrap:anywhere]">
-            {[
-              facadeAxesText(view),
-              place,
-              facadeBodyText(view.body),
-              facadeScaleText(view),
-            ]
+            {[facadeAxesText(view), place, facadeBodyText(view.body), facadeScaleText(view)]
               .filter((part): part is string => part !== null)
               .join(' · ')}
           </span>
@@ -150,9 +145,7 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
                     <th className={TH}>Низ, мм</th>
                     <th className={TH}>Верх, мм</th>
                     <th className={TH}>Ширина, мм</th>
-                    <th className={TH}>
-                      От оси {view.axis_from ?? EMPTY}, мм
-                    </th>
+                    <th className={TH}>От оси {view.axis_from ?? EMPTY}, мм</th>
                   </tr>
                 </thead>
                 <tbody>

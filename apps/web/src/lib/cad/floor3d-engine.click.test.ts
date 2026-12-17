@@ -1,7 +1,11 @@
 import type * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFloor3dEngine, type IFloor3dEngine, type IFloor3dEngineOptions } from './floor3d-engine';
+import {
+  createFloor3dEngine,
+  type IFloor3dEngine,
+  type IFloor3dEngineOptions,
+} from './floor3d-engine';
 import { CLICK_SLOP_PX } from './floor3d-click';
 import { floor3dFixture } from './floor3d-fixtures';
 import { buildFloor3dPlan } from './floor3d-geometry';
@@ -25,11 +29,14 @@ vi.mock('three', async (importOriginal) => {
 });
 
 const pointer = (type: string, x: number, y: number, buttons = 0): Event =>
-  Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons }), {
-    pointerId: 1,
-    pointerType: 'mouse',
-    isPrimary: true,
-  });
+  Object.assign(
+    new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, buttons }),
+    {
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    },
+  );
 
 describe('движок 3D этажа: щелчок и перетаскивание', () => {
   let host: HTMLDivElement;
@@ -58,7 +65,11 @@ describe('движок 3D этажа: щелчок и перетаскивани
     canvas.setPointerCapture = () => undefined;
     canvas.releasePointerCapture = () => undefined;
     canvas.hasPointerCapture = () => false;
-    engine.setModel(buildFloor3dScene(buildFloor3dPlan(floor3dFixture()), readFloor3dColors(), { showSlabCap: false }));
+    engine.setModel(
+      buildFloor3dScene(buildFloor3dPlan(floor3dFixture()), readFloor3dColors(), {
+        showSlabCap: false,
+      }),
+    );
   });
 
   afterEach(() => {
