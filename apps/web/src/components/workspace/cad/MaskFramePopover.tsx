@@ -12,6 +12,8 @@ import {
   type ScreenRect,
 } from '@/lib/viewer/coordinates';
 
+import type { IFrameIssue } from './types';
+
 const GAP = 12;
 const MARGIN = 8;
 
@@ -42,6 +44,8 @@ interface Props {
   number: number;
   busy: boolean;
   error: string | null;
+  issue?: IFrameIssue;
+  rechecking?: boolean;
   hidden?: boolean;
   onCancel: () => void;
   onSave: (text: string) => void;
@@ -54,6 +58,8 @@ export function MaskFramePopover({
   number,
   busy,
   error,
+  issue,
+  rechecking,
   hidden,
   onCancel,
   onSave,
@@ -113,7 +119,7 @@ export function MaskFramePopover({
         className="grid gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && comment.trim()) onSave(comment.trim());
+          if (!busy && !issue && comment.trim()) onSave(comment.trim());
         }}
       >
         <label className="grid gap-2 font-medium">
@@ -129,7 +135,7 @@ export function MaskFramePopover({
             rows={3}
             maxLength={1000}
             value={comment}
-            disabled={busy}
+            readOnly={busy}
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -141,18 +147,37 @@ export function MaskFramePopover({
             className="min-w-0 w-full resize-y rounded border border-border bg-surface p-2 text-sm font-normal text-text"
           />
         </label>
-        {error && (
+        {issue ? (
+          <p role="alert" className="text-xs text-warning">
+            {issue.message} Текст можно скопировать.
+          </p>
+        ) : error ? (
           <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
             Не удалось сохранить: {error}
           </p>
-        )}
+        ) : rechecking ? (
+          <p className="text-xs">Сверьте рамку с текущей обводкой перед сохранением.</p>
+        ) : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" disabled={busy} onClick={onCancel}>
             Отмена
           </Button>
-          <Button type="submit" variant="primary" disabled={busy || !comment.trim()}>
-            {busy ? 'Сохраняем…' : 'Сохранить'}
-          </Button>
+          {issue ? (
+            (issue.recheck || issue.refresh) && (
+              <Button
+                key="review"
+                type="button"
+                disabled={busy}
+                onClick={issue.recheck ?? issue.refresh}
+              >
+                {issue.recheck ? 'Перепроверить на PDF' : 'Обновить лист'}
+              </Button>
+            )
+          ) : (
+            <Button key="save" type="submit" variant="primary" disabled={busy || !comment.trim()}>
+              {busy ? 'Сохраняем…' : rechecking ? 'Сохранить после сверки' : 'Сохранить'}
+            </Button>
+          )}
         </div>
       </form>
     </div>

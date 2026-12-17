@@ -4,17 +4,26 @@ import type { MonolithLayerKey } from './monolith-painter';
 import { sheetPriority } from './site-review-groups';
 
 export const reviewLabels = {
+  recheck: 'Повторная сверка',
   open: 'К проверке',
   returned: 'На доработке',
   approved: 'Принято',
   blocked: 'Нет готовой маски',
 };
 
-export function reviewState(sheet: CadMonolithSheetRead) {
+export function reviewState(
+  sheet: CadMonolithSheetRead,
+  publication?: string | null,
+): keyof typeof reviewLabels {
   if (!sheet.has_masks || sheet.mask_status === 'failed' || sheet.mask_status === 'pending')
     return 'blocked';
   if (sheet.mask_status === 'approved') return 'approved';
-  return sheet.review_frames?.some((frame) => !frame.resolved) ? 'returned' : 'open';
+  const pending = sheet.review_frames?.filter((frame) => !frame.resolved);
+  if (!pending?.length) return 'open';
+  // Новое замечание оставляет лист на доработке. Без привязки смена публикации не доказана.
+  return publication && pending.every((f) => f.snapshot_id && f.snapshot_id !== publication)
+    ? 'recheck'
+    : 'returned';
 }
 
 export const reviewOrder = (a: CadMonolithSheetRead, b: CadMonolithSheetRead) =>
@@ -94,7 +103,7 @@ export const manualMaskReview = (
           sheet.has_masks ? (sheet.counts.slab_hole ?? 0) : '',
           sheet.has_masks ? (sheet.counts.shaft_review ?? 0) : '',
           flights ?? '',
-          reviewLabels[reviewState(sheet)],
+          reviewLabels[reviewState(sheet, source.job_id)],
           sheet.review_frames
             ?.map(
               (frame, i) =>

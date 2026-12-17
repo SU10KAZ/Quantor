@@ -400,7 +400,11 @@ export const useWorkspaceCad = ({
   const remarks = review
     ? {
         marks: frameMarks,
-        activeId: draft ? 'draft' : null,
+        activeId: draft
+          ? 'draft'
+          : review.selectedFrame != null
+            ? `frame:${review.selectedFrame}`
+            : null,
         capturing: review.drawing && active && !view3d && page?.pageIndex === pageIndex,
         onDrawn: (box: BboxPt) => {
           if (pageSize) review.drawFrame(bboxPtToNormalized(box, pageSize));

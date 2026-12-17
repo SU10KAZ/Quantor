@@ -476,6 +476,12 @@ export interface IWorkspaceCadSideProps {
   readonly monolith?: IWorkspaceCadMonolith | null;
 }
 
+export interface IFrameIssue {
+  readonly message: string;
+  readonly refresh?: () => void;
+  readonly recheck?: () => void;
+}
+
 /** Блок управления маской монолита КР текущего листа в боковой панели CAD. */
 export interface IWorkspaceCadMonolith {
   readonly sheet: CadMonolithSheetRead;
@@ -500,6 +506,7 @@ export interface IWorkspaceCadMonolith {
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
   readonly review?: {
     readonly href: string;
+    readonly snapshotId?: string;
     readonly stairsHref?: string;
     readonly next?: number;
     readonly accepted: number;
@@ -509,11 +516,14 @@ export interface IWorkspaceCadMonolith {
     readonly accept: () => void;
     readonly drawing: boolean;
     readonly draft: NormalizedRect | null;
+    readonly frameIssue?: IFrameIssue;
+    readonly rechecking?: boolean;
     readonly startFrame: () => void;
     readonly cancelFrame: () => void;
     readonly drawFrame: (rect: NormalizedRect) => void;
     readonly saveFrame: (comment: string) => void;
-    readonly locateFrame: (rect: NormalizedRect) => void;
+    readonly selectedFrame?: number;
+    readonly locateFrame: (index: number) => void;
     readonly nextPage: () => void;
   };
   readonly focusId?: string;

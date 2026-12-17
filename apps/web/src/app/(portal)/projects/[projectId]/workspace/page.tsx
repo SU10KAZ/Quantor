@@ -1058,13 +1058,15 @@ const WorkspacePage = ({ params }: IPageProps) => {
               {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
               {viewportSheet && mask?.review?.draft && (
                 <MaskFramePopover
-                  key={`${mask.sheet.id}:${mask.sheet.updated_at}`}
+                  key={`${projectId}:${revisionId}:${viewportSheet.pageIndex}`}
                   camera={camera}
                   page={viewportSheet}
                   rect={mask.review.draft}
                   number={(mask.sheet.review_frames?.length ?? 0) + 1}
-                  busy={mask.updating || !!mask.jobActive}
+                  busy={mask.updating}
                   error={mask.updateError}
+                  issue={mask.review.frameIssue}
+                  rechecking={mask.review.rechecking}
                   hidden={
                     mode !== 'cad' ||
                     !!control ||

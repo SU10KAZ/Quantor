@@ -57,6 +57,7 @@ const Building3dPage = ({ params }: IPageProps) => {
   const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
+  const assemblyHolds = Object.entries(masks.data?.assembly_holds ?? {});
   const drafts = masks.data?.drafts ?? [];
   const assemblyGrid = searchParams.get('assembly');
   const combined = useMemo(() => {
@@ -210,11 +211,25 @@ const Building3dPage = ({ params }: IPageProps) => {
             )}
           {showMasks &&
             showList &&
-            Object.entries(masks.data?.assembly_holds ?? {}).map(([grid, reason]) => (
-              <p key={grid} className="px-3 py-1 text-sm text-muted">
-                Корпус {grid}: тома не связаны. {reason}
+            masks.data &&
+            masks.data.sources.length > 1 &&
+            (assemblyHolds.length ? (
+              <details className="max-h-40 shrink-0 overflow-auto border-b border-border px-3 py-2 text-sm">
+                <summary className="cursor-pointer">
+                  Почему тома не связаны · корпусов: {assemblyHolds.length}
+                </summary>
+                {assemblyHolds.map(([grid, reason]) => (
+                  <p key={grid} className="py-1 text-muted">
+                    Корпус {grid}: {reason}
+                  </p>
+                ))}
+              </details>
+            ) : !masks.data.assemblies?.length ? (
+              <p className="px-3 py-2 text-sm text-muted">
+                Межтомовой сборки нет. Проверьте, что во всех томах есть авторазбор и найдены этажи
+                одного корпуса.
               </p>
-            ))}
+            ) : null)}
           {showMasks && !showList && showSite && !combined && drafts.length > 0 && (
             <label className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1 text-sm">
               Сборка

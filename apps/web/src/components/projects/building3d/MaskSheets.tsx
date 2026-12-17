@@ -19,8 +19,9 @@ interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   onStairs: (grid: string, floor: number) => void;
 }
 
-const states = ['open', 'returned', 'approved', 'blocked'] as const;
+const states = ['recheck', 'open', 'returned', 'approved', 'blocked'] as const;
 const tones = {
+  recheck: 'warning',
   open: 'accent',
   returned: 'warning',
   approved: 'success',
@@ -40,13 +41,15 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
   };
   const rows = sources
     .filter((s) => !volume || s.revision_id === volume)
-    .flatMap((source) => source.sheets.map((sheet) => ({ sheet, source })));
-  const counts = { open: 0, returned: 0, approved: 0, blocked: 0 };
-  for (const { sheet } of rows) counts[reviewState(sheet)]++;
+    .flatMap((source) =>
+      source.sheets.map((sheet) => ({ sheet, source, status: reviewState(sheet, source.job_id) })),
+    );
+  const counts = { recheck: 0, open: 0, returned: 0, approved: 0, blocked: 0 };
+  for (const { status } of rows) counts[status]++;
   const total = rows.length - counts.blocked;
   const visible = rows
-    .filter(({ sheet }) => {
-      if (Object.hasOwn(reviewLabels, filter)) return reviewState(sheet) === filter;
+    .filter(({ sheet, status }) => {
+      if (Object.hasOwn(reviewLabels, filter)) return status === filter;
       if (filter === 'sample') return sheetPriority(sheet) === 6;
       if (filter === 'review') return sheet.mask_status !== 'approved';
       if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
@@ -58,12 +61,9 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
     })
     .sort(
       (a, b) =>
-        states.indexOf(reviewState(a.sheet)) - states.indexOf(reviewState(b.sheet)) ||
-        reviewOrder(a.sheet, b.sheet),
+        states.indexOf(a.status) - states.indexOf(b.status) || reviewOrder(a.sheet, b.sheet),
     );
-  const next =
-    visible.find(({ sheet }) => reviewState(sheet) === 'open') ??
-    visible.find(({ sheet }) => reviewState(sheet) === 'returned');
+  const next = visible.find(({ status }) => status !== 'approved' && status !== 'blocked');
   return (
     <section className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -89,8 +89,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
             variant="primary"
             onClick={() => onOpen(next.source.revision_id, next.sheet.page_index, 'plan')}
           >
-            {reviewState(next.sheet) === 'returned' ? 'Перепроверить' : 'Проверить'} лист{' '}
-            {next.sheet.page_index} →
+            {next.status === 'open' ? 'Проверить' : 'Перепроверить'} лист {next.sheet.page_index} →
           </Button>
         )}
       </header>
@@ -153,7 +152,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
           Скачать решения CSV · все листы ({rows.length})
         </Button>
       </div>
-      {visible.map(({ source, sheet }) => {
+      {visible.map(({ source, sheet, status }) => {
         const count = (...keys: string[]) =>
           keys.reduce((sum, key) => sum + (sheet.counts[key] ?? 0), 0);
         const floors =
@@ -165,7 +164,6 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
             floors.some((f) => f.floor === s.floor && f.view === s.view && f.grid === s.grid),
           ) ?? [];
         const stair = flights[0];
-        const status = reviewState(sheet);
         return (
           <article
             key={sheet.id}

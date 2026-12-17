@@ -603,7 +603,7 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       qa_notes: [],
     };
     mocks.maskSheets.current = {
-      latest_job: { stage_mode: 'auto_masks', job_id: 'm1' },
+      latest_job: { stage_mode: 'auto_masks', job_id: 'm1', status: 'succeeded' },
       sheets: [sheet, { ...sheet, id: 'n', page_index: 2 }],
     };
     const { result, rerender } = mount({ modeParam: '3d' });

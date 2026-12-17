@@ -3,6 +3,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
+import { cadMonolithSheetsKey } from '@/lib/cad/monolith-queries';
 import { Camera } from '@/lib/viewer/camera';
 
 import { MaskAcceptance } from './MaskAcceptance';
@@ -71,7 +72,7 @@ it('примерка не заменяет маску, отключает при
       ],
     },
   });
-  api.update.mockResolvedValue({ data: sheet });
+  api.update.mockReset().mockRejectedValueOnce({ detail: { code: 'CAD_RESULT_NOT_READY' } });
   const { result } = renderHook(
     () =>
       useWorkspaceCadMonolith({
@@ -99,6 +100,14 @@ it('примерка не заменяет маску, отключает при
   expect(api.update).not.toHaveBeenCalled();
   act(() => result.current.side?.review?.startFrame());
   act(() => result.current.side?.review?.drawFrame([0.1, 0.1, 0.5, 0.5]));
+  api.sheets.mockResolvedValue({
+    data: {
+      revision_id: 'r',
+      sheets: [{ ...sheet, updated_at: 'v2' }],
+      published_job_id: 'new',
+      latest_job: { stage_mode: 'auto_masks', job_id: 'new', status: 'succeeded' },
+    },
+  });
   act(() => result.current.side?.review?.saveFrame('Сместить грань'));
   await waitFor(() =>
     expect(api.update).toHaveBeenCalledWith(
@@ -116,8 +125,35 @@ it('примерка не заменяет маску, отключает при
       }),
     ),
   );
-  await waitFor(() => expect(result.current.sourceSnap).toBeUndefined());
+  await waitFor(() => expect(result.current.side?.review?.frameIssue?.recheck).toBeDefined());
+  expect(result.current.sourceSnap).toBeUndefined();
   expect(result.current.paintData?.masks.elements[0]?.polygons_pt).toEqual([[original]]);
+  act(() => result.current.side?.review?.saveFrame('Сместить грань'));
+  act(() => result.current.side?.review?.frameIssue?.recheck?.());
+  expect(api.update).toHaveBeenCalledOnce();
+  api.update.mockResolvedValueOnce({
+    data: { ...sheet, revision_id: 'r', mask_status: 'needs_review', updated_at: 'v3' },
+  });
+  const save = result.current.side?.review?.saveFrame;
+  act(() => {
+    save?.('Сместить грань');
+    save?.('Сместить грань');
+  });
+  await waitFor(() => expect(result.current.side?.review?.draft).toBeNull());
+  expect(api.update).toHaveBeenCalledTimes(2);
+  expect(api.update).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      body: {
+        mask_status: 'needs_review',
+        expected_updated_at: 'v2',
+        add_frame: {
+          comment: 'Сместить грань',
+          bbox_norm: [0.1, 0.1, 0.5, 0.5],
+          snapshot_id: 'new',
+        },
+      },
+    }),
+  );
 });
 
 it('показывает слои, ждёт решения сервера и переходит к следующей готовой маске тома', async () => {
@@ -209,7 +245,84 @@ it('показывает слои, ждёт решения сервера и п�
   );
 });
 
-it('после рамки фокусирует поле, сохраняет исходную область при смене контура и повторяет запись после ошибки', async () => {
+it('возвращает в очередь прежние замечания только после публикации и приближает первую открытую рамку', async () => {
+  const client = new QueryClient();
+  const onFit = vi.fn();
+  const row = {
+    revision_id: 'r',
+    has_masks: true,
+    updated_at: 'v1',
+    mask_status: 'needs_review',
+    counts: { slab: 1 },
+    qa_notes: ['Сверить марки'],
+  };
+  const pending = {
+    snapshot_id: 'old',
+    bbox_norm: [0.125, 0.25, 0.375, 0.75],
+    comment: 'Сверить проём',
+  };
+  const report = {
+    revision_id: 'r',
+    latest_job: { stage_mode: 'auto_masks', job_id: 'failed', status: 'failed' },
+    published_job_id: 'old',
+    sheets: [
+      { ...row, page_index: 1 },
+      { ...row, page_index: 2, review_frames: [{ ...pending, snapshot_id: null }] },
+      {
+        ...row,
+        page_index: 3,
+        review_frames: [{ ...pending, resolved: true, comment: 'История' }, pending],
+      },
+    ],
+  };
+  api.update.mockReset();
+  api.sheets.mockResolvedValue({ data: report });
+  api.masks.mockImplementation(
+    ({ path }: { path: { page_index: number; revision_id: string } }) => ({
+      data: { ...path, elements: [{ id: 'p', element_class: 'slab', polygons_pt: [] }] },
+    }),
+  );
+  function Panel({ pageIndex }: { pageIndex: number }) {
+    const { side } = useWorkspaceCadMonolith({
+      projectId: 'p',
+      revisionId: 'r',
+      pageIndex,
+      load: true,
+      onOpenPage: vi.fn(),
+      onFit,
+    });
+    return side?.review ? (
+      <>
+        <output>{side.review.next ?? 'Конец'}</output>
+        <MaskAcceptance {...side} review={side.review} />
+      </>
+    ) : null;
+  }
+  const page = (index: number) => (
+    <QueryClientProvider client={client}>
+      <Panel pageIndex={index} />
+    </QueryClientProvider>
+  );
+  const { rerender } = render(page(0));
+  await screen.findByText('Конец');
+  act(() => {
+    client.setQueryData(cadMonolithSheetsKey('p', 'r'), { ...report, published_job_id: 'new' });
+  });
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('3'));
+  rerender(page(2));
+  const jump = await screen.findByText('К замечанию №2');
+  fireEvent.click(screen.getByText('Диагностика листа · 1'));
+  expect(screen.getByText('Сверить марки')).toBeVisible();
+  await waitFor(() => expect(jump).toBeEnabled());
+  fireEvent.click(jump);
+  expect(onFit).toHaveBeenCalledWith({ x: 0.125, y: 0.25, width: 0.25, height: 0.5 });
+  expect(screen.getByText('№1 · Закрыт')).toBeVisible();
+  expect(screen.getByText('№2 · Сверить заново')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('1');
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+async function mountReviewPanel() {
   const client = new QueryClient();
   const onOpenPage = vi.fn();
   const sheet = {
@@ -222,63 +335,55 @@ it('после рамки фокусирует поле, сохраняет ис
     counts: { slab: 2 },
     qa_notes: ['Старая запись'],
   };
-  api.sheets.mockResolvedValue({
-    data: {
-      revision_id: 'r',
-      latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded' },
-      sheets: [sheet, { ...sheet, page_index: 5 }],
-    },
-  });
-  api.masks.mockResolvedValue({
-    data: {
-      revision_id: 'r',
-      page_index: 2,
-      page_size_pt: [100, 100],
-      elements: ['p', 'q'].map((id) => ({ id, element_class: 'slab', polygons_pt: [] })),
-    },
-  });
+  const report = {
+    revision_id: 'r',
+    latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded' },
+    sheets: [sheet, { ...sheet, page_index: 5 }],
+  };
+  const publish = (next: typeof report) => {
+    api.sheets.mockResolvedValue({ data: next });
+    act(() => {
+      client.setQueryData(cadMonolithSheetsKey('p', next.revision_id), next);
+    });
+  };
+  api.sheets.mockResolvedValue({ data: report });
+  api.masks
+    .mockReset()
+    .mockImplementation(({ path }: { path: { revision_id: string; page_index: number } }) => ({
+      data: {
+        ...path,
+        page_size_pt: [100, 100],
+        elements: ['p', 'q'].map((id) => ({ id, element_class: 'slab', polygons_pt: [] })),
+      },
+    }));
   const onFit = vi.fn();
   const camera = new Camera();
-  const saved = {
-    ...sheet,
-    updated_at: 'v3',
-    review_frames: [{ comment: 'Отверстие у оси А', bbox_norm: [0.25, 0, 0.5, 0.75] }],
-  };
-  api.update
-    .mockReset()
-    .mockRejectedValueOnce(new Error('Ошибка сети'))
-    .mockImplementationOnce(() => {
-      api.sheets.mockResolvedValue({
-        data: {
-          revision_id: 'r',
-          latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded' },
-          sheets: [saved, { ...sheet, page_index: 5 }],
-        },
-      });
-      return { data: saved };
-    });
-  function Panel() {
+  api.update.mockReset();
+  function Panel({ revisionId, pageIndex }: { revisionId: string; pageIndex: number }) {
     const { side } = useWorkspaceCadMonolith({
       projectId: 'p',
-      revisionId: 'r',
-      pageIndex: 1,
+      revisionId,
+      pageIndex,
       load: true,
       onOpenPage,
       onFit,
     });
-    return side?.review && side.masks ? (
+    return side?.review ? (
       <>
         <aside>
           <MaskAcceptance {...side} review={side.review} />
         </aside>
         {side.review.draft && (
           <MaskFramePopover
+            key={`${revisionId}:${pageIndex}`}
             camera={camera}
             page={{ width: 100, height: 100 }}
             rect={side.review.draft}
             number={1}
             busy={side.updating}
             error={side.updateError}
+            issue={side.review.frameIssue}
+            rechecking={side.review.rechecking}
             onSave={side.review.saveFrame}
             onCancel={side.review.cancelFrame}
           />
@@ -294,11 +399,99 @@ it('после рамки фокусирует поле, сохраняет ис
       </>
     ) : null;
   }
-  render(
+  const panel = (revisionId: string, pageIndex: number) => (
     <QueryClientProvider client={client}>
-      <Panel />
-    </QueryClientProvider>,
+      <Panel revisionId={revisionId} pageIndex={pageIndex} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(panel('r', 1));
+  const navigate = (revision: string, page: number) => rerender(panel(revision, page));
+  await waitFor(() => expect(screen.getByText('Начать со сверки осей')).toBeEnabled());
+  return { onOpenPage, onFit, report, sheet, publish, navigate };
+}
+
+it('обходит открытые рамки по номерам списка, синхронизирует прямой переход и не уводит от черновика', async () => {
+  const { report, sheet, publish, onFit, onOpenPage } = await mountReviewPanel();
+  const marked = {
+    ...sheet,
+    review_frames: [
+      { comment: 'История', resolved: true, bbox_norm: [0, 0, 0.25, 0.25] },
+      { comment: 'Плита', snapshot_id: 'j', bbox_norm: [0.25, 0, 0.5, 0.25] },
+      { comment: 'Исправлено', resolved: true, bbox_norm: [0.5, 0, 0.75, 0.25] },
+      { comment: 'Проём', snapshot_id: 'old', bbox_norm: [0.75, 0, 1, 0.25] },
+      { comment: 'Стена', bbox_norm: [0, 0.5, 0.25, 1] },
+    ],
+  };
+  publish({ ...report, sheets: [marked] });
+  const jump = await screen.findByText('К замечанию №2');
+  const group = screen.getByRole('group', { name: 'Открытые замечания' });
+  expect(group).toHaveTextContent('Открытых замечаний: 3');
+  expect(screen.getByText(/На доработке · сверить/)).toBeVisible();
+  expect(onFit).not.toHaveBeenCalled();
+  fireEvent.click(jump);
+  const previous = screen.getByRole('button', { name: 'Предыдущее замечание' });
+  const next = screen.getByRole('button', { name: 'Следующее замечание' });
+  expect(previous).toBeDisabled();
+  expect(group).toHaveTextContent('№2 · 1 из 3 открытых');
+  fireEvent.click(next);
+  expect(group).toHaveTextContent('№4 · 2 из 3 открытых');
+  expect(group).toHaveTextContent('Проём');
+  expect(screen.getByRole('button', { current: true })).toHaveTextContent('№4 · Сверить заново');
+  expect(onFit).toHaveBeenLastCalledWith({ x: 0.75, y: 0, width: 0.25, height: 0.25 });
+  fireEvent.click(previous);
+  expect(onFit).toHaveBeenLastCalledWith({ x: 0.25, y: 0, width: 0.25, height: 0.25 });
+  fireEvent.click(screen.getByRole('button', { name: /Стена/ }));
+  expect(group).toHaveTextContent('№5 · 3 из 3 открытых');
+  expect(next).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: /История/ }));
+  expect(onFit).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 0.25, height: 0.25 });
+  expect(screen.queryByRole('button', { current: true })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Проём/ }));
+  fireEvent.click(screen.getByText('Отметить на PDF'));
+  expect(screen.getByRole('button', { name: 'Следующее замечание' })).toBeDisabled();
+  fireEvent.click(screen.getByText('Рамка'));
+  expect(screen.getByRole('button', { name: 'Предыдущее замечание' })).toBeDisabled();
+  expect(screen.getByText('К замечанию №4')).toBeDisabled();
+  expect(screen.getByRole('button', { name: /Стена/ })).toBeDisabled();
+  expect(onFit).toHaveBeenCalledTimes(6);
+  expect(onOpenPage).not.toHaveBeenCalled();
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+it('повторная сверка: смена листа, версии или публикации сбрасывает выбор без перехода и записи', async () => {
+  const { report, sheet, publish, navigate, onFit } = await mountReviewPanel();
+  const marked = {
+    ...sheet,
+    review_frames: [
+      { comment: 'Ось', snapshot_id: 'old', bbox_norm: [0, 0, 0.25, 0.25] },
+      { comment: 'Вырез', snapshot_id: 'old', bbox_norm: [0, 0.5, 0.25, 1] },
+    ],
+  };
+  const initial = { ...report, sheets: [marked, { ...marked, page_index: 5 }] };
+  publish(initial);
+  await screen.findByText('Повторная сверка');
+  fireEvent.click(screen.getByText('К замечанию №1'));
+  fireEvent.click(screen.getByRole('button', { name: 'Следующее замечание' }));
+  expect(screen.getByRole('button', { current: true })).toHaveTextContent('Вырез');
+  navigate('r', 4);
+  expect(screen.queryByRole('button', { current: true })).toBeNull();
+  navigate('r', 1);
+  expect(screen.queryByRole('button', { current: true })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Вырез/ }));
+  const changed = { ...initial, sheets: [{ ...marked, updated_at: 'v3' }] };
+  publish(changed);
+  await screen.findByText('Открытых замечаний: 2');
+  fireEvent.click(screen.getByRole('button', { name: /Вырез/ }));
+  const published = { ...changed, published_job_id: 'next' };
+  publish(published);
+  await screen.findByText('Открытых замечаний: 2');
+  expect(screen.queryByRole('button', { current: true })).toBeNull();
+  expect(onFit).toHaveBeenCalledTimes(4);
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+async function openDraft() {
+  const panel = await mountReviewPanel();
   fireEvent.click(await screen.findByText('Отметить на PDF'));
   expect(screen.queryByRole('textbox')).toBeNull();
   fireEvent.keyDown(document, { key: 'Escape' });
@@ -311,6 +504,22 @@ it('после рамки фокусирует поле, сохраняет ис
   expect(screen.getByText('Сохранить')).toBeDisabled();
   expect(screen.getByText('Начать со сверки осей')).toBeDisabled();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Отверстие у оси А' } });
+  return panel;
+}
+
+it('после рамки фокусирует поле, сохраняет исходную область при смене контура и повторяет запись после ошибки', async () => {
+  const { onOpenPage, onFit, report, sheet } = await openDraft();
+  const saved = {
+    ...sheet,
+    updated_at: 'v3',
+    review_frames: [{ comment: 'Отверстие у оси А', bbox_norm: [0.25, 0, 0.5, 0.75] }],
+  };
+  api.update.mockRejectedValueOnce(new Error('Ошибка сети')).mockImplementationOnce(() => {
+    api.sheets.mockResolvedValue({
+      data: { ...report, sheets: [saved, { ...sheet, page_index: 5 }] },
+    });
+    return { data: saved };
+  });
   fireEvent.click(screen.getByText('q'));
   fireEvent.click(screen.getByText('Сохранить'));
   await screen.findByRole('alert');
@@ -339,4 +548,122 @@ it('после рамки фокусирует поле, сохраняет ис
   expect(screen.queryByRole('textbox')).toBeNull();
   fireEvent.click(screen.getByText('Следующий лист → 5'));
   expect(onOpenPage).toHaveBeenCalledWith(4);
+});
+
+it('требует новой сверки после каждой смены версии листа и публикации, даже без смены даты', async () => {
+  const { publish, report, sheet, onFit } = await openDraft();
+  const changed = { ...report, sheets: [{ ...sheet, updated_at: 'v3' }] };
+  publish(changed);
+  const recheck = await screen.findByText('Перепроверить на PDF');
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', ctrlKey: true });
+  fireEvent.click(recheck);
+  expect(onFit).toHaveBeenCalledWith({ x: 0.25, y: 0, width: 0.25, height: 0.75 });
+  expect(screen.getByText('Сохранить после сверки')).toBeEnabled();
+  publish({ ...changed, latest_job: { ...report.latest_job, job_id: 'next' } });
+  fireEvent.click(await screen.findByText('Перепроверить на PDF'));
+  expect(api.update).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  api.update.mockResolvedValueOnce({ data: { ...sheet, updated_at: 'v4' } });
+  fireEvent.click(screen.getByText('Сохранить после сверки'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      body: {
+        mask_status: 'needs_review',
+        expected_updated_at: 'v3',
+        add_frame: {
+          comment: 'Отверстие у оси А',
+          bbox_norm: [0.25, 0, 0.5, 0.75],
+          snapshot_id: 'next',
+        },
+      },
+    }),
+  );
+});
+
+it('после 409 и сбоя чтения не разрешает повтор из кеша, обновление не отправляет текст', async () => {
+  const { sheet, report } = await openDraft();
+  api.update.mockRejectedValueOnce({ status: 409 });
+  api.sheets.mockRejectedValueOnce(new Error('Нет связи'));
+  fireEvent.click(screen.getByText('Сохранить'));
+  const retry = await screen.findByText('Обновить лист');
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', ctrlKey: true });
+  api.sheets.mockResolvedValue({ data: { ...report, sheets: [{ ...sheet, updated_at: 'v5' }] } });
+  fireEvent.click(retry);
+  fireEvent.click(await screen.findByText('Перепроверить на PDF'));
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  expect(api.update).toHaveBeenCalledOnce();
+});
+
+it('при исчезновении маски, строки и принятии листа можно забрать текст или отменить', async () => {
+  const { publish, report, sheet } = await openDraft();
+  publish({
+    ...report,
+    sheets: [
+      { ...sheet, has_masks: false },
+      { ...sheet, page_index: 5 },
+    ],
+  });
+  await screen.findByText('Обновить лист');
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  publish({ ...report, sheets: [] });
+  await screen.findByText('Принято в томе: 0 из 0');
+  expect(screen.getByRole('textbox')).toBeEnabled();
+  publish({ ...report, sheets: [{ ...sheet, mask_status: 'approved', updated_at: 'v4' }] });
+  expect(await screen.findByText('Вернуть на проверку')).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Лист уже принят');
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', ctrlKey: true });
+  fireEvent.click(screen.getByText('Отмена'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.update).not.toHaveBeenCalled();
+});
+
+function delayUpdate(reply: () => unknown) {
+  let release: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  api.update.mockReturnValueOnce(pending.then(reply));
+  return () => release();
+}
+
+it('успешная запись, пришедшая после перепубликации, не оставляет дубль для отправки', async () => {
+  const { publish, report, sheet, onOpenPage } = await openDraft();
+  const complete = delayUpdate(() => ({ data: { ...sheet, updated_at: 'v3' } }));
+  fireEvent.click(screen.getByText('Сохранить'));
+  await screen.findByText('Сохраняем…');
+  publish({ ...report, latest_job: { ...report.latest_job, job_id: 'second' } });
+  await waitFor(() => expect(api.masks).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('textbox')).toHaveValue('Отверстие у оси А');
+  complete();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api.update).toHaveBeenCalledOnce();
+  expect(onOpenPage).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['r', 4],
+  ['other', 1],
+] as const)('поздний 409 не переносит ввод и ошибку на %s, страницу %i', async (revision, page) => {
+  const { navigate, publish, report, sheet } = await openDraft();
+  const complete = delayUpdate(() => Promise.reject({ status: 409 }));
+  fireEvent.click(screen.getByText('Сохранить'));
+  await screen.findByText('Сохраняем…');
+  if (revision !== 'r') {
+    publish({ ...report, revision_id: revision, sheets: [{ ...sheet, revision_id: revision }] });
+  }
+  navigate(revision, page);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  complete();
+  await waitFor(() => expect(screen.getByText('Начать со сверки осей')).toBeEnabled());
+  fireEvent.click(screen.getByText('Отметить на PDF'));
+  fireEvent.click(screen.getByText('Рамка'));
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(screen.queryByRole('alert')).toBeNull();
+  navigate('r', 1);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(api.update).toHaveBeenCalledOnce();
 });

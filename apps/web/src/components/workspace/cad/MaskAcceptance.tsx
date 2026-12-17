@@ -9,7 +9,7 @@ import type { IWorkspaceCadMonolith } from './types';
 
 type Props = IWorkspaceCadMonolith & { review: NonNullable<IWorkspaceCadMonolith['review']> };
 
-/** Сверка слоёв локальна и живёт только до изменения версии листа. Решение сохраняет сервер. */
+/** Указатель отмечает только переход к месту на PDF, не решение инженера. */
 export function MaskAcceptance({
   sheet,
   review,
@@ -28,12 +28,21 @@ export function MaskAcceptance({
   const { step, next, show } = review;
   const current = step === null ? undefined : reviewSteps[step];
   const count = current?.layers.reduce((sum, key) => sum + layerCounts[key], 0);
-  const status = reviewState(sheet);
+  const status = reviewState(sheet, review.snapshotId);
   const busy = updating || !!jobActive;
   const loaded = !masksLoading && !masksError && !!masks?.elements.length;
   const ready = step === reviewSteps.length;
   const draft = review.drawing || !!review.draft;
   const frames = sheet.review_frames ?? [];
+  const open = frames.flatMap((frame, i) => (frame.resolved ? [] : [i]));
+  const selected = review.selectedFrame ?? -1;
+  const at = open.indexOf(selected);
+  const target = at < 0 ? open[0] : selected;
+  const canNavigate = !busy && !draft && loaded;
+  const locate = (index: number | undefined) => {
+    if (draft || index === undefined) return;
+    review.locateFrame(index);
+  };
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap justify-between gap-2">
@@ -45,7 +54,7 @@ export function MaskAcceptance({
         </span>
       </div>
       {status === 'approved' ? (
-        <Button disabled={busy} onClick={() => onSetStatus('needs_review')}>
+        <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>
           Вернуть на проверку
         </Button>
       ) : status === 'blocked' ? (
@@ -60,11 +69,20 @@ export function MaskAcceptance({
               <Button onClick={review.cancelFrame}>Отмена · Esc</Button>
             </div>
           ) : !review.draft ? (
-            <Button disabled={busy} onClick={review.startFrame}>
+            <Button
+              disabled={busy || (!review.snapshotId && !!masksError)}
+              onClick={review.startFrame}
+            >
               Отметить на PDF
             </Button>
           ) : null}
           <div className="grid gap-2 rounded border border-border bg-surface p-3">
+            {status === 'recheck' && step === null && (
+              <>
+                <strong className="text-warning">Повторная сверка</strong>
+                <p>Появилась новая публикация. Проверьте прежние замечания на PDF.</p>
+              </>
+            )}
             {status === 'returned' && (
               <>
                 <strong className="text-warning">На доработке · сверить исправления</strong>
@@ -75,6 +93,52 @@ export function MaskAcceptance({
                 )}
               </>
             )}
+            {target !== undefined &&
+              (open.length > 1 || (status === 'recheck' && step === null)) && (
+                <div role="group" aria-label="Открытые замечания" className="grid min-w-0 gap-1">
+                  {open.length > 1 && (
+                    <div aria-live="polite" className="text-xs">
+                      {at < 0 ? (
+                        `Открытых замечаний: ${open.length}`
+                      ) : (
+                        <>
+                          <strong>
+                            №{selected + 1} · {at + 1} из {open.length} открытых
+                          </strong>
+                          <p className="max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+                            {frames[selected]?.comment}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {at >= 0 && open.length > 1 && (
+                      <Button
+                        compact
+                        aria-label="Предыдущее замечание"
+                        disabled={!canNavigate || at === 0}
+                        onClick={() => locate(open[at - 1])}
+                      >
+                        ←
+                      </Button>
+                    )}
+                    <Button compact disabled={!canNavigate} onClick={() => locate(target)}>
+                      К замечанию №{target + 1}
+                    </Button>
+                    {at >= 0 && open.length > 1 && (
+                      <Button
+                        compact
+                        aria-label="Следующее замечание"
+                        disabled={!canNavigate || at === open.length - 1}
+                        onClick={() => locate(open[at + 1])}
+                      >
+                        →
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
             {step === null ? (
               <>
                 <strong>Проверка по PDF · {reviewSteps.length} шага</strong>
@@ -133,8 +197,8 @@ export function MaskAcceptance({
                 ) : (
                   <p>
                     Сверьте лист целиком.{' '}
-                    {status === 'returned' && 'Приёмка закроет все комментарии к листу.'} Приёмка
-                    обводки не утверждает пробную 3D-модель и объёмы.
+                    {open.length > 0 && 'Приёмка закроет все комментарии к листу.'} Приёмка обводки
+                    не утверждает пробную 3D-модель и объёмы.
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
@@ -173,6 +237,16 @@ export function MaskAcceptance({
           </div>
         </>
       )}
+      {sheet.qa_notes.length > 0 && (
+        <details className="text-xs text-muted">
+          <summary className="cursor-pointer">Диагностика листа · {sheet.qa_notes.length}</summary>
+          <ul className="mt-2 grid gap-2 [overflow-wrap:anywhere]">
+            {sheet.qa_notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="grid min-w-0 gap-2">
         <strong aria-live="polite">Комментарии на листе · {frames.length}</strong>
         {!frames.length && <p className="text-muted">Сохранённые комментарии появятся здесь.</p>}
@@ -180,13 +254,21 @@ export function MaskAcceptance({
           <button
             key={i}
             type="button"
-            className="grid min-w-0 gap-1 rounded border border-border p-2 text-left hover:border-accent hover:bg-surface-muted"
+            aria-current={selected === i ? 'true' : undefined}
+            className="grid min-w-0 gap-1 rounded border border-border p-2 text-left hover:border-accent hover:bg-surface-muted aria-current:border-accent aria-current:bg-surface-muted"
             disabled={draft}
-            onClick={() => review.locateFrame(frame.bbox_norm)}
+            onClick={() => locate(i)}
           >
             <span className="flex items-center justify-between gap-2 text-xs">
               <strong className={frame.resolved ? 'text-muted' : 'text-danger'}>
-                №{i + 1} · {frame.resolved ? 'Закрыт' : 'На доработке'}
+                №{i + 1} ·{' '}
+                {frame.resolved
+                  ? 'Закрыт'
+                  : frame.snapshot_id &&
+                      review.snapshotId &&
+                      frame.snapshot_id !== review.snapshotId
+                    ? 'Сверить заново'
+                    : 'На доработке'}
               </strong>
               <span className="text-accent">Показать ↗</span>
             </span>
