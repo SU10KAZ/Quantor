@@ -218,6 +218,8 @@ export const buildViewerPlan = (floors: readonly CadBuilding3dFloorRead[]): IVie
   const specs: IViewerFloorSpec[] = base.floors.map((spec) => {
     const walls: IViewerWall[] = [];
     for (const wall of spec.floor.walls ?? []) {
+      // Контур остаётся на листе, но общая высота этажа не доказывает верх перегородки.
+      if (wall.height_pending) continue;
       const material = wallMaterialOf(wall.kind);
       const outline = cleanOutline(wall.shell);
       if (material === null || outline === null) continue;

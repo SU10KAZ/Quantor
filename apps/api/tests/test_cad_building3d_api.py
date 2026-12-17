@@ -15,8 +15,10 @@ from app.domain import JobStatus, JobType, Role
 from app.main import create_app
 from app.models import DocumentRevision, Job, SheetPassport, Workspace
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
+from tests.test_cad_apartment_partitions import _answer
 from tests.test_cad_constructions_api import PARAMS, _ready_sheet, walls_settings
-from tests.test_cad_floor3d_api import BASE, FLOOR_STUB, SECTION
+from tests.test_cad_constructions_api import _url as view_url
+from tests.test_cad_floor3d_api import BASE, FLOOR_STUB, SECTION, _apartment_zones
 from tests.test_cad_mep import _parent
 
 
@@ -240,6 +242,51 @@ async def test_walls_query_adds_construction_rings_and_default_stays_light(
     assert all(w["kind"] != "floor_slab" and len(w["shell"]) >= 3 for w in floor["walls"])
     assert all(isinstance(w["id"], str) and w["id"] for w in floor["walls"])
     assert all(isinstance(v, int) for w in floor["walls"] for p in w["shell"] for v in p)
+
+
+async def test_building_tracks_zone_answer_and_manual_height_on_cached_view_without_axes(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    floor_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(floor_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project, revision, job, _ = await _ready_sheet(api, db_session, fake_storage, settings)
+        key = "bbbbbbbbbbbb"
+        props_url = view_url(project, job, f"constructions/{key}/props")
+
+        async def check(top: int | None, pending: bool, warning: str | None = None) -> None:
+            response = await api.get(_url(project), params={"walls": "true"})
+            assert response.status_code == 200, response.text
+            body = response.json()
+            (floor,) = body["floors"]
+            wall = next(w for w in floor["walls"] if w["id"] == key)
+            assert wall["shell"] and (wall["top_mm"], wall["height_pending"]) == (top, pending)
+            assert {code for code in _codes(body) if "partition" in code} == (
+                {warning} if warning else set()
+            )
+            detail = (await api.get(view_url(project, job, "floor3d"))).json()
+            piece = next(w for w in detail["walls"] if w["construction_key"] == key)
+            assert piece["z_top_mm"] == (BASE + 2800 if top is None and not pending else top)
+
+        await check(None, False)
+        await _apartment_zones(api, project, revision)
+        await check(None, True, "apartment_partition_height_unknown")
+        await _answer(db_session, project, number=188)
+        await check(BASE + 188, False)
+        await check(BASE + 188, False)
+        zones = (
+            await api.get(f"/api/v1/projects/{project}/cad/zones?revision_id={revision}")
+        ).json()
+        assert (await api.delete(f"/api/v1/cad/zones/{zones[0]['id']}")).status_code == 204
+        await check(None, True, "partition_unresolved")
+        saved = await api.put(props_url, json={"props": {"height_override_mm": 2500}})
+        assert saved.status_code == 200, saved.text
+        await check(BASE + 2500, False)
+        assert (await api.put(props_url, json={"props": {}})).status_code == 200
+        await check(None, True, "partition_unresolved")
 
 
 async def test_plans_by_passports_without_cad_are_named_in_warnings(

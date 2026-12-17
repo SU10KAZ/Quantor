@@ -4111,6 +4111,11 @@
       "CadBuilding3dWallRead": {
         "description": "Конструкция этажа для общего вида: внешнее кольцо в целых мм системы DXF, без отверстий.",
         "properties": {
+          "height_pending": {
+            "default": false,
+            "title": "Height Pending",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4561,7 +4566,8 @@
                   "manual",
                   "apartment_partition",
                   "bathroom_wall",
-                  "shaft_enclosure"
+                  "shaft_enclosure",
+                  "partition_unresolved"
                 ],
                 "type": "string"
               },
@@ -8509,7 +8515,8 @@
               "manual",
               "apartment_partition",
               "bathroom_wall",
-              "shaft_enclosure"
+              "shaft_enclosure",
+              "partition_unresolved"
             ],
             "title": "Height Basis",
             "type": "string"

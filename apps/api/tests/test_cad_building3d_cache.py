@@ -92,6 +92,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, sheets: list[b3d.SheetRef]) -> None:
         return []
 
     monkeypatch.setattr(b3d, "collect_sheets", collect)
+    monkeypatch.setattr(assembly.wall_heights, "load_inputs", AsyncMock(return_value={}))
     monkeypatch.setattr(assembly, "collect_missing_plans", no_missing)
     # Ручные привязки корпусов (ADR-0052) читаются из базы: в этом тесте базы нет.
     monkeypatch.setattr(cad_site_pins, "active_site_pins", _no_pins)

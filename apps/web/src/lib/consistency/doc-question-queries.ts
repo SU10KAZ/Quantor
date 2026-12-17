@@ -18,6 +18,7 @@ import {
   type UseQueryResult,
 } from '@tanstack/react-query';
 
+import { invalidatePartitionData } from '@/lib/cad/partition-queries';
 import { unwrap } from '@/lib/queries';
 
 import type { DocAnswerBody } from './doc-questions';
@@ -81,7 +82,11 @@ export const useSaveDocAnswer = (
           body,
         }),
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: docQuestionKeys.project(projectId) }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: docQuestionKeys.project(projectId) }),
+        invalidatePartitionData(client, projectId),
+      ]),
   });
 };
 
@@ -95,7 +100,11 @@ export const useRemoveDocAnswer = (
         throwOnError: true,
         path: { project_id: projectId, answer_id: answerId },
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: docQuestionKeys.project(projectId) }),
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: docQuestionKeys.project(projectId) }),
+        invalidatePartitionData(client, projectId),
+      ]),
   });
 };
 

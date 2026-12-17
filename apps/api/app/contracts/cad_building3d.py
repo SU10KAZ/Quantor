@@ -50,9 +50,10 @@ class CadBuilding3dWallRead(BaseModel):
     kind: CadConstructionKind
     # Открытое кольцо (без повтора первой точки), не менее 3 и не более 64 точек.
     shell: list[list[int]]
-    # Верх конструкции по знаку отметки на плане (парапет, cad_walls v1.15), мм от 0.000;
-    # `None` - верх по высоте этажа.
+    # Верх по отметке, принятому маячному ряду или ручной высоте, мм от 0.000.
+    # `None` допускает верх по этажу только при height_pending=False.
     top_mm: int | None = None
+    height_pending: bool = False
 
 
 class CadBuilding3dWindowRead(BaseModel):

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from collections.abc import Iterator, Sequence
@@ -22,6 +23,7 @@ from app.contracts.cad_floor3d import WallsFloorExtras
 from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_grid,
+    cad_partitions,
     cad_project_levels,
     cad_site_pins,
 )
@@ -129,6 +131,23 @@ def test_manual_input_builds_sill_glass_and_lintel_without_a_frame() -> None:
     assert (window.glass_z_top_mm, window.lintel_z_top_mm) == (BASE + 2400, WALL_TOP)
     assert window.accepted is True and window.source == "manual"
     assert window.shell == [[3000, 0], [4000, 0], [4000, 200], [3000, 200]]
+
+
+def test_pending_jamb_blocks_window_even_with_manual_sill_and_head() -> None:
+    raw = _raw()
+    raw["constructions"][0]["thickness_nominal_mm"] = 80
+    room = cad_partitions.RoomFootprint(
+        "room_apartment", "1", "living", ((0, 0), (1, 0), (1, 1), (0, 1))
+    )
+    inputs = b3d.wall_heights.WallInputs({}, (room,), (5000, 2000), ())
+    sheet = dataclasses.replace(_sheet(_levels(900, 2400)), wall_inputs=inputs)
+    item = b3d._sheet_floor(sheet, raw, FRAME, None, True)
+    assert item.floor is not None and item.floor.walls
+    assert item.floor.walls[0].height_pending
+    assert not _floor_windows(item).windows
+    moved = b3d._shifted(item.floor, 50, 80)
+    lifted = assembly._lifted(moved, 3300)
+    assert lifted.walls and lifted.walls[0].height_pending and lifted.walls[0].top_mm is None
 
 
 def test_window_without_sill_has_no_sill_part() -> None:
@@ -317,6 +336,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, sheets: list[b3d.SheetRef], loads: l
         return fw.LoadedViews([])
 
     monkeypatch.setattr(b3d, "collect_sheets", collect)
+    monkeypatch.setattr(assembly.wall_heights, "load_inputs", AsyncMock(return_value={}))
     monkeypatch.setattr(assembly, "collect_missing_plans", no_missing)
     monkeypatch.setattr(cad_site_pins, "active_site_pins", no_pins)
     monkeypatch.setattr(cad_project_levels, "load_project_levels", no_levels)

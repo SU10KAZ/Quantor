@@ -66,6 +66,7 @@ from app.contracts.cad_floor3d import (
 from app.domain import JobStatus, JobType
 from app.models import Document, DocumentRevision, Job, Sheet, SheetPassport
 from app.services import cad as cad_service
+from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_construction_store, cad_site_cores, cad_views, cad_walls
 from app.services import cad_site_pins_math as pins_math
 from app.services import documents as documents_service
@@ -342,6 +343,7 @@ class SheetRef:
     passport_floor_to: int | None = None
     # Показан прежний прогон листа (у нового конструкций ещё нет): текст предупреждения.
     previous_run_note: str | None = None
+    wall_inputs: wall_heights.WallInputs | None = None
 
     @property
     def walls_job_id(self) -> uuid.UUID | None:
@@ -471,6 +473,7 @@ def build_floor(
     project_slab: ProjectSlab | None,
     *,
     include_walls: bool = False,
+    decisions: wall_heights.WallDecisions | None = None,
 ) -> tuple[CadBuilding3dFloorRead, list[CadBuilding3dWarningRead]]:
     """Этаж по walls.json: высоты и контур плиты (или прямоугольник по стенам).
 
@@ -526,6 +529,13 @@ def build_floor(
     if include_walls:
         walls = []
         skipped = 0
+        pending = set() if decisions is None else decisions.pending
+        if decisions is not None:
+            tops.update({key: levels.base_z_mm + h for key, h in decisions.heights.items()})
+            warnings.extend(
+                CadBuilding3dWarningRead(code=code, message=f"{sheet.label}: {message}")
+                for code, message in decisions.warnings
+            )
         for construction in document.constructions:
             if construction.kind == "floor_slab":
                 continue
@@ -542,7 +552,8 @@ def build_floor(
                     id=construction.id,
                     kind=construction.kind,
                     shell=ring,
-                    top_mm=tops.get(construction.id),
+                    top_mm=None if construction.id in pending else tops.get(construction.id),
+                    height_pending=construction.id in pending,
                 )
             )
         if skipped:
@@ -869,6 +880,7 @@ class WindowSource:
     manual_head_mm: int | None
     axes: FloorAxes
     frame_problem: str | None
+    skipped_openings: frozenset[str] = frozenset()
 
     @property
     def points(self) -> int:
@@ -1179,6 +1191,7 @@ def _shifted(floor: CadBuilding3dFloorRead, dx: float, dy: float) -> CadBuilding
                 kind=wall.kind,
                 shell=[[x + ix, y + iy] for x, y in wall.shell],
                 top_mm=wall.top_mm,
+                height_pending=wall.height_pending,
             )
             for wall in floor.walls
         ]
@@ -3039,7 +3052,11 @@ def _rotated(
         if floor.walls is None
         else [
             CadBuilding3dWallRead.model_construct(
-                id=wall.id, kind=wall.kind, shell=ints(wall.shell), top_mm=wall.top_mm
+                id=wall.id,
+                kind=wall.kind,
+                shell=ints(wall.shell),
+                top_mm=wall.top_mm,
+                height_pending=wall.height_pending,
             )
             for wall in floor.walls
         ]
@@ -3540,9 +3557,11 @@ def _sheet_key(sheet: SheetRef, project_slab: ProjectSlab | None, include_walls:
         sheet.checks_key,
         sheet.stamp_title,
         sheet.passport_kind,
+        sheet.passport_building,
         sheet.overrides.model_dump_json(),
         project_slab,
         include_walls,
+        sheet.wall_inputs.cache_key() if include_walls and sheet.wall_inputs else None,
     )
 
 
@@ -3574,8 +3593,14 @@ def _sheet_floor(
     if service is not None:
         return _SheetFloor(None, (), NO_AXES, service=service)
     try:
+        levels = effective_levels(document.heights, sheet.overrides, project_slab)
+        decisions = (
+            sheet.wall_inputs.resolve(document, frame, levels)
+            if include_walls and sheet.wall_inputs
+            else None
+        )
         floor, floor_warnings = build_floor(
-            sheet, document, extras, project_slab, include_walls=include_walls
+            sheet, document, extras, project_slab, include_walls=include_walls, decisions=decisions
         )
     except (ValidationError, ValueError):
         return invalid
@@ -3604,11 +3629,14 @@ def _sheet_floor(
             extras,
             raw,
             frame,
-            effective_levels(document.heights, sheet.overrides, project_slab),
+            levels,
         )
         if include_walls
         else None
     )
+    if windows is not None and decisions is not None:
+        # Не менять состав входа сопоставления фасадов: пропускаем проёмы при построении.
+        windows = dataclasses.replace(windows, skipped_openings=decisions.skipped_openings)
     cost = (
         1
         + (0 if windows is None else windows.points)
@@ -3695,9 +3723,17 @@ async def _load_sheet_floor_cached(
         return _SheetFloor(None, (problem,), NO_AXES)
     frame: CadFrameRead | None = None
     cacheable = True
-    # Кадр нужен только листам, у которых в walls.json есть блок осей.
-    if isinstance(raw, dict) and isinstance(raw.get("axes"), dict):
+    # Зоны привязаны к PDF: для них кадр обязателен и на листе без осей.
+    needs_rooms = include_walls and sheet.wall_inputs is not None and bool(sheet.wall_inputs.rooms)
+    if (isinstance(raw, dict) and isinstance(raw.get("axes"), dict)) or needs_rooms:
         frame, cacheable = await _read_frame(storage, sheet, gate)
+        if needs_rooms and not cacheable:
+            # При временной ошибке хранилища нельзя выдать полную высоту вместо маячного ряда.
+            warning = CadBuilding3dWarningRead(
+                code="partition_frame_unavailable",
+                message=f"{sheet.label}: кадр помещений временно недоступен, лист пропущен.",
+            )
+            return _SheetFloor(None, (warning,), NO_AXES)
     # Проверка контракта и сборка тысяч стен - в потоке: на event loop они останавливали бы
     # все запросы процесса.
     item = await asyncio.to_thread(_sheet_floor, sheet, raw, frame, project_slab, include_walls)

@@ -60,6 +60,7 @@ from app.services import (
     sheet_passports,
 )
 from app.services import cad_building3d as b3d
+from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_building3d_windows as b3d_windows
 from app.services.cad_floor_title import floors_text, format_floor_title
 from app.services.cad_site_pins_math import SitePin
@@ -298,7 +299,11 @@ def _lifted(floor: CadBuilding3dFloorRead, dz: int) -> CadBuilding3dFloorRead:
             wall
             if wall.top_mm is None
             else CadBuilding3dWallRead.model_construct(
-                id=wall.id, kind=wall.kind, shell=wall.shell, top_mm=wall.top_mm + dz
+                id=wall.id,
+                kind=wall.kind,
+                shell=wall.shell,
+                top_mm=wall.top_mm + dz,
+                height_pending=wall.height_pending,
             )
             for wall in floor.walls
         ]
@@ -971,6 +976,17 @@ async def build_building3d(
     missing = await collect_missing_plans(
         session, workspace_id=workspace_id, project_id=project_id, sheets=sheets
     )
+    if include_walls:
+        inputs = await wall_heights.load_inputs(
+            session,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            views={(s.revision_id, s.page_index, s.view) for s in sheets if s.walls_key},
+        )
+        sheets = [
+            dataclasses.replace(s, wall_inputs=inputs.get((s.revision_id, s.page_index, s.view)))
+            for s in sheets
+        ]
     gate = asyncio.Semaphore(b3d.READ_CONCURRENCY)
     generation = b3d.floor_cache.begin()
     loaded = await asyncio.gather(

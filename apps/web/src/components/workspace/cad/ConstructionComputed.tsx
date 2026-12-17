@@ -32,6 +32,16 @@ interface IConstructionComputedProps {
 
 const ROW = 'flex min-w-0 flex-wrap justify-between gap-x-[var(--s-4)]';
 
+function heightWarning({ height_basis, height_mm }: CadConstructionRead['computed']): string {
+  if (height_basis === 'partition_unresolved') {
+    return 'Проверьте помещения по обе стороны стены. По неполной разметке нельзя отличить перегородку от обстройки шахты. Уточните зоны или задайте высоту по проекту.';
+  }
+  if (height_basis === 'apartment_partition' && height_mm === null) {
+    return 'Не подтверждена высота маячного ряда. Проверьте ответ в «Вопросах к документации» для этого корпуса и секции.';
+  }
+  return WARNING_LABELS.height_missing;
+}
+
 /** Блок «Расчёт» карточки конструкции: только чтение, величины считает сервер. */
 export const ConstructionComputed: FC<IConstructionComputedProps> = ({ construction, doors }) => {
   const { computed } = construction;
@@ -129,7 +139,9 @@ export const ConstructionComputed: FC<IConstructionComputedProps> = ({ construct
             <li key={warning}>
               {slab && warning === 'thickness_check'
                 ? SLAB_THICKNESS_WARNING
-                : WARNING_LABELS[warning]}
+                : warning === 'height_missing'
+                  ? heightWarning(computed)
+                  : WARNING_LABELS[warning]}
             </li>
           ))}
         </ul>

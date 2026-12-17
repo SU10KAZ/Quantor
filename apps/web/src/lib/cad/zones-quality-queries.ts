@@ -20,6 +20,7 @@ import {
 import { unwrap } from '@/lib/queries';
 
 import { invalidateFinishSheets } from './finishes-queries';
+import { invalidatePartitionData } from './partition-queries';
 import { cadPipelineKey } from './pipeline-queries';
 import { zoneKeys } from './zones-queries';
 
@@ -62,7 +63,7 @@ const invalidateZoneData = (
     client.invalidateQueries({ queryKey: zoneKeys.revision(projectId, revisionId) }),
     invalidateFinishSheets(client, projectId, revisionId),
     client.invalidateQueries({ queryKey: cadPipelineKey(projectId, revisionId) }),
-    client.invalidateQueries({ queryKey: ['cad-constructions', projectId, revisionId] }),
+    invalidatePartitionData(client, projectId, revisionId),
   ]);
 
 export const useAcceptCadZone = (

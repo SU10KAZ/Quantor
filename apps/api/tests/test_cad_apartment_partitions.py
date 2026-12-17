@@ -85,7 +85,7 @@ def props(**fields: Any) -> CadConstructionProps:
         ([LEFT_12, RIGHT_12], True),  # две комнаты одной квартиры
         ([LEFT_12, RIGHT_MOP], False),  # квартира и МОП
         ([LEFT_12, RIGHT_13], False),  # две квартиры
-        ([LEFT_12], False),  # с другой стороны нет зоны: обстройка шахты, не маячный ряд
+        ([LEFT_12], False),  # с другой стороны нет зоны: назначение неизвестно
         ([], False),  # зон нет
         ([room("room_apartment", None, 0.0, 2960.0)], False),  # номера квартиры нет
         ([room("room_apartment", "12", 0.0, 2000.0)], False),  # зона дальше 150 мм
@@ -140,8 +140,8 @@ def test_manual_purpose_cancels_the_rule_except_interior(
         ([LEFT_LIVING, RIGHT_LIVING], "apartment_partition"),  # две жилые комнаты
         ([LEFT_LIVING, RIGHT_BATH], "bathroom_wall"),  # комната и ванная
         ([LEFT_LIVING, RIGHT_WC], "bathroom_wall"),  # комната и туалет
-        ([LEFT_LIVING], "shaft_enclosure"),  # комната и пустота
-        ([RIGHT_LIVING], "shaft_enclosure"),
+        ([LEFT_LIVING], "partition_unresolved"),
+        ([RIGHT_LIVING], "partition_unresolved"),
         ([LEFT_LIVING, RIGHT_MOP], None),  # квартира и МОП - не квартирная
         ([room("room_apartment", "12", 0.0, 2000.0)], None),  # зона дальше 150 мм: пустота с обеих
     ],
@@ -157,12 +157,24 @@ def test_wall_with_both_sides_empty_is_not_a_partition() -> None:
     assert calc.classify_partition(wall(), props(), far) is None
 
 
+def test_short_piece_without_probes_is_not_proof_of_a_marker_row() -> None:
+    item = thin()
+    item["polygon"]["shell"] = [[2960, 0], [3040, 0], [3040, 250], [2960, 250]]
+    result = calc.compute_sheet(
+        document([item]), {}, NO_LEVELS, partition=calc.PartitionContext([LEFT_LIVING], HEIGHT)
+    )
+    computed = result.constructions[0].computed
+    assert computed.height_basis == "partition_unresolved" and computed.height_mm is None
+
+
 def test_side_is_empty_when_most_probes_are_outside_zones() -> None:
     # Зона справа закрывает только нижнюю треть стены: 1 проба из 3 - зона, 2 - пустота.
     partial = calc.PartitionZone(
         "room_apartment", "12", [[3040.0, 0.0], [6000.0, 0.0], [6000.0, 600.0], [3040.0, 600.0]]
     )
-    assert calc.classify_partition(wall(), props(), [LEFT_LIVING, partial]) == "shaft_enclosure"
+    assert (
+        calc.classify_partition(wall(), props(), [LEFT_LIVING, partial]) == "partition_unresolved"
+    )
     # Закрывает две трети (две пробы из трёх): сторона с зоной.
     most = calc.PartitionZone(
         "room_apartment", "12", [[3040.0, 0.0], [6000.0, 0.0], [6000.0, 1200.0], [3040.0, 1200.0]]
@@ -199,27 +211,18 @@ def test_long_partition_with_short_empty_niche_face_is_beacon_row() -> None:
     assert calc.classify_partition(niche_wall(), props(), zones) == "apartment_partition"
 
 
-def test_wall_with_most_face_length_without_zones_is_shaft_enclosure() -> None:
+def test_wall_with_most_face_length_without_zones_does_not_prove_a_shaft() -> None:
     # Зона только снизу: грани сверху и у ниши (5520 + 500 + 420 мм) без зон - больше половины.
     zones = [block("12", 6000.0, -3000.0, -40.0)]
-    assert calc.classify_partition(niche_wall(), props(), zones) == "shaft_enclosure"
+    assert calc.classify_partition(niche_wall(), props(), zones) == "partition_unresolved"
 
 
-@pytest.mark.parametrize(
-    ("zones", "basis"),
-    [
-        ([LEFT_LIVING, RIGHT_BATH], "bathroom_wall"),
-        ([LEFT_LIVING], "shaft_enclosure"),
-    ],
-)
-def test_bathroom_and_shaft_walls_get_full_height_with_reason(
-    zones: list[calc.PartitionZone], basis: str
-) -> None:
-    result = sheet(partition=calc.PartitionContext(zones, HEIGHT))
+def test_bathroom_wall_gets_full_height_with_reason() -> None:
+    result = sheet(partition=calc.PartitionContext([LEFT_LIVING, RIGHT_BATH], HEIGHT))
     computed = result.constructions[0].computed
     assert (computed.height_mm, computed.height_basis, computed.sources.height) == (
         2800,
-        basis,
+        "bathroom_wall",
         "assumption",
     )
     assert computed.wall_area_m2 == pytest.approx(2.0 * 2.8)
@@ -389,17 +392,36 @@ def test_floor3d_partition_top_is_base_plus_beacon_row_and_has_no_reaches_top_wa
     assert model.heights.apartment_partition_height is not None
 
 
-def test_floor3d_and_volume_agree_for_bathroom_and_shaft_walls() -> None:
-    for zones, basis in (
-        ([LEFT_LIVING, RIGHT_BATH], "bathroom_wall"),
-        ([LEFT_LIVING], "shaft_enclosure"),
-    ):
-        context = calc.PartitionContext(zones, HEIGHT)
-        model = build_3d(context)
-        assert (wall_of(model).z_top_mm, wall_of(model).height_basis) == (BASE + 2800, basis)
-        assert model.heights.apartment_partition_height is not None
-        computed = sheet(partition=context).constructions[0].computed
-        assert (computed.height_mm, computed.height_basis) == (2800, basis)
+@pytest.mark.parametrize("height", [None, HEIGHT])
+def test_incomplete_room_coverage_needs_its_own_decision(
+    height: calc.PartitionHeight | None,
+) -> None:
+    context = calc.PartitionContext([LEFT_LIVING], height)
+    result = sheet(partition=context, openings=[opening("d1", PARTITION_ID, width=800.0)])
+    computed = result.constructions[0].computed
+    assert computed.length_m == 2 and computed.status == "height_missing"
+    assert computed.height_mm is None and computed.sources.height is None
+    assert computed.volume_m3 is None and computed.wall_area_m2 is None
+    assert computed.height_basis == "partition_unresolved"
+    assert result.totals == [] and result.counted_doors == ()
+    assert result.openings[0].status == "no_data" and not result.openings[0].marker_row_gap
+    assert [code for code, _ in result.partition_warnings] == ["partition_unresolved"]
+    model = build_3d(context)
+    assert wall_of(model).z_top_mm is None and model.doors == [] and model.lintels == []
+    assert "partition_unresolved" in {w.code for w in model.warnings}
+    manual = sheet({PARTITION_ID: (props(height_override_mm=2500), False)}, partition=context)
+    assert manual.partition_warnings == []
+    assert manual.constructions[0].computed.height_basis == "manual"
+    assert wall_of(build_3d(context, height_override_mm=2500)).z_top_mm == BASE + 2500
+
+
+def test_floor3d_and_volume_agree_for_bathroom_and_beacon_row() -> None:
+    context = calc.PartitionContext([LEFT_LIVING, RIGHT_BATH], HEIGHT)
+    model = build_3d(context)
+    assert (wall_of(model).z_top_mm, wall_of(model).height_basis) == (BASE + 2800, "bathroom_wall")
+    assert model.heights.apartment_partition_height is not None
+    computed = sheet(partition=context).constructions[0].computed
+    assert (computed.height_mm, computed.height_basis) == (2800, "bathroom_wall")
     # Рядом жилые комнаты: маячный ряд и в 3D, и в объёме.
     model = build_3d(calc.PartitionContext([LEFT_LIVING, RIGHT_LIVING], HEIGHT))
     assert (wall_of(model).z_top_mm, wall_of(model).height_basis) == (
@@ -619,6 +641,26 @@ def test_pending_second_jamb_blocks_door_even_with_full_height_host() -> None:
     assert resolved.summary.door_count == 1
     assert resolved.openings[0].status == "ok"
     assert resolved.constructions[0].computed.height_mm == 2600
+
+
+@pytest.mark.parametrize("host", [PARTITION_ID, SECOND_ID])
+def test_unresolved_jamb_beats_confirmed_marker_row_on_opposite_side(host: str) -> None:
+    zones = zones_beacon_both_pieces()[:-1]
+    context = calc.PartitionContext(zones, HEIGHT)
+    result = sheet_two_pieces(context, host=host, adjacent=[PARTITION_ID, SECOND_ID])
+    assert [c.computed.height_mm for c in result.constructions] == [188, None]
+    assert result.openings[0].status == "no_data"
+    assert not result.openings[0].marker_row_gap
+    assert result.counted_doors == ()
+    model = build_3d_two_pieces(context, adjacent=[FIRST_3D, SECOND_ID])
+    assert model.doors == [] and model.lintels == []
+    no_answer = sheet_two_pieces(
+        calc.PartitionContext(zones), host=host, adjacent=[PARTITION_ID, SECOND_ID]
+    )
+    assert {code for code, _ in no_answer.partition_warnings} == {
+        "partition_unresolved",
+        "apartment_partition_height_unknown",
+    }
 
 
 def test_door_in_bathroom_wall_between_two_full_height_pieces_keeps_its_lintel() -> None:

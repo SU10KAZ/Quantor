@@ -1,4 +1,8 @@
-import type { CadBuilding3dFloorRead, CadBuilding3dWallRead, CadBuilding3dWindowRead } from '@quantor/api-client';
+import type {
+  CadBuilding3dFloorRead,
+  CadBuilding3dWallRead,
+  CadBuilding3dWindowRead,
+} from '@quantor/api-client';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
@@ -89,9 +93,24 @@ describe('высота и материал стен', () => {
 });
 
 describe('план просмотрщика', () => {
+  it('не достраивает неизвестную перегородку до потолка и сохраняет верх маячного ряда', () => {
+    const piece = wall('masonry', rect(0, 0, 5000, 80));
+    const walls = [
+      { ...piece, id: 'pending', height_pending: true, top_mm: null },
+      { ...piece, id: 'row', top_mm: 188 },
+      { ...piece, id: 'normal', top_mm: null },
+    ];
+    const spec = buildViewerPlan([floor({ walls })])?.floors[0];
+    expect(spec?.walls.map((w) => w.id)).toEqual(['row', 'normal']);
+    expect(spec?.walls[0]?.top).toBeCloseTo(-1.4 + 0.188);
+    expect(spec?.walls[1]?.top).toBeUndefined();
+  });
+
   it('стены сдвинуты на тот же центр, что и контур; верх стен над плитой', () => {
     const plan = buildViewerPlan([
-      floor({ walls: [wall('masonry', rect(0, 0, 10000, 200)), wall('floor_slab', rect(0, 0, 10, 10))] }),
+      floor({
+        walls: [wall('masonry', rect(0, 0, 10000, 200)), wall('floor_slab', rect(0, 0, 10, 10))],
+      }),
     ]);
     const spec = plan?.floors[0];
     expect(spec?.walls).toHaveLength(1);
@@ -105,7 +124,15 @@ describe('план просмотрщика', () => {
 
   it('вырожденные контуры отбрасываются, этаж без отметки не строится', () => {
     const plan = buildViewerPlan([
-      floor({ walls: [wall('masonry', [[0, 0], [1, 1]]), wall('monolith_wall', rect(0, 0, 0, 0))] }),
+      floor({
+        walls: [
+          wall('masonry', [
+            [0, 0],
+            [1, 1],
+          ]),
+          wall('monolith_wall', rect(0, 0, 0, 0)),
+        ],
+      }),
       floor({ job_id: 'j2', elevation_known: false }),
     ]);
     expect(plan?.floors).toHaveLength(1);
@@ -159,7 +186,16 @@ describe('разнесение этажей и вписывание', () => {
 
 describe('экструзия и слияние', () => {
   it('призма из контура: высота и позиция по Y', () => {
-    const geometry = extrudeShell([[0, 0], [4, 0], [4, 2], [0, 2]], 1, 3);
+    const geometry = extrudeShell(
+      [
+        [0, 0],
+        [4, 0],
+        [4, 2],
+        [0, 2],
+      ],
+      1,
+      3,
+    );
     expect(geometry).not.toBeNull();
     geometry?.computeBoundingBox();
     const box = geometry?.boundingBox;
@@ -172,7 +208,12 @@ describe('экструзия и слияние', () => {
   });
 
   it('грани смотрят наружу при любом обходе контура: верх +Y, низ -Y, бока от центра', () => {
-    const clockwise: [number, number][] = [[0, 0], [0, 2], [4, 2], [4, 0]];
+    const clockwise: [number, number][] = [
+      [0, 0],
+      [0, 2],
+      [4, 2],
+      [4, 0],
+    ];
     for (const shell of [clockwise, [...clockwise].reverse()]) {
       const geometry = extrudeShell(shell, 1, 3);
       if (geometry === null) throw new Error('геометрия не построена');
@@ -183,7 +224,10 @@ describe('экструзия и слияние', () => {
         const v = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(position, t + k));
         const [a, b, c] = v as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
         // Нормаль по обходу треугольника (лицевая сторона three) совпадает с записанной.
-        const face = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+        const face = new THREE.Vector3()
+          .subVectors(b, a)
+          .cross(new THREE.Vector3().subVectors(c, a))
+          .normalize();
         const stored = new THREE.Vector3().fromBufferAttribute(normal, t);
         expect(face.dot(stored)).toBeCloseTo(1);
         // И смотрит от центра призмы (2, 2, -1).
@@ -195,18 +239,69 @@ describe('экструзия и слияние', () => {
   });
 
   it('нулевая высота и вырожденный контур - без геометрии', () => {
-    expect(extrudeShell([[0, 0], [4, 0], [4, 2]], 1, 1)).toBeNull();
-    expect(extrudeShell([[0, 0], [0, 0], [1, 1]], 0, 1)).toBeNull();
+    expect(
+      extrudeShell(
+        [
+          [0, 0],
+          [4, 0],
+          [4, 2],
+        ],
+        1,
+        1,
+      ),
+    ).toBeNull();
+    expect(
+      extrudeShell(
+        [
+          [0, 0],
+          [0, 0],
+          [1, 1],
+        ],
+        0,
+        1,
+      ),
+    ).toBeNull();
   });
 
   it('несколько контуров сливаются в одну геометрию', () => {
-    const a = extrudeShell([[0, 0], [1, 0], [1, 1], [0, 1]], 0, 1);
-    const b = extrudeShell([[5, 0], [6, 0], [6, 1], [5, 1]], 0, 1);
+    const a = extrudeShell(
+      [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ],
+      0,
+      1,
+    );
+    const b = extrudeShell(
+      [
+        [5, 0],
+        [6, 0],
+        [6, 1],
+        [5, 1],
+      ],
+      0,
+      1,
+    );
     const merged = mergeShells(
       [
-        [[0, 0], [1, 0], [1, 1], [0, 1]],
-        [[5, 0], [6, 0], [6, 1], [5, 1]],
-        [[0, 0], [1, 1]],
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+        [
+          [5, 0],
+          [6, 0],
+          [6, 1],
+          [5, 1],
+        ],
+        [
+          [0, 0],
+          [1, 1],
+        ],
       ],
       0,
       1,
@@ -216,19 +311,57 @@ describe('экструзия и слияние', () => {
       (a?.getAttribute('position').count ?? 0) + (b?.getAttribute('position').count ?? 0),
     );
     expect(mergeShells([], 0, 1)).toBeNull();
-    expect(mergeShells([[[0, 0], [1, 1]]], 0, 1)).toBeNull();
+    expect(
+      mergeShells(
+        [
+          [
+            [0, 0],
+            [1, 1],
+          ],
+        ],
+        0,
+        1,
+      ),
+    ).toBeNull();
   });
 });
 
 describe('конструкция по номеру треугольника', () => {
-  const square = (x: number): [number, number][] => [[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]];
+  const square = (x: number): [number, number][] => [
+    [x, 0],
+    [x + 1, 0],
+    [x + 1, 1],
+    [x, 1],
+  ];
 
   it('диапазоны идут по порядку слияния и покрывают все треугольники', () => {
     const merged = mergeWalls(
       [
-        { id: 'a', shell: [[0, 0], [1, 0], [1, 1], [0, 1]] },
-        { id: 'skip', shell: [[0, 0], [1, 1]] },
-        { id: 'b', shell: [[5, 0], [6, 0], [6, 1], [5, 1]] },
+        {
+          id: 'a',
+          shell: [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ],
+        },
+        {
+          id: 'skip',
+          shell: [
+            [0, 0],
+            [1, 1],
+          ],
+        },
+        {
+          id: 'b',
+          shell: [
+            [5, 0],
+            [6, 0],
+            [6, 1],
+            [5, 1],
+          ],
+        },
       ],
       0,
       1,
@@ -296,9 +429,19 @@ describe('уровни плиты (кровля, ступенчатый этаж
         max_mm: 99300,
         source: 'marks',
       },
-      { shell: rect(1000, 1000, 2000, 2000), holes: [], top_mm: 91750, mark_mm: 91750, max_mm: 91750, source: 'marks' },
+      {
+        shell: rect(1000, 1000, 2000, 2000),
+        holes: [],
+        top_mm: 91750,
+        mark_mm: 91750,
+        max_mm: 91750,
+        source: 'marks',
+      },
     ],
-    walls: [{ ...wall('masonry', rect(0, 0, 6000, 200)), top_mm: 100750 }, wall('masonry', rect(0, 3800, 6000, 4000))],
+    walls: [
+      { ...wall('masonry', rect(0, 0, 6000, 200)), top_mm: 100750 },
+      wall('masonry', rect(0, 3800, 6000, 4000)),
+    ],
   });
 
   it('участки и верх парапета переводятся в метры от центра плана', () => {
@@ -306,7 +449,10 @@ describe('уровни плиты (кровля, ступенчатый этаж
     expect(plan).not.toBeNull();
     const spec = plan?.floors[0];
     const center = plan?.zCenterMm ?? 0;
-    expect(spec?.levels.map((level) => level.top)).toEqual([(99050 - center) / 1000, (91750 - center) / 1000]);
+    expect(spec?.levels.map((level) => level.top)).toEqual([
+      (99050 - center) / 1000,
+      (91750 - center) / 1000,
+    ]);
     expect(spec?.levels[0]?.holes).toHaveLength(1);
     expect(spec?.walls[0]?.top).toBeCloseTo((100750 - center) / 1000);
     expect(spec?.walls[1]?.top).toBeUndefined();
@@ -396,6 +542,8 @@ describe('окна этажа', () => {
     expect(merged?.geometry.boundingBox?.min.y).toBeCloseTo(1);
     expect(merged?.geometry.boundingBox?.max.y).toBeCloseTo(2);
     // Низ не ниже верха - призмы нет.
-    expect(mergeWalls([{ id: 'g', shell: square(0, 0, 1, 1), bottom: 2, top: 2 }], 0, 3)).toBeNull();
+    expect(
+      mergeWalls([{ id: 'g', shell: square(0, 0, 1, 1), bottom: 2, top: 2 }], 0, 3),
+    ).toBeNull();
   });
 });

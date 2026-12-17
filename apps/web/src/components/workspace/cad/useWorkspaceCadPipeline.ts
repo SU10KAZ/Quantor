@@ -9,6 +9,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { building3dKeys } from '@/lib/cad/building3d-queries';
+import { invalidatePartitionData } from '@/lib/cad/partition-queries';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   isUpdateActive,
@@ -128,6 +129,7 @@ export const invalidateForStage = (
     floor3d();
   } else if (stage === 'zones') {
     reset(zoneKeys.revision(projectId, revisionId));
+    void invalidatePartitionData(client, projectId, revisionId);
   } else if (stage === 'routes') {
     reset(cadKeys.jobs(projectId, revisionId));
     reset(['cad-view']);
@@ -150,7 +152,10 @@ export const useWorkspaceCadPipeline = ({
   const data = query.data;
 
   const sheet = useMemo(
-    () => (pageIndex === null ? null : (data?.sheets.find((row) => row.page_index === pageIndex) ?? null)),
+    () =>
+      pageIndex === null
+        ? null
+        : (data?.sheets.find((row) => row.page_index === pageIndex) ?? null),
     [data, pageIndex],
   );
 
@@ -176,7 +181,9 @@ export const useWorkspaceCadPipeline = ({
   }, [sheet]);
 
   // Предыдущий снимок этапов листа: переход «идёт -> закончился» сбрасывает связанные запросы.
-  const previous = useRef<{ page: number | null; stages: Map<string, IStageSnapshot> } | null>(null);
+  const previous = useRef<{ page: number | null; stages: Map<string, IStageSnapshot> } | null>(
+    null,
+  );
   useEffect(() => {
     if (revisionId === null || !data) return;
     const stages = sheet ? snapshotOf(sheet) : new Map<string, IStageSnapshot>();
@@ -204,7 +211,12 @@ export const useWorkspaceCadPipeline = ({
       unwrap(
         await startCadZonesAuto({
           throwOnError: true,
-          path: { project_id: projectId, job_id: jobId, page_index: sheet.page_index, view: view.view },
+          path: {
+            project_id: projectId,
+            job_id: jobId,
+            page_index: sheet.page_index,
+            view: view.view,
+          },
         }),
       );
     } catch (error) {

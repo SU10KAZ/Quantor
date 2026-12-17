@@ -96,7 +96,7 @@ def floor_windows(
     without_height = 0
     no_contour = 0
     for opening in source.openings:
-        if opening.opening_height_mm is not None:
+        if opening.opening_height_mm is not None or opening.id in source.skipped_openings:
             continue
         height = match.heights.get(opening.id)
         if height is None:

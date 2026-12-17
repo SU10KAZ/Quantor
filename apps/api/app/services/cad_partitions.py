@@ -13,14 +13,17 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad import CadFrameRead
 from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.errors import ErrorCode, http_error
-from app.models import DocQuestionAnswer, Job
+from app.models import CadZone, DocQuestionAnswer, Job
 from app.services import cad as cad_service
 from app.services import cad_floor3d, cad_views, cad_zones, cad_zones_review
 from app.services.cad_constructions import (
@@ -49,14 +52,21 @@ def _exact_height(value: object) -> int | None:
     return first if isinstance(first, int) and not isinstance(first, bool) else None
 
 
-async def _applicable_answers(
+@dataclass(frozen=True, slots=True)
+class ScopedHeight:
+    """Снимок ответа для проверки области уже после чтения заголовка из walls.json."""
+
+    scope_building: str | None
+    scope_section: str | None
+    height: PartitionHeight | None
+
+
+async def _answer_rows(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     code: DocQuestionCode,
-    title: CadSheetFloorTitle | None,
 ) -> list[DocQuestionAnswer]:
-    """Ответы для вида. При неизвестной области нельзя исключить локальное исключение."""
     rows = await session.scalars(
         select(DocQuestionAnswer)
         .where(
@@ -67,9 +77,16 @@ async def _applicable_answers(
         .order_by(DocQuestionAnswer.confirmed_at.desc(), DocQuestionAnswer.id)
         .execution_options(populate_existing=True)
     )
+    return list(rows)
+
+
+def _applicable_answers[T: (DocQuestionAnswer, ScopedHeight)](
+    rows: Sequence[T], title: CadSheetFloorTitle | None
+) -> list[T]:
+    """При неизвестной области нельзя исключить локальное исключение."""
     building = title.corps if title else None
     section = title.section if title else None
-    applicable: list[DocQuestionAnswer] = []
+    applicable: list[T] = []
     for row in rows:
         scope = ((row.scope_building, building), (row.scope_section, section))
         if any(
@@ -82,6 +99,47 @@ async def _applicable_answers(
     return applicable
 
 
+async def height_answers(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    code: DocQuestionCode,
+) -> tuple[ScopedHeight, ...]:
+    question = question_by_code(code)
+    rows = await _answer_rows(session, project_id=project_id, code=code)
+    answers = []
+    for row in rows:
+        number = _exact_height(row.value)
+        height = None
+        if number is not None and question.min_mm <= number <= question.max_mm:
+            height = PartitionHeight(
+                height_mm=number,
+                source="observed" if row.source == "document" else "manual",
+                answer_id=row.id,
+                file_name=row.file_name,
+                page_index=row.page_index,
+                quote=row.quote,
+            )
+        # Невалидный ответ тоже участвует в проверке конфликтов своей области.
+        answers.append(ScopedHeight(row.scope_building, row.scope_section, height))
+    return tuple(answers)
+
+
+def height_for_view(
+    answers: Sequence[ScopedHeight], title: CadSheetFloorTitle | None
+) -> PartitionHeight | None:
+    """Единая принятая высота для вида. Дата не разрешает конфликт областей."""
+    applicable = _applicable_answers(answers, title)
+    if not applicable:
+        return None
+    first = applicable[0].height
+    if first is None or any(
+        row.height is None or row.height.height_mm != first.height_mm for row in applicable
+    ):
+        return None
+    return first
+
+
 async def accepted_answer_height(
     session: AsyncSession,
     *,
@@ -89,27 +147,7 @@ async def accepted_answer_height(
     code: DocQuestionCode,
     title: CadSheetFloorTitle | None = None,
 ) -> PartitionHeight | None:
-    """Единая принятая высота для вида. Дата не разрешает конфликт областей."""
-    question = question_by_code(code)
-    rows = await _applicable_answers(session, project_id=project_id, code=code, title=title)
-    result: PartitionHeight | None = None
-    for row in rows:
-        number = _exact_height(row.value)
-        if number is None or not question.min_mm <= number <= question.max_mm:
-            return None
-        if result is not None:
-            if number != result.height_mm:
-                return None
-            continue
-        result = PartitionHeight(
-            height_mm=number,
-            source="observed" if row.source == "document" else "manual",
-            answer_id=row.id,
-            file_name=row.file_name,
-            page_index=row.page_index,
-            quote=row.quote,
-        )
-    return result
+    return height_for_view(await height_answers(session, project_id=project_id, code=code), title)
 
 
 async def apartment_partition_height(
@@ -139,8 +177,11 @@ async def apartment_finishing(
     session: AsyncSession, *, project_id: uuid.UUID, title: CadSheetFloorTitle | None = None
 ) -> ApartmentFinishing | None:
     """Без однозначного ответа для вида не исключаем внутриквартирные двери."""
-    rows = await _applicable_answers(
-        session, project_id=project_id, code=DocQuestionCode.APARTMENT_FINISHING, title=title
+    rows = _applicable_answers(
+        await _answer_rows(
+            session, project_id=project_id, code=DocQuestionCode.APARTMENT_FINISHING
+        ),
+        title,
     )
     result: ApartmentFinishing | None = None
     for row in rows:
@@ -185,6 +226,43 @@ async def _artifact_json(
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class RoomFootprint:
+    kind: str
+    apartment_no: str | None
+    room_type: str | None
+    points: tuple[tuple[float, float], ...]
+
+    @classmethod
+    def from_zone(cls, zone: CadZone) -> RoomFootprint:
+        return cls(
+            zone.kind,
+            zone.apartment_no,
+            cad_zones.effective_room_type(zone.kind, zone.room_type, zone.name)[0],
+            tuple((x, y) for x, y in zone.points),
+        )
+
+
+def partition_zones_mm(
+    rooms: Sequence[RoomFootprint], frame: CadFrameRead, width_pt: float, height_pt: float
+) -> list[PartitionZone]:
+    origin = frame.origin_pt
+    factor = frame.mm_per_pdf_point
+    if not frame.confirmed or origin is None or factor is None:
+        return []
+    mapped = cad_floor3d.room_zones_to_mm(
+        [cad_floor3d.RoomZoneNormalized(room.kind, room.points) for room in rooms],
+        page_width_pt=width_pt,
+        page_height_pt=height_pt,
+        origin_pt=origin,
+        mm_per_pdf_point=factor,
+    )
+    return [
+        PartitionZone(room.kind, room.apartment_no, [[x, y] for x, y in mm.shell], room.room_type)
+        for room, mm in zip(rooms, mapped, strict=True)
+    ]
+
+
 async def sheet_partition_zones(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -220,31 +298,14 @@ async def sheet_partition_zones(
         await cad_zones.page_scales(session, revision_id=revision_id, page_indexes={page_index})
     ).get(page_index)
     geometry = None if page is None else page.geometry
-    origin = frame.origin_pt
-    factor = frame.mm_per_pdf_point
-    if not frame.confirmed or geometry is None or origin is None or factor is None:
+    if geometry is None:
         return []
-    result: list[PartitionZone] = []
-    for zone in rows:
-        mapped = cad_floor3d.room_zones_to_mm(
-            [cad_floor3d.RoomZoneNormalized(zone.kind, [list(p) for p in zone.points])],
-            page_width_pt=float(geometry.display_width_pt),
-            page_height_pt=float(geometry.display_height_pt),
-            origin_pt=origin,
-            mm_per_pdf_point=factor,
-        )
-        if mapped:
-            result.append(
-                PartitionZone(
-                    kind=zone.kind,
-                    apartment_no=zone.apartment_no,
-                    shell=[[x, y] for x, y in mapped[0].shell],
-                    room_type=cad_zones.effective_room_type(zone.kind, zone.room_type, zone.name)[
-                        0
-                    ],
-                )
-            )
-    return result
+    return partition_zones_mm(
+        [RoomFootprint.from_zone(zone) for zone in rows],
+        frame,
+        float(geometry.display_width_pt),
+        float(geometry.display_height_pt),
+    )
 
 
 async def load_partition_context(

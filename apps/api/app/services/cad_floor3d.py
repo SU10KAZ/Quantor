@@ -384,7 +384,6 @@ def build_floor3d(
     classes = cad_constructions.classify_partitions(
         document.constructions, props_by_key, () if partition is None else partition.zones
     )
-    candidates = cad_constructions.partition_candidate_ids(classes)
     partition_heights = cad_constructions.partition_heights_by_id(classes, partition)
     # Проём с откосом из маячного ряда - разрыв выкладки: ни полотна, ни перемычки.
     marker_gaps = cad_constructions.marker_row_gap_ids(document, partition_heights, props_by_key)
@@ -397,7 +396,7 @@ def build_floor3d(
     warnings.extend(
         CadFloor3dWarningRead(code=code, message=message)
         for code, message in cad_constructions.partition_warnings(
-            partition, candidates, props_by_key
+            partition, partition_heights, props_by_key
         )
     )
     if cad_constructions.without_finish(partition):

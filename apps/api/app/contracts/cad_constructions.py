@@ -30,9 +30,15 @@ CadValueSource = Literal["observed", "derived", "assumption", "manual"]
 # Основание высоты конструкции: sheet - высота стены листа; manual - ввод человека;
 # apartment_partition - высота маячного ряда внутриквартирных перегородок из «Вопросов к
 # документации»; bathroom_wall - стена санузла (ПГП 80) и shaft_enclosure - обстройка шахты:
-# обе на полную высоту стены листа, маячный ряд к ним не применяется.
+# обе на полную высоту стены листа. partition_unresolved - по зонам нельзя отличить
+# перегородку от обстройки шахты; до уточнения числовой высоты нет.
 CadHeightBasis = Literal[
-    "sheet", "manual", "apartment_partition", "bathroom_wall", "shaft_enclosure"
+    "sheet",
+    "manual",
+    "apartment_partition",
+    "bathroom_wall",
+    "shaft_enclosure",
+    "partition_unresolved",
 ]
 # `floor_slab` — плита перекрытия листа: одна на лист, контур и отверстия — из ключа `slab`.
 CadConstructionKind = Literal[

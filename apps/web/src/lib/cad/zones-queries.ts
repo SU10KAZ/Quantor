@@ -20,6 +20,7 @@ import {
 import { unwrap } from '@/lib/queries';
 
 import { invalidateFinishSheets } from './finishes-queries';
+import { invalidatePartitionData } from './partition-queries';
 import type { ParkingType, ZoneKind } from './zones';
 
 /**
@@ -100,6 +101,7 @@ export const useCreateCadZone = (
         }),
         // Ведомость отделки считается по зонам: правка зоны её перечитывает.
         invalidateFinishSheets(client, projectId, zone.revision_id),
+        invalidatePartitionData(client, projectId, zone.revision_id),
       ]),
   });
 };
@@ -123,6 +125,7 @@ export const useUpdateCadZone = (
         }),
         // Ведомость отделки считается по зонам: правка зоны её перечитывает.
         invalidateFinishSheets(client, projectId, zone.revision_id),
+        invalidatePartitionData(client, projectId, zone.revision_id),
       ]),
   });
 };
@@ -138,6 +141,7 @@ export const useDeleteCadZone = (
       Promise.all([
         client.invalidateQueries({ queryKey: zoneKeys.revision(projectId, revisionId ?? '') }),
         invalidateFinishSheets(client, projectId, revisionId ?? ''),
+        invalidatePartitionData(client, projectId, revisionId ?? undefined),
       ]),
   });
 };

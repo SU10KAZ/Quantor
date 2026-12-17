@@ -2127,6 +2127,10 @@ export type CadBuilding3dServiceSheetRead = {
  */
 export type CadBuilding3dWallRead = {
     /**
+     * Height Pending
+     */
+    height_pending?: boolean;
+    /**
      * Id
      */
     id: string;
@@ -2340,7 +2344,7 @@ export type CadConstructionComputedRead = {
     /**
      * Height Basis
      */
-    height_basis?: 'sheet' | 'manual' | 'apartment_partition' | 'bathroom_wall' | 'shaft_enclosure' | null;
+    height_basis?: 'sheet' | 'manual' | 'apartment_partition' | 'bathroom_wall' | 'shaft_enclosure' | 'partition_unresolved' | null;
     /**
      * Height Mm
      */
@@ -4196,7 +4200,7 @@ export type CadFloor3dWallRead = {
     /**
      * Height Basis
      */
-    height_basis?: 'sheet' | 'manual' | 'apartment_partition' | 'bathroom_wall' | 'shaft_enclosure';
+    height_basis?: 'sheet' | 'manual' | 'apartment_partition' | 'bathroom_wall' | 'shaft_enclosure' | 'partition_unresolved';
     /**
      * Holes
      */

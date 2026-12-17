@@ -332,11 +332,17 @@ WET_ROOM_TYPES: Final = frozenset({"bath", "wc"})
 # проверяется (торец и косой срез). Сторона без зон - если большинство проб вне всех зон.
 SIDE_PROBE_FRACTIONS: Final = (0.25, 0.5, 0.75)
 SIDE_MIN_EDGE_MM: Final = 300.0
-# Доля длины граней контура без зон, с которой стена - обстройка шахты. Решает длина, а не
-# наличие одной грани без зон: короткая грань-ниша у длинной перегородки шахтой её не делает.
-SHAFT_EMPTY_LENGTH_SHARE: Final = 0.5
+# Короткая ниша не отменяет привязку длинной перегородки. При половине открытых
+# граней по длине недостаточно данных ни для маячного ряда, ни для обстройки шахты.
+UNRESOLVED_SIDE_SHARE: Final = 0.5
 
 WARNING_PARTITION_HEIGHT_UNKNOWN: Final = "apartment_partition_height_unknown"
+WARNING_PARTITION_UNRESOLVED: Final = "partition_unresolved"
+MESSAGE_PARTITION_UNRESOLVED: Final = (
+    "У части тонких стен недостаточно данных о соседних помещениях. "
+    "Проверьте границы комнат и назначение стен. До уточнения их площадь, "
+    "объём и примыкающие проёмы не учтены."
+)
 WARNING_APARTMENT_ZONES_MISSING: Final = "apartment_zones_missing"
 WARNING_APARTMENT_WITHOUT_FINISH: Final = "apartment_without_finish"
 MESSAGE_PARTITION_HEIGHT_UNKNOWN: Final = (
@@ -360,6 +366,11 @@ class PartitionZone:
     # Действующий тип помещения (`lift_hall`, `bath`, ...); нужен распознаванию лифтовых дверей и
     # стен санузлов.
     room_type: str | None = None
+    bounds: tuple[float, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Один снимок комнаты участвует в сотнях проверок стен и проб сторон.
+        object.__setattr__(self, "bounds", tuple(_bbox(self.shell)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,9 +419,13 @@ class ApartmentFinishing:
 
 @dataclass(frozen=True, slots=True)
 class PartitionRule:
-    """Класс без числового ответа: санузел и шахта на всю высоту, маячный ряд ждёт решения."""
+    """Класс без числового ответа: полную высоту получают только стены известного назначения."""
 
     basis: CadHeightBasis
+
+    @property
+    def pending(self) -> bool:
+        return self.basis in ("apartment_partition", "partition_unresolved")
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,7 +462,7 @@ def construction_height(
     if props.height_override_mm is not None:
         return ConstructionHeight(props.height_override_mm, "manual", "manual")
     if isinstance(partition_height, PartitionRule):
-        if partition_height.basis == "apartment_partition":
+        if partition_height.pending:
             return ConstructionHeight(None, None, partition_height.basis)
         return ConstructionHeight(
             levels.wall_height_mm, levels.wall_height_source, partition_height.basis
@@ -521,7 +536,7 @@ def _touched_zones(shell: list[list[float]], zones: Sequence[PartitionZone]) -> 
     for zone in zones:
         if len(zone.shell) < 3:
             continue
-        zone_box = _bbox(zone.shell)
+        zone_box = zone.bounds
         if (
             zone_box[2] < box[0] - reach
             or zone_box[0] > box[2] + reach
@@ -535,7 +550,12 @@ def _touched_zones(shell: list[list[float]], zones: Sequence[PartitionZone]) -> 
 
 
 def _point_in_any_zone(point: tuple[float, float], zones: Sequence[PartitionZone]) -> bool:
-    return any(len(zone.shell) >= 3 and _in_ring(point, zone.shell) for zone in zones)
+    x, y = point
+    for zone in zones:
+        x0, y0, x1, y1 = zone.bounds
+        if x0 <= x <= x1 and y0 <= y <= y1 and len(zone.shell) >= 3 and _in_ring(point, zone.shell):
+            return True
+    return False
 
 
 def _wall_side_lengths(
@@ -587,9 +607,8 @@ def classify_partition(
     правило отменяет; «внутренняя» его не отменяет. Нет зон - не перегородка. Класс:
 
     - `bathroom_wall` - касается зоны санузла или ванной (ПГП 80): полная высота стены листа;
-    - `shaft_enclosure` - грани контура без зон составляют не менее `SHAFT_EMPTY_LENGTH_SHARE`
-      суммарной длины граней, и есть грани с зоной квартиры (шахта): полная высота; стена, у
-      которой все грани без зон, - не перегородка;
+    - `partition_unresolved` - недостаточное покрытие сторон зонами. Отсутствие соседней
+      комнаты не подтверждает шахту; ответ о высоте маячного ряда тоже не применим;
     - `apartment_partition` - остальные: маячный ряд.
     """
     if construction.kind != "masonry":
@@ -610,8 +629,8 @@ def classify_partition(
         return None  # все грани без зон: не квартирная стена
     if any(zone.room_type in WET_ROOM_TYPES for zone in touched):
         return "bathroom_wall"
-    if without_zone >= SHAFT_EMPTY_LENGTH_SHARE * (with_zone + without_zone) > 0:
-        return "shaft_enclosure"
+    if without_zone >= UNRESOLVED_SIDE_SHARE * (with_zone + without_zone):
+        return "partition_unresolved"
     return "apartment_partition"
 
 
@@ -640,11 +659,6 @@ def classify_partitions(
         if basis is not None:
             result[item.id] = basis
     return result
-
-
-def partition_candidate_ids(classes: Mapping[str, CadHeightBasis]) -> frozenset[str]:
-    """Адреса перегородок с маячным рядом (без стен санузлов и обстройки шахт)."""
-    return frozenset(key for key, basis in classes.items() if basis == "apartment_partition")
 
 
 def partition_heights_by_id(
@@ -710,11 +724,7 @@ def pending_partition_openings(
     props_by_key: PropsByKey,
 ) -> frozenset[str]:
     """Неизвестный откос не подтверждает ни дверь, ни разрыв маячного ряда."""
-    keys = {
-        k
-        for k, h in partition_heights.items()
-        if isinstance(h, PartitionRule) and h.basis == "apartment_partition"
-    }
+    keys = {k for k, h in partition_heights.items() if isinstance(h, PartitionRule) and h.pending}
     return _jamb_openings(document, keys, props_by_key)
 
 
@@ -808,27 +818,30 @@ def without_finish_warning(excluded_doors: int) -> tuple[str, str]:
 
 
 def partition_warnings(
-    partition: PartitionContext | None, candidates: Collection[str], props_by_key: PropsByKey
+    partition: PartitionContext | None,
+    heights: Mapping[str, PartitionHeight | PartitionRule],
+    props_by_key: PropsByKey,
 ) -> list[tuple[str, str]]:
-    """Предупреждения о маячном ряде: `(код, текст)`; без входа классификации их нет.
-
-    Ответ принят, а зон квартир на листе нет - классифицировать нельзя. Ответа нет, а
-    перегородки-кандидаты (без ручной высоты) есть - их объём не определён.
-    """
+    """Различаем нехватку зон и отсутствие ответа для уже распознанного маячного ряда."""
     if partition is None:
         return []
-    if partition.height is not None:
-        if not any(zone.kind == APARTMENT_ROOM_KIND for zone in partition.zones):
-            return [(WARNING_APARTMENT_ZONES_MISSING, MESSAGE_APARTMENT_ZONES_MISSING)]
-        return []
-    pending = [
-        key
-        for key in candidates
-        if props_by_key.get(key, (CadConstructionProps(), False))[0].height_override_mm is None
-    ]
-    if pending:
-        return [(WARNING_PARTITION_HEIGHT_UNKNOWN, MESSAGE_PARTITION_HEIGHT_UNKNOWN)]
-    return []
+    if partition.height is not None and not any(
+        zone.kind == APARTMENT_ROOM_KIND for zone in partition.zones
+    ):
+        return [(WARNING_APARTMENT_ZONES_MISSING, MESSAGE_APARTMENT_ZONES_MISSING)]
+    pending = {
+        rule.basis
+        for key, rule in heights.items()
+        if isinstance(rule, PartitionRule)
+        and rule.pending
+        and (key not in props_by_key or props_by_key[key][0].height_override_mm is None)
+    }
+    warnings = []
+    if "partition_unresolved" in pending:
+        warnings.append((WARNING_PARTITION_UNRESOLVED, MESSAGE_PARTITION_UNRESOLVED))
+    if "apartment_partition" in pending:
+        warnings.append((WARNING_PARTITION_HEIGHT_UNKNOWN, MESSAGE_PARTITION_HEIGHT_UNKNOWN))
+    return warnings
 
 
 @dataclass(frozen=True, slots=True)
@@ -1317,11 +1330,10 @@ def compute_sheet(
     classes = classify_partitions(
         document.constructions, props_by_key, () if partition is None else partition.zones
     )
-    candidates = partition_candidate_ids(classes)
     partition_heights = partition_heights_by_id(classes, partition)
-    # Проёмы маячного ряда - разрыв выкладки: в расчёт хозяев, перемычек и сводку не входят.
-    marker_gaps = marker_row_gap_ids(document, partition_heights, props_by_key)
+    # Неизвестный откос имеет приоритет даже при доказанном маячном ряде с другой стороны.
     pending = pending_partition_openings(document, partition_heights, props_by_key)
+    marker_gaps = marker_row_gap_ids(document, partition_heights, props_by_key) - pending
     skipped = marker_gaps | pending
     excluded_doors = finish_excluded_doors(document, classes, partition, skipped)
     counted = (
@@ -1519,7 +1531,7 @@ def compute_sheet(
         totals=totals,
         summary=summary,
         partition_warnings=[
-            *partition_warnings(partition, candidates, props_by_key),
+            *partition_warnings(partition, partition_heights, props_by_key),
             *([without_finish_warning(len(excluded_doors))] if without_finish(partition) else []),
             *(
                 [(WINDOW_HEIGHT_UNKNOWN, WINDOW_HEIGHT_UNKNOWN_MESSAGE)]
