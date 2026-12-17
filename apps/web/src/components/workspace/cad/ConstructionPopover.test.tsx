@@ -66,7 +66,9 @@ describe('ConstructionPopover: содержимое', () => {
         },
       }),
     });
-    expect(screen.getByRole('heading', { name: 'Кладка, толщина не определена — проверить' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Кладка, толщина не определена — проверить' }),
+    ).toBeInTheDocument();
     expect(screen.getAllByText('не определено')).toHaveLength(3);
     expect(screen.getByText(/119,6 мм \/ не определено/)).toBeInTheDocument();
     expect(screen.queryByText(/^0 /)).toBeNull();
@@ -75,10 +77,35 @@ describe('ConstructionPopover: содержимое', () => {
     expect(screen.getByText(/У проёма нет данных/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['partition_unresolved', /Проверьте помещения по обе стороны стены/],
+    ['apartment_partition', /Не подтверждена высота маячного ряда/],
+  ] as const)('объясняет отсутствие высоты: %s', (basis, explanation) => {
+    const base = construction({ id: 'x' });
+    mount({
+      construction: {
+        ...base,
+        computed: {
+          ...base.computed,
+          status: 'height_missing',
+          height_basis: basis,
+          height_mm: null,
+          wall_area_m2: null,
+          volume_m3: null,
+          warnings: ['height_missing'],
+        },
+      },
+    });
+    expect(screen.getByText(explanation)).toBeInTheDocument();
+    expect(screen.queryByText(/Высота не определена/)).toBeNull();
+  });
+
   it('монолит: класс бетона и материал по умолчанию, полей кладки нет', () => {
     mount({ construction: construction({ id: 'm', kind: 'monolith_wall' }) });
     expect(screen.getByLabelText('Класс бетона')).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Монолитный железобетон (по умолчанию)' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('option', { name: 'Монолитный железобетон (по умолчанию)' }),
+    ).toBeInTheDocument();
     expect(screen.queryByLabelText('Раствор или клей')).toBeNull();
     expect(screen.queryByRole('group', { name: /Размер блока/ })).toBeNull();
   });
@@ -136,7 +163,9 @@ describe('ConstructionPopover: материал и каркасная перег
         computed: { ...base.computed, volume_m3: null },
       }),
     });
-    expect(screen.getByRole('heading', { name: 'Каркасная перегородка ГКЛ, 120 мм' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Каркасная перегородка ГКЛ, 120 мм' }),
+    ).toBeInTheDocument();
     expect(screen.getByText('13,5 м²')).toBeInTheDocument();
     expect(screen.getByText('Объём').nextSibling).toHaveTextContent('—');
     expect(screen.queryByLabelText('Раствор или клей')).not.toBeInTheDocument();
@@ -181,7 +210,9 @@ describe('ConstructionPopover: форма', () => {
   it('«Сохранить» отдаёт заполненные поля', () => {
     const { onSave } = mount();
     fireEvent.change(screen.getByLabelText('Материал'), { target: { value: 'aerated_concrete' } });
-    fireEvent.change(screen.getByLabelText('Шов, мм', { selector: 'input' }), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Шов, мм', { selector: 'input' }), {
+      target: { value: '3' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(onSave).toHaveBeenCalledWith({
       material: 'aerated_concrete',
@@ -192,7 +223,9 @@ describe('ConstructionPopover: форма', () => {
 
   it('ошибка ввода блокирует сохранение и объяснена текстом', () => {
     const { onSave } = mount();
-    fireEvent.change(screen.getByLabelText('Шов, мм', { selector: 'input' }), { target: { value: '99' } });
+    fireEvent.change(screen.getByLabelText('Шов, мм', { selector: 'input' }), {
+      target: { value: '99' },
+    });
     expect(screen.getByRole('alert')).toHaveTextContent('Шов, мм: целое число от 1 до 30.');
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
@@ -200,7 +233,9 @@ describe('ConstructionPopover: форма', () => {
 
   it('«Применить ко всем» - подпись с видом, толщиной и числом; шлёт только заполненные поля', () => {
     const { onBulk } = mount();
-    const bulk = screen.getByRole('button', { name: 'Применить ко всем: Кладка 120 мм на листе (3 шт.)' });
+    const bulk = screen.getByRole('button', {
+      name: 'Применить ко всем: Кладка 120 мм на листе (3 шт.)',
+    });
     expect(bulk).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Назначение'), { target: { value: 'interior' } });
     expect(bulk).toBeEnabled();
@@ -303,4 +338,3 @@ describe('ConstructionPopover: плита перекрытия', () => {
     expect(screen.getByText('Объём').nextSibling).toHaveTextContent('не определено');
   });
 });
-

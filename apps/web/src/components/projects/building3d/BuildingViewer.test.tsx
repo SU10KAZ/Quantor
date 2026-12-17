@@ -53,9 +53,20 @@ vi.mock('@/components/workspace/cad/floor3d/CadFloor3dLazy', () => ({
   ),
 }));
 
-const wall = { id: 'w1', kind: 'masonry' as const, shell: [[0, 0], [1000, 0], [1000, 200], [0, 200]] };
+const wall = {
+  id: 'w1',
+  kind: 'masonry' as const,
+  shell: [
+    [0, 0],
+    [1000, 0],
+    [1000, 200],
+    [0, 200],
+  ],
+};
 
-const floor = (patch: Partial<client.CadBuilding3dFloorRead> = {}): client.CadBuilding3dFloorRead => ({
+const floor = (
+  patch: Partial<client.CadBuilding3dFloorRead> = {},
+): client.CadBuilding3dFloorRead => ({
   job_id: 'j1',
   revision_id: 'r1',
   document_id: 'd1',
@@ -68,7 +79,12 @@ const floor = (patch: Partial<client.CadBuilding3dFloorRead> = {}): client.CadBu
   floor_height_known: true,
   slab_thickness_mm: 200,
   slab_thickness_known: false,
-  outline: [[0, 0], [10000, 0], [10000, 6000], [0, 6000]],
+  outline: [
+    [0, 0],
+    [10000, 0],
+    [10000, 6000],
+    [0, 6000],
+  ],
   outline_source: 'slab',
   bbox: null,
   corps: '9',
@@ -103,15 +119,27 @@ const NOTHING: IBuildingViewerSelection = { group: null, floor: null, detail: fa
 beforeEach(() => {
   vi.mocked(client.readCadBuilding3D).mockResolvedValue({
     data: {
-      floors: [floor(), floor({ job_id: 'j2', label: '2 этаж', base_z_mm: 3000 }), floor({ job_id: 'j3', label: 'Кровля', elevation_known: false })],
+      floors: [
+        floor(),
+        floor({ job_id: 'j2', label: '2 этаж', base_z_mm: 3000 }),
+        floor({ job_id: 'j3', label: 'Кровля', elevation_known: false }),
+      ],
       groups: [{ key: 'k9s3', label: 'К9 · С3', floor_count: 3 }],
       warnings: [],
     },
   } as never);
   vi.mocked(client.readCadJob).mockResolvedValue({
-    data: { job_id: 'j1', revision_id: 'r1', result_attempt: 2, result_status: 'no_cad_review_required', pages: [] },
+    data: {
+      job_id: 'j1',
+      revision_id: 'r1',
+      result_attempt: 2,
+      result_status: 'no_cad_review_required',
+      pages: [],
+    },
   } as never);
-  vi.mocked(client.readCadConstructions).mockRejectedValue({ detail: { code: 'CAD_WALLS_NOT_READY' } });
+  vi.mocked(client.readCadConstructions).mockRejectedValue({
+    detail: { code: 'CAD_WALLS_NOT_READY' },
+  });
 });
 
 describe('Просмотрщик объекта', () => {
@@ -142,10 +170,35 @@ describe('Просмотрщик объекта', () => {
 
   it('панель этажа: типовая толщина плиты не «0», счёт конструкций по видам', async () => {
     mount({ ...NOTHING, floor: 'j1:0:0' });
-    expect(await screen.findByText(/не определена, показана типовая \(0,2 м\)/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/не определена, показана типовая \(0,2 м\)/),
+    ).toBeInTheDocument();
     expect(screen.getByText('Монолит, конструкций').nextSibling).toHaveTextContent('1');
     expect(screen.getByText('Кладка, конструкций').nextSibling).toHaveTextContent('1');
     expect(await screen.findByText('Конструкции листа ещё не посчитаны.')).toBeInTheDocument();
+  });
+
+  it('панель объясняет, почему часть контуров не видна в 3D', async () => {
+    vi.mocked(client.readCadBuilding3D).mockResolvedValue({
+      data: {
+        floors: [
+          floor({
+            walls: [
+              { ...wall, height_pending: true },
+              { ...wall, id: 'fr', kind: 'frame_partition', top_mm: 2500 },
+            ],
+          }),
+        ],
+        groups: [{ key: 'k9s3', label: 'К9 · С3', floor_count: 1 }],
+        warnings: [],
+      },
+    } as never);
+    mount({ ...NOTHING, floor: 'j1:0:0' });
+    expect(await screen.findByText(/Участков стен без высоты: 1/)).toHaveTextContent(
+      'не показаны в 3D',
+    );
+    expect(screen.getByText('Кладка, конструкций').nextSibling).toHaveTextContent('1');
+    expect(screen.getByText('Перегородки ГКЛ, конструкций').nextSibling).toHaveTextContent('1');
   });
 
   it('панель копии типового листа: пометка, качество совмещения, высота по стопке, без итогов листа', async () => {
@@ -174,7 +227,9 @@ describe('Просмотрщик объекта', () => {
       },
     } as never);
     mount({ ...NOTHING, floor: 'j1:0:0@6600' });
-    expect(await screen.findByText(/Этаж показан по типовому листу «К9 · С3 · 5, 7 эт.»/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Этаж показан по типовому листу «К9 · С3 · 5, 7 эт.»/),
+    ).toBeInTheDocument();
     expect(screen.getByText('Качество совмещения').nextSibling).toHaveTextContent(
       'остаток 2,1 мм (до 6,0), согласных осей 3 из 4, наклон шкалы 0,40 ‰',
     );
@@ -261,10 +316,23 @@ describe('Просмотрщик объекта: весь объект', () => {
       data: {
         floors: [
           floor(),
-          floor({ job_id: 'k2', label: '1 этаж К2', group_key: 'k2', group_label: 'К2 · С1', corps: '2', section: '1' }),
+          floor({
+            job_id: 'k2',
+            label: '1 этаж К2',
+            group_key: 'k2',
+            group_label: 'К2 · С1',
+            corps: '2',
+            section: '1',
+          }),
         ],
         groups: [
-          { key: 'k9s3', label: 'К9 · С3', floor_count: 1, aligned_count: 1, placement: 'reference' },
+          {
+            key: 'k9s3',
+            label: 'К9 · С3',
+            floor_count: 1,
+            aligned_count: 1,
+            placement: 'reference',
+          },
           {
             key: 'k2',
             label: 'К2 · С1',
@@ -274,7 +342,9 @@ describe('Просмотрщик объекта: весь объект', () => {
             placement_message: 'нет общих осей с поставленными зданиями',
           },
         ],
-        warnings: [{ code: 'floor_missing', message: 'АР · лист 4 «План 4 этажа»: плана этажа нет в 3D.' }],
+        warnings: [
+          { code: 'floor_missing', message: 'АР · лист 4 «План 4 этажа»: плана этажа нет в 3D.' },
+        ],
         service_sheets: [
           {
             job_id: 's1',
@@ -292,7 +362,11 @@ describe('Просмотрщик объекта: весь объект', () => {
   });
 
   it('по умолчанию открыт весь объект, в том числе по ссылке на этаж и с устаревшим корпусом', async () => {
-    for (const selection of [NOTHING, { ...NOTHING, floor: 'j1:0:0' }, { ...NOTHING, group: 'gone' }]) {
+    for (const selection of [
+      NOTHING,
+      { ...NOTHING, floor: 'j1:0:0' },
+      { ...NOTHING, group: 'gone' },
+    ]) {
       const view = mount(selection);
       expect(await screen.findByTestId('canvas')).toHaveAttribute('data-all', 'true');
       expect(screen.getByLabelText('Корпус')).toHaveValue('all');
@@ -311,12 +385,16 @@ describe('Просмотрщик объекта: весь объект', () => {
 
   it('режим «Весь объект»: холст получает группы, не поставленный корпус назван с причиной', async () => {
     mount({ ...NOTHING, group: 'all' });
-    expect(await screen.findByText(/Полупрозрачные корпуса не поставлены на объект/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Полупрозрачные корпуса не поставлены на объект/),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-all', 'true');
     expect(screen.getByRole('list', { name: 'Этажи: К9 · С3' })).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Этажи: К2 · С1' })).toBeInTheDocument();
     const lost = screen.getByRole('region', { name: 'К2 · С1' });
-    expect(lost).toHaveTextContent('Не поставлен на объект: нет общих осей с поставленными зданиями');
+    expect(lost).toHaveTextContent(
+      'Не поставлен на объект: нет общих осей с поставленными зданиями',
+    );
     expect(screen.getByRole('region', { name: 'К9 · С3' })).not.toHaveTextContent('Не поставлен');
   });
 
@@ -329,8 +407,12 @@ describe('Просмотрщик объекта: весь объект', () => {
   it('замечания сборки: чего нет в 3D и служебные листы', async () => {
     mount({ ...NOTHING, group: 'all' });
     expect(await screen.findByText('Замечания сборки: 1, служебных листов: 1')).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Замечания сборки' })).toHaveTextContent('плана этажа нет в 3D');
-    expect(screen.getByRole('list', { name: 'Служебные листы' })).toHaveTextContent('по паспорту листа - разрез');
+    expect(screen.getByRole('list', { name: 'Замечания сборки' })).toHaveTextContent(
+      'плана этажа нет в 3D',
+    );
+    expect(screen.getByRole('list', { name: 'Служебные листы' })).toHaveTextContent(
+      'по паспорту листа - разрез',
+    );
   });
 
   it('корпус, привязанный вручную, назван так в списке; без права записи кнопок привязки нет', async () => {
@@ -338,10 +420,23 @@ describe('Просмотрщик объекта: весь объект', () => {
       data: {
         floors: [
           floor(),
-          floor({ job_id: 'k2', label: '1 этаж К2', group_key: 'k2', group_label: 'К2 · С1', corps: '2', section: '1' }),
+          floor({
+            job_id: 'k2',
+            label: '1 этаж К2',
+            group_key: 'k2',
+            group_label: 'К2 · С1',
+            corps: '2',
+            section: '1',
+          }),
         ],
         groups: [
-          { key: 'k9s3', label: 'К9 · С3', floor_count: 1, aligned_count: 1, placement: 'reference' },
+          {
+            key: 'k9s3',
+            label: 'К9 · С3',
+            floor_count: 1,
+            aligned_count: 1,
+            placement: 'reference',
+          },
           {
             key: 'k2',
             label: 'К2 · С1',
@@ -368,4 +463,3 @@ describe('Просмотрщик объекта: весь объект', () => {
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ group: 'all', floor: 'k2:0:0' }));
   });
 });
-

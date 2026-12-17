@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import uuid
 from typing import Any
@@ -10,12 +11,21 @@ import pytest
 
 from app.contracts.cad import CadFrameRead
 from app.contracts.cad_building3d import CadBuilding3dFloorRead
-from app.contracts.cad_constructions import CadSheetLevelsRead, WallsDocument
+from app.contracts.cad_constructions import CadConstructionProps, CadSheetLevelsRead, WallsDocument
 from app.contracts.cad_floor3d import WallsFloorExtras
 from app.services import cad_building3d as b3d
 from app.services import cad_site_cores
 from app.services.cad_constructions import ProjectSlab
-from tests.test_cad_floor3d import BASE, NO_LEVELS, heights, raw_document, raw_extras
+from tests.test_cad_floor3d import (
+    BASE,
+    NO_LEVELS,
+    PARTITION_ID,
+    build_with_partition,
+    document_with_partition,
+    heights,
+    raw_document,
+    raw_extras,
+)
 
 
 def sheet(
@@ -103,6 +113,23 @@ def test_floor_without_slab_uses_wall_bbox_rectangle() -> None:
     floor = floor_of(raw_document(), {"slab": None, "slab_holes": [], "openings": []})
     assert floor.outline_source == "bbox"
     assert floor.outline == [[0.0, 0.0], [5000.0, 0.0], [5000.0, 200.0], [0.0, 200.0]]
+
+
+def test_frame_partition_matches_detail_and_extends_bounds_without_a_slab() -> None:
+    raw = document_with_partition()
+    props = {PARTITION_ID: (CadConstructionProps(height_override_mm=2500), True)}
+    ref = dataclasses.replace(sheet(), wall_inputs=b3d.wall_heights.WallInputs(props, (), None, ()))
+    floor = b3d._sheet_floor(ref, raw, None, None, True).floor
+    assert floor is not None and floor.walls is not None
+    detail = build_with_partition(props)
+    assert [w.id for w in floor.walls] == [w.construction_key for w in detail.walls]
+    partition = floor.walls[-1]
+    assert partition.kind == "frame_partition" and not partition.height_pending
+    assert partition.top_mm == detail.walls[-1].z_top_mm == BASE + 2500
+    assert partition.shell == detail.walls[-1].shell
+    light = floor_of(raw, None)
+    assert light.walls is None and light.outline == floor.outline
+    assert light.bbox == floor.bbox == [0.0, 0.0, 5000.0, 3100.0]
 
 
 def test_outdated_walls_file_also_falls_back_to_bbox() -> None:

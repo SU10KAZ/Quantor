@@ -498,7 +498,9 @@ def build_floor(
                 message=f"{sheet.label}: толщина плиты не определена, показана типовая.",
             )
         )
-    wall_rings: list[Sequence[Sequence[float]]] = [c.polygon.shell for c in document.constructions]
+    # ГКЛ хранится отдельно от кладки. Габарит и состав стен должны совпадать с 3D этажа.
+    wall_items = [*document.constructions, *document.frame_partitions]
+    wall_rings: list[Sequence[Sequence[float]]] = [c.polygon.shell for c in wall_items]
     zones = level_zones(extras.levels, document, levels.base_z_mm, levels.elevation_mm)
     rings = list(wall_rings)
     if extras.slab is not None:
@@ -536,7 +538,7 @@ def build_floor(
                 CadBuilding3dWarningRead(code=code, message=f"{sheet.label}: {message}")
                 for code, message in decisions.warnings
             )
-        for construction in document.constructions:
+        for construction in wall_items:
             if construction.kind == "floor_slab":
                 continue
             ring = wall_ring(construction.polygon.shell)

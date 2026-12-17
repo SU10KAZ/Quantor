@@ -58,6 +58,7 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
   const typical = floor.typical_of ?? null;
   const heightUnknown = floor.floor_height_source === 'derived_stack' ? BY_STACK : NOT_DEFINED;
   const counts = countWalls(floor.walls);
+  const pendingHeights = floor.walls?.filter((wall) => wall.height_pending).length ?? 0;
   const place = [
     floor.corps ? `корпус ${floor.corps}` : null,
     floor.section ? `секция ${floor.section}` : null,
@@ -113,6 +114,12 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
           </>
         )}
       </dl>
+      {pendingHeights > 0 && (
+        <p className="text-xs text-warning">
+          Участков стен без высоты: {pendingHeights}. Эти контуры видны на листе, но не показаны в
+          3D. Проверьте помещения и высоты в CAD.
+        </p>
+      )}
       <div className="flex flex-wrap gap-[var(--s-3)]">
         {!detail && (
           <Button
