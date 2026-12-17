@@ -47,7 +47,7 @@ from app.services.consistency.doc_questions import (
 )
 from app.services.consistency.sheet_passport import PassportCandidate
 
-DOC_SEARCH_VERSION: Final = "consistency.doc_search.v1"
+DOC_SEARCH_VERSION: Final = "consistency.doc_search.v2"
 DEFAULT_TOP_N: Final = 5
 QUOTE_LIMIT: Final = 300
 
@@ -283,14 +283,49 @@ def _within(question: DocQuestion, *values: int) -> bool:
     return all(question.min_mm <= value <= question.max_mm for value in values)
 
 
+# Для этих двух вопросов близость числа к якорю недостаточна: в том же абзаце
+# встречаются толщины других стен, габариты кабин и глубина лифтовой площадки.
+_ROW = r"(?:маячн\w+ ряд\w*|внутриквартирн\w+ перегород\w+)"
+_LIFT_OPENING = (
+    r"проем\w* (?:в стене )?(?:двер\w* )?(?:шахт\w* )?лифт\w*"
+    r"|проем\w* лифтов\w+ двер\w*"
+    r"|дверн\w+ проем\w* шахт\w* лифт\w*"
+)
+_HEIGHT = r"(?:высот(?:а|у|ой|ою)|[hн])"
+_PARTITION_HEIGHT_PREFIX = re.compile(
+    rf"\b(?:высот[ау] (?:кладки )?{_ROW}"
+    rf"|{_ROW}[»\"]?(?: выполня\w+| выкладыва\w+)?(?: на)?[,]? {_HEIGHT}"
+    # В описании маячного ряда между маркой камня и высотой бывают кавычки и ТУ.
+    rf"|маячн\w+ ряд\w*[^.;:]{{0,90}}?полигран *80[»\"]?(?: \([^()]*\))? {_HEIGHT})"
+    r"\s*[:=-]?\s*$",
+    re.IGNORECASE,
+)
+_LIFT_HEIGHT_PREFIX = re.compile(
+    rf"\b(?:высот[ау] (?:{_LIFT_OPENING})|(?:{_LIFT_OPENING})[,]? {_HEIGHT})"
+    r"\s*[:=-]?\s*$",
+    re.IGNORECASE,
+)
+_LIFT_TABLE_PREFIX = re.compile(
+    r"\bдверь\s*\(ширина\s*[хx×]\s*высота\)\s*[,]?\s*(?:мм)?\s*[:=-]?\s*$",
+    re.IGNORECASE,
+)
+
+
 def _length_found(
     question: DocQuestion, text: str, anchor: tuple[int, int], *, bare: bool
 ) -> list[_Found]:
     """Числа-длины в окне вокруг якоря, ближайшие первыми (до _MAX_VALUES_PER_ANCHOR)."""
     lo, hi = _window(text, anchor)
     items: list[tuple[int, int, _Found]] = []
+    prefix = None
+    if question.code == DocQuestionCode.APARTMENT_PARTITION_HEIGHT:
+        prefix = _PARTITION_HEIGHT_PREFIX
+    elif question.code == DocQuestionCode.LIFT_DOOR_HEIGHT:
+        prefix = _LIFT_HEIGHT_PREFIX
     for match in _LEN_RE.finditer(text, lo, hi):
         if _is_elevation(text, match):
+            continue
+        if prefix is not None and not prefix.search(text, lo, match.start()):
             continue
         mm = _to_mm(match.group("num"), match.group("unit"))
         if not _within(question, mm):
@@ -303,6 +338,8 @@ def _length_found(
     if question.code == DocQuestionCode.LIFT_DOOR_HEIGHT:
         # «1200*2400» после «Дверь (ширина х высота), мм»: ответ - вторая величина, высота.
         for rect in _RECT_RE.finditer(text, lo, hi):
+            if not _LIFT_TABLE_PREFIX.search(text, lo, rect.start()):
+                continue
             width, height = int(rect.group("w")), int(rect.group("h"))
             if height <= width or not _within(question, height):
                 continue

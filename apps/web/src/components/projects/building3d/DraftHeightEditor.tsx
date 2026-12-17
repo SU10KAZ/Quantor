@@ -137,6 +137,10 @@ export function DraftHeightEditor({ projectId, draft, row, state, heights, onReb
   };
   const changeDepth = !picked && !!depth && Number(depth) !== state.thickness_mm;
   const candidate = state.suggested_mm;
+  const nextDepth =
+    state.next_thickness_mm ??
+    (candidate && state.next_top_mm !== null ? state.next_top_mm - row.top_mm - candidate : null);
+  const alternatives = row.height_evidence?.clear_mm ?? [];
   const assigned = Object.keys(state.parts_mm).length;
   const conflict = extractCode(save.error) === 'CAD_RESULT_NOT_READY';
   return (
@@ -147,24 +151,32 @@ export function DraftHeightEditor({ projectId, draft, row, state, heights, onReb
       <h4 className="text-sm font-semibold">Высоты и плита · мм</h4>
       {!!parts.length && (
         <p>
-          Стены и колонны: {state.height_mm ?? 'не задано'}
+          Стены и колонны:{' '}
+          {state.height_mm ?? (candidate ? `${candidate} мм · пробная высота` : 'не задано')}
           {state.manual ? ' · вручную' : state.height_mm ? ' · по сборке' : ''}
           {!!assigned && ` · отдельных правок: ${assigned}`}
         </p>
       )}
-      {candidate !== null && state.next_top_mm !== null && (
-        <p>
-          До низа следующей плиты: {state.next_top_mm} − {row.top_mm} − {state.next_thickness_mm} ={' '}
-          <strong>{candidate} мм</strong>.
+      {state.suggested_thickness_mm && (
+        <p className="text-warning">
+          Пробная толщина плиты: {state.suggested_thickness_mm} мм. На планах ниже и выше толщина
+          совпадает, шаг этажей проверен по ведомости и разрезам.
         </p>
       )}
-      {state.next_label && state.next_thickness_mm === null && (
+      {candidate !== null && state.next_top_mm !== null && nextDepth !== null && (
+        <p>
+          До низа следующей плиты: {state.next_top_mm} − {row.top_mm} − {nextDepth} ={' '}
+          <strong>{candidate} мм</strong>.{' '}
+          {state.next_thickness_mm === null && 'Толщина следующей плиты пробная.'}
+        </p>
+      )}
+      {state.next_label && nextDepth === null && (
         <p className="text-warning">Для расчёта задайте толщину на уровне «{state.next_label}».</p>
       )}
-      {row.height_evidence && candidate === null && (
+      {row.height_evidence && (candidate === null || alternatives.length > 1) && (
         <p className="text-warning">
-          {row.height_evidence.clear_mm.length
-            ? `Высоты по разрезам: ${row.height_evidence.clear_mm.join(' / ')} мм.`
+          {alternatives.length
+            ? `Высоты по разрезам: ${alternatives.join(' / ')} мм.`
             : 'Отметки требуют сверки с ведомостью и разрезом.'}{' '}
           См. «Проверка и источники».
         </p>
@@ -240,6 +252,15 @@ export function DraftHeightEditor({ projectId, draft, row, state, heights, onReb
                 <span className="text-muted">Влияет на высоту этажа ниже.</span>
               </label>
             )}
+            {!picked && state.suggested_thickness_mm && (
+              <Button
+                compact
+                type="button"
+                onClick={() => setDepth(String(state.suggested_thickness_mm))}
+              >
+                Подставить толщину {state.suggested_thickness_mm} мм
+              </Button>
+            )}
             {!!parts.length && (
               <>
                 <label className="grid gap-1">
@@ -249,7 +270,7 @@ export function DraftHeightEditor({ projectId, draft, row, state, heights, onReb
                     type="number"
                     inputMode="numeric"
                     min={1}
-                    max={candidate ?? 100000}
+                    max={state.next_thickness_mm ? (candidate ?? 100000) : 100000}
                     required={picked}
                     value={height}
                     placeholder={picked ? 'Укажите высоту' : String(state.height_mm ?? 'Не задана')}

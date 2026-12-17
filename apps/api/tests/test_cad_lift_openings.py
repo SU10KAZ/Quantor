@@ -15,6 +15,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.contracts.cad_floor3d import WallsFloorExtras
 from app.services import cad_constructions as calc
 from app.services import cad_lift_openings as lift
@@ -238,6 +239,17 @@ def test_question_ignores_a_height_outside_the_range() -> None:
     assert result_of([page(text, "АР")], CODE.LIFT_DOOR_HEIGHT).status.value == "not_found"
 
 
+def test_lift_opening_is_not_a_cabin_door_or_landing_dimension() -> None:
+    text = (
+        "Лифт с кабиной 1600х2100 мм, высота кабины 2500 мм, дверь высотой 2400 мм. "
+        "Глубина площадки перед лифтом 2800 мм. Перегородки высотой 2300 мм."
+    )
+    assert result_of([page(text, "АР")], CODE.LIFT_DOOR_HEIGHT).status.value == "not_found"
+    text += " Высота проёма двери шахты лифта 2250 мм."
+    result = result_of([page(text, "АР")], CODE.LIFT_DOOR_HEIGHT)
+    assert [c.value.numbers for c in result.candidates] == [(2250,)]
+
+
 # ------------------------------------------------------------------ чтение принятого ответа
 
 
@@ -258,12 +270,17 @@ async def test_lift_door_height_reads_the_accepted_answer_inside_the_range(
     assert await cad_partitions.lift_door_height(db_session, project_id=pid) is None
 
     answer_id = await answer_row(db_session, project_id, number=2400, code=code, section="c")
-    height = await cad_partitions.lift_door_height(db_session, project_id=pid)
+    title = CadSheetFloorTitle(section="c")
+    height = await cad_partitions.lift_door_height(db_session, project_id=pid, title=title)
     assert height is not None
     assert (height.height_mm, height.source, height.answer_id) == (2400, "observed", answer_id)
     manual = await answer_row(
         db_session, project_id, number=2300, source="manual", code=code, section="d"
     )
-    latest = await cad_partitions.lift_door_height(db_session, project_id=pid)
+    assert await cad_partitions.lift_door_height(db_session, project_id=pid) is None
+    assert await cad_partitions.lift_door_height(db_session, project_id=pid, title=title) == height
+    latest = await cad_partitions.lift_door_height(
+        db_session, project_id=pid, title=CadSheetFloorTitle(section="d")
+    )
     assert latest is not None
     assert (latest.height_mm, latest.source, latest.answer_id) == (2300, "manual", manual)

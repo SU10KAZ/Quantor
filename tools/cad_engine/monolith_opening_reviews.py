@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from itertools import pairwise
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import pymupdf
 from mask_inputs import OpeningLines, Shape, extra_openings, opening_lines
-from monolith_stairs import StairPair, stair_pair
+from monolith_stairs import StairHold, StairPair, stair_pair
 from shapely import Geometry, Polygon, box, union_all
 
 
@@ -17,6 +17,7 @@ class Review(TypedDict):
     ring_pt: list[list[float]]
     strong_sides: int
     witnesses: int
+    stair_hold: NotRequired[StairHold]
 
 
 def _flights(
@@ -25,7 +26,7 @@ def _flights(
     scale: float,
     plate: Polygon,
     blocked: Geometry,
-) -> list[tuple[Polygon, StairPair | None]]:
+) -> list[tuple[Polygon, StairPair | StairHold]]:
     """По уже найденному маршу ищем соседний, в том числе с разрывом ступеней."""
     if not runs or len(runs) > 64:
         return []
@@ -36,11 +37,12 @@ def _flights(
                 key = 1 - dim, round(lo, 1), round(hi, 1), round(width, 2)
                 groups[key].add(pos)
     result: dict[
-        tuple[float, float, float, float], tuple[Polygon, StairPair | None]
+        tuple[float, float, float, float], tuple[Polygon, StairPair | StairHold]
     ] = {}
+    ambiguous: set[tuple[float, float, float, float]] = set()
     for run in runs:
         bounds = Polygon(run[0]).bounds
-        options = {}
+        options: set[tuple[float, float, float, float]] = set()
         for (axis, left, right, pen), steps in groups.items():
             if (left, right) != (bounds[1 - axis], bounds[3 - axis]):
                 continue
@@ -99,10 +101,16 @@ def _flights(
                     plate,
                     blocked,
                 )
-                options[shape.bounds] = shape, pair
-        if len(options) == 1:
-            result.update(options)
-    return list(result.values())
+                options.add(shape.bounds)
+                # Совпадение рамки ещё не означает согласия о площадке:
+                # разные перья могут указывать на разные задние грани.
+                previous = result.get(shape.bounds)
+                if previous is not None and previous[1] != pair:
+                    pair = "landing"
+                result[shape.bounds] = shape, pair
+        if len(options) > 1:
+            ambiguous.update(options)
+    return [value for key, value in result.items() if key not in ambiguous]
 
 
 def openings(
@@ -148,16 +156,17 @@ def openings(
             or any(shape.intersection(Polygon(r["ring_pt"])).area > 0 for r in found)
         ):
             continue
-        if pair and stairs is not None:
-            stairs.append(pair)
-        found.append(
-            Review(
-                kind="stairs",
-                ring_pt=[list(p) for p in shape.exterior.coords],
-                strong_sides=0,
-                witnesses=2,
-            )
+        review = Review(
+            kind="stairs",
+            ring_pt=[list(p) for p in shape.exterior.coords],
+            strong_sides=0,
+            witnesses=2,
         )
+        if isinstance(pair, str):
+            review["stair_hold"] = pair
+        elif stairs is not None:
+            stairs.append(pair)
+        found.append(review)
     if len(found) > 256:
         raise ValueError("opening_budget")
     return found

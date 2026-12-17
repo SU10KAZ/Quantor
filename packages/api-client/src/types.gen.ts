@@ -3074,6 +3074,10 @@ export type CadDraftLevelHeightRead = {
      */
     suggested_mm: number | null;
     /**
+     * Suggested Thickness Mm
+     */
+    suggested_thickness_mm?: number | null;
+    /**
      * Thickness Mm
      */
     thickness_mm: number | null;
@@ -5572,6 +5576,40 @@ export type CadMonolithAxesRead = {
 };
 
 /**
+ * CadMonolithAxisSpan
+ *
+ * Видимая часть оси от марки PDF, в долях повёрнутого листа. Только для сверки.
+ */
+export type CadMonolithAxisSpan = {
+    /**
+     * End
+     */
+    end: [
+        number,
+        number
+    ];
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Paired
+     */
+    paired: boolean;
+    /**
+     * Roi
+     */
+    roi: number;
+    /**
+     * Start
+     */
+    start: [
+        number,
+        number
+    ];
+};
+
+/**
  * CadMonolithFrame
  *
  * Рамка на видимой странице PDF, доли от левого верхнего угла.
@@ -5921,6 +5959,10 @@ export type CadMonolithSheetHints = {
  */
 export type CadMonolithSheetMasksRead = {
     axes?: CadMonolithAxesRead | null;
+    /**
+     * Axis Spans
+     */
+    axis_spans?: Array<CadMonolithAxisSpan>;
     /**
      * Elements
      */

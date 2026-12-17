@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
@@ -21,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import (
     CadMonolithAxesRead,
+    CadMonolithAxisSpan,
     CadMonolithFrameRead,
     CadMonolithJobRead,
     CadMonolithMaskElementRead,
@@ -37,6 +39,7 @@ from app.contracts.cad_monolith import (
     MonolithOpeningReview,
     MonolithPageFile,
     MonolithPagesFile,
+    MonolithRasterStair,
     MonolithStageMode,
 )
 from app.core.config import Settings
@@ -47,7 +50,11 @@ from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad as cad_service
 from app.services import cad_pins
 from app.services import jobs as jobs_service
-from app.services.cad_monolith_regions import SheetRegionContext, load_revision_region_contexts
+from app.services.cad_monolith_regions import (
+    SheetRegionContext,
+    load_revision_region_contexts,
+    normalize_point_from_mediabox,
+)
 from app.storage.base import ObjectNotFoundError, ObjectStorage
 
 MONOLITH_PAGES_JSON: Final = "monolith_pages.json"
@@ -91,6 +98,13 @@ class MonolithParams:
     path: Path
     sha256: str
     generator_version: str
+
+
+class _PlanReview(BaseModel):
+    """Отдельный слой приёмки. Не участвует в хеше исходных масок."""
+
+    axes: list[CadMonolithAxisSpan] = Field(default_factory=list, max_length=512)
+    stairs: list[MonolithRasterStair] = Field(default_factory=list, max_length=128)
 
 
 class _StoredMasksPayload(BaseModel):
@@ -512,6 +526,7 @@ class _PreparedPage:
     mask_bytes: bytes | None
     binding_bytes: bytes | None
     opening_bytes: bytes | None
+    review_bytes: bytes | None
 
 
 def _has_existing_masks(existing: CadMonolithSheet) -> bool:
@@ -542,6 +557,8 @@ class MaskProtection:
     bindings: dict[str, str] = field(default_factory=dict)
     openings: dict[str, str] = field(default_factory=dict)
     previous_openings: dict[str, str] = field(default_factory=dict)
+    plan_reviews: dict[str, str] = field(default_factory=dict)
+    previous_plan_reviews: dict[str, str] = field(default_factory=dict)
 
 
 def _previous_layout(
@@ -610,6 +627,7 @@ async def check_auto_publication(
     hashes = result.get("polygons_sha256")
     bindings = result.get("binding_sha256", {})
     previous_openings = result.get("opening_reviews_sha256", {})
+    previous_reviews = result.get("plan_reviews_sha256", {})
     if (
         result.get("input_sha256") != revision.source_sha256
         or result.get("processed_pages") != [row.page_index for row in rows]
@@ -624,11 +642,11 @@ async def check_auto_publication(
         or not isinstance(bindings, dict)
         or not bindings.keys() <= {str(n) for n in protected}
         or any(not isinstance(v, str) or not _SHA256_RE.fullmatch(v) for v in bindings.values())
-        or not isinstance(previous_openings, dict)
-        or not previous_openings.keys() <= {str(row.page_index) for row in rows}
         or any(
-            not isinstance(v, str) or not _SHA256_RE.fullmatch(v)
-            for v in previous_openings.values()
+            not isinstance(layer, dict)
+            or not layer.keys() <= {str(row.page_index) for row in rows}
+            or any(not isinstance(v, str) or not _SHA256_RE.fullmatch(v) for v in layer.values())
+            for layer in (previous_openings, previous_reviews)
         )
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Новый разбор не покрывает прежние листы")
@@ -644,7 +662,60 @@ async def check_auto_publication(
         edited,
         dict(bindings),
         previous_openings=previous_openings,
+        previous_plan_reviews=previous_reviews,
     )
+
+
+def _check_axis_spans(
+    spans: list[CadMonolithAxisSpan],
+    grids: list[CadMonolithRegionGridRead],
+    regions: list[list[float]],
+    size: list[float],
+    rotation: int,
+) -> None:
+    seen: set[tuple[int, str]] = set()
+    common: dict[tuple[int, bool], list[tuple[int, float]]] = {}
+    for span in spans:
+        if span.roi > len(regions) or (span.roi, span.label) in seen:
+            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначная ось плана")
+        seen.add((span.roi, span.label))
+        left, top, right, bottom = regions[span.roi - 1]
+        local = [g.axes for g in grids if g.roi == span.roi and g.axes]
+        if (
+            len({a.rotation_deg for a in local}) != 1
+            or local[0].rotation_deg not in (0, 90)
+            or not all(left <= x <= right and top <= y <= bottom for x, y in (span.start, span.end))
+        ):
+            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Ось вне своего вида")
+        # Номер координаты, постоянной вдоль линии, на повёрнутой странице.
+        dim = int(span.start[1] == span.end[1])
+        horizontal = bool(dim) != (rotation in (90, 270))
+        numeric = horizontal == (local[0].rotation_deg == 90)
+        positions = [a.x_pt if numeric else a.y_pt for a in local]
+        owners = [row[span.label] for row in positions if span.label in row]
+        if owners:
+            pos = owners[0]
+            x, y = (0.0, pos) if horizontal else (pos, 0.0)
+            norm = normalize_point_from_mediabox(x, y, size, rotation)
+            if len(owners) != 1 or abs(norm[dim] - span.start[dim]) * size[dim] > 0.25:
+                raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Смещение оси относительно сетки")
+            continue
+        if (
+            len(local) < 2
+            or not span.paired
+            or not re.fullmatch(r"[1-9][0-9]{0,2}" if numeric else r"[А-Я]", span.label)
+            or any("/" not in label for a in local for label in a.x_pt.keys() | a.y_pt.keys())
+        ):
+            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Нет опоры для общей оси")
+        order = int(span.label) if numeric else ord(span.label)
+        common.setdefault((span.roi, numeric), []).append((order, span.start[dim]))
+    for series in common.values():
+        series.sort()
+        if len(series) < 2 or not (
+            all(a[1] < b[1] for a, b in pairwise(series))
+            or all(a[1] > b[1] for a, b in pairwise(series))
+        ):
+            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Нарушен порядок общих осей")
 
 
 async def publish_pages(
@@ -854,6 +925,11 @@ async def publish_pages(
                 ):
                     raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Повреждена привязка листа")
                 previous_overlay = protected_masks.previous_openings.get(str(page_index))
+                previous_review = protected_masks.previous_plan_reviews.get(str(page_index))
+                if previous_review:
+                    old_review = await _read_storage_bytes(storage, previous_key + ".review.json")
+                    if hashlib.sha256(old_review).hexdigest() != previous_review:
+                        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Повреждён слой сверки")
                 if previous_overlay:
                     overlay_bytes = await _read_storage_bytes(
                         storage, previous_key + ".openings.json"
@@ -890,6 +966,29 @@ async def publish_pages(
             if (axes_only or not mask_elements)
             else {cls_name: int(total.n) for cls_name, total in page_item.totals.items()}
         )
+        review_bytes = None
+        spans = page_item.diagnostics.axis_spans
+        stairs = page_item.diagnostics.raster_stairs
+        if (spans or stairs) and protected_masks and mask_bytes:
+            _check_axis_spans(spans, grids, plan_regions_norm, page_size_pt, rotation)
+            if stairs:
+                if extraction_mode != "revit_raster_tiles" or len(
+                    {(s.roi, s.bounds_pt) for s in stairs}
+                ) != len(stairs):
+                    raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Проверьте источник лестниц")
+                for zone in stairs:
+                    if zone.roi > len(plan_regions_norm) or not any(
+                        g.roi == zone.roi and g.mm_per_pt for g in grids
+                    ):
+                        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Нет вида лестницы")
+                    left, top, right, bottom = plan_regions_norm[zone.roi - 1]
+                    x0, y0, x1, y1 = zone.bounds_pt
+                    for a, b in ((x0, y0), (x1, y1)):
+                        u, v = normalize_point_from_mediabox(a, b, page_size_pt, rotation)
+                        if not (left <= u <= right and top <= v <= bottom):
+                            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Лестница вне вида")
+                counts["stair_review"] = len(stairs)
+            review_bytes = _PlanReview(axes=spans, stairs=stairs).model_dump_json().encode()
         opening_bytes = None
         reviews = page_item.diagnostics.opening_reviews
         if reviews and protected_masks and mask_bytes:
@@ -920,6 +1019,7 @@ async def publish_pages(
                 mask_bytes=mask_bytes,
                 binding_bytes=binding_bytes,
                 opening_bytes=opening_bytes,
+                review_bytes=review_bytes,
             )
         )
 
@@ -950,6 +1050,17 @@ async def publish_pages(
                     uploaded_keys.append(supplement.key)
                     if supplement.sha256 != protected_masks.bindings[str(item.page_index)]:
                         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA привязки")
+                if item.review_bytes and protected_masks:
+                    review_file = await storage.put_bytes(
+                        item.mask_key + ".review.json",
+                        item.review_bytes,
+                        content_type="application/json",
+                        original_filename=f"p{item.page_index:04d}.review.json",
+                    )
+                    uploaded_keys.append(review_file.key)
+                    if review_file.sha256 != hashlib.sha256(item.review_bytes).hexdigest():
+                        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA сверки")
+                    protected_masks.plan_reviews[str(item.page_index)] = review_file.sha256
                 if item.opening_bytes and protected_masks:
                     overlay = await storage.put_bytes(
                         item.mask_key + ".openings.json",
@@ -1085,6 +1196,8 @@ async def publish_pages(
                         and item.page_index in protected
                         and protected_masks.previous_openings.get(str(item.page_index))
                         == protected_masks.openings.get(str(item.page_index))
+                        and protected_masks.previous_plan_reviews.get(str(item.page_index))
+                        == protected_masks.plan_reviews.get(str(item.page_index))
                         and set(page_notes or []) <= set(existing.qa_notes)
                     ):
                         computed_status = "ready"
@@ -1602,11 +1715,13 @@ async def read_sheet_masks(
     result = cad_service.current_result(publication) if publication else {}
     binding = result.get("binding_sha256", {}).get(str(page_index))
     openings = result.get("opening_reviews_sha256", {}).get(str(page_index))
+    review_hash = result.get("plan_reviews_sha256", {}).get(str(page_index))
+    review = _PlanReview()
     candidates: list[MonolithOpeningReview] = []
     try:
         raw = await _read_storage_bytes(storage, sheet.polygons_storage_key)
         if (
-            (binding or openings)
+            (binding or openings or review_hash)
             and publication
             and (
                 sheet.polygons_storage_key
@@ -1626,6 +1741,15 @@ async def read_sheet_masks(
             raw = await _read_storage_bytes(storage, sheet.polygons_storage_key + ".binding.json")
             if hashlib.sha256(raw).hexdigest() != binding:
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменилась привязка листа")
+        if review_hash:
+            review_data = await _read_storage_bytes(
+                storage, sheet.polygons_storage_key + ".review.json"
+            )
+            if hashlib.sha256(review_data).hexdigest() != review_hash:
+                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменился слой сверки")
+            review = _PlanReview.model_validate_json(review_data)
+        if len(review.stairs) != sheet.counts.get("stair_review", 0):
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте число зон лестниц")
         if openings:
             overlay = await _read_storage_bytes(
                 storage, sheet.polygons_storage_key + ".openings.json"
@@ -1636,7 +1760,7 @@ async def read_sheet_masks(
             if len(candidates) != sheet.counts.get("shaft_review"):
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте число проёмов")
     except ValidationError as exc:
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте знаки проёмов") from exc
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте слой сверки листа") from exc
     except ObjectNotFoundError as exc:
         raise not_found("Маски листа монолита") from exc
     try:
@@ -1646,8 +1770,26 @@ async def read_sheet_masks(
             ErrorCode.VALIDATION_FAILED, "Повреждённый JSON масок листа монолита"
         ) from exc
     # В ответе — слой проверки, а не новые элементы исходной маски или слагаемые площади.
+    for zone in review.stairs:
+        digest = hashlib.sha256(zone.model_dump_json().encode()).hexdigest()
+        x, y, u, v = zone.bounds_pt
+        payload.elements.append(
+            CadMonolithMaskElementRead(
+                id=f"stair-review-{digest[:16]}",
+                element_class="stair_review",
+                polygons_pt=[[[[x, y], [u, y], [u, v], [x, v], [x, y]]]],
+                details={
+                    "view": f"{page_index}.{zone.roi}",
+                    "roi": zone.roi,
+                    "source": "raster_break",
+                    "accepted": False,
+                },
+            )
+        )
     for candidate in candidates:
-        digest = hashlib.sha256(candidate.model_dump_json().encode()).hexdigest()
+        # Уточнение причины проверки не меняет идентификатор прежней зоны.
+        identity = candidate.model_dump_json(exclude={"stair_hold"})
+        digest = hashlib.sha256(identity.encode()).hexdigest()
         payload.elements.append(
             CadMonolithMaskElementRead(
                 id=f"opening-review-{digest[:16]}",
@@ -1656,6 +1798,7 @@ async def read_sheet_masks(
                 details={
                     "view": f"{page_index}.1",
                     "opening_review": candidate.kind,
+                    **({"stair_hold": candidate.stair_hold} if candidate.stair_hold else {}),
                     "strong_sides": candidate.strong_sides,
                     "witnesses": candidate.witnesses,
                     "accepted": False,
@@ -1677,6 +1820,7 @@ async def read_sheet_masks(
         mm_per_pt=payload.mm_per_pt if len(payload.region_grids) <= 1 else None,
         plan_regions_norm=list(payload.plan_regions_norm),
         region_grids=payload.region_grids,
+        axis_spans=review.axes,
     )
 
 

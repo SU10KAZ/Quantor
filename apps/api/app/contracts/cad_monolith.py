@@ -375,6 +375,10 @@ class MonolithOpeningReview(BaseModel):
     ring_pt: list[tuple[float, float]] = Field(min_length=5, max_length=128)
     strong_sides: int = Field(strict=True, ge=0, le=4)
     witnesses: int = Field(strict=True, ge=2)
+    stair_hold: (
+        Literal["pitch", "break", "count", "alignment", "arrows", "landing", "outside", "overlap"]
+        | None
+    ) = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_ring(self) -> MonolithOpeningReview:
@@ -384,7 +388,7 @@ class MonolithOpeningReview(BaseModel):
             or len(set(ring)) != len(ring) - 1
             or any((x == u) == (y == v) for (x, y), (u, v) in pairwise(ring))
             or (self.kind == "stairs" and (self.strong_sides or self.witnesses != 2))
-            or (self.kind != "stairs" and self.strong_sides < 2)
+            or (self.kind != "stairs" and (self.strong_sides < 2 or self.stair_hold is not None))
         ):
             raise ValueError("Недостоверный знак проёма")
         return self
@@ -423,6 +427,45 @@ class MonolithStairPair(BaseModel):
         return (along, across) if self.axis == 0 else (across, along)
 
 
+_FrameCoord = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
+class CadMonolithAxisSpan(BaseModel):
+    """Видимая часть оси от марки PDF, в долях повёрнутого листа. Только для сверки."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roi: int = Field(strict=True, ge=1, le=64)
+    label: str = Field(min_length=1, max_length=32, pattern=r"^[^\s/]+(?:/[^\s/]+)?$")
+    start: tuple[_FrameCoord, _FrameCoord]
+    end: tuple[_FrameCoord, _FrameCoord]
+    paired: bool = Field(strict=True)
+
+    @model_validator(mode="after")
+    def check_line(self) -> CadMonolithAxisSpan:
+        if (self.start[0] == self.end[0]) == (self.start[1] == self.end[1]):
+            raise ValueError("Нужен горизонтальный или вертикальный отрезок оси")
+        if "/" not in self.label and not self.paired:
+            raise ValueError("Для общей оси нужны две марки")
+        return self
+
+
+class MonolithRasterStair(BaseModel):
+    """Поисковая зона по штрихам и знаку разрыва. Не пара маршей."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    roi: int = Field(strict=True, ge=1, le=64)
+    bounds_pt: tuple[float, float, float, float]
+
+    @model_validator(mode="after")
+    def check_bounds(self) -> MonolithRasterStair:
+        x, y, u, v = self.bounds_pt
+        if not (0 <= x < u and 0 <= y < v):
+            raise ValueError("Пустая область проверки лестницы")
+        return self
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -433,6 +476,15 @@ class MonolithDiagnosticsFile(BaseModel):
     line_warning: str | None = None
     view_fallback: str | None = None
     axis_series: list[MonolithAxisStudy] = Field(default_factory=list, max_length=64)
+    axis_spans: list[CadMonolithAxisSpan] = Field(
+        default_factory=list, max_length=512, exclude_if=lambda v: not v
+    )
+    raster_stairs: list[MonolithRasterStair] = Field(
+        default_factory=list, max_length=128, exclude_if=lambda v: not v
+    )
+    raster_stair_holds: list[int] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda v: not v
+    )
     axis_checks: list[MonolithRegionCandidateFile] = Field(
         default_factory=list, max_length=64, exclude_if=lambda v: not v
     )
@@ -541,9 +593,6 @@ class CadMonolithJobRead(BaseModel):
     stage_mode: str | None = None
     created_at: datetime
     finished_at: datetime | None
-
-
-_FrameCoord = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
 
 
 class CadMonolithFrame(BaseModel):
@@ -700,6 +749,7 @@ class CadMonolithSheetMasksRead(BaseModel):
     mm_per_pt: float | None = None
     plan_regions_norm: list[list[float]] = Field(default_factory=list)
     region_grids: list[CadMonolithRegionGridRead] = Field(default_factory=list)
+    axis_spans: list[CadMonolithAxisSpan] = Field(default_factory=list, max_length=512)
 
 
 class CadMonolithSheetUpdate(BaseModel):

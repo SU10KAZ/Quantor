@@ -459,6 +459,7 @@ async def building(
         and 2 <= len(automatic) == len(sources) <= 16
     )
     budget = 128 * 1024 * 1024
+    assembly_issue = None
     automatic_preview = False
     for job, revision, source in automatic:
         if preview is not None and not combine:
@@ -470,6 +471,7 @@ async def building(
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
             budget -= len(data)
             if budget < 0:
+                assembly_issue = "Суммарный размер масок превышает 128 МиБ"
                 combine = False
                 volumes.clear()
             candidate = await asyncio.to_thread(
@@ -490,9 +492,11 @@ async def building(
                     plans.update(checks)
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.
+            assembly_issue = "Не удалось проверить комплект масок одного из томов"
             combine = False
         except StorageUnavailableError as exc:
             if preview is not None:
+                assembly_issue = "Не удалось прочитать все тома из хранилища"
                 combine = False
                 break
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
@@ -513,6 +517,21 @@ async def building(
                 building_masks.assembly_holds[assembly.grid] = reason
             else:
                 building_masks.assemblies.append(assembly)
+    elif projections is None and plans is None and len(sources) > 1 and preview is not None:
+        # При раннем отказе известны только корпуса из доступной поэтажной пробы.
+        if len(sources) > 16:
+            reason = "За один раз можно сопоставить не более 16 томов"
+        elif len(automatic) < len(sources):
+            eligible = {source.job_id for _, _, source in automatic}
+            missing = next(s for s in sources if s.job_id not in eligible)
+            reason = (
+                f"Для совмещения подходят тома: {len(automatic)} из {len(sources)}. "
+                f"В «{missing.filename}» нет авторазбора с привязанными видами. "
+                "Проверьте оси, масштаб и отметки"
+            )
+        else:
+            reason = assembly_issue or "Не удалось построить паспорта всех томов"
+        building_masks.assembly_holds = {row.grid: reason for row in preview.floors}
     if automatic_preview and preview is not None:
         await cad_floor_contact.check(session, preview)
     return building_masks

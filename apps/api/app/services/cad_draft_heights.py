@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from itertools import groupby
 from uuid import UUID
 
 from sqlalchemy import select
@@ -58,6 +59,63 @@ def _digest(draft: CadSiteDraftRead) -> str:
     return hashlib.sha256(draft.model_dump_json().encode()).hexdigest()
 
 
+def _repeat_depths(draft: CadSiteDraftRead, edits: dict[str, CadDraftHeight]) -> dict[int, int]:
+    """Проба для повторного плана без марки между двумя разными планами с марками.
+
+    Каждый шаг должен подтверждаться распознанной ведомостью и размером на
+    разрезе. Другие размеры остаются в свидетельствах, связь не подтверждаем.
+    """
+    rows = draft.site.levels
+    result: dict[int, int] = {}
+    for view, group in groupby(range(len(rows)), key=lambda i: rows[i].slab_view):
+        indices = list(group)
+        start, stop = indices[0] - 1, indices[-1] + 1
+        if len(indices) < 2 or start < 0 or stop == len(rows):
+            continue
+        lower, upper = rows[start], rows[stop]
+        depth = lower.thickness_mm
+        if (
+            not depth
+            or upper.thickness_mm != depth
+            or len({lower.slab_view, view, upper.slab_view}) != 3
+            or not _eligible(draft, lower)
+            or any(rows[i].thickness_mm is not None for i in indices)
+            or any(
+                (edit := edits.get(_key(anchor))) and edit.thickness_mm not in (None, depth)
+                for anchor in (lower, upper)
+            )
+        ):
+            continue
+        step = rows[start + 1].top_mm - lower.top_mm
+        for i in range(start, stop):
+            row = rows[i]
+            above = _above(draft, i)
+            proof = row.height_evidence
+            if (
+                above is None
+                or above.top_mm - row.top_mm != step
+                or row.vertical_top_mm is not None
+                or not row.vertical_view
+                or not draft.site.views[row.vertical_view].verticals_m
+                or not proof
+                or not proof.matched
+                or proof.next_top_mm != above.top_mm
+                or step - depth not in proof.clear_mm
+            ):
+                break
+        else:
+            for i in indices:
+                # Ручная высота снизу приоритетнее условной толщины.
+                change = edits.get(_key(rows[i - 1]))
+                if (
+                    change
+                    and max([change.height_mm or 0, *change.parts_mm.values()]) > step - depth
+                ):
+                    continue
+                result[i] = depth
+    return result
+
+
 def _resolve(
     draft: CadSiteDraftRead, digest: str, edits: dict[str, CadDraftHeight]
 ) -> CadDraftHeightsRead:
@@ -65,6 +123,7 @@ def _resolve(
         edit = edits.get(_key(row))
         return (edit.thickness_mm if edit else None) or row.thickness_mm
 
+    trial = _repeat_depths(draft, edits)
     levels = {}
     for index, row in enumerate(draft.site.levels):
         if not _eligible(draft, row):
@@ -75,6 +134,7 @@ def _resolve(
         manual = edit.height_mm if edit else None
         upper = _above(draft, index)
         depth = thickness(row)
+        proposed = trial.get(index) if depth is None else None
         upper_depth = thickness(upper) if upper else None
         height = row.vertical_top_mm - row.top_mm if row.vertical_top_mm is not None else None
         suggested = None
@@ -100,10 +160,18 @@ def _resolve(
                 # оставляет гипотезу отдельно от высоты до решения человека.
                 if upper.thickness_mm and row.vertical_top_mm == upper.top_mm - upper.thickness_mm:
                     height = gap
+            if (index in trial or index + 1 in trial) and (depth or proposed):
+                # Для повторного плана проверены все интервалы, включая вход и выход.
+                # Ручная толщина действует только на своей отметке.
+                size = upper_depth or trial.get(index + 1)
+                proof = row.height_evidence
+                if size and proof and upper.top_mm - row.top_mm - size in proof.clear_mm:
+                    suggested = upper.top_mm - row.top_mm - size
         if (manual or parts) and not depth:
             raise _invalid(f"{row.label}: сначала укажите толщину плиты")
         levels[key] = CadDraftLevelHeightRead(
             thickness_mm=depth,
+            suggested_thickness_mm=proposed,
             height_mm=manual or height,
             manual=manual is not None,
             parts_mm=parts,

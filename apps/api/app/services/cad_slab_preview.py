@@ -154,12 +154,15 @@ def floor_preview(
     if not levels or len(levels) > 2000:
         raise ValueError("Недопустимое число этажей")
     levels.sort(key=lambda item: (item.grid, item.floor))
+    # При пересборке состав соседей мог измениться, а прежний отказ остаётся в силе.
+    for level in levels:
+        level.vertical_top_mm = None
     for lo, hi in pairwise(levels):
         if lo.grid == hi.grid and (
             lo.floor == hi.floor or lo.top_mm >= hi.top_mm - hi.thickness_mm
         ):
             raise ValueError("Повтор этажа или конфликт отметок")
-        if lo.grid == hi.grid and hi.floor == lo.floor + 1:
+        if lo.grid == hi.grid and hi.floor == lo.floor + 1 and not lo.contact_hold:
             lo.vertical_top_mm = hi.top_mm - hi.thickness_mm
     return CadSlabPreviewRead(
         revision_id=revision.id,

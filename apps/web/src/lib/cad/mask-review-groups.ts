@@ -4,17 +4,35 @@ import type {
 } from '@quantor/api-client';
 
 import { hasLocalGap } from './mask-review';
+import { maskLayer } from './monolith-painter';
 import { reviewGroups, type ReviewPriority } from './review-groups';
+
+const stairChecks = new Map([
+  ['pitch', 'Сверьте шаг ступеней и пропуски линий'],
+  ['break', 'Уточните, где разрыв нижнего марша'],
+  ['count', 'Сверьте число ступеней в обоих маршах'],
+  ['alignment', 'Проверьте смещение ступеней между маршами'],
+  ['arrows', 'Проверьте направления стрелок подъёма'],
+  ['landing', 'Уточните заднюю грань площадки'],
+  ['outside', 'Сверьте площадку с краем плиты и вырезами'],
+  ['overlap', 'Проверьте пересечение площадки со стенами и колоннами'],
+]);
 
 function cause(el: Element): [ReviewPriority, string] {
   const d = el.details;
+  if (maskLayer(el) === 'vertical_review') return [0, 'Возможная вертикаль за сеткой осей'];
   if (d?.reason === 'outside_grid') return [0, 'За границей сетки'];
   if (d?.dimension_conflict === true) return [2, 'Грань совпала с размерной линией'];
   if (hasLocalGap(el)) return [2, 'Зазор у капители'];
   if (d?.state === 'ambiguous_intersection') return [2, 'Пересечение зон'];
   if (el.element_class === 'unresolved_zone') return [2, 'Спорная толщина'];
+  if (el.element_class === 'stair_review')
+    return [3, 'Возможная лестница · ступени и знак разрыва'];
   if (el.element_class === 'shaft_review') {
-    if (d?.opening_review === 'stairs') return [3, 'Проверить вырез у лестницы'];
+    if (d?.opening_review === 'stairs') {
+      const check = typeof d.stair_hold === 'string' && stairChecks.get(d.stair_hold);
+      return [3, check ? `Лестница без 3D · ${check}` : 'Проверить вырез у лестницы'];
+    }
     if (d?.opening_review === 'partial') return [3, 'Знак проёма с неполной рамкой'];
     return [3, 'Возможный проём'];
   }
@@ -98,7 +116,15 @@ export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
         item: { el, place: loc?.place, detail },
         priority,
         cause: reason,
-        context: [el.element_class, d?.source, d?.reason, d?.state, d?.heights, loc?.key ?? el.id],
+        context: [
+          el.element_class,
+          d?.origin,
+          d?.source,
+          d?.reason,
+          d?.state,
+          d?.heights,
+          loc?.key ?? el.id,
+        ],
         variant: JSON.stringify([detail, d?.opening_notes, d?.proposal, d?.support, d?.steel]),
       };
     }),

@@ -90,7 +90,9 @@ export const withDraftHeights = (
 };
 
 export const hasHeightEstimate = (state?: CadDraftLevelHeightRead) =>
-  !!state?.thickness_mm && state.height_mm === null && !!state.suggested_mm;
+  !!(state?.thickness_mm ?? state?.suggested_thickness_mm) &&
+  state.height_mm === null &&
+  !!state.suggested_mm;
 
 /** Границы визуальной подсказки, без присвоения высоты стенам и колоннам. */
 export const unconfirmedIntervals = (site: CadMaskSiteRead) => {
@@ -142,6 +144,11 @@ export const sitePlan = (
           ? !isolated.includes(siteKey(r))
           : r.separate && !patches?.length;
     if (!inZone(r, zone) || hidden) return [];
+    const state = heights?.levels[siteKey(r)];
+    const assumed =
+      estimates && layer === 'both' && r.thickness_mm === null && !patches?.length
+        ? state?.suggested_thickness_mm
+        : null;
     const base =
       layer !== 'verticals' && (zone === 'all' || r.zone === zone)
         ? (site.views[r.slab_view]?.slabs_m ?? [])
@@ -160,7 +167,12 @@ export const sitePlan = (
                 tone: slabTone(r, p, tops),
               })),
             )
-        : base.map((part) => ({ part, top: r.top_mm, depth: r.thickness_mm, tone: slabTone(r) }));
+        : base.map((part) => ({
+            part,
+            top: r.top_mm,
+            depth: assumed ?? r.thickness_mm,
+            tone: assumed ? ('assumed' as const) : slabTone(r),
+          }));
     const original =
       filterTop === null &&
       layer !== 'slabs' &&
@@ -168,7 +180,6 @@ export const sitePlan = (
       (zone === 'all' || (r.vertical_zone ?? r.zone) === zone)
         ? (site.views[r.vertical_view]?.verticals_m ?? [])
         : [];
-    const state = heights?.levels[siteKey(r)];
     const guess = estimates && hasHeightEstimate(state) ? state?.suggested_mm : null;
     const walls = original.map((part, i) => {
       const manual = state?.parts_mm[String(i)] ?? (state?.manual ? state.height_mm : null);
@@ -196,7 +207,7 @@ export const sitePlan = (
             disputed: item.kind === 'unresolved',
           });
       });
-    return slabs.length || walls.length ? [{ r, slabs, walls }] : [];
+    return slabs.length || walls.length ? [{ r, slabs, walls, assumed }] : [];
   });
   if (!rows.length) return null;
   let x0 = Infinity,
@@ -230,7 +241,7 @@ export const sitePlan = (
     points.slice(0, -1).map(([x, y]): Point2 => [x - (x0 + x1) / 2, y - (y0 + y1) / 2]);
   const labels = new Map<string, ScenePlan['labels'][number]>();
   const explodedLabels: ScenePlan['labels'][number][] = [];
-  const floors = rows.map(({ r, slabs, walls }) => {
+  const floors = rows.map(({ r, slabs, walls, assumed }) => {
     const key = siteKey(r);
     const intervalEnd = !isolated && layer === 'both' ? intervals?.get(key) : undefined;
     const slabTop = (r.top_mm - zCenterMm) / 1000;
@@ -290,7 +301,7 @@ export const sitePlan = (
         levels.reduce((upper, p) => Math.max(upper, p.top), wallTop),
       ),
       slabBottom: levels.reduce((bottom, p) => Math.min(bottom, p.top - (p.depth ?? 0)), slabTop),
-      surfaceOnly: r.thickness_mm === null || levels.some((p) => p.depth === null),
+      surfaceOnly: (r.thickness_mm === null && !assumed) || levels.some((p) => p.depth === null),
       levels,
       maskVerticals,
       hideSlab: !slabs.length,

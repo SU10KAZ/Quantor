@@ -37,6 +37,21 @@ const sheet: CadMonolithSheetMasksRead = {
 };
 
 describe('Узлы листа', () => {
+  it('различает причины проверки одинаковых маршей, в том числе зоны старой публикации', () => {
+    const groups = maskReviewGroups({
+      ...sheet,
+      elements: ['count', 'arrows', undefined].map((stair_hold, i) => ({
+        ...mask(String(i), 1),
+        element_class: 'shaft_review',
+        details: { view: '1.1', opening_review: 'stairs', stair_hold },
+      })),
+    });
+    expect(groups.map((g) => g.sample.cause)).toEqual([
+      'Лестница без 3D · Сверьте число ступеней в обоих маршах',
+      'Лестница без 3D · Проверьте направления стрелок подъёма',
+      'Проверить вырез у лестницы',
+    ]);
+  });
   it('привязка по исходным рёбрам повёрнутого листа сохраняет ID и отклоняет неоднозначность', () => {
     const proof = {
       schema: 'cad_monolith.primitive_review.v1',

@@ -4,7 +4,7 @@ import { useMemo, type FC } from 'react';
 
 import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { reviewSteps } from '@/lib/cad/manual-mask-review';
-import { classifyMonolithLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
+import { maskLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 
 import { MaskAcceptance } from './MaskAcceptance';
 import { MaskReviewQueue } from './MaskReviewQueue';
@@ -150,9 +150,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         ? masks
         : {
             ...masks,
-            elements: masks.elements.filter((el) =>
-              step.layers.includes(classifyMonolithLayer(el.element_class)),
-            ),
+            elements: masks.elements.filter((el) => step.layers.includes(maskLayer(el))),
           },
     [masks, step],
   );

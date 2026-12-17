@@ -133,6 +133,57 @@ it('разводит ручную и пробную высоту повторн�
   expect(solo.floors[0]!.maskVerticals?.map((x) => x.depth)).toEqual([undefined, 1.5]);
 });
 
+it('замыкает пробные стены под условной плитой и возвращает поверхности без пробы', () => {
+  const lower = { ...row, zone: 'tower' as const, vertical_zone: null, vertical_top_mm: null };
+  const upper = { ...lower, top_mm: lower.top_mm + 3360 };
+  const data = { ...site, levels: [lower, upper] };
+  const heights: CadDraftHeightsRead = {
+    version: 0,
+    inputs_sha256: 'a'.repeat(64),
+    levels: Object.fromEntries(
+      data.levels.map((r) => [
+        siteKey(r),
+        {
+          thickness_mm: null,
+          suggested_thickness_mm: 200,
+          height_mm: null,
+          parts_mm: {},
+          manual: false,
+          next_label: null,
+          next_top_mm: r.top_mm + 3360,
+          next_thickness_mm: null,
+          suggested_mm: 3160,
+          can_undo: false,
+          source: '',
+        },
+      ]),
+    ),
+  };
+  const preview = sitePlan(
+    data,
+    'all',
+    'both',
+    null,
+    false,
+    false,
+    null,
+    undefined,
+    heights,
+    true,
+  )!;
+  const [a, b] = preview.floors;
+  expect(a!.maskVerticals?.[0]?.top).toBeCloseTo(b!.slabBottom);
+  expect(b!.slabTop - b!.slabBottom).toBeCloseTo(0.2);
+  expect(b!.surfaceOnly).toBe(false);
+  expect(buildFloor(b!, 0)!.meshes.has('assumed')).toBe(true);
+  expect(buildFloor(a!, 0)!.meshes.has('estimate')).toBe(true);
+  const gaps = unconfirmedIntervals(data);
+  const source = sitePlan(data, 'all', 'both', null, false, false, null, gaps, heights, false)!;
+  expect(source.floors[1]!.surfaceOnly).toBe(true);
+  expect(source.floors[0]!.maskVerticals?.[0]?.depth).toBeUndefined();
+  expect(buildFloor(source.floors[0]!, 0)!.meshes.has('interval')).toBe(true);
+});
+
 it('показывает перекрытие один раз и отделяет надземные стены от подземного уровня', () => {
   const all = sitePlan(site, 'all', 'both', null);
   expect(all?.floors).toHaveLength(1);

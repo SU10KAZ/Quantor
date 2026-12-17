@@ -5994,6 +5994,19 @@
             ],
             "title": "Suggested Mm"
           },
+          "suggested_thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Thickness Mm"
+          },
           "thickness_mm": {
             "anyOf": [
               {
@@ -11496,6 +11509,74 @@
         "title": "CadMonolithAxesRead",
         "type": "object"
       },
+      "CadMonolithAxisSpan": {
+        "additionalProperties": false,
+        "description": "Видимая часть оси от марки PDF, в долях повёрнутого листа. Только для сверки.",
+        "properties": {
+          "end": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            ],
+            "title": "End",
+            "type": "array"
+          },
+          "label": {
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[^\\s/]+(?:/[^\\s/]+)?$",
+            "title": "Label",
+            "type": "string"
+          },
+          "paired": {
+            "title": "Paired",
+            "type": "boolean"
+          },
+          "roi": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Roi",
+            "type": "integer"
+          },
+          "start": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              }
+            ],
+            "title": "Start",
+            "type": "array"
+          }
+        },
+        "required": [
+          "roi",
+          "label",
+          "start",
+          "end",
+          "paired"
+        ],
+        "title": "CadMonolithAxisSpan",
+        "type": "object"
+      },
       "CadMonolithFrame": {
         "additionalProperties": false,
         "description": "Рамка на видимой странице PDF, доли от левого верхнего угла.",
@@ -12203,6 +12284,14 @@
                 "type": "null"
               }
             ]
+          },
+          "axis_spans": {
+            "items": {
+              "$ref": "#/components/schemas/CadMonolithAxisSpan"
+            },
+            "maxItems": 512,
+            "title": "Axis Spans",
+            "type": "array"
           },
           "elements": {
             "items": {

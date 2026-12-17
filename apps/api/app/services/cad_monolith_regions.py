@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
@@ -18,7 +19,12 @@ from typing import Final, Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_monolith import MonolithElementFile, MonolithPageFile, MonolithTotalFile
+from app.contracts.cad_monolith import (
+    MonolithDepthGroup,
+    MonolithElementFile,
+    MonolithPageFile,
+    MonolithTotalFile,
+)
 from app.models.sheet import Region, Sheet
 
 _EXCLUDE_BLOCK_TYPES: Final = frozenset({"stamp", "table"})
@@ -563,6 +569,34 @@ def _slab_frame_notes(page: MonolithPageFile) -> list[str]:
     return notes
 
 
+def _depth_disagreements(groups: list[MonolithDepthGroup]) -> list[str]:
+    """Сравниваем только явно подписанные строки разных колонок, без назначения Z."""
+    by_floor: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
+    positions = Counter(r.bounds_pt for g in groups for r in g.rows)
+    captions = Counter(b for g in groups for r in g.rows for _, b in r.labels)
+    for i, group in enumerate(groups, 1):
+        labels = Counter(n for row in group.rows for n, _ in row.labels)
+        for row in group.rows:
+            if len(row.labels) != 1 or positions[row.bounds_pt] != 1:
+                continue
+            number, bounds = row.labels[0]
+            if 1 <= number <= 999 and labels[number] == 1 and captions[bounds] == 1:
+                by_floor[number].append((row.top_mm, i, group.thickness_mm))
+    notes = []
+    if any(count > 1 for count in captions.values()):
+        notes.append("Одна подпись этажа относится к нескольким строкам. Сверьте марки на PDF")
+    for number, observations in sorted(by_floor.items()):
+        low, high = min(observations), max(observations)
+        if low[0] == high[0]:
+            continue
+        examples = "; ".join(
+            f"марка №{i}: {depth} мм / {top / 1000:+.3f} м".replace(".", ",")
+            for top, i, depth in (low, high)
+        )
+        notes.append(f"{number} этаж: разные отметки в подписях ({examples}). Сверьте зоны на PDF")
+    return notes
+
+
 def check_plan_masks(
     page: MonolithPageFile, ctx: SheetRegionContext | None
 ) -> tuple[bool, list[str]]:
@@ -727,12 +761,15 @@ def check_plan_masks(
             notes.append(f"{label}: не найдены вертикали")
     notes.extend(_slab_frame_notes(page))
     if ev and ev.depth_groups and ev.conflict:
-        for group in ev.depth_groups:
+        disagreements = _depth_disagreements(ev.depth_groups)
+        notes.extend(disagreements)
+        for i, group in enumerate(ev.depth_groups, 1):
             tops = ", ".join(f"{m.top_mm / 1000:+.3f}" for m in group.nearby[:4])
             owner = ", ".join(group.owners[:4]) or "вне контура"
             x, y = group.bounds_pt[:2]
+            number = f" №{i}" if disagreements else ""
             notes.append(
-                f"Марка ({x:.1f}; {y:.1f}) pt: {owner}, {group.thickness_mm} мм, "
+                f"Марка{number} ({x:.1f}; {y:.1f}) pt: {owner}, {group.thickness_mm} мм, "
                 f"верх {tops or 'не подтверждён'}. Проверьте границы и отметки"
             )
     return any(classes.values()), notes

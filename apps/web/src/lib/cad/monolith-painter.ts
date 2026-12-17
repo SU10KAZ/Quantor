@@ -11,7 +11,7 @@
  * (`slab_hole`) рисуются поверх оранжевым контуром и заливкой.
  */
 
-import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 
 import type { SheetPlacement } from '@/lib/viewer/coordinates';
 import { beginLayerPaint, boundsIntersectAny, visibleRects } from '@/lib/viewer/layer-paint';
@@ -34,6 +34,8 @@ export type MonolithLayerKey =
   | 'zone'
   | 'capital'
   | 'review'
+  | 'vertical_review'
+  | 'stair_review'
   | 'unresolved_zone'
   | 'depth_label'
   | 'vertical';
@@ -123,6 +125,20 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
     swatch: '#7e22ce',
   },
   {
+    key: 'vertical_review',
+    label: 'Вертикали на проверку',
+    fill: 'rgba(126,34,206,0.22)',
+    stroke: '#b45309',
+    swatch: '#b45309',
+  },
+  {
+    key: 'stair_review',
+    label: 'Лестницы на проверку',
+    fill: 'rgba(20,184,166,0.28)',
+    stroke: '#00796b',
+    swatch: '#00796b',
+  },
+  {
     key: 'review',
     label: 'Спорные фрагменты',
     fill: 'rgba(245,158,11,0.36)',
@@ -161,6 +177,8 @@ export const DEFAULT_MONOLITH_VISIBLE_LAYERS: Readonly<Record<MonolithLayerKey, 
   wall: true,
   column: true,
   vertical: true,
+  vertical_review: true,
+  stair_review: true,
   zone: false,
   capital: true,
   review: false,
@@ -184,11 +202,20 @@ const AXIS_BUBBLE_MAX_RADIUS = 10;
 /** Минимальная ширина листа на экране для отрисовки кружков подписей осей. */
 const AXIS_LABEL_MIN_WIDTH = 200;
 
+/** Слой проверки PDF. Сам элемент остаётся review, в геометрию 3D не переходит. */
+export const maskLayer = (el: CadMonolithMaskElementRead): MonolithLayerKey =>
+  el.element_class === 'review' &&
+  el.details?.origin === 'vertical' &&
+  el.details.reason === 'outside_grid'
+    ? 'vertical_review'
+    : classifyMonolithLayer(el.element_class);
+
 export const classifyMonolithLayer = (elementClass: string): MonolithLayerKey => {
   const normalized = elementClass.trim().toLowerCase();
   switch (normalized) {
     case 'vertical':
     case 'shaft_review':
+    case 'stair_review':
     case 'zone':
     case 'unresolved_zone':
     case 'capital':
@@ -264,6 +291,7 @@ interface IPreparedPlanRoi {
 
 interface IPreparedAxisLine {
   readonly label: string;
+  readonly paired?: boolean;
   readonly u0: number;
   readonly v0: number;
   readonly u1: number;
@@ -286,6 +314,8 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     wall: [],
     column: [],
     vertical: [],
+    vertical_review: [],
+    stair_review: [],
     zone: [],
     capital: [],
     review: [],
@@ -298,7 +328,7 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
   const partial: INormalizedPolygon[] = [];
   const flights: INormalizedPolygon[] = [];
   for (const element of masks.elements) {
-    const layerKey = classifyMonolithLayer(element.element_class);
+    const layerKey = maskLayer(element);
     if (!visibleLayers[layerKey]) continue;
 
     for (const polygon of element.polygons_pt) {
@@ -369,7 +399,12 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     }
     const polygons = buckets[style.key];
     if (polygons.length > 0) {
-      prepared.push({ style, polygons, kind: style.key });
+      prepared.push({
+        style,
+        polygons,
+        kind: style.key,
+        dashed: style.key === 'vertical_review' || style.key === 'stair_review',
+      });
     }
   }
   return prepared;
@@ -544,13 +579,45 @@ export const monolithAxisLines = (
   masks: CadMonolithSheetMasksRead,
 ): readonly IPreparedAxisLine[] => {
   if (!masks.region_grids?.length) return prepareGrid(masks);
-  return masks.region_grids.flatMap(({ roi, axes }) => {
+  // Выносы из исходного PDF уже в координатах видимой страницы. Они заменяют
+  // короткую линию только в своём виде, не объединяя координаты корпусов.
+  const spans = new Map<number, Map<string, IPreparedAxisLine>>();
+  for (const { roi, label, start, end, paired } of masks.axis_spans ?? []) {
+    const bounds = masks.plan_regions_norm?.[roi - 1];
+    if (!bounds || !masks.region_grids.some((g) => g.roi === roi && g.axes)) continue;
+    const [left, top, right, bottom] = bounds;
+    if (
+      left === undefined ||
+      top === undefined ||
+      right === undefined ||
+      bottom === undefined ||
+      ![start, end].every(([x, y]) => left <= x && x <= right && top <= y && y <= bottom)
+    )
+      continue;
+    const [u0, v0] = start;
+    const [u1, v1] = end;
+    const lines = spans.get(roi) ?? new Map<string, IPreparedAxisLine>();
+    lines.set(label, {
+      label,
+      paired,
+      u0,
+      v0,
+      u1,
+      v1,
+      bounds: [Math.min(u0, u1), Math.min(v0, v1), Math.max(u0, u1), Math.max(v0, v1)],
+    });
+    spans.set(roi, lines);
+  }
+  const local = masks.region_grids.flatMap(({ roi, axes }) => {
     const bounds = masks.plan_regions_norm?.[roi - 1];
     if (!axes || !bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return [];
     const [left = 0, top = 0, right = 0, bottom = 0] = bounds;
     if (left < 0 || top < 0 || right > 1 || bottom > 1 || right <= left || bottom <= top) return [];
-    return prepareGrid({ ...masks, axes }, [left, top, right, bottom]);
+    return prepareGrid({ ...masks, axes }, [left, top, right, bottom]).filter(
+      (line) => !spans.get(roi)?.has(line.label),
+    );
   });
+  return [...local, ...Array.from(spans.values()).flatMap((lines) => [...lines.values()])];
 };
 
 const prepareAxesLines = ({ masks, visibleLayers }: IMonolithPaintData) =>
@@ -585,6 +652,8 @@ const differenceKinds = new Set([
   'duplicate',
   'mixed_overlay',
   'shaft_review',
+  'vertical_review',
+  'stair_review',
 ]);
 
 const indexLayer = (layer: IPreparedLayer) => {
@@ -764,10 +833,16 @@ export const createPlanPainter = (
             context.stroke();
             context.setLineDash([]);
 
-            if (drawLabels) {
+            if (!drawLabels) continue;
+            for (const [x, y] of axis.paired
+              ? ([
+                  [x0, y0],
+                  [x1, y1],
+                ] as const)
+              : ([[x0, y0]] as const)) {
               const radius = axis.label.length > 2 ? AXIS_BUBBLE_MAX_RADIUS : 8;
               context.beginPath();
-              context.arc(x0, y0, radius, 0, Math.PI * 2);
+              context.arc(x, y, radius, 0, Math.PI * 2);
               context.fillStyle = '#ffffff';
               context.fill();
               context.strokeStyle = '#0284c7';
@@ -778,7 +853,7 @@ export const createPlanPainter = (
               context.font = '10px sans-serif';
               context.textAlign = 'center';
               context.textBaseline = 'middle';
-              context.fillText(axis.label, x0, y0);
+              context.fillText(axis.label, x, y);
             }
           }
 

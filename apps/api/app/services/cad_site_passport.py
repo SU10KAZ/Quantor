@@ -26,6 +26,7 @@ _FLOORS = re.compile(
 )
 _LEVEL = re.compile(r"[+−-]\d{1,3}[.,]\d{3}(?!\d)")
 _GRID = re.compile(r"\bкорпус\s*№?\s*(\d{1,3})\b", re.I)
+_FLOOR_GRID = re.compile(r"\bэтаж(?:а|ей)\s+корпуса\s*№\s*(\d{1,3})\b", re.I)
 _COUNT = re.compile(
     r"\b(корпус|секция)\s*№?\s*(\d{1,3}(?:\s*,\s*\d{1,3})*)\s*"
     r"(?:\(|[-–—])\s*(\d{1,3})\s*-?\s*(?:эт\.|этаж(?:а|ей|ное|ный)?\b)",
@@ -113,6 +114,7 @@ class Plan(BaseModel):
     excluded: str | None = None
     grid_anchors: list[int] = Field(default_factory=list)
     grid_hold: str | None = None
+    disputed_grid: str | None = None
 
 
 class Grid(BaseModel):
@@ -143,7 +145,7 @@ class Passport(BaseModel):
         return [
             n
             for n, plan in self.plans.items()
-            if grid in plan.grids
+            if (grid in plan.grids or grid == plan.disputed_grid)
             and {"technical", "mezzanine", "roof"}.intersection(plan.special)
             and any(bottom < z < top for z in plan.marks_mm)
         ]
@@ -410,8 +412,8 @@ def qualified_axes(marks: MonolithAxesMeta, grid: str) -> bool:
 
 def ambiguous_grid(title: str, grid: str) -> bool:
     return bool(
-        set(_GRID.findall(title)) - {grid}
-        or re.search(r"секци|корпус\w*\s*№?\s*\d+\s*(?:[,–—/+-]|\.\d|и\s*\d)", title, re.I)
+        (set(_GRID.findall(title)) | set(_FLOOR_GRID.findall(title))) - {grid}
+        or re.search(r"секци|корпус\w*\s*№?\s*\d+\s*(?:[,–—/+-]|\.\d|и\s*№?\s*\d)", title, re.I)
     )
 
 
@@ -432,11 +434,38 @@ def _plain_axes(marks: MonolithAxesMeta, grid: str, k: float) -> cad_mask_site._
     return result
 
 
+def _consistent_network(grid: str, bases: dict[str, cad_mask_site._Axes]) -> bool:
+    """Каждый лист сверяется с каждым, включая шаг и замыкание через опору."""
+    if len(bases) > 64:
+        return False
+    reference = next(iter(bases.values()))
+    offsets = {}
+    for key, basis in bases.items():
+        if any(a.keys() != b.keys() for a, b in zip(basis, reference, strict=True)):
+            return False
+        try:
+            dx, dy, _ = cad_mask_site._align(basis, reference)
+        except ValueError:
+            return False
+        offsets[key] = (dx, dy)
+    network = cad_site_axes.audit(grid, bases, offsets)
+    return len(network.edges) == len(bases) * (len(bases) - 1) // 2 and all(
+        not edge.issues
+        and all(
+            abs(a - b) <= network.tolerance_mm
+            for direction in edge.directions.values()
+            for a, b in direction.spans_mm
+        )
+        for edge in network.edges
+    )
+
+
 def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
     """Привязка паспорта, а не разрешение на перенос контуров из другого окна."""
     if not any(p.diagnostics.view_fallback == "unassigned_grid" for p in document.pages):
         return
     anchors: dict[str, dict[int, cad_mask_site._Axes]] = defaultdict(dict)
+    groups: dict[tuple[str, tuple[int, ...]], dict[int, cad_mask_site._Axes]] = defaultdict(dict)
     for p in document.pages:
         plan = passport.plans[p.page]
         diag = p.diagnostics
@@ -511,7 +540,8 @@ def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
         titles = [plan.title, *(s.quote for s in plan.stamps)]
         if plan.schedule:
             titles.append(plan.schedule.quote)
-        named = {g for title in titles for g in _GRID.findall(title)}
+        direct = {g for title in titles for g in _GRID.findall(title)}
+        named = direct | {g for title in titles for g in _FLOOR_GRID.findall(title)}
         if not named:
             plan.grid_hold = "Нет явной подписи корпуса"
             continue
@@ -520,11 +550,11 @@ def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
             continue
         possible: dict[str, list[int]] = {}
         conflicts = set()
-        for grid, refs in anchors.items():
+        for grid, candidates in anchors.items():
             basis = _plain_axes(local, grid, scale.mm_per_pt)
             if not basis:
                 continue
-            for n, ref in refs.items():
+            for n, ref in candidates.items():
                 if any(a.keys() != b.keys() for a, b in zip(basis, ref, strict=True)):
                     continue
                 network = cad_site_axes.audit(grid, {"local": basis, "ref": ref}, {"ref": (0, 0)})
@@ -536,19 +566,31 @@ def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
         if len(matches) != 1 or named != set(matches) or named & conflicts:
             plan.grid_hold = "Нет согласия подписи корпуса и независимых опорных сеток"
             continue
-        # Две опоры могут укладываться в допуск относительно вида, но не друг друга.
-        aligned = {str(n): anchors[matches[0]][n] for n in possible[matches[0]]}
-        if len(aligned) > 64 or any(
-            edge.issues
-            for edge in cad_site_axes.audit(
-                matches[0], aligned, {next(iter(aligned)): (0, 0)}
-            ).edges
-        ):
-            plan.grid_hold = "Опорные сетки не согласованы между собой"
+        grid = matches[0]
+        refs = tuple(sorted(possible[grid]))
+        if not direct and len(refs) < 2:
+            plan.grid_hold = "Для подписи в названии этажа нужны две опорные сетки"
+            plan.disputed_grid = grid
             continue
-        plan.grids = matches
-        plan.grid_anchors = sorted(possible[matches[0]])
-        plan.grid_hold = None
+        basis = _plain_axes(local, grid, scale.mm_per_pt)
+        if basis:
+            groups[grid, refs][p.page] = basis
+
+    # Обычный лист не становится новой опорой. Разные составы осей независимы.
+    for (grid, refs), pages in groups.items():
+        aligned = {str(n): anchors[grid][n] for n in refs}
+        aligned.update({str(n): basis for n, basis in pages.items()})
+        consistent = _consistent_network(grid, aligned)
+        for n in pages:
+            plan = passport.plans[n]
+            if not consistent:
+                plan.grid_hold = "Не согласованы пролёты или привязки листов к опорным сеткам"
+                # Снятие привязки не должно разрешать переход сквозь техэтаж.
+                plan.disputed_grid = grid
+                continue
+            plan.grids = [grid]
+            plan.grid_anchors = list(refs)
+            plan.grid_hold = None
 
 
 def collect(

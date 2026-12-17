@@ -60,6 +60,33 @@ def _run(truth: Truth, minutes: float = 6) -> Snapshot:
     )
 
 
+def test_truth_link_cannot_skip_a_floor() -> None:
+    truth = _truth()
+    truth.levels[1].floor = 2
+    truth.levels[0].link = (2, 2800)
+    with pytest.raises(ValueError, match="Недостоверная связь"):
+        Truth.model_validate(truth.model_dump())
+
+
+@pytest.mark.parametrize("defect", ["view", "compensated_z", "reverse"])
+def test_same_bottom_does_not_prove_a_link(defect: str) -> None:
+    truth = _truth()
+    run = _run(truth)
+    low, high = run.levels
+    if defect == "view":
+        high.view = "2.1"
+    elif defect == "compensated_z":
+        high.top_mm += 100
+        high.thickness_mm = 300
+    else:
+        low.top_mm = 2900
+    result = score(truth, run)
+    metrics = result["metrics"]
+    assert isinstance(metrics, dict)
+    assert metrics["links"] == {"matched": 0, "missed": 1, "extra": 1, "unknown": 0}
+    assert result["false_accepts"] == (1 if defect == "reverse" else 2)
+
+
 def test_geometry_not_area_or_iteration_order() -> None:
     truth = _truth()
     run = _run(truth)

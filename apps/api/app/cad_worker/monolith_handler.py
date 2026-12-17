@@ -58,7 +58,7 @@ from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import DocumentRevision, Job
 from app.services import cad as cad_service
-from app.services import cad_monolith, cad_pins, cad_progress, tender_base_auto
+from app.services import cad_mask_site, cad_monolith, cad_pins, cad_progress, tender_base_auto
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
     SheetRegionContext,
@@ -978,7 +978,7 @@ def _check_line_view(page: MonolithPageFile, original: MonolithPageFile) -> None
                 < pair.upper_pt[len(pair.upper_pt) // 2]
                 < max(p[pair.axis] for p in zone.ring_pt)
             ]
-            if len(matches) != 1:
+            if len(matches) != 1 or matches[0].stair_hold:
                 raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неоднозначная зона лестницы")
             zones.remove(matches[0])
     if diag.opening_reviews:
@@ -1001,6 +1001,35 @@ def _check_line_view(page: MonolithPageFile, original: MonolithPageFile) -> None
                 u, v = normalize_point_from_mediabox(a, b, diag.page_size_pt, diag.rotation)
                 if not (x <= u <= right and y <= v <= bottom):
                     raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Знак проёма за рамкой плана")
+
+
+async def _protected_masks_input(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    job: Job,
+    revision: DocumentRevision,
+    pages: set[int],
+    path: Path,
+) -> None:
+    """Лишь подтверждённая предыдущая публикация этой ревизии, не файл из запроса."""
+    previous = await cad_monolith.published_masks(session, job)
+    if not previous or str(previous.id) != job.payload.get("previous_job_id"):
+        raise CadError(ErrorCode.CAD_RESULT_NOT_READY, "Нет защищённой публикации")
+    result = cad_service.current_result(previous)
+    digest = result.get("monolith_pages_sha256")
+    try:
+        if (
+            not isinstance(digest, str)
+            or result.get("input_sha256") != revision.source_sha256
+            or not pages.issubset(result.get("model_pages", []))
+        ):
+            raise ValueError("Нет прежних масок")
+        raw = await cad_mask_site.auto_artifact(storage, previous, revision.id, digest)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError("Изменились прежние маски")
+    except (ValueError, ObjectNotFoundError, DomainError) as error:
+        raise CadError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте исходные маски КР") from error
+    await asyncio.to_thread(path.write_bytes, raw)
 
 
 def _sync_auto_masks(out_dir: Path, document: MonolithPagesFile) -> dict[str, object]:
@@ -1720,6 +1749,11 @@ async def execute_cad_monolith(
                 target = view_dir / cad_monolith.MONOLITH_PAGES_JSON
                 original = out_dir / cad_monolith.MONOLITH_PAGES_JSON
                 legacy = set(job.payload.get("legacy_view_pages", [])) & set(region_pages)
+                protected_path = view_dir / "protected.json"
+                if legacy:
+                    await _protected_masks_input(
+                        session, storage, job, revision, legacy, protected_path
+                    )
                 outcome = await _run_while_owned(
                     session,
                     job,
@@ -1758,7 +1792,16 @@ async def execute_cad_monolith(
                         str(excluded),
                         "--out",
                         str(target),
-                        *(["--legacy-pages", *map(str, sorted(legacy))] if legacy else []),
+                        *(
+                            [
+                                "--protected-masks",
+                                str(protected_path),
+                                "--legacy-pages",
+                                *map(str, sorted(legacy)),
+                            ]
+                            if legacy
+                            else []
+                        ),
                     ],
                     limit_seconds=float(settings.cad_total_timeout_seconds),
                     poll_interval=settings.worker_heartbeat_interval_seconds,
@@ -1806,6 +1849,8 @@ async def execute_cad_monolith(
                 ) and page.page not in linear:
                     raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Нет линейной привязки проёмов")
                 has_model, notes = check_plan_masks(page, region_contexts.get(page.page))
+                if page.diagnostics.raster_stair_holds:
+                    notes.append("Поиск лестниц на растре неполный. Сверьте марши с PDF")
                 if has_model:
                     model_pages.append(page.page)
                 if page.page in region_pages and page.page not in supported_pages:
@@ -1928,6 +1973,8 @@ async def execute_cad_monolith(
             result["binding_sha256"] = protected_masks.bindings
         if protected_masks and protected_masks.openings:
             result["opening_reviews_sha256"] = protected_masks.openings
+        if protected_masks and protected_masks.plan_reviews:
+            result["plan_reviews_sha256"] = protected_masks.plan_reviews
         # У линейных планов нет Region и отдельного файла monolith_region_axes.
         result["line_view_pages"] = sorted(
             p.page

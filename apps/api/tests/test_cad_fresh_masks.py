@@ -27,6 +27,7 @@ from app.services import (
     cad_monolith_estimates,
     cad_site_auto,
     cad_site_passport,
+    cad_slab_preview,
     cad_volume_assembly,
 )
 from app.services.cad_monolith_regions import SheetRegionContext, check_plan_masks
@@ -139,6 +140,8 @@ def test_plain_grid_requires_identity_and_control_axes() -> None:
         return cad_site_passport.collect(_document(ref, other), uuid4(), "b" * 64, ()).plans[2]
 
     assert not passport().grids
+    other.sheet.title = "План 2 этажа корпуса № 8"
+    assert not passport().grids and passport().disputed_grid == "8"
     other.sheet.title = "Корпус 8. Технический этаж на отм. +6,000"
     assert passport().grid_anchors == [1] and passport().grids == ["8"]
     assert cad_site_passport.collect(_document(ref, other), uuid4(), "b" * 64, ()).intermediate(
@@ -155,6 +158,54 @@ def test_plain_grid_requires_identity_and_control_axes() -> None:
     assert local.axes and other.axes
     other.axes.x_pt["4"] = local.axes.x_pt["4"] = 108.26
     assert not passport().grids
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_plain_grid_checks_each_span_and_all_sheets(reverse: bool) -> None:
+    pages = [_fresh(i, i, 1) for i in range(1, 5)]
+    for p in pages:
+        _control_grid(p)
+        if p.page <= 2:
+            continue
+        p.sheet.title = f"План конструкций {p.page} этажа корпуса № 8"
+        diag = p.diagnostics
+        diag.view_fallback = "unassigned_grid"
+        local = diag.region_candidates.pop()
+        diag.axis_checks = [local]
+        local.building_axes.clear()
+        diag.view_scales.clear()
+        for axes in (local.axes, p.axes):
+            assert axes
+            axes.x_pt = {n[2:]: x + p.page for n, x in axes.x_pt.items()}
+            axes.y_pt = {n[2:]: y for n, y in axes.y_pt.items()}
+        local.line_confirmed_marks = [n[2:] for n in local.line_confirmed_marks]
+
+    def passport() -> cad_site_passport.Passport:
+        doc = _document(*(pages[::-1] if reverse else pages))
+        return cad_site_passport.collect(doc, uuid4(), "b" * 64, ())
+
+    assert all(passport().plans[i].grid_anchors == [1, 2] for i in (3, 4))
+    for title in ("План 4 этажа корпуса № 8 и № 9", "План 4 этажа корпуса № 8.1"):
+        pages[3].sheet.title = title
+        assert not passport().plans[4].grids
+    pages[3].sheet.title = "Корпус 8. Технический этаж на отм. +6,000"
+    for axes in (pages[2].axes, pages[2].diagnostics.axis_checks[0].axes):
+        assert axes
+        axes.x_pt["2"] += 0.2
+        axes.x_pt["3"] -= 0.2
+    # Каждая ось в пределах 20 мм от опоры, но один пролёт короче на 40 мм.
+    assert not passport().plans[3].grids
+    for axes in (pages[2].axes, pages[2].diagnostics.axis_checks[0].axes):
+        assert axes
+        axes.x_pt["3"] += 0.2
+    assert passport().plans[3].grids == ["8"]
+    for axes in (pages[3].axes, pages[3].diagnostics.axis_checks[0].axes):
+        assert axes
+        axes.x_pt["2"] -= 0.2
+    result = passport()
+    assert all(not result.plans[i].grids and result.plans[i].grid_hold for i in (3, 4))
+    assert result.intermediate("8", 5000, 7000) == [4]
+    assert not result.intermediate("9", 5000, 7000)
 
 
 def test_multiple_columns_must_agree_and_never_share_a_row() -> None:
@@ -444,6 +495,51 @@ async def test_stair_uses_grid_rotation_and_linked_slab_tops(db_session: AsyncSe
     preview.shapes_m["1.1"][0].append(preview.verticals_m["1.1"][0].polygons_m[0][0][::-1])
     await cad_floor_contact.check(db_session, preview)
     assert not preview.stairs and preview.floors[0].contact_hold
+
+
+def test_rebuild_does_not_restore_held_or_orphaned_interval() -> None:
+    scenes, _ = cad_volume_assembly.assemble([_volume(f) for f in (2, 3, 4)])
+    low, middle, _ = scenes[0].levels
+    low.contact_hold = "Нет контакта"
+    low.vertical_top_mm = None
+    assert middle.vertical_top_mm is not None
+    result = cad_slab_preview.floor_preview(
+        DocumentRevision(
+            id=uuid4(), document_id=uuid4(), source_filename="p.pdf", source_sha256="b" * 64
+        ),
+        "c" * 64,
+        "d" * 64,
+        [middle, low],
+        {},
+        {},
+        {},
+    )
+    assert [r.vertical_top_mm for r in result.floors] == [None, None]
+    assert result.floors[0].contact_hold == "Нет контакта"
+
+
+async def test_contact_requires_unique_positive_interval(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    scenes, _ = cad_volume_assembly.assemble([_volume(2), _volume(3)])
+    for defect in ("last", "zero", "reverse", "upper_copy", "lower_copy", "held"):
+        trial = scenes[0].model_copy(deep=True)
+        low, high = trial.levels
+        if defect == "last":
+            trial.levels.pop()
+        elif defect in ("zero", "reverse"):
+            low.vertical_top_mm = low.top_mm - int(defect == "reverse")
+            high.top_mm = low.vertical_top_mm + high.thickness_mm
+        elif defect == "held":
+            low.contact_hold = "Прежний отказ"
+        else:
+            trial.levels.append((high if defect == "upper_copy" else low).model_copy())
+        await cad_floor_contact.check(db_session, trial)
+        assert all(r.vertical_top_mm is None for r in trial.levels), defect
+        assert low.contact_hold
+        if defect == "held":
+            assert low.contact_hold == "Прежний отказ"
+    await cad_floor_contact.check(db_session, scenes[0])
+    assert scenes[0].levels[0].vertical_top_mm == 8800
 
 
 async def test_contact_on_both_plates_including_holes(db_session: AsyncSession) -> None:

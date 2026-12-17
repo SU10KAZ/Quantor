@@ -73,6 +73,7 @@ class Truth(_Record):
                 target = by_key.get((row.grid, floor))
                 if (
                     not row.link_checked
+                    or floor != row.floor + 1
                     or not target
                     or target.thickness_mm is None
                     or target.top_mm - target.thickness_mm != z
@@ -286,13 +287,18 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
             metrics["links"]["unknown"] += 1
         else:
             target = actual.get((ref.grid, link[0])) if link else None
+            expected_target = expected.get((ref.grid, link[0])) if link else None
             valid = (
                 link is not None
+                and row is not None
+                and row.top_mm < link[1]
                 and target is not None
-                and (
-                    target.thickness_mm is not None
-                    and target.top_mm - target.thickness_mm == link[1]
-                )
+                and expected_target is not None
+                and target.view == expected_target.view
+                and target.top_mm == expected_target.top_mm
+                and target.thickness_mm == expected_target.thickness_mm
+                and target.thickness_mm is not None
+                and target.top_mm - target.thickness_mm == link[1]
             )
             if link != ref.link or (link and not valid):
                 errors.append("links")

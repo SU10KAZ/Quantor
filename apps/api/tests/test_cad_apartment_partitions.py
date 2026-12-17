@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dev import DEV_USER_ID
 from app.contracts.cad_constructions import (
     CadConstructionProps,
+    CadSheetFloorTitle,
     WallsConstruction,
     WallsDocument,
 )
@@ -679,6 +680,22 @@ def test_anchor_needs_the_partition_context() -> None:
     assert result.status.value == "not_found"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Внутриквартирные перегородки на высоту одного блока. Стены 190 мм.", []),
+        ("Маячный ряд. Толщина 130 мм. Высота двери 2100 мм.", []),
+        ("Маячный ряд. Стены и перегородки, высотой 2500 мм.", []),
+        ("Высота маячного ряда — 0,25 м. Толщина 130 мм.", [250]),
+        ("Внутриквартирные перегородки выполняются на высоту 220 мм.", [220]),
+        ("Маячный ряд высотой 188 мм. Высота этажа 2800 мм.", [188]),
+    ],
+)
+def test_partition_height_belongs_to_the_row(text: str, expected: list[int]) -> None:
+    result = result_of([page(text, "АР")], CODE.APARTMENT_PARTITION_HEIGHT)
+    assert [c.value.numbers[0] for c in result.candidates] == expected
+
+
 # ------------------------------------------------------------------ чтение принятого ответа
 
 
@@ -690,6 +707,7 @@ async def _answer(
     source: str = "document",
     code: str = "apartment_partition_height",
     section: str | None = None,
+    building: str | None = None,
 ) -> uuid.UUID:
     row = DocQuestionAnswer(
         project_id=uuid.UUID(project_id),
@@ -704,6 +722,7 @@ async def _answer(
         catalog_version="test",
         confirmed_by=DEV_USER_ID,
         scope_section=section,  # разные области - несколько ответов одного вопроса
+        scope_building=building,
     )
     session.add(row)
     await session.commit()
@@ -725,7 +744,11 @@ async def test_apartment_partition_height_reads_the_accepted_answer(
     assert await cad_partitions.apartment_partition_height(db_session, project_id=pid) is None
 
     answer_id = await _answer(db_session, project_id, number=188, section="1")
-    height = await cad_partitions.apartment_partition_height(db_session, project_id=pid)
+    assert await cad_partitions.apartment_partition_height(db_session, project_id=pid) is None
+    title = CadSheetFloorTitle(section="1")
+    height = await cad_partitions.apartment_partition_height(
+        db_session, project_id=pid, title=title
+    )
     assert height is not None
     assert (height.height_mm, height.source, height.answer_id) == (188, "observed", answer_id)
     assert (height.file_name, height.page_index, height.quote) == (
@@ -734,6 +757,38 @@ async def test_apartment_partition_height_reads_the_accepted_answer(
         "высотой 188 мм",
     )
     manual = await _answer(db_session, project_id, number=190, source="manual", section="2")
-    latest = await cad_partitions.apartment_partition_height(db_session, project_id=pid)
+    assert (
+        await cad_partitions.apartment_partition_height(db_session, project_id=pid, title=title)
+        == height
+    )
+    latest = await cad_partitions.apartment_partition_height(
+        db_session, project_id=pid, title=CadSheetFloorTitle(section="2")
+    )
     assert latest is not None
     assert (latest.height_mm, latest.source, latest.answer_id) == (190, "manual", manual)
+
+
+async def test_project_height_cannot_resolve_a_local_conflict(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    async with build_api(make_context()) as api:
+        project_id = await make_project(api)
+
+    async def lookup(building: str | None, section: str | None) -> calc.PartitionHeight | None:
+        return await cad_partitions.apartment_partition_height(
+            db_session,
+            project_id=uuid.UUID(project_id),
+            title=CadSheetFloorTitle(corps=building, section=section),
+        )
+
+    await _answer(db_session, project_id, number=210, building="Б", section="3")
+    assert await lookup("А", "3") is None
+    assert await lookup("Б", "4") is None
+    assert await lookup(None, "3") is None
+    local = await lookup("Б", "3")
+    assert local is not None and local.height_mm == 210
+    await _answer(db_session, project_id, number=188)
+    assert await lookup("Б", "3") is None
+    assert await lookup("Б", None) is None
+    general = await lookup("А", "3")
+    assert general is not None and general.height_mm == 188

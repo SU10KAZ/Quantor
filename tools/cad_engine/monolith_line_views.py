@@ -58,7 +58,11 @@ def _title(lines: list[Line], original: str) -> str | None:
 
 
 def _levels(
-    title: str, lines: list[Line], tag: Line, rows: list[dict[str, object]]
+    title: str,
+    lines: list[Line],
+    tag: Line,
+    rows: list[dict[str, object]],
+    used_labels: set[tuple[float, ...]] | None = None,
 ) -> dict[str, int]:
     """Ровно одна строка на этаж. Не сортируем значения вместо чтения их подписей."""
     match = _PLAN.fullmatch(title)
@@ -87,6 +91,7 @@ def _levels(
         key=lambda s: -s.bounds[1],
     )
     result: dict[str, int] = {}
+    shared = False
     prev = y
     for s in column:
         left, top, _, _ = s.bounds
@@ -103,12 +108,17 @@ def _levels(
             and abs(row.bounds[1] - top) < 0.4 * h
         ]
         rows.append({"top_mm": s.z_mm, "bounds_pt": s.bounds, "labels": labels})
+        if used_labels is not None:
+            for _, bounds in labels:
+                if bounds in used_labels:
+                    shared = True
+                used_labels.add(bounds)
         if [n for n, _ in labels] != [number] and (labels or len(floors) > 1):
             return {}
         result[str(number)] = s.z_mm
         prev = top
     values = list(result.values())
-    if len(values) != len(floors) or any(l >= r for l, r in pairwise(values)):
+    if shared or len(values) != len(floors) or any(l >= r for l, r in pairwise(values)):
         return {}
     abbreviated = "..." in tail or "…" in tail
     if abbreviated and len(values) < 3:
@@ -130,6 +140,7 @@ def _depth_groups(
     groups: list[dict[str, object]] = []
     levels: list[dict[str, int]] = []
     used: set[tuple[float, ...]] = set()
+    used_labels: set[tuple[float, ...]] = set()
     complete = len(set(tags.values())) == 1
     for tag, depth in tags.items():
         x, y, u, v = tag.bounds
@@ -137,10 +148,12 @@ def _depth_groups(
         owners = sorted(
             name
             for name, parts in shapes.items()
-            if any(p.contains(point) for p in parts)
+            if any(
+                p.contains(point) if name == slab_id else p.covers(point) for p in parts
+            )
         )
         rows: list[dict[str, object]] = []
-        tops = _levels(title, lines, tag, rows)
+        tops = _levels(title, lines, tag, rows, used_labels)
         # При конфликте заголовка всё равно оставляем исходные соседние отметки.
         nearby = [
             {"top_mm": s.z_mm, "bounds_pt": s.bounds}

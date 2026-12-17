@@ -48,6 +48,8 @@ const CLASS_LABELS: Readonly<Record<string, string>> = {
   column: 'Колонны',
   pillar: 'Пилоны',
   vertical: 'Вертикали без классификации',
+  vertical_review: 'Вертикали на проверку',
+  stair_review: 'Лестницы на проверку',
   core_candidate: 'Стены у проёмов',
   perimeter_review: 'Сложный периметр',
   review: 'Фрагменты на проверку',

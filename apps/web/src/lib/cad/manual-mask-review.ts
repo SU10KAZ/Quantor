@@ -47,12 +47,12 @@ export const reviewSteps: readonly {
   {
     title: 'Стены и колонны',
     hint: 'Проверьте положение, толщину и пропущенные опоры.',
-    layers: ['wall', 'column', 'vertical'],
+    layers: ['wall', 'column', 'vertical', 'vertical_review'],
   },
   {
     title: 'Лестницы и спорные места',
     hint: 'Сверьте марши, площадки и отметки. Зона поиска ещё не вычтена из плиты.',
-    layers: ['review', 'shaft_review', 'unresolved_zone', 'other'],
+    layers: ['review', 'shaft_review', 'stair_review', 'unresolved_zone', 'other'],
   },
 ];
 

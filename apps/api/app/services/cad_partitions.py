@@ -2,7 +2,7 @@
 
 Высоту маячного ряда (ПЗ АР: перегородки выкладываются «маячным рядом» высотой 188 мм, на всю
 высоту их возводит собственник) принимает человек в «Вопросах к документации»; здесь читается
-последний принятый ответ проекта и переводятся в мм DXF зоны помещений листа (квартиры и МОП) по
+проверяется область принятого ответа и переводятся в мм DXF зоны помещений листа (квартиры и МОП) по
 кадру вида - тем же кодом, что у зон двери 3D-вида. Классификация и выбор высоты - чистые функции
 `cad_constructions`. Модель чисел не выдаёт; ответ `norm_assumption` и «в проекте нет» не берутся.
 Нет кадра вида или зон - зон нет, причина видна как предупреждение `apartment_zones_missing`.
@@ -18,6 +18,7 @@ from typing import Any, Final
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.errors import ErrorCode, http_error
 from app.models import DocQuestionAnswer, Job
 from app.services import cad as cad_service
@@ -38,20 +39,24 @@ ROOM_KINDS: Final = ("room_apartment", "room_mop")
 _ANSWER_SOURCES: Final = ("document", "manual")
 
 
-def _first_number(value: Any) -> int | None:
-    numbers = value.get("numbers") if isinstance(value, dict) else None
-    if not isinstance(numbers, list) or not numbers:
+def _exact_height(value: object) -> int | None:
+    if not isinstance(value, dict) or value.get("qualifier") is not None:
+        return None
+    numbers = value.get("numbers")
+    if not isinstance(numbers, list) or len(numbers) != 1:
         return None
     first = numbers[0]
     return first if isinstance(first, int) and not isinstance(first, bool) else None
 
 
 async def accepted_answer_height(
-    session: AsyncSession, *, project_id: uuid.UUID, code: DocQuestionCode
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    code: DocQuestionCode,
+    title: CadSheetFloorTitle | None = None,
 ) -> PartitionHeight | None:
-    """Последний принятый ответ проекта на вопрос с одной величиной в мм; нет ответа или число вне
-    пределов вопроса - `None`. Происхождение: из документа - `observed`, введено человеком -
-    `manual`."""
+    """Единая принятая высота для вида. Дата не разрешает конфликт областей."""
     question = question_by_code(code)
     rows = await session.scalars(
         select(DocQuestionAnswer)
@@ -59,16 +64,30 @@ async def accepted_answer_height(
             DocQuestionAnswer.project_id == project_id,
             DocQuestionAnswer.question_code == question.code.value,
             DocQuestionAnswer.source.in_(_ANSWER_SOURCES),
-            DocQuestionAnswer.value.is_not(None),
         )
         .order_by(DocQuestionAnswer.confirmed_at.desc(), DocQuestionAnswer.id)
         .execution_options(populate_existing=True)
     )
+    building = title.corps if title else None
+    section = title.section if title else None
+    result: PartitionHeight | None = None
     for row in rows:
-        number = _first_number(row.value)
-        if number is None or not question.min_mm <= number <= question.max_mm:
+        scope = ((row.scope_building, building), (row.scope_section, section))
+        if any(
+            required is not None and actual and required != actual for required, actual in scope
+        ):
             continue
-        return PartitionHeight(
+        # При неизвестной секции нельзя исключить локальное исключение из общего правила.
+        if any(required is not None and not actual for required, actual in scope):
+            return None
+        number = _exact_height(row.value)
+        if number is None or not question.min_mm <= number <= question.max_mm:
+            return None
+        if result is not None:
+            if number != result.height_mm:
+                return None
+            continue
+        result = PartitionHeight(
             height_mm=number,
             source="observed" if row.source == "document" else "manual",
             answer_id=row.id,
@@ -76,24 +95,24 @@ async def accepted_answer_height(
             page_index=row.page_index,
             quote=row.quote,
         )
-    return None
+    return result
 
 
 async def apartment_partition_height(
-    session: AsyncSession, *, project_id: uuid.UUID
+    session: AsyncSession, *, project_id: uuid.UUID, title: CadSheetFloorTitle | None = None
 ) -> PartitionHeight | None:
     """Принятая высота маячного ряда внутриквартирных перегородок."""
     return await accepted_answer_height(
-        session, project_id=project_id, code=DocQuestionCode.APARTMENT_PARTITION_HEIGHT
+        session, project_id=project_id, code=DocQuestionCode.APARTMENT_PARTITION_HEIGHT, title=title
     )
 
 
 async def lift_door_height(
-    session: AsyncSession, *, project_id: uuid.UUID
+    session: AsyncSession, *, project_id: uuid.UUID, title: CadSheetFloorTitle | None = None
 ) -> PartitionHeight | None:
     """Принятая высота проёма двери шахты лифта."""
     return await accepted_answer_height(
-        session, project_id=project_id, code=DocQuestionCode.LIFT_DOOR_HEIGHT
+        session, project_id=project_id, code=DocQuestionCode.LIFT_DOOR_HEIGHT, title=title
     )
 
 
@@ -229,10 +248,11 @@ async def load_partition_context(
     revision_id: uuid.UUID,
     page_index: int,
     view: int,
+    title: CadSheetFloorTitle | None,
 ) -> PartitionContext:
     """Маячный ряд, дверь лифта, отделка квартир и зоны помещений листа: вход расчёта и 3D этажа."""
-    height = await apartment_partition_height(session, project_id=project_id)
-    lift_height = await lift_door_height(session, project_id=project_id)
+    height = await apartment_partition_height(session, project_id=project_id, title=title)
+    lift_height = await lift_door_height(session, project_id=project_id, title=title)
     finishing = await apartment_finishing(session, project_id=project_id)
     zones = await sheet_partition_zones(
         session,

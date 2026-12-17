@@ -414,25 +414,42 @@ def _line_holes(page: MonolithPageFile, slab: MonolithElementFile) -> bool:
     return len(holes) == len(reported) and holes == {edges(p[0]) for p in reported}
 
 
-def _label_in_slab(
-    page: MonolithPageFile, slab: MonolithElementFile, ev: MonolithPlanEvidence
-) -> bool:
-    """Вернуть центр марки из видимых pt в PDF. Кромка и вырез не подтверждают марку."""
-    a, b, c, d = ev.labels_pt[0]
-    x, y = (a + c) / 2, (b + d) / 2
-    if page.diagnostics.rotation == 90:
-        x, y = y, page.diagnostics.page_size_pt[0] - x
-    for index, ring in enumerate(slab.polygons_pt[0]):
+def _part_interior(x: float, y: float, rings: list[list[list[float]]]) -> bool | None:
+    """Внутри части без вырезов; на кромке любого кольца или при дефекте — неопределённо."""
+    if not rings:
+        return None
+    for index, ring in enumerate(rings):
+        if len(ring) < 4 or ring[0] != ring[-1] or any(len(pt) != 2 for pt in ring):
+            return None
         inside = False
         for (u, v), (s, t) in itertools.pairwise(ring):
             cross = (s - u) * (y - v) - (t - v) * (x - u)
             if cross == 0 and min(u, s) <= x <= max(u, s) and min(v, t) <= y <= max(v, t):
-                return False
+                return None
             if (v > y) != (t > y) and (cross > 0) == (t > v):
                 inside = not inside
         if inside != (index == 0):
             return False
     return True
+
+
+def _label_in_slab(
+    page: MonolithPageFile, slab: MonolithElementFile, ev: MonolithPlanEvidence
+) -> bool:
+    """Центр в PDF должен быть строго в плите и строго вне остальных масок марки."""
+    a, b, c, d = ev.labels_pt[0]
+    x, y = (a + c) / 2, (b + d) / 2
+    if page.diagnostics.rotation == 90:
+        x, y = y, page.diagnostics.page_size_pt[0] - x
+    if _part_interior(x, y, slab.polygons_pt[0]) is not True:
+        return False
+    # Как в monolith_line_views.bind: проверяем и старые публикации без depth_groups.
+    return all(
+        _part_interior(x, y, part) is False
+        for element in page.elements
+        if element.element_class in {"slab_hole", "stairs", "review", "zone", "unresolved_zone"}
+        for part in element.polygons_pt
+    )
 
 
 def _line_columns(
@@ -448,6 +465,7 @@ def _line_columns(
     ):
         return False
     used: set[tuple[float, ...]] = set()
+    used_labels: set[tuple[float, ...]] = set()
     for group in ev.depth_groups:
         column = ev.model_copy(update={"labels_pt": [group.bounds_pt], "line_rows": group.rows})
         if (
@@ -465,6 +483,10 @@ def _line_columns(
             if row.bounds_pt in used:
                 return False
             used.add(row.bounds_pt)
+            for _, bounds in row.labels:
+                if bounds in used_labels:
+                    return False
+                used_labels.add(bounds)
     return True
 
 

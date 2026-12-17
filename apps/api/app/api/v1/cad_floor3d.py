@@ -175,6 +175,7 @@ async def _floor3d(
     partition = await cad_partitions.load_partition_context(
         session,
         storage,
+        title=walls.document.heights.title,
         project_id=sheet.project_id,
         parent=sheet.parent,
         revision_id=sheet.revision_id,

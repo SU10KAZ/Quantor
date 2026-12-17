@@ -7,9 +7,9 @@ import { cadErrorText } from '@/lib/cad/errors';
 import { reviewOrder, reviewState, reviewSteps } from '@/lib/cad/manual-mask-review';
 import { maskRect, resolveMaskLink, sourceContour, type MaskLink } from '@/lib/cad/mask-review';
 import {
-  classifyMonolithLayer,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
   type IMonolithPaintData,
+  maskLayer,
   monolithAxisLines,
   type MonolithLayerKey,
 } from '@/lib/cad/monolith-painter';
@@ -167,6 +167,8 @@ export const useWorkspaceCadMonolith = ({
       wall: 0,
       column: 0,
       vertical: 0,
+      vertical_review: 0,
+      stair_review: 0,
       zone: 0,
       capital: 0,
       review: 0,
@@ -177,7 +179,7 @@ export const useWorkspaceCadMonolith = ({
     if (masksQuery.data) counts.axes = monolithAxisLines(masksQuery.data).length;
     counts.plan_roi = masksQuery.data?.plan_regions_norm?.length ?? 0;
     for (const el of masksQuery.data?.elements ?? []) {
-      counts[classifyMonolithLayer(el.element_class)] += 1;
+      counts[maskLayer(el)] += 1;
     }
     return counts;
   }, [masksQuery.data]);
@@ -294,7 +296,7 @@ export const useWorkspaceCadMonolith = ({
           ...reviewLayers,
           axes: false,
           plan_roi: false,
-          [classifyMonolithLayer(target.element_class)]: true,
+          [maskLayer(target)]: true,
         },
       };
     return {

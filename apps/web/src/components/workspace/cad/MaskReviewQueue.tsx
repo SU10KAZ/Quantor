@@ -1,11 +1,12 @@
 'use client';
 
-import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui';
 import { hasLocalGap, maskLinks } from '@/lib/cad/mask-review';
 import { maskReviewGroups } from '@/lib/cad/mask-review-groups';
+import { maskLayer } from '@/lib/cad/monolith-painter';
 
 import { labelForClass } from './CadMonolithSheetSpec';
 import type { IWorkspaceCadMonolith } from './types';
@@ -20,6 +21,9 @@ interface Props extends Pick<
 const field =
   'min-h-8 min-w-0 max-w-full rounded border border-border bg-surface px-[var(--s-3)] text-text max-md:min-h-[44px]';
 
+const groupKey = (el: CadMonolithMaskElementRead) =>
+  maskLayer(el) === 'vertical_review' ? 'vertical_review' : el.element_class;
+
 export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, onFitMask }: Props) {
   const [filter, setFilter] = useState('');
   const [sampleId, setSampleId] = useState('');
@@ -28,8 +32,10 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   const classes = new Map<string, number>();
   for (const {
     item: { el },
-  } of ordered)
-    classes.set(el.element_class, (classes.get(el.element_class) ?? 0) + 1);
+  } of ordered) {
+    const key = groupKey(el);
+    classes.set(key, (classes.get(key) ?? 0) + 1);
+  }
   const gaps = ordered.filter(({ item }) => hasLocalGap(item.el));
   const checks = ordered.filter((m) => m.priority === 6);
   const canFilter =
@@ -37,7 +43,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   const byClass = (key: string) => {
     if (key === 'gaps') return gaps;
     if (key === 'checks') return checks;
-    return key ? ordered.filter(({ item }) => item.el.element_class === key) : ordered;
+    return key ? ordered.filter(({ item }) => groupKey(item.el) === key) : ordered;
   };
   const visible = byClass(filter);
   const causes = groups.filter(
@@ -46,7 +52,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       (!filter ||
         (filter === 'gaps'
           ? hasLocalGap(g.sample.item.el)
-          : g.sample.item.el.element_class === filter)),
+          : groupKey(g.sample.item.el) === filter)),
   );
   const group = causes.find((g) => g.sample.item.el.id === sampleId);
   const entries = group ? [...group.typical, ...group.exceptions] : visible;
@@ -136,7 +142,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       )}
       {items.length === 1 && firstItem && (
         <span className="text-muted [overflow-wrap:anywhere]">
-          {labelForClass(firstItem.element_class)} · {firstItem.id}
+          {labelForClass(groupKey(firstItem))} · {firstItem.id}
           {!current && entries[0] && ` · ${entries[0].item.detail || entries[0].cause}`}
         </span>
       )}

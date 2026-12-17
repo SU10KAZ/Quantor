@@ -1105,6 +1105,7 @@ path('--out').write_text(json.dumps(data))
         page["diagnostics"]["opening_reviews"] = [
             {
                 "kind": "stairs",
+                "stair_hold": "count",
                 "strong_sides": 0,
                 "witnesses": 2,
                 "ring_pt": [[50, 20], [74, 20], [74, 40], [50, 40], [50, 20]],
@@ -1175,6 +1176,7 @@ path('--out').write_text(json.dumps(data))
         assert extra["element_class"] == "shaft_review" and extra["area_m2"] is None
         assert extra["details"]["accepted"] is False
         assert extra["details"]["opening_review"] == "stairs"
+        assert extra["details"]["stair_hold"] == "count"
         overlay_key = next(k for k in fake_storage.objects if k.endswith(".openings.json"))
         raw_overlay = fake_storage.objects[overlay_key]
         fake_storage.objects[overlay_key] += b" "
@@ -1255,6 +1257,17 @@ path('--out').write_text(json.dumps(data))
             x, y = v["geometry"]["slabs_m"][0][0][0]
             assert (x, y) == pytest.approx((11, -1))
 
+        # Отказ до сравнения сеток не должен выглядеть как успешная сборка.
+        key = cad_service.artifact_storage_key(
+            uuid.UUID(second), other.id, other.attempt, cad_monolith.MONOLITH_PAGES_JSON
+        )
+        fake_storage.objects[key] += b" "
+        incomplete = (await api.get(url)).json()
+        assert not incomplete["assemblies"]
+        assert "комплект масок" in incomplete["assembly_holds"]["8"]
+        assert incomplete["preview"]["revision_id"] == revision
+        assert len(incomplete["sources"]) == 2
+
 
 @pytest.mark.parametrize(
     "mode",
@@ -1332,6 +1345,12 @@ else:
         page["scale"]["source"] = "dimension_chains"
         key = "1"
     page["diagnostics"]["view_scales"] = {key:dict(page["scale"], dimensions=[1,2])}
+    if mode == "local":
+        page["sheet"]["mode"] = "revit_raster_tiles"
+        page["diagnostics"]["raster_stairs"] = [{"roi":1,"bounds_pt":[30,40,55,72]}]
+        page["diagnostics"]["axis_spans"] = [
+            {"roi":1,"label":"1","start":[100/1190.55,0.1],"end":[100/1190.55,0.7],"paired":True}
+        ]
     page["elements"][0]["id"] = "local-wall"
     page["elements"][0]["details"]["roi"] = 1
 path("--out").write_text(json.dumps(data),encoding="utf-8")
@@ -1414,6 +1433,33 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert hashlib.sha256(raw).hexdigest() == result["monolith_pages_sha256"]
         row = json.loads(raw)["pages"][0]
         assert row["elements"][0]["details"] == masks["elements"][0]["details"]
+        if mode == "local":
+            assert masks["axis_spans"] == row["diagnostics"]["axis_spans"]
+            stair = masks["elements"][-1]
+            assert stair["element_class"] == "stair_review"
+            assert stair["details"]["accepted"] is False
+            assert stair["area_m2"] is None
+            assert stair["polygons_pt"][0][0][2] == [55, 72]
+            assert [e["id"] for e in masks["elements"][:-1]] == [
+                e["id"] for e in row["elements"] if e["polygons_pt"]
+            ]
+            span_key = next(k for k in fake_storage.objects if k.endswith(".review.json"))
+            span_bytes = fake_storage.objects[span_key]
+            assert hashlib.sha256(span_bytes).hexdigest() == result["plan_reviews_sha256"]["1"]
+            fake_storage.objects[span_key] = span_bytes + b" "
+            assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
+            refresh = await api.post(
+                f"{base}/jobs", json={**request, "previous_job_id": str(job.id)}
+            )
+            assert refresh.status_code == 202
+            blocked = await _run_worker(
+                db_session, fake_storage, settings, refresh.json()["job_id"]
+            )
+            assert blocked.status is JobStatus.FAILED
+            assert "слой сверки" in (blocked.error_message or "")
+            fake_storage.objects[span_key] = span_bytes
+        else:
+            assert masks["axis_spans"] == []
         estimate_url = f"{base}/slab-estimate?job_id={job.id}"
         estimate = await api.get(estimate_url)
         assert estimate.status_code == 200, estimate.text

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections import Counter
 from itertools import pairwise
 
 from sqlalchemy import text
@@ -90,16 +91,24 @@ async def _check_intervals(
         feet = {k: v.geometry.verticals_m for k, v in model.views.items()}
     intervals: list[tuple[CadSlabFloorRead, CadSlabFloorRead]] = []
     pairs: set[tuple[str, str]] = set()
-    for low, high in pairwise(levels):
+    counts = Counter((row.grid, row.floor) for row in levels)
+    for index, low in enumerate(levels):
         if low.vertical_top_mm is None:
             continue
+        high = levels[index + 1] if index + 1 < len(levels) else None
         if (
-            low.grid != high.grid
+            high is None
+            or low.grid != high.grid
             or high.floor != low.floor + 1
+            or counts[low.grid, low.floor] != 1
+            or counts[high.grid, high.floor] != 1
+            or low.vertical_top_mm <= low.top_mm
+            or min(low.thickness_mm, high.thickness_mm) <= 0
             or low.vertical_top_mm != high.top_mm - high.thickness_mm
+            or low.contact_hold
         ):
             low.vertical_top_mm = None
-            low.contact_hold = "Нет согласованной пары соседних плит"
+            low.contact_hold = low.contact_hold or "Нет согласованной пары соседних плит"
             continue
         intervals.append((low, high))
         pairs.update(((low.view, low.view), (low.view, high.view)))

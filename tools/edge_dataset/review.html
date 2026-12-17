@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+<title>Quantor · Проверка штрихов</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:18px;max-width:1600px;font:16px/1.45 system-ui;color:#183748;background:#f1f5f6}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}a,b{color:#006858}
+main{display:grid;grid-template-columns:1fr 1fr 300px;gap:12px;margin:12px 0}
+section,figure{margin:0;padding:14px;border:1px solid #cfdee3;border-radius:12px;background:white}
+figure{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-width:0}
+figcaption{align-self:start;font-weight:600}img{width:100%;height:100%;max-height:70vh;min-height:0;object-fit:contain;cursor:zoom-in}
+figure.full{position:fixed;inset:10px;z-index:3;overflow:auto;display:block}figure.full img{max-height:none;min-width:100%;width:auto;cursor:zoom-out}
+button,select,input{font:inherit;border:1px solid #aebfc6;border-radius:6px;padding:8px;background:white;color:inherit;max-width:100%}
+button,select{cursor:pointer}button:hover{border-color:#006858;background:#e8f4ef}button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],#save{background:#006858;color:white}section button,section input{display:block;width:100%;text-align:left;margin:5px 0}
+#save{text-align:center;margin-top:16px}h3{font-size:16px;margin:12px 0 6px}small{color:#476272}#alert{color:#9e2828}
+@media(max-width:980px){main{grid-template-columns:1fr 1fr}section{grid-column:1/-1}section button{width:auto;display:inline-block;margin:4px}img{height:36vh}}
+</style>
+<header>
+<a href="../index.html">← Тома</a><b id="where"></b><span id="count"></span>
+<button id="prev">←</button><select id="jump" aria-label="Карточка"></select><button id="next">→</button>
+<button id="blank">К незаполненной</button>
+</header>
+<main>
+<figure><figcaption>Оригинал</figcaption><img id="clean" alt="Исходный фрагмент"></figure>
+<figure><figcaption>Проекция · проверяем рамку E1</figcaption><img id="marked" alt="Наложение"></figure>
+<section>
+<label>Код проверяющего<input id="author" maxlength="40" placeholder="Например, И01"></label>
+<h3>Что в красной рамке?</h3><div id="classes"></div>
+<h3>Нужна правка конструкции?</h3><div id="fix"></div>
+<label>Основание<input id="note" maxlength="500" placeholder="Короткий комментарий"></label>
+<button id="save">Записать и дальше ↵</button>
+<small id="status" role="status"></small>
+</section>
+</main>
+<footer>
+<button id="download">Выгрузить решения JSON</button>
+<button id="load">Загрузить решения</button><input id="file" type="file" accept=".json" hidden>
+<small>Синий — плита, зелёный — вертикали, охра — отложено. Щелчок по картинке — увеличение.</small>
+</footer>
+<p id="alert" role="alert"></p>
+<script>
+"use strict";
+const pack=__PACK__, $=id=>document.getElementById(id);
+const volume=location.pathname.split("/").at(-2);
+const storage="quantor-edge:"+pack.key;
+const classes={structure:"Конструкция",annotation:"Размер, ось, подпись",other_graphics:"Прочая графика",mixed:"Совмещение",unclear:"Неясно"};
+const fixes={yes:"Да",no:"Нет",unknown:"Недостаточно данных"};
+const uid=i=>"e"+String(i+1).padStart(3,"0");
+const ids=pack.pages.map((_,i)=>uid(i));
+let rows={}, pos=0, started=0, dirty=false, local=true;
+const report=()=>({schema:"kr_edge_labels_v1",cards_sha256:pack.key,decisions:rows});
+function validate(data){
+  if(data.schema!=="kr_edge_labels_v1"||data.cards_sha256!==pack.key||!data.decisions||Array.isArray(data.decisions)||typeof data.decisions!=="object")throw Error();
+  for(const [id,r] of Object.entries(data.decisions)){
+    if(!ids.includes(id)||!Object.hasOwn(classes,r.class)||!Object.hasOwn(fixes,r.fix)||
+      typeof r.author!=="string"||!r.author.trim()||typeof r.note!=="string"||
+      !Number.isFinite(r.seconds)||r.seconds<0||!Number.isFinite(Date.parse(r.at)))throw Error();
+  }
+  return data.decisions;
+}
+function persist(){
+  try{localStorage.setItem(storage,JSON.stringify(report()));local=true}
+  catch{local=false;$("alert").textContent="Локальное сохранение недоступно. Выгрузите JSON перед закрытием."}
+}
+function choices(group,options){
+  Object.entries(options).forEach(([key,label])=>{
+    const b=document.createElement("button");b.value=key;b.textContent=label;
+    b.onclick=()=>{set(group,key);dirty=true};$(group).append(b)
+  })
+}
+function set(group,value){
+  for(const b of $(group).children)b.setAttribute("aria-pressed",String(b.value===value))
+}
+const selected=group=>$(group).querySelector('[aria-pressed=true]')?.value;
+function show(i){
+  if(dirty&&!confirm("Перейти без сохранения текущих изменений?")){$("jump").selectedIndex=pos;return}
+  pos=i;dirty=false;started=performance.now();
+  const id=ids[i],r=rows[id];
+  $("where").textContent=volume+" · стр. "+pack.pages[i];
+  $("count").textContent=`Готово ${Object.keys(rows).length} / ${ids.length} · первые 8: ${ids.slice(0,8).filter(k=>rows[k]).length}`;
+  $("jump").replaceChildren(...ids.map((k,j)=>new Option(`${j+1} ${rows[k]?"✓":""}`,String(j))));
+  $("jump").selectedIndex=i;$("prev").disabled=i===0;$("next").disabled=i===ids.length-1;
+  $("clean").src=`images/${id}-source.png`;$("marked").src=`images/${id}-overlay.png`;
+  set("classes",r?.class);set("fix",r?.fix);$("note").value=r?.note??"";
+  if(r)$("author").value=r.author;
+  $("status").textContent=r?"Решение записано. Можно исправить.":"Запишите решение перед переходом.";
+}
+function nextBlank(){
+  for(let offset=1;offset<=ids.length;offset++){
+    const i=(pos+offset)%ids.length;if(!rows[ids[i]]){show(i);return}
+  }
+  show(pos);$("status").textContent="Готово. Выгрузите JSON этого тома.";
+}
+choices("classes",classes);choices("fix",fixes);
+for(const id of ["author","note"])$(id).oninput=()=>{dirty=true};
+for(const img of document.images){
+  img.onclick=()=>img.parentElement.classList.toggle("full");
+  img.onerror=()=>{$("alert").textContent="Нет изображения. Проверьте каталог images."};
+}
+$("save").onclick=()=>{
+  const author=$("author").value.trim(), label=selected("classes"),fix=selected("fix");
+  if(!author||!label||!fix){$("status").textContent="Укажите код проверяющего и оба ответа.";return}
+  if([...document.images].some(img=>!img.complete||!img.naturalWidth)){$("status").textContent="Дождитесь загрузки обеих картинок.";return}
+  rows[ids[pos]]={class:label,fix,author,note:$("note").value.trim(),at:new Date().toISOString(),seconds:Math.round((performance.now()-started)/1000)};
+  dirty=false;persist();nextBlank()
+};
+$("prev").onclick=()=>show(pos-1);$("next").onclick=()=>show(pos+1);$("blank").onclick=nextBlank;
+$("jump").onchange=()=>show($("jump").selectedIndex);
+$("download").onclick=()=>{
+  if(dirty){$("status").textContent="Сначала запишите текущую карточку.";return}
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(report(),null,2)],{type:"application/json"}));
+  a.download=`kr-${volume}-${pack.key.slice(0,8)}-labels.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$("load").onclick=()=>$("file").click();
+$("file").onchange=async()=>{
+  const file=$("file").files[0];$("file").value="";if(!file)return;
+  try{
+    const incoming=validate(JSON.parse(await file.text()));
+    if((dirty||Object.keys(rows).length)&&!confirm("Заменить текущие решения содержимым файла?"))return;
+    rows=incoming;dirty=false;persist();show(Math.max(0,ids.findIndex(k=>!rows[k])))
+  }catch{$("alert").textContent="Файл повреждён или относится к другому набору."}
+};
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape")document.querySelector("figure.full")?.classList.remove("full");
+  if(e.key==="Enter"&&!e.repeat&&e.target.tagName!=="BUTTON"&&e.target.tagName!=="SELECT")$("save").click()
+});
+window.onbeforeunload=e=>{if(dirty||(!local&&Object.keys(rows).length)){e.preventDefault();e.returnValue=true}};
+try{const saved=localStorage.getItem(storage);if(saved)rows=validate(JSON.parse(saved))}
+catch{$("alert").textContent="Не удалось прочитать сохранённые решения. Используйте экспорт JSON."}
+show(Math.max(0,ids.findIndex(k=>!rows[k])));
+</script>
+</html>

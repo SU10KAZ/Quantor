@@ -172,6 +172,19 @@ export function MaskAcceptance({
                 {current ? (
                   <>
                     <p>{current.hint}</p>
+                    {current.layers.includes('stair_review') && layerCounts.stair_review > 0 && (
+                      <p>
+                        Зон лестниц на растре: {layerCounts.stair_review}. Бирюзовый пунктир
+                        отмечает ступени со знаком разрыва. Сверьте границы проёма отдельно.
+                      </p>
+                    )}
+                    {current.layers.includes('vertical_review') &&
+                      layerCounts.vertical_review > 0 && (
+                        <p>
+                          Вертикали за сеткой осей: {layerCounts.vertical_review}. Оранжевый пунктир
+                          отмечает возможные стены и колонны. Сверьте их с PDF.
+                        </p>
+                      )}
                     {current.layers.includes('review') && review.stairsHref && (
                       <Link
                         href={review.stairsHref}

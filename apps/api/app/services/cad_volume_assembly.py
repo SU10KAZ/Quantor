@@ -40,38 +40,49 @@ def _assemble(
         if not preview or not scene or row.level_source not in ("plan", "table"):
             raise ValueError("Нет независимого плана этажа")
         n, roi = map(int, row.view.split("."))
-        plan = source.draft.passport.plans[n]
+        passport = source.draft.passport
+        plan = passport.plans.get(n)
+        info = passport.grids.get(grid)
         if (
-            plan.issues
+            passport.pdf_revision != preview.revision_id
+            or passport.masks_sha256 != preview.inputs_sha256
+            or not plan
+            or plan.issues
             or plan.special
             or plan.grids != [grid]
             or scene.job_id != source.job
             or scene.revision_id != preview.revision_id
             or scene.masks_sha256 != preview.inputs_sha256
-            or source.draft.passport.grids[grid].issues
+            or not info
+            or info.issues
             or cad_site_passport.ambiguous_grid(plan.title, grid)
             or "захватк" in plan.title.casefold()
-            or source.draft.passport.grids[grid].built.get(row.floor) != row.view
-            or not any(
-                level.slab_view == row.view
-                and level.top_mm == row.top_mm
-                and level.thickness_mm == row.thickness_mm
-                and level.vertical_top_mm == row.vertical_top_mm
-                for level in scene.levels
-            )
+            or info.built.get(row.floor) != row.view
+            or info.tops_mm.get(row.floor) != row.top_mm
+            or info.thickness_mm.get(row.floor) != row.thickness_mm
+        ):
+            raise ValueError("Проекции этажа или паспорт не согласованы")
+        # У типовых этажей вид общий, но отметка в сцене корпуса однозначна.
+        matches = [level for level in scene.levels if level.top_mm == row.top_mm]
+        projected = scene.views.get(row.view)
+        if len(matches) != 1 or not projected:
+            raise ValueError("Нет однозначной проекции этажа в сцене корпуса")
+        level = matches[0]
+        if (
+            level.grid != grid
+            or level.slab_view != row.view
+            or level.vertical_view != (row.view if projected.verticals_m else None)
+            or level.thickness_mm != row.thickness_mm
+            or level.vertical_top_mm != row.vertical_top_mm
         ):
             raise ValueError("Проекции этажа или паспорт не согласованы")
         key = f"{source.job}:{row.view}"
         if key not in views:
             if len(views) >= 64:
                 raise ValueError("Превышен размер сети осей")
-            projected = scene.views.get(row.view)
-            if (
-                not projected
-                or projected.slabs_m != preview.shapes_m.get(row.view)
-                or projected.verticals_m
-                != [p for v in preview.verticals_m.get(row.view, []) for p in v.polygons_m]
-            ):
+            if projected.slabs_m != preview.shapes_m.get(row.view) or projected.verticals_m != [
+                p for v in preview.verticals_m.get(row.view, []) for p in v.polygons_m
+            ]:
                 raise ValueError("Не совпадают контуры двух проекций")
             page = source.pages[n]
             (region,) = page.diagnostics.region_candidates
@@ -168,20 +179,25 @@ def contact_hold(assembly: CadVolumeAssemblyRead) -> str | None:
 
 
 def assemble(volumes: list[Volume]) -> tuple[list[CadVolumeAssemblyRead], dict[str, str]]:
+    if len({v.job for v in volumes}) < 2:
+        return [], {}
     groups: dict[str, list[tuple[Volume, CadSlabFloorRead]]] = defaultdict(list)
     for volume in volumes:
+        for grid in volume.draft.passport.grids:
+            groups.setdefault(grid, [])
         if volume.preview:
             for row in volume.preview.floors:
                 groups[row.grid].append((volume, row))
     scenes = []
     holds = {}
     for grid, items in sorted(groups.items()):
-        if len({v.job for v, _ in items}) < 2:
-            if any(
-                grid in v.draft.passport.grids and not v.draft.passport.grids[grid].built
-                for v in volumes
-            ):
-                holds[grid] = "В другом томе нет проверенных уровней этой сетки"
+        if not items:
+            holds[grid] = "Нет этажей для совмещения. Проверьте сетку и отметки в паспортах томов"
+            continue
+        if len({v.job for v, _ in items}) == 1:
+            holds[grid] = (
+                "Этажи этой сетки есть только в одном томе. Проверьте корпус и оси в других томах"
+            )
             continue
         try:
             scenes.append(_assemble(grid, items, volumes))

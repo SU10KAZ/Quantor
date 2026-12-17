@@ -4,11 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SheetPlacement } from '@/lib/viewer/coordinates';
 import { withMaskReview } from '@/lib/viewer/mask-review';
 
+import { reviewSteps } from './manual-mask-review';
+import { sheetViews } from './mask-sheet-plan';
 import {
   classifyMonolithLayer,
   createMonolithPainter,
   createPlanPainter,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
+  maskLayer,
   monolithAxisLines,
   normalizeMonolithPoint,
 } from './monolith-painter';
@@ -284,6 +287,45 @@ describe('classifyMonolithLayer', () => {
 });
 
 describe('monolithAxisLines', () => {
+  it('показывает общую ось и выносы до марок только своего вида без повторного поворота', () => {
+    const masks: CadMonolithSheetMasksRead = {
+      ...sampleMasks(90),
+      plan_regions_norm: [
+        [0, 0, 0.6, 1],
+        [0.6, 0, 1, 1],
+      ],
+      region_grids: [
+        { roi: 1, building: '1', axes: { x_pt: { '1/1': 800 }, rotation_deg: 90 }, warnings: [] },
+        { roi: 2, building: '1', axes: { x_pt: { '1/1': 200 }, rotation_deg: 90 }, warnings: [] },
+      ],
+      axis_spans: [
+        { roi: 1, label: '1/1', start: [0.2, 0.1], end: [0.2, 0.9], paired: true },
+        { roi: 1, label: 'А', start: [0.05, 0.4], end: [0.55, 0.4], paired: true },
+        { roi: 1, label: 'Б/1', start: [0.05, 0.6], end: [0.35, 0.6], paired: false },
+        { roi: 1, label: 'В', start: [0.05, 0.2], end: [0.85, 0.2], paired: true },
+      ],
+    };
+    expect(monolithAxisLines(masks).map(({ label, bounds }) => [label, bounds])).toEqual([
+      ['1/1', [0.8, 0, 0.8, 1]],
+      ['1/1', [0.2, 0.1, 0.2, 0.9]],
+      ['А', [0.05, 0.4, 0.55, 0.4]],
+      ['Б/1', [0.05, 0.6, 0.35, 0.6]],
+    ]);
+    const mock = mockContext();
+    createMonolithPainter(
+      { masks, visibleLayers: DEFAULT_MONOLITH_VISIBLE_LAYERS },
+      { clear: true },
+    ).paint(mock.context, PLACEMENT, 1, null);
+    expect(mock.fillText.mock.calls.map(([label]) => label)).toEqual([
+      '1/1',
+      '1/1',
+      '1/1',
+      'А',
+      'А',
+      'Б/1',
+    ]);
+  });
+
   it('ограничивает сетки визуальными рамками после поворота и не дублирует оси листа', () => {
     const masks: CadMonolithSheetMasksRead = {
       ...sampleMasks(90),
@@ -313,6 +355,75 @@ describe('monolithAxisLines', () => {
 });
 
 describe('createMonolithPainter', () => {
+  it('показывает растровую лестницу только на шаге сверки, без проёма и 3D', () => {
+    const data = sampleMasks(0);
+    const stair = {
+      id: 'break',
+      element_class: 'stair_review',
+      polygons_pt: data.elements[1]?.polygons_pt ?? [],
+      details: { view: '87.1', accepted: false, source: 'raster_break' },
+    };
+    const masks = { ...data, elements: [stair] };
+    expect(sheetViews(masks)).toEqual([]);
+    expect(reviewSteps.map((step) => step.layers.includes(maskLayer(stair)))).toEqual([
+      false,
+      false,
+      false,
+      true,
+    ]);
+    const mock = mockContext();
+    const painter = createMonolithPainter(
+      { masks, visibleLayers: DEFAULT_MONOLITH_VISIBLE_LAYERS },
+      { clear: true },
+    );
+    expect(painter.hasDifferences).toBe(true);
+    painter.paint(mock.context, PLACEMENT, 1, null);
+    expect(mock.stroke).toHaveBeenCalledOnce();
+    expect(mock.setLineDash).toHaveBeenCalledWith([6, 3]);
+  });
+
+  it('показывает за сеткой только кандидатов вертикалей, без добавления вида в 3D', () => {
+    const data = sampleMasks(0);
+    const elements = [
+      { origin: 'vertical', reason: 'outside_grid' },
+      { origin: 'slab', reason: 'outside_grid' },
+      { reason: 'outside_grid' },
+      { origin: 'vertical', reason: 'small_component' },
+    ].map((details, index) => ({
+      id: String(index),
+      element_class: 'review',
+      polygons_pt: data.elements[1]?.polygons_pt ?? [],
+      details: { ...details, view: '87.1' },
+    }));
+    const masks = { ...data, elements };
+    expect(sheetViews(masks)).toEqual([]);
+    expect(elements.filter((el) => reviewSteps[2]?.layers.includes(maskLayer(el)))).toEqual([
+      elements[0],
+    ]);
+    expect(elements.filter((el) => reviewSteps[3]?.layers.includes(maskLayer(el)))).toEqual(
+      elements.slice(1),
+    );
+    const paint = (visibleLayers = DEFAULT_MONOLITH_VISIBLE_LAYERS) => {
+      const mock = mockContext();
+      createMonolithPainter({ masks, visibleLayers }, { clear: true }).paint(
+        mock.context,
+        PLACEMENT,
+        1,
+        null,
+      );
+      return mock;
+    };
+    const shown = paint();
+    expect(shown.stroke).toHaveBeenCalledOnce();
+    expect(shown.setLineDash).toHaveBeenCalledWith([6, 3]);
+    expect(
+      paint({ ...DEFAULT_MONOLITH_VISIBLE_LAYERS, vertical_review: false }).stroke,
+    ).not.toHaveBeenCalled();
+    expect(
+      paint({ ...DEFAULT_MONOLITH_VISIBLE_LAYERS, review: true }).stroke,
+    ).toHaveBeenCalledTimes(4);
+  });
+
   it('отделяет зоны маршей и неполные рамки от вычтенных проёмов', () => {
     const data = sampleMasks(0);
     const marks = ['symbol', 'partial', 'stairs'].map((opening_review) => ({

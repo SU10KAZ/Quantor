@@ -372,6 +372,7 @@ def process(
     empty_sheet: bool,
     title: str = "",
     legacy: bool = False,
+    protected_mode: str | None = None,
 ) -> tuple[dict[str, object], SectionCandidate | None, dict[tuple[str, int], int]]:
     import cad_monolith
     import monolith_axis_scale as engine
@@ -387,8 +388,10 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
+    from monolith_axis_spans import axis_spans
     from monolith_layers import coverage_outline, dimension_edges, dimensions
     from monolith_levels import section_candidate
+    from monolith_raster_stairs import tile_stairs
     from shapely import box, union_all
 
     windows = [window(page, v["bounds_norm"]) for v in views]
@@ -410,6 +413,10 @@ def process(
     sources: set[str] = set()
     profile = _mask_profile(params)
     profiles: dict[str, object] = {}
+    spans: list[dict[str, object]] = []
+    raster_stairs: list[dict[str, object]] = []
+    stair_views: list[int] = []
+    stair_holds: list[int] = []
     directed_roi = None
     frames = None
     plan_evidence: dict[str, object] | None = None
@@ -495,9 +502,31 @@ def process(
             # Общую плиту над несколькими сетками обрабатываем ровно один раз.
             if ticks and scales[0].mm_per_pt is not None:
                 bars = dimensions(ticks, scales[0].mm_per_pt)
-            layers = extract(
-                pdf, page, win, exclude, boxes, scales, kind, params, profile
-            )
+            if protected_mode is None:
+                layers = extract(
+                    pdf, page, win, exclude, boxes, scales, kind, params, profile
+                )
+                tiled = layers.source == "tiles"
+            else:
+                tiled = protected_mode == "revit_raster_tiles"
+            if len(grids) > 1:
+                spans.extend(axis_spans(page, view["roi"], win, grids, tuple(exclude)))
+            if tiled and kind in (
+                "horizontal",
+                "vertical",
+                "combined",
+            ):
+                try:
+                    zones = tile_stairs(pdf, page, win, view["roi"], tuple(exclude))
+                    if len(raster_stairs) + len(zones) > 128:
+                        raise ValueError("stair_zone_budget")
+                    raster_stairs.extend(zones)
+                    if zones:
+                        stair_views.append(view["roi"])
+                except (ArithmeticError, RuntimeError, ValueError):
+                    stair_holds.append(view["roi"])
+            if protected_mode is not None:
+                continue
             if (
                 scales
                 and scales[0].mm_per_pt is not None
@@ -733,6 +762,16 @@ def process(
                 }
             )
             counts[cls_name] += 1
+    if raster_stairs and protected_mode is None and sources != {"tiles"}:
+        stair_holds.extend(stair_views)
+        raster_stairs.clear()
+    overlay = {
+        **({"axis_spans": spans} if 0 < len(spans) <= 512 else {}),
+        **({"raster_stairs": raster_stairs} if raster_stairs else {}),
+        **({"raster_stair_holds": stair_holds} if stair_holds else {}),
+    }
+    if protected_mode is not None:
+        return {"review": overlay, "scales": evidence}, None, {}
     if not items:
         raise ValueError("no_view_masks")
     cache_reads = getattr(getattr(cad_monolith, "page_cache", None), "reads", None)
@@ -757,6 +796,7 @@ def process(
             **({"plan_evidence": plan_evidence} if plan_evidence is not None else {}),
             "view_scales": evidence,
             "view_profiles": profiles,
+            **overlay,
             **({"cache_reads": cache_reads(page)} if cache_reads else {}),
             "region_candidates": views,
             "rotation": page.rotation,
@@ -765,6 +805,25 @@ def process(
         "sources": sorted(sources),
     }
     return result, candidate, anchors
+
+
+def _check_protected_scales(
+    verified: dict[str, object], saved: dict[str, dict[str, object]]
+) -> None:
+    """Сверяем также сами размерные цепочки, а не только итоговый коэффициент."""
+    fields = ("status", "mm_per_pt", "source", "engine_status", "dimensions")
+    if (
+        not saved
+        or verified.keys() != saved.keys()
+        or any(
+            not isinstance(scale, dict)
+            or scale.get("status") != "confirmed"
+            or scale.get("engine_status") != "dimension_checks_passed"
+            or any(scale.get(k) != saved[key].get(k) for k in fields)
+            for key, scale in verified.items()
+        )
+    ):
+        raise ValueError("different_protected_scale")
 
 
 def section_grids(views: list[View]) -> dict[str, set[str]]:
@@ -785,6 +844,7 @@ def main() -> None:
     parser.add_argument("--line-pages", type=int, nargs="+", default=[])
     parser.add_argument("--line-scales", type=Path)
     parser.add_argument("--legacy-pages", type=int, nargs="*", default=[])
+    parser.add_argument("--protected-masks", type=Path)
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
     sys.path[:0] = [
@@ -815,6 +875,29 @@ def main() -> None:
     ):
         raise ValueError("different_input")
     pages = {p["page"]: p for p in masks["pages"]}
+    protected = {}
+    if args.protected_masks:
+        raw = args.protected_masks.read_bytes()
+        prior = json.loads(raw)
+        if (
+            prior["schema"] != masks["schema"]
+            or prior["source"]["pdf_sha256"] != digest
+            or prior["params"]["sha256"] != params.sha256
+            or prior.get("volume_profile") != masks.get("volume_profile")
+            or len({p["page"] for p in prior["pages"]}) != len(prior["pages"])
+        ):
+            raise ValueError("different_protected_input")
+        previous_sha = hashlib.sha256(raw).hexdigest()
+        protected = {
+            p["page"]: p
+            for p in prior["pages"]
+            if p["page"] in args.legacy_pages
+            and p["status"] == "ok"
+            and p["elements"]
+            and p["sheet"]["mode"] in ("revit_raster_tiles", "vector_fill")
+            and p["diagnostics"].get("view_scales")
+            and not p["diagnostics"].get("directed_roi")
+        }
     candidates: dict[int, SectionCandidate] = {}
     anchors: dict[str, dict[int, list[int]]] = {}
     with pymupdf.open(args.pdf) as pdf:
@@ -855,9 +938,54 @@ def main() -> None:
             ]:
                 raise ValueError("different_page_geometry")
             if line_plans.is_line_plan(page):
+                if n in protected:
+                    raise ValueError("different_protected_mode")
                 continue
             sheet = record["sheet"]
             original = pages[n]
+            old = protected.get(n)
+            if old:
+                # Для защищённой маски обновляем только подсказки. Оси и масштаб
+                # проверяем заново; отказ не заменяется прежним результатом.
+                before = old["diagnostics"]
+                if (
+                    old["sheet"] != {**sheet, "mode": old["sheet"]["mode"]}
+                    or any(
+                        before[k] != diag[k]
+                        for k in ("rotation", "page_size_pt", "region_candidates")
+                    )
+                    or not any(v["axes"] for v in diag["region_candidates"])
+                ):
+                    raise ValueError("different_protected_grid")
+                supplement, _, _ = process(
+                    pdf,
+                    page,
+                    params,
+                    diag["region_candidates"],
+                    exclusions[str(n)],
+                    sheet["kind"],
+                    empty_sheet=False,
+                    protected_mode=old["sheet"]["mode"],
+                )
+                verified = supplement["scales"]
+                if not isinstance(verified, dict):
+                    raise ValueError("different_protected_scale")
+                _check_protected_scales(verified, before["view_scales"])
+                for field in ("axis_spans", "raster_stairs", "raster_stair_holds"):
+                    before.pop(field, None)
+                review = supplement["review"]
+                if not isinstance(review, dict):
+                    raise ValueError("invalid_review")
+                before.update(review)
+                before.setdefault(
+                    "protected_source",
+                    {
+                        "masks_sha256": previous_sha,
+                        "generator_version": prior["generator_version"],
+                    },
+                )
+                pages[n] = old
+                continue
             fallback = None
             if (
                 not sheet["kind"]

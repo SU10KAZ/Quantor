@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_draft_heights import CadDraftHeightEvidence
 from app.contracts.cad_slab_preview import CadSiteDraftRead
 from app.domain import Role
-from app.models import Sheet, Workspace
+from app.models import CadDraftHeight, Sheet, Workspace
 from app.services import cad_draft_heights, cad_mask_import, cad_site_drafts
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
@@ -90,6 +90,58 @@ def test_unresolved_interval_requires_consistent_section_and_schedule() -> None:
     proof.matched = True
     proof.next_top_mm = 6700
     assert candidate() is None
+
+
+def test_repeated_surface_is_only_a_preview_between_matching_plans() -> None:
+    draft = _scene(uuid.uuid4(), uuid.uuid4(), "a" * 64)
+    rows = draft.site.levels
+    for i, row in enumerate(rows):
+        row.slab_view = ("2.1", "3.1", "3.1", "4.1")[i]
+        draft.site.views[row.slab_view] = draft.site.views["3.1"]
+        row.thickness_mm = 200 if i in (0, 3) else None
+        row.vertical_top_mm = None
+        if i < 3:
+            row.height_evidence = CadDraftHeightEvidence(
+                next_top_mm=rows[i + 1].top_mm,
+                matched=True,
+                clear_mm=[3110, 3160],
+                pages=[1, 5, 6],
+                notes=[],
+            )
+    digest = cad_draft_heights._digest(draft)
+    preview = cad_draft_heights._resolve(draft, digest, {})
+    levels = list(preview.levels.values())
+    assert [r.suggested_mm for r in levels] == [3160, 3160, 3160, None]
+    assert [r.suggested_thickness_mm for r in levels] == [None, 200, 200, None]
+    assert all(r.height_mm is None for r in levels)
+    assert levels[1].thickness_mm is None and levels[0].next_thickness_mm is None
+    assert cad_draft_heights._digest(draft) == digest
+
+    edit = CadDraftHeight(version=1, parts_mm={"0": 3200}, source="")
+    changed = cad_draft_heights._resolve(draft, digest, {"2.1:0": edit}).levels
+    assert changed["3.1:3360"].suggested_thickness_mm is None
+    assert changed["2.1:0"].suggested_mm is None
+    assert changed["3.1:6720"].suggested_thickness_mm == 200
+    edit = CadDraftHeight(version=1, parts_mm={}, thickness_mm=250, source="")
+    changed = cad_draft_heights._resolve(draft, digest, {"3.1:3360": edit}).levels
+    assert changed["2.1:0"].suggested_mm == 3110
+    assert changed["3.1:3360"].suggested_thickness_mm is None
+    assert changed["3.1:3360"].suggested_mm == 3160
+
+    assert not cad_draft_heights._repeat_depths(draft, {"2.1:0": edit})
+    rows[-1].thickness_mm = 250
+    assert not cad_draft_heights._repeat_depths(draft, {})
+    rows[-1].thickness_mm = 200
+    proof = rows[1].height_evidence
+    assert proof
+    proof.matched = False
+    assert not cad_draft_heights._repeat_depths(draft, {})
+    proof.matched = True
+    proof.clear_mm = [3110]
+    assert not cad_draft_heights._repeat_depths(draft, {})
+    proof.clear_mm = [3160]
+    rows[2].grid = "2"
+    assert not cad_draft_heights._repeat_depths(draft, {})
 
 
 async def test_height_history(

@@ -35,6 +35,8 @@ class CadDraftHeightEdit(BaseModel):
 
 class CadDraftLevelHeightRead(BaseModel):
     thickness_mm: int | None
+    # Только для отображения гипотезы; не участвует в ограничениях ручной правки.
+    suggested_thickness_mm: int | None = Field(default=None, gt=0, le=10000)
     height_mm: int | None
     manual: bool
     parts_mm: dict[str, int]
