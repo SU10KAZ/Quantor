@@ -13,6 +13,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dev import DEV_USER_ID
+from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.contracts.doc_questions import ManualValueIn
 from app.models import DocQuestionAnswer
 from app.services import cad_constructions as calc
@@ -246,7 +247,8 @@ async def test_apartment_finishing_reads_the_accepted_answer(
     assert await cad_partitions.apartment_finishing(db_session, project_id=pid) is None
 
     answer_id = await _finishing_answer(db_session, project_id, code="without_finish", section="4")
-    got = await cad_partitions.apartment_finishing(db_session, project_id=pid)
+    section4 = CadSheetFloorTitle(section="4")
+    got = await cad_partitions.apartment_finishing(db_session, project_id=pid, title=section4)
     assert got is not None and got.without_finish is True
     assert (got.code, got.source, got.answer_id) == ("without_finish", "observed", answer_id)
     assert (got.file_name, got.page_index, got.quote) == (
@@ -254,17 +256,26 @@ async def test_apartment_finishing_reads_the_accepted_answer(
         41,
         "отделка квартир: Shell&core",
     )
-    assert await cad_partitions.apartment_without_finish(db_session, project_id=pid) is True
+    assert await cad_partitions.apartment_without_finish(db_session, project_id=pid) is False
 
-    # Самый поздний подтверждённый ответ выигрывает.
+    # Новая запись соседней секции не меняет ни двери, ни источник решения.
     manual = await _finishing_answer(
         db_session, project_id, code="with_finish", source="manual", section="5"
     )
-    latest = await cad_partitions.apartment_finishing(db_session, project_id=pid)
+    latest = await cad_partitions.apartment_finishing(
+        db_session, project_id=pid, title=CadSheetFloorTitle(section="5")
+    )
     assert latest is not None
     assert (latest.code, latest.source, latest.answer_id) == ("with_finish", "manual", manual)
     assert latest.without_finish is False
+    assert (
+        await cad_partitions.apartment_finishing(db_session, project_id=pid, title=section4) == got
+    )
     assert await cad_partitions.apartment_without_finish(db_session, project_id=pid) is False
+    await _finishing_answer(db_session, project_id, code="with_finish")
+    conflict = await cad_partitions.apartment_finishing(db_session, project_id=pid, title=section4)
+    assert conflict is None
+    assert len(build_3d(ctx(BATH_ZONES, conflict)).doors) == 1
 
 
 # ------------------------------------------------------------------ внутриквартирные двери
@@ -367,6 +378,19 @@ def test_totals_count_doors_and_exclude_interior_ones_without_finish() -> None:
 def test_entrance_door_stays_in_door_count_without_finish() -> None:
     result = sheet(partition=ctx([LEFT_12, RIGHT_MOP], WITHOUT), openings=one_door())
     assert (result.summary.door_count, result.summary.doors_excluded_without_finish) == (1, 0)
+
+
+@pytest.mark.parametrize("height", [None, HEIGHT])
+def test_partition_gap_is_not_a_door_excluded_by_finishing(
+    height: calc.PartitionHeight | None,
+) -> None:
+    partition = calc.PartitionContext(BEACON_ZONES, height, finishing=WITHOUT)
+    result = sheet(partition=partition, openings=one_door())
+    assert (result.summary.door_count, result.summary.doors_excluded_without_finish) == (0, 0)
+    model = build_3d(partition)
+    assert model.doors == [] and model.lintels == []
+    warning = next(w for w in model.warnings if w.code == "apartment_without_finish")
+    assert "0 шт." in warning.message
 
 
 def codes(result: calc.SheetResult) -> list[str]:

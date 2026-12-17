@@ -616,15 +616,20 @@ async def test_beacon_row_height_applies_to_constructions_and_3d_by_the_accepted
         )
         await _apartment_zones(api, project_id, revision_id)
 
-        # Ответа нет: перегородка на высоту этажа, предупреждение и в конструкциях, и в 3D.
+        # Ответа нет: высота этажа не подменяет высоту кладки ни в расчёте, ни в 3D.
         before = (await api.get(_url(project_id, job_id, "constructions"))).json()
         assert "apartment_partition_height_unknown" in [w["code"] for w in before["warnings"]]
         partition = next(c for c in before["constructions"] if c["id"] == "bbbbbbbbbbbb")
-        assert partition["computed"]["height_mm"] == 2800
-        assert partition["computed"]["height_basis"] == "sheet"
+        assert partition["computed"]["height_mm"] is None
+        assert partition["computed"]["height_basis"] == "apartment_partition"
+        assert partition["computed"]["volume_m3"] is None
+        assert partition["computed"]["status"] == "height_missing"
         assert before["summary"]["apartment_partition_count"] == 0
         floor_before = (await api.get(_floor(project_id, job_id))).json()
         assert "apartment_partition_height_unknown" in _codes(floor_before)
+        early = {w["construction_key"]: w for w in floor_before["walls"]}
+        assert early["bbbbbbbbbbbb"]["z_top_mm"] is None
+        assert early["aaaaaaaaaaaa"]["z_top_mm"] == BASE + 2800
 
         answer = DocQuestionAnswer(
             project_id=uuid.UUID(project_id),

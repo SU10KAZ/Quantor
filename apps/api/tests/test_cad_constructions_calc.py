@@ -115,7 +115,7 @@ def test_plain_wall_volume_and_length_from_plan_area() -> None:
     assert computed.length_m == pytest.approx(5.0)
     assert computed.volume_m3 == pytest.approx(1_000_000 * 2800 / 1e9)
     assert computed.wall_area_m2 == pytest.approx(5.0 * 2.8)
-    assert computed.sources.thickness == "derived" and computed.sources.height == "derived"
+    assert computed.sources.thickness == "derived" and computed.sources.height == "assumption"
     assert computed.warnings == []
 
 
@@ -213,7 +213,19 @@ def test_default_heights_keep_their_sources() -> None:
     assert heights.floor_height.source == "derived"
     assert heights.slab_thickness.source == "assumption"
     assert heights.door_height.source == "assumption"
-    assert heights.wall_height_mm == 2800 and heights.wall_height_source == "derived"
+    assert heights.wall_height_mm == 2800 and heights.wall_height_source == "assumption"
+
+
+def test_wall_height_requires_both_sources_to_be_free_of_assumptions() -> None:
+    for floor, slab, expected in (
+        ("assumption", "observed", "assumption"),
+        ("observed", "assumed", "assumption"),
+        ("derived", "observed", "derived"),
+    ):
+        doc = document(
+            [construction()], heights_patch={"height_status": floor, "slab_status": slab}
+        )
+        assert only(doc).sources.height == expected
 
 
 def test_groups_split_by_kind_thickness_and_material() -> None:

@@ -449,14 +449,18 @@ def test_no_leaf_in_walls_gives_no_doors() -> None:
     assert build().doors == []
 
 
-def test_door_without_gap_has_no_lintel_or_leaf_and_warning_is_passed() -> None:
+@pytest.mark.parametrize("lintel", [None, LINTEL])
+def test_door_without_gap_has_no_lintel_or_leaf_and_warning_is_passed(
+    lintel: list[list[float]] | None,
+) -> None:
     raw = raw_document()
     raw["openings"][0]["status"] = "no_data"
     raw["checks"]["warnings"] = [
         {"code": "door_without_gap", "message": "дверь door00000001: разрыв стены не найден"},
         {"code": "slab_missing", "message": "посторонний код не переносится"},
     ]
-    extras = raw_extras(lintel=None)
+    extras = raw_extras(lintel=lintel)
+    extras["openings"][0]["leaf"] = LEAF
     model = f3d.build_floor3d(
         WallsDocument.model_validate(raw),
         WallsFloorExtras.model_validate(extras),

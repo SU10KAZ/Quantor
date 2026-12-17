@@ -1,7 +1,7 @@
 """Вход классификации внутриквартирных перегородок: ответ «Вопросов к документации» и зоны листа.
 
 Высоту маячного ряда (ПЗ АР: перегородки выкладываются «маячным рядом» высотой 188 мм, на всю
-высоту их возводит собственник) принимает человек в «Вопросах к документации»; здесь читается
+высоту их возводит собственник) принимает человек в «Вопросах к документации»; здесь
 проверяется область принятого ответа и переводятся в мм DXF зоны помещений листа (квартиры и МОП) по
 кадру вида - тем же кодом, что у зон двери 3D-вида. Классификация и выбор высоты - чистые функции
 `cad_constructions`. Модель чисел не выдаёт; ответ `norm_assumption` и «в проекте нет» не берутся.
@@ -49,6 +49,39 @@ def _exact_height(value: object) -> int | None:
     return first if isinstance(first, int) and not isinstance(first, bool) else None
 
 
+async def _applicable_answers(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    code: DocQuestionCode,
+    title: CadSheetFloorTitle | None,
+) -> list[DocQuestionAnswer]:
+    """Ответы для вида. При неизвестной области нельзя исключить локальное исключение."""
+    rows = await session.scalars(
+        select(DocQuestionAnswer)
+        .where(
+            DocQuestionAnswer.project_id == project_id,
+            DocQuestionAnswer.question_code == code.value,
+            DocQuestionAnswer.source.in_(_ANSWER_SOURCES),
+        )
+        .order_by(DocQuestionAnswer.confirmed_at.desc(), DocQuestionAnswer.id)
+        .execution_options(populate_existing=True)
+    )
+    building = title.corps if title else None
+    section = title.section if title else None
+    applicable: list[DocQuestionAnswer] = []
+    for row in rows:
+        scope = ((row.scope_building, building), (row.scope_section, section))
+        if any(
+            required is not None and actual and required != actual for required, actual in scope
+        ):
+            continue
+        if any(required is not None and not actual for required, actual in scope):
+            return []
+        applicable.append(row)
+    return applicable
+
+
 async def accepted_answer_height(
     session: AsyncSession,
     *,
@@ -58,28 +91,9 @@ async def accepted_answer_height(
 ) -> PartitionHeight | None:
     """Единая принятая высота для вида. Дата не разрешает конфликт областей."""
     question = question_by_code(code)
-    rows = await session.scalars(
-        select(DocQuestionAnswer)
-        .where(
-            DocQuestionAnswer.project_id == project_id,
-            DocQuestionAnswer.question_code == question.code.value,
-            DocQuestionAnswer.source.in_(_ANSWER_SOURCES),
-        )
-        .order_by(DocQuestionAnswer.confirmed_at.desc(), DocQuestionAnswer.id)
-        .execution_options(populate_existing=True)
-    )
-    building = title.corps if title else None
-    section = title.section if title else None
+    rows = await _applicable_answers(session, project_id=project_id, code=code, title=title)
     result: PartitionHeight | None = None
     for row in rows:
-        scope = ((row.scope_building, building), (row.scope_section, section))
-        if any(
-            required is not None and actual and required != actual for required, actual in scope
-        ):
-            continue
-        # При неизвестной секции нельзя исключить локальное исключение из общего правила.
-        if any(required is not None and not actual for required, actual in scope):
-            return None
         number = _exact_height(row.value)
         if number is None or not question.min_mm <= number <= question.max_mm:
             return None
@@ -122,26 +136,20 @@ def _answer_code(value: Any) -> str | None:
 
 
 async def apartment_finishing(
-    session: AsyncSession, *, project_id: uuid.UUID
+    session: AsyncSession, *, project_id: uuid.UUID, title: CadSheetFloorTitle | None = None
 ) -> ApartmentFinishing | None:
-    """Принятый ответ «Отделка квартир» (без отделки / с отделкой): самый поздний подтверждённый
-    ответ документа или человека; нет ответа или код не из вопроса - `None`."""
-    rows = await session.scalars(
-        select(DocQuestionAnswer)
-        .where(
-            DocQuestionAnswer.project_id == project_id,
-            DocQuestionAnswer.question_code == DocQuestionCode.APARTMENT_FINISHING.value,
-            DocQuestionAnswer.source.in_(_ANSWER_SOURCES),
-            DocQuestionAnswer.value.is_not(None),
-        )
-        .order_by(DocQuestionAnswer.confirmed_at.desc(), DocQuestionAnswer.id)
-        .execution_options(populate_existing=True)
+    """Без однозначного ответа для вида не исключаем внутриквартирные двери."""
+    rows = await _applicable_answers(
+        session, project_id=project_id, code=DocQuestionCode.APARTMENT_FINISHING, title=title
     )
+    result: ApartmentFinishing | None = None
     for row in rows:
         code = _answer_code(row.value)
-        if code is None:
+        if code is None or (result is not None and result.code != code):
+            return None
+        if result is not None:
             continue
-        return ApartmentFinishing(
+        result = ApartmentFinishing(
             code=code,
             source="observed" if row.source == "document" else "manual",
             answer_id=row.id,
@@ -149,7 +157,7 @@ async def apartment_finishing(
             page_index=row.page_index,
             quote=row.quote,
         )
-    return None
+    return result
 
 
 async def apartment_without_finish(session: AsyncSession, *, project_id: uuid.UUID) -> bool:
@@ -253,7 +261,7 @@ async def load_partition_context(
     """Маячный ряд, дверь лифта, отделка квартир и зоны помещений листа: вход расчёта и 3D этажа."""
     height = await apartment_partition_height(session, project_id=project_id, title=title)
     lift_height = await lift_door_height(session, project_id=project_id, title=title)
-    finishing = await apartment_finishing(session, project_id=project_id)
+    finishing = await apartment_finishing(session, project_id=project_id, title=title)
     zones = await sheet_partition_zones(
         session,
         storage,

@@ -8,8 +8,8 @@
 Формулы (мм, результат в м, м2, м3):
 
 - толщина `t` = переопределение человека, иначе номинал скрипта; номинала нет — `thickness_check`;
-- высота `H` = переопределение человека, иначе высота маячного ряда (внутриквартирная
-  перегородка, ответ принят в «Вопросах к документации»), иначе (высота этажа - толщина плиты);
+- высота `H` = переопределение человека, иначе для внутриквартирной перегородки нужна
+  принятая высота маячного ряда; для остальных — высота этажа минус толщина плиты;
   стены санузлов и обстройка шахт маячным рядом не ограничены: у них высота стены листа;
   высота этажа и толщина плиты — переопределение листа, иначе значение из walls.json; нет
   высоты — `height_missing`;
@@ -228,7 +228,13 @@ def effective_levels(
         candidate = floor.value_mm - slab.value_mm
         if candidate > 0:
             wall = candidate
-            wall_source = "manual" if floor.source == "manual" else "derived"
+            # Ручная высота этажа не подтверждает принятую по умолчанию толщину плиты.
+            if "assumption" in (floor.source, slab.source):
+                wall_source = "assumption"
+            elif floor.source == slab.source == "manual":
+                wall_source = "manual"
+            else:
+                wall_source = "derived"
     return EffectiveLevels(
         floor,
         slab,
@@ -334,8 +340,9 @@ WARNING_PARTITION_HEIGHT_UNKNOWN: Final = "apartment_partition_height_unknown"
 WARNING_APARTMENT_ZONES_MISSING: Final = "apartment_zones_missing"
 WARNING_APARTMENT_WITHOUT_FINISH: Final = "apartment_without_finish"
 MESSAGE_PARTITION_HEIGHT_UNKNOWN: Final = (
-    "Высота маячного ряда внутриквартирных перегородок не подтверждена в «Вопросах к "
-    "документации»: перегородки посчитаны на высоту этажа"
+    "Для этого вида нет однозначной высоты маячного ряда. Проверьте корпус и секцию "
+    "в «Вопросах к документации» или задайте высоту перегородки вручную. "
+    "До уточнения её площадь, объём и примыкающие проёмы не учтены."
 )
 MESSAGE_APARTMENT_ZONES_MISSING: Final = (
     "На листе нет зон квартир: внутриквартирные перегородки не определены, высота маячного ряда "
@@ -400,8 +407,8 @@ class ApartmentFinishing:
 
 
 @dataclass(frozen=True, slots=True)
-class PartitionFullHeight:
-    """Перегородка на полную высоту стены листа с названной причиной (не маячный ряд)."""
+class PartitionRule:
+    """Класс без числового ответа: санузел и шахта на всю высоту, маячный ряд ждёт решения."""
 
     basis: CadHeightBasis
 
@@ -430,17 +437,18 @@ class ConstructionHeight:
 def construction_height(
     props: CadConstructionProps,
     levels: EffectiveLevels,
-    partition_height: PartitionHeight | PartitionFullHeight | None = None,
+    partition_height: PartitionHeight | PartitionRule | None = None,
 ) -> ConstructionHeight:
     """Высота конструкции: ввод человека, затем маячный ряд, затем высота стены листа.
 
-    `partition_height` передаётся только внутриквартирной перегородке при принятом ответе;
-    `PartitionFullHeight` (стена санузла, обстройка шахты) даёт высоту стены листа с основанием
-    этого правила. Общая функция расчёта, 3D этажа и перемычек.
+    Отсутствие основания отличается от установленного класса без ответа о высоте.
+    Общая функция расчёта, 3D этажа и перемычек.
     """
     if props.height_override_mm is not None:
         return ConstructionHeight(props.height_override_mm, "manual", "manual")
-    if isinstance(partition_height, PartitionFullHeight):
+    if isinstance(partition_height, PartitionRule):
+        if partition_height.basis == "apartment_partition":
+            return ConstructionHeight(None, None, partition_height.basis)
         return ConstructionHeight(
             levels.wall_height_mm, levels.wall_height_source, partition_height.basis
         )
@@ -641,32 +649,45 @@ def partition_candidate_ids(classes: Mapping[str, CadHeightBasis]) -> frozenset[
 
 def partition_heights_by_id(
     classes: Mapping[str, CadHeightBasis], partition: PartitionContext | None
-) -> dict[str, PartitionHeight | PartitionFullHeight]:
-    """Высота по адресам перегородок: маячный ряд (ответ принят) или полная с причиной."""
-    result: dict[str, PartitionHeight | PartitionFullHeight] = {}
+) -> dict[str, PartitionHeight | PartitionRule]:
+    """Сохраняем класс даже без ответа, иначе у перегородки появится высота этажа."""
+    result: dict[str, PartitionHeight | PartitionRule] = {}
     for key, basis in classes.items():
-        if basis == "apartment_partition":
-            if partition is not None and partition.height is not None:
-                result[key] = partition.height
+        if (
+            basis == "apartment_partition"
+            and partition is not None
+            and partition.height is not None
+        ):
+            result[key] = partition.height
         else:
-            result[key] = PartitionFullHeight(basis)
+            result[key] = PartitionRule(basis)
     return result
 
 
-def _is_beacon_row_wall(
-    key: str,
-    partition_heights: Mapping[str, PartitionHeight | PartitionFullHeight],
+def _jamb_openings(
+    document: WallsDocument,
+    keys: Collection[str],
     props_by_key: PropsByKey,
-) -> bool:
-    """Стена с действующим маячным рядом: ответ принят, ручной высоты нет."""
-    if not isinstance(partition_heights.get(key), PartitionHeight):
-        return False
-    return props_by_key.get(key, (CadConstructionProps(), False))[0].height_override_mm is None
+) -> frozenset[str]:
+    """Проверяем оба откоса, даже если хозяином выбрана полноразмерная стена."""
+    active = {
+        key
+        for key in keys
+        if key not in props_by_key or props_by_key[key][0].height_override_mm is None
+    }
+    if not active:
+        return frozenset()
+    return frozenset(
+        o.id
+        for o in document.openings
+        if not (o.kind == "door" and o.status == "no_data")
+        and (o.host_id in active or not active.isdisjoint(o.adjacent_ids))
+    )
 
 
 def marker_row_gap_ids(
     document: WallsDocument,
-    partition_heights: Mapping[str, PartitionHeight | PartitionFullHeight],
+    partition_heights: Mapping[str, PartitionHeight | PartitionRule],
     props_by_key: PropsByKey,
 ) -> frozenset[str]:
     """Проёмы маячного ряда: проём, у которого хотя бы один откос - маячный ряд.
@@ -679,16 +700,22 @@ def marker_row_gap_ids(
     такой стены (дверь в стене санузла). Дверь без разрыва в контуре (`no_data`) сюда не входит.
     Чистая функция.
     """
-    result: set[str] = set()
-    for opening in document.openings:
-        if opening.kind == "door" and opening.status == "no_data":
-            continue
-        jambs = set(opening.adjacent_ids)
-        if opening.host_id is not None:
-            jambs.add(opening.host_id)
-        if any(_is_beacon_row_wall(key, partition_heights, props_by_key) for key in jambs):
-            result.add(opening.id)
-    return frozenset(result)
+    keys = {k for k, h in partition_heights.items() if isinstance(h, PartitionHeight)}
+    return _jamb_openings(document, keys, props_by_key)
+
+
+def pending_partition_openings(
+    document: WallsDocument,
+    partition_heights: Mapping[str, PartitionHeight | PartitionRule],
+    props_by_key: PropsByKey,
+) -> frozenset[str]:
+    """Неизвестный откос не подтверждает ни дверь, ни разрыв маячного ряда."""
+    keys = {
+        k
+        for k, h in partition_heights.items()
+        if isinstance(h, PartitionRule) and h.basis == "apartment_partition"
+    }
+    return _jamb_openings(document, keys, props_by_key)
 
 
 # Классы перегородок, у которых дверь - внутриквартирная (маячный ряд, санузел, обстройка шахты).
@@ -759,11 +786,17 @@ def finish_excluded_doors(
     document: WallsDocument,
     classes: Mapping[str, CadHeightBasis],
     partition: PartitionContext | None,
+    skipped: frozenset[str],
 ) -> frozenset[str]:
-    """Двери, исключённые ответом «без отделки»; без такого ответа - пусто."""
+    """Считаем только те двери, которые без ответа «без отделки» попали бы в итог."""
     if partition is None or not without_finish(partition):
         return frozenset()
-    return interior_apartment_door_ids(document, classes, partition.zones)
+    interior = interior_apartment_door_ids(document, classes, partition.zones)
+    return frozenset(
+        o.id
+        for o in document.openings
+        if o.id in interior and o.id not in skipped and o.status != "no_data"
+    )
 
 
 def without_finish_warning(excluded_doors: int) -> tuple[str, str]:
@@ -780,7 +813,7 @@ def partition_warnings(
     """Предупреждения о маячном ряде: `(код, текст)`; без входа классификации их нет.
 
     Ответ принят, а зон квартир на листе нет - классифицировать нельзя. Ответа нет, а
-    перегородки-кандидаты (без ручной высоты) есть - они посчитаны на высоту этажа.
+    перегородки-кандидаты (без ручной высоты) есть - их объём не определён.
     """
     if partition is None:
         return []
@@ -926,7 +959,7 @@ def compute_construction(
     props: CadConstructionProps,
     levels: EffectiveLevels,
     material: CadConstructionMaterialRead | None = None,
-    partition_height: PartitionHeight | PartitionFullHeight | None = None,
+    partition_height: PartitionHeight | PartitionRule | None = None,
     window_spans: WindowSpans | None = None,
 ) -> Computed:
     """Величины одной конструкции; `host_openings` — проёмы, чья несущая стена — она.
@@ -1198,7 +1231,7 @@ def compute_lintels(
     items: list[WallsConstruction],
     props_by_key: PropsByKey,
     levels: EffectiveLevels,
-    partition_heights: Mapping[str, PartitionHeight | PartitionFullHeight] | None = None,
+    partition_heights: Mapping[str, PartitionHeight | PartitionRule] | None = None,
     window_spans: WindowSpans | None = None,
 ) -> tuple[dict[float, LintelGroup], int]:
     """Монолитные перемычки над проёмами стен не из монолита: группы по толщине хозяина.
@@ -1284,14 +1317,16 @@ def compute_sheet(
     )
     candidates = partition_candidate_ids(classes)
     partition_heights = partition_heights_by_id(classes, partition)
-    excluded_doors = finish_excluded_doors(document, classes, partition)
     # Проёмы маячного ряда - разрыв выкладки: в расчёт хозяев, перемычек и сводку не входят.
     marker_gaps = marker_row_gap_ids(document, partition_heights, props_by_key)
+    pending = pending_partition_openings(document, partition_heights, props_by_key)
+    skipped = marker_gaps | pending
+    excluded_doors = finish_excluded_doors(document, classes, partition, skipped)
     counted = (
         document.model_copy(
-            update={"openings": [o for o in document.openings if o.id not in marker_gaps]}
+            update={"openings": [o for o in document.openings if o.id not in skipped]}
         )
-        if marker_gaps
+        if skipped
         else document
     )
     known = {c.id for c in items_all}
@@ -1440,10 +1475,14 @@ def compute_sheet(
         ),
         lintels_without_volume=lintels_without_volume,
         apartment_partition_count=sum(
-            1 for c in constructions if c.computed.height_basis == "apartment_partition"
+            1
+            for c in constructions
+            if c.computed.height_basis == "apartment_partition" and c.computed.height_mm is not None
         ),
         door_count=sum(
-            1 for o in document.openings if o.kind == "door" and o.id not in excluded_doors
+            1
+            for o in counted.openings
+            if o.kind == "door" and o.status != "no_data" and o.id not in excluded_doors
         ),
         doors_excluded_without_finish=len(excluded_doors),
     )
@@ -1451,7 +1490,7 @@ def compute_sheet(
         CadOpeningRead(
             id=o.id,
             kind=o.kind,
-            status=o.status,
+            status="no_data" if o.id in pending else o.status,
             host_id=o.host_id,
             adjacent_ids=o.adjacent_ids,
             width_mm=o.width_mm,

@@ -220,7 +220,7 @@ def test_bathroom_and_shaft_walls_get_full_height_with_reason(
     assert (computed.height_mm, computed.height_basis, computed.sources.height) == (
         2800,
         basis,
-        "derived",
+        "assumption",
     )
     assert computed.wall_area_m2 == pytest.approx(2.0 * 2.8)
     assert result.summary.apartment_partition_count == 0
@@ -263,7 +263,7 @@ def sheet(
 ZONES = [LEFT_12, RIGHT_12]
 
 
-def test_height_priority_manual_then_beacon_row_then_sheet() -> None:
+def test_height_priority_manual_then_beacon_row_without_sheet_fallback() -> None:
     context = calc.PartitionContext(ZONES, HEIGHT)
     beacon = sheet(partition=context).constructions[0].computed
     assert (beacon.height_mm, beacon.height_basis, beacon.sources.height) == (
@@ -276,7 +276,13 @@ def test_height_priority_manual_then_beacon_row_then_sheet() -> None:
     assert (manual_computed.height_mm, manual_computed.height_basis) == (300, "manual")
     assert manual_computed.sources.height == "manual"
     plain = sheet(partition=calc.PartitionContext(ZONES, None)).constructions[0].computed
-    assert (plain.height_mm, plain.height_basis, plain.sources.height) == (2800, "sheet", "derived")
+    assert (plain.height_mm, plain.height_basis, plain.sources.height) == (
+        None,
+        "apartment_partition",
+        None,
+    )
+    assert plain.status == "height_missing"
+    assert plain.volume_m3 is None and plain.wall_area_m2 is None
     assert sheet(partition=None).constructions[0].computed.height_mm == 2800
 
 
@@ -314,7 +320,8 @@ def test_monolith_lintels_over_beacon_row_partition_give_no_volume() -> None:
 def test_warning_height_unknown_without_answer() -> None:
     result = sheet(partition=calc.PartitionContext(ZONES, None))
     assert [code for code, _ in result.partition_warnings] == ["apartment_partition_height_unknown"]
-    assert "перегородки посчитаны на высоту этажа" in result.partition_warnings[0][1]
+    assert result.totals == []
+    assert result.summary.height_missing_count == 1
     assert result.summary.apartment_partition_count == 0
     assert result.heights.apartment_partition_height is None
 
@@ -406,9 +413,10 @@ def test_floor3d_manual_height_beats_beacon_row() -> None:
     assert (wall_of(model).z_top_mm, wall_of(model).height_basis) == (BASE + 1200, "manual")
 
 
-def test_floor3d_without_answer_builds_to_sheet_height_and_warns() -> None:
+def test_floor3d_without_answer_omits_top_leaf_and_lintel() -> None:
     model = build_3d(calc.PartitionContext(ZONES, None))
-    assert (wall_of(model).z_top_mm, wall_of(model).height_basis) == (BASE + 2800, "sheet")
+    assert wall_of(model).z_top_mm is None
+    assert model.doors == [] and model.lintels == []
     assert "apartment_partition_height_unknown" in {w.code for w in model.warnings}
 
 
@@ -541,6 +549,7 @@ def test_door_between_two_beacon_pieces_is_a_gap_in_the_row_in_volume() -> None:
     result = sheet_two_pieces(context, adjacent=[PARTITION_ID, SECOND_ID])
     (read,) = result.openings
     assert read.marker_row_gap is True
+    assert result.summary.door_count == 0
     first, second = (c.computed for c in result.constructions)
     # проём не вычитается и надпроёмной части нет: объём - только блок ряда
     assert first.volume_m3 == pytest.approx(2000 * 80 * 188 / 1e9, abs=5e-5)
@@ -590,6 +599,26 @@ def test_floor3d_door_between_beacon_and_bathroom_pieces_has_no_lintel() -> None
     assert wall_of(model).z_top_mm == BASE + 188
     assert model.lintels == []
     assert model.doors == []
+
+
+def test_pending_second_jamb_blocks_door_even_with_full_height_host() -> None:
+    context = calc.PartitionContext(zones_with_bath_second_piece(), None)
+    model = build_3d_two_pieces(context, adjacent=[FIRST_3D, SECOND_ID], door_host=SECOND_ID)
+    assert wall_of(model).z_top_mm is None
+    assert model.doors == [] and model.lintels == []
+    adjacent = [PARTITION_ID, SECOND_ID]
+    result = sheet_two_pieces(context, adjacent=adjacent, host=SECOND_ID)
+    assert result.summary.door_count == 0
+    assert result.openings[0].status == "no_data"
+    assert not result.openings[0].marker_row_gap
+    first, bath = (c.computed for c in result.constructions)
+    assert first.height_mm is None and first.volume_m3 is None
+    assert bath.volume_m3 == pytest.approx(2000 * 2800 * 80 / 1e9, abs=5e-5)
+    manual = {PARTITION_ID: (props(height_override_mm=2600), False)}
+    resolved = sheet_two_pieces(context, adjacent=adjacent, host=SECOND_ID, entries=manual)
+    assert resolved.summary.door_count == 1
+    assert resolved.openings[0].status == "ok"
+    assert resolved.constructions[0].computed.height_mm == 2600
 
 
 def test_door_in_bathroom_wall_between_two_full_height_pieces_keeps_its_lintel() -> None:
@@ -643,6 +672,7 @@ def test_marker_gap_needs_accepted_answer_and_no_manual_height_and_a_real_gap() 
         calc.PartitionContext(zones, HEIGHT), adjacent=adjacent, door_status="no_data"
     )
     assert no_data.openings[0].marker_row_gap is False
+    assert no_data.summary.door_count == 0
     # разрыв без высоты (`no_data` у gap) - это не отсутствие проёма в контуре
     gap = sheet_two_pieces(
         calc.PartitionContext(zones, HEIGHT), adjacent=adjacent, kind="gap", door_status="no_data"

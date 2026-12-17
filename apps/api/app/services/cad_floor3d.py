@@ -388,8 +388,12 @@ def build_floor3d(
     partition_heights = cad_constructions.partition_heights_by_id(classes, partition)
     # Проём с откосом из маячного ряда - разрыв выкладки: ни полотна, ни перемычки.
     marker_gaps = cad_constructions.marker_row_gap_ids(document, partition_heights, props_by_key)
+    pending = cad_constructions.pending_partition_openings(
+        document, partition_heights, props_by_key
+    )
     # «Квартиры без отделки» (ответ к документации): у внутриквартирных дверей полотна нет.
-    excluded_doors = cad_constructions.finish_excluded_doors(document, classes, partition)
+    skipped = marker_gaps | pending
+    excluded_doors = cad_constructions.finish_excluded_doors(document, classes, partition, skipped)
     warnings.extend(
         CadFloor3dWarningRead(code=code, message=message)
         for code, message in cad_constructions.partition_warnings(
@@ -412,7 +416,7 @@ def build_floor3d(
         chosen = cad_constructions.construction_height(
             props, levels, partition_heights.get(item.id)
         )
-        if chosen.basis == "apartment_partition":
+        if chosen.basis == "apartment_partition" and chosen.height_mm is not None:
             beacon_row_ids.add(item.id)
         z_top = None if chosen.height_mm is None else base + chosen.height_mm
         wall_height_missing = wall_height_missing or z_top is None
@@ -447,7 +451,8 @@ def build_floor3d(
     for opening in document.openings:
         if outdated:
             break
-        if opening.id in marker_gaps:
+        # Даже при наличии старого контура перемычки габарит блока не доказывает разрыв.
+        if opening.id in skipped or (opening.kind == "door" and opening.status == "no_data"):
             continue
         facade = (
             heights_by_window.get(opening.id)
@@ -460,9 +465,7 @@ def build_floor3d(
             continue
         shell = lintel_by_id.get(opening.id)
         if shell is None:
-            # дверь без разрыва: причина — предупреждение `door_without_gap` из walls.json
-            if not (opening.kind == "door" and opening.status == "no_data"):
-                no_contour += 1
+            no_contour += 1
             continue
         top = top_by_id.get(opening.host_id, sheet_top) if opening.host_id else sheet_top
         if top is None:
@@ -568,7 +571,7 @@ def build_floor3d(
         warnings.append(
             CadFloor3dWarningRead(
                 code="wall_height_missing",
-                message="Высота этажа не определена: высота стен и перемычек не построена.",
+                message="Для части стен не определена высота. Эти стены и перемычки не построены.",
             )
         )
     if windows_without_height:

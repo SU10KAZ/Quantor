@@ -576,7 +576,7 @@ async def test_read_constructions_computes_values_and_sources(
         assert wall["length_m"] == pytest.approx(5.0) and wall["status"] == "ok"
         assert wall["sources"] == {
             "thickness": "derived",
-            "height": "derived",
+            "height": "assumption",
             "door_height": "assumption",
             "gap_opening_height": None,
         }
@@ -811,7 +811,7 @@ async def test_levels_put_changes_heights_and_totals_and_null_resets(
             "default_mm": 3000,
         }
         assert body["heights"]["wall_height_mm"] == 3000
-        assert body["heights"]["wall_height_source"] == "manual"
+        assert body["heights"]["wall_height_source"] == "assumption"
         wall_volume = next(g for g in body["totals"] if g["thickness_mm"] == 200.0)["volume_m3"]
         assert wall_volume == pytest.approx((1_000_000 * 3000 + 1000 * 200 * 1000) / 1e9)
 
