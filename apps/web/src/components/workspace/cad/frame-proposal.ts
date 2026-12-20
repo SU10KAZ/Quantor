@@ -5,6 +5,7 @@ import { normalizeMonolithPoint } from '@/lib/cad/monolith-painter';
 import { validContour } from '@/lib/cad/zone-contours';
 import { segmentsTouch, strictlyInside } from '@/lib/cad/zone-split';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
+import { validHoleTrial } from './frame-hole';
 
 // Формат локальной примерки. Вход недоверенный, даже если в нём указан результат проверки.
 const point = z.tuple([z.number(), z.number()]);
@@ -13,8 +14,7 @@ const polygon = z
   .min(1)
   .max(64)
   .refine((rings) => rings.reduce((sum, r) => sum + r.length, 0) <= 2049);
-const proposal = z.strictObject({
-  schema: z.literal('review.geometry.v1'),
+const common = {
   check: z.literal('geometry-verified'),
   source: z.string().trim().min(1).max(140),
   pdf: z.string().regex(/^[0-9a-f]{64}$/),
@@ -27,10 +27,24 @@ const proposal = z.strictObject({
   index: z.int().nonnegative(),
   frame: z.tuple([z.number(), z.number(), z.number(), z.number()]),
   maskId: z.string().min(1),
-  kind: z.string().min(1),
   original: polygon,
   variant: polygon,
-});
+};
+const proposal = z.discriminatedUnion('schema', [
+  z.strictObject({ ...common, schema: z.literal('review.geometry.v1'), kind: z.string().min(1) }),
+  z.strictObject({
+    ...common,
+    schema: z.literal('review.hole.v1'),
+    kind: z.literal('slab_hole'),
+    comment: z.string().min(1).max(1000),
+    // Диагностика из файла может только добавить предупреждение.
+    risks: z
+      .array(z.enum(['material', 'ink', 'seam']))
+      .max(3)
+      .optional(),
+    owner: z.strictObject({ id: z.string().min(1), ring: z.int().positive(), original: polygon }),
+  }),
+]);
 const pack = z
   .array(
     z.object({
@@ -103,7 +117,7 @@ function localChange(a: Point[], b: Point[], rect: NormalizedRect) {
     );
 }
 
-function validChange(q: Proposal) {
+function validChange(q: Proposal, masks: CadMonolithSheetMasksRead, frame: CadMonolithFrameRead) {
   const [w, h] = q.size;
   if (
     w <= 0 ||
@@ -117,13 +131,20 @@ function validChange(q: Proposal) {
   const a = normalize(q.original[0]!);
   const b = normalize(q.variant[0]!);
   if (
-    !same(a[0]!, a.at(-1)!) ||
-    !same(b[0]!, b.at(-1)!) ||
-    !localChange(a, b, q.frame) ||
+    !same(q.original[0]![0]!, q.original[0]!.at(-1)!) ||
+    !same(q.variant[0]![0]!, q.variant[0]!.at(-1)!) ||
     !validContour(a.slice(0, -1)) ||
     !validContour(b.slice(0, -1))
   )
     return false;
+  if (q.schema === 'review.hole.v1')
+    return (
+      q.comment === frame.comment &&
+      !frame.edge_ids?.length &&
+      q.original.length === 1 &&
+      validHoleTrial(masks, q, a.slice(0, -1), b.slice(0, -1))
+    );
+  if (q.kind === 'slab_hole' || !localChange(a, b, q.frame)) return false;
   return q.original.slice(1).every((ring) => {
     const hole = normalize(ring);
     return (
@@ -168,6 +189,8 @@ export function frameProposal(
   const original = elements[0];
   if (
     matches.length !== 1 ||
+    (q.schema === 'review.hole.v1' &&
+      entries.some((other) => other !== q && other.page === q.page && other.maskId === q.maskId)) ||
     !same(q.frame, frame.bbox_norm) ||
     q.rotation !== masks.rotation ||
     !same(q.size, masks.page_size_pt) ||
@@ -176,11 +199,12 @@ export function frameProposal(
     original.element_class !== q.kind ||
     original.polygons_pt.length !== 1 ||
     JSON.stringify(original.polygons_pt[0]) !== JSON.stringify(q.original) ||
-    !validChange(q)
+    !validChange(q, masks, frame)
   )
     return { message: 'Проверьте рамку, исходную маску и границы изменения.' };
   return {
     original,
+    risks: q.schema === 'review.hole.v1' ? q.risks : undefined,
     candidate: { id: original.id, element_class: original.element_class, polygons_pt: [q.variant] },
   };
 }

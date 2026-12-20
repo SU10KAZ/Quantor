@@ -157,3 +157,256 @@ it('ограничивает размер до чтения и обрабаты�
   expect(text).not.toHaveBeenCalled();
   expect(await readProposals(Object.assign(file(null), { text: async () => '{' }))).toBeNull();
 });
+
+const rect = (l: number, t: number, r: number, b: number) => [
+  [l, t],
+  [r, t],
+  [r, b],
+  [l, b],
+  [l, t],
+];
+const cut = [
+  [30, 30],
+  [50, 30],
+  [50, 50],
+  [30, 50],
+  [30, 42],
+  [32, 42],
+  [32, 37],
+  [30, 37],
+  [30, 30],
+];
+const reversed = [...cut.slice(3, -1), ...cut.slice(0, 4)].reverse();
+const owner = {
+  id: 'slab',
+  ring: 1,
+  original: [rect(5, 5, 95, 95), reversed, rect(70, 70, 80, 80)],
+};
+const slab = { id: owner.id, element_class: 'slab', polygons_pt: [owner.original] };
+const hole = { id: 'cut', element_class: 'slab_hole', polygons_pt: [[cut]] };
+const sheet = { ...masks, elements: [slab, hole] };
+const remark: CadMonolithFrameRead = {
+  ...frame,
+  comment: 'Вырез',
+  bbox_norm: [0.25, 0.25, 0.55, 0.55],
+};
+const opening = {
+  ...q,
+  schema: 'review.hole.v1',
+  maskId: hole.id,
+  kind: hole.element_class,
+  frame: remark.bbox_norm,
+  comment: remark.comment,
+  owner,
+  original: [cut],
+  variant: [rect(30, 30, 50, 50)],
+};
+const holeEntry = { ...entry, proposal: opening };
+
+it('показывает только вырез при другом начале и направлении обхода у плиты', async () => {
+  const saved = structuredClone(sheet);
+  for (const [rotation, bbox_norm] of [
+    [0, remark.bbox_norm],
+    [90, [0.45, 0.25, 0.75, 0.55]],
+    [180, [0.45, 0.45, 0.75, 0.75]],
+    [270, [0.25, 0.45, 0.55, 0.75]],
+  ] as const) {
+    const result = await check(
+      [
+        { ...holeEntry, proposal: { ...opening, rotation, frame: bbox_norm } },
+        { ...entry, proposal: { ...q, page: 1 } },
+      ],
+      { ...sheet, rotation },
+      { ...remark, bbox_norm: [...bbox_norm] },
+    );
+    expect(result.original).toBe(hole);
+    expect(result.candidate).toEqual({ ...hole, polygons_pt: [opening.variant] });
+  }
+  expect(sheet).toEqual(saved);
+});
+
+it('отклоняет чужую плиту, номер кольца, изменённый срез, другой вид и дубли', async () => {
+  const duplicate = { ...slab, id: 'duplicate' };
+  for (const elements of [
+    [hole],
+    [hole, slab, slab],
+    [hole, slab, duplicate],
+    [hole, slab, { ...hole, id: 'second' }],
+    [hole, { ...slab, details: { roi: 2 } }],
+    [hole, { ...slab, element_class: 'foundation' }],
+    [hole, { ...slab, polygons_pt: [owner.original, owner.original] }],
+    [hole, { ...slab, polygons_pt: [[rect(4, 5, 95, 95), reversed, rect(70, 70, 80, 80)]] }],
+  ]) {
+    expect((await check([holeEntry], { ...sheet, elements }, remark)).candidate).toBeUndefined();
+  }
+  for (const patch of [
+    { id: 'other' },
+    { ring: 0 },
+    { ring: 2 },
+    { ring: 3 },
+    { original: [owner.original[0], cut] },
+  ])
+    expect(
+      (
+        await check(
+          [{ ...holeEntry, proposal: { ...opening, owner: { ...owner, ...patch } } }],
+          sheet,
+          remark,
+        )
+      ).candidate,
+    ).toBeUndefined();
+  for (const patch of [{ comment: 'Другое' }, { edge_ids: ['1:1:0:2'] }])
+    expect((await check([holeEntry], sheet, { ...remark, ...patch })).candidate).toBeUndefined();
+  expect((await check([holeEntry, holeEntry], sheet, remark)).candidate).toBeUndefined();
+  const repeated = { ...holeEntry, proposal: { ...opening, index: 1 } };
+  expect((await check([holeEntry, repeated], sheet, remark)).candidate).toBeUndefined();
+});
+
+it('не совмещает вырез с зоной лестницы или спорного проёма', async () => {
+  for (const element_class of ['stair_review', 'shaft_review']) {
+    const zone = { id: 'zone', element_class, polygons_pt: [[rect(32, 32, 45, 45)]] };
+    const data = { ...sheet, elements: [hole, slab, zone] };
+    expect((await check([holeEntry], data, remark)).candidate).toBeUndefined();
+    zone.polygons_pt = [[rect(55.01, 32, 65, 45)]];
+    expect((await check([holeEntry], data, remark)).original).toBe(hole);
+  }
+});
+
+it('проверяет рамку в своём виде и не допускает касания соседнего вида', async () => {
+  const data = (roi: number, view: string, regions: number[][]) => ({
+    ...sheet,
+    elements: sheet.elements.map((e) => ({ ...e, details: { roi, view } })),
+    plan_regions_norm: regions,
+  });
+  const region = [0.1, 0.1, 0.8, 0.8];
+  for (const bad of [
+    { ...sheet, plan_regions_norm: [region] },
+    data(2, '2.2', [region]),
+    data(1, '1.1', [region]),
+    data(1, '2.1', [[0.1, 0.26, 0.8, 0.8]]),
+    data(1, '2.1', [region, [0.55, 0.4, 0.9, 0.6]]),
+  ])
+    expect((await check([holeEntry], bad, remark)).candidate).toBeUndefined();
+  expect(
+    (await check([holeEntry], data(1, '2.1', [region, [0.56, 0.4, 0.9, 0.6]]), remark)).original,
+  ).toBeDefined();
+});
+
+it('принимает только известные предупреждения, сохраняя проверку границы', async () => {
+  const risks = ['material', 'ink', 'seam'];
+  const input = { ...holeEntry, proposal: { ...opening, risks } };
+  const result = await check([input], sheet, remark);
+  expect(result.risks).toEqual(risks);
+  expect(result.original).toBe(hole);
+  expect((await check([input], sheet, { ...remark, resolved: true })).candidate).toBeUndefined();
+  expect(
+    await readProposals(file([{ ...input, proposal: { ...opening, risks: ['approved'] } }])),
+  ).toBeNull();
+});
+
+it('проверяет весь контекст рамки, включая касание, пересечение и вложенность', async () => {
+  for (const other of [
+    rect(55, 35, 60, 40),
+    rect(35, 12, 37, 78),
+    rect(52, 52, 54, 54),
+    rect(20, 20, 60, 60),
+  ]) {
+    const changed = { ...owner, original: [owner.original[0]!, reversed, other] };
+    const data = { ...sheet, elements: [hole, { ...slab, polygons_pt: [changed.original] }] };
+    expect(
+      (await check([{ ...holeEntry, proposal: { ...opening, owner: changed } }], data, remark))
+        .candidate,
+    ).toBeUndefined();
+  }
+  for (const bbox_norm of [
+    [0, 0, 1, 1],
+    [0.3, 0.25, 0.55, 0.55],
+    [0.2, 0.2, 0.9, 0.9],
+  ] as const)
+    expect(
+      (
+        await check([{ ...holeEntry, proposal: { ...opening, frame: bbox_norm } }], sheet, {
+          ...remark,
+          bbox_norm: [...bbox_norm],
+        })
+      ).candidate,
+    ).toBeUndefined();
+});
+
+it('требует прямоугольник, изменение формы и взаимное покрытие от 80%', async () => {
+  for (const ring of [
+    rect(35, 30, 55, 50),
+    rect(34.1, 30, 54, 50),
+    rect(30, 30, 42, 50),
+    rect(26, 26, 54, 54),
+    cut,
+    [
+      [30, 30],
+      [50, 31],
+      [50, 50],
+      [30, 50],
+      [30, 30],
+    ],
+  ]) {
+    expect(
+      (await check([{ ...holeEntry, proposal: { ...opening, variant: [ring] } }], sheet, remark))
+        .candidate,
+    ).toBeUndefined();
+  }
+  const same = rect(30, 30, 50, 50);
+  const changed = { ...owner, original: [owner.original[0]!, same] };
+  expect(
+    (
+      await check(
+        [{ ...holeEntry, proposal: { ...opening, original: [same], owner: changed } }],
+        {
+          ...sheet,
+          elements: [
+            { ...hole, polygons_pt: [[same]] },
+            { ...slab, polygons_pt: [changed.original] },
+          ],
+        },
+        remark,
+      )
+    ).candidate,
+  ).toBeUndefined();
+  const bypass = { ...q, kind: 'slab_hole' };
+  expect(
+    (
+      await check([{ ...entry, proposal: bypass }], {
+        ...masks,
+        elements: [{ ...masks.elements[0]!, element_class: bypass.kind }],
+      })
+    ).candidate,
+  ).toBeUndefined();
+});
+
+it('принимает ровно 80% на прямоугольном листе при любом повороте, отклоняет меньшую долю', async () => {
+  const source = rect(40, 40, 45, 90);
+  const bound = { ...owner, original: [rect(1, 1, 216, 172), source] };
+  const elements = [
+    { ...slab, polygons_pt: [bound.original] },
+    { ...hole, polygons_pt: [[source]] },
+  ];
+  const bbox: CadMonolithFrameRead = { ...remark, bbox_norm: [0.06, 0.06, 0.94, 0.94] };
+  for (const rotation of [0, 90, 180, 270]) {
+    const size = rotation % 180 ? [173, 217] : [217, 173];
+    for (const end of [43.9999, 44, 44.0001]) {
+      const proposal = {
+        ...opening,
+        frame: bbox.bbox_norm,
+        rotation,
+        size,
+        owner: bound,
+        original: [source],
+        variant: [rect(40, 40, end, 90)],
+      };
+      const result = await check(
+        [{ ...holeEntry, proposal }],
+        { ...sheet, elements, rotation, page_size_pt: size },
+        bbox,
+      );
+      expect(!!result.original).toBe(end >= 44);
+    }
+  }
+});

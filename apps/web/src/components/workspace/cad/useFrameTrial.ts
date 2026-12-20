@@ -8,6 +8,8 @@ export interface FrameTrialControls {
   mode: FrameMode;
   message?: string;
   pending: boolean;
+  hole?: boolean;
+  risks?: ReturnType<typeof frameProposal>['risks'];
   open: (file: File | null) => void;
   show: (mode: FrameMode) => void;
 }
@@ -66,6 +68,8 @@ export function useFrameTrial(
     paint,
     controls: {
       mode,
+      hole: trial.original?.element_class === 'slab_hole',
+      risks: trial.risks,
       message: trial.message,
       pending: file?.loadingIndex !== undefined,
       show: (mode) => choose({ target: trial, mode }),
