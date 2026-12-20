@@ -37,6 +37,112 @@ const sheet: CadMonolithSheetMasksRead = {
 };
 
 describe('Узлы листа', () => {
+  const vertical = {
+    ...mask('outside', 20),
+    polygons_pt: [
+      [
+        [
+          [20, 60],
+          [40, 60],
+          [40, 80],
+          [20, 80],
+          [20, 60],
+        ],
+      ],
+    ],
+    details: { view: '1.1', roi: 1, reason: 'outside_grid', origin: 'vertical' },
+  };
+  const multi: CadMonolithSheetMasksRead = {
+    ...sheet,
+    rotation: 90,
+    page_size_pt: [100, 200],
+    elements: [vertical],
+    plan_regions_norm: [
+      [0, 0, 0.6, 1],
+      [0.6, 0, 1, 1],
+    ],
+    region_grids: [
+      { roi: 1, building: '1', axes: { x_pt: { '1/1': 70 } }, warnings: [] },
+      { roi: 1, building: '2', axes: { x_pt: { '2/2': 60 } }, warnings: [] },
+      { roi: 2, building: '1', axes: { x_pt: { '1/1': 70 } }, warnings: [] },
+    ],
+    axis_spans: [
+      { roi: 1, label: 'А', start: [0.5, 0.15], end: [0, 0.15], paired: true },
+      { roi: 1, label: '1/1', start: [0.3, 0.4], end: [0.3, 0.05], paired: false },
+      { roi: 1, label: '2/2', start: [0.4, 0.05], end: [0.4, 0.9], paired: true },
+      { roi: 1, label: 'Б', start: [0, 0.16], end: [0.28, 0.16], paired: false },
+      { roi: 2, label: 'В', start: [0, 0.12], end: [1, 0.12], paired: true },
+    ],
+  };
+  it('показывает только сквозные оси из PDF своего вида и отличает одну марку', () => {
+    const groups = maskReviewGroups(multi);
+    expect(groups[0]?.sample.item.place).toBe('Оси через контур: А, 1/1 (одна марка)');
+    expect(groups[0]?.sample.item.el).toBe(vertical);
+    expect(groups[0]?.sample.cause).toBe('Возможная вертикаль за сеткой осей');
+    expect(maskReviewGroups({ ...multi, axis_spans: [] })[0]?.sample.item.place).toBeUndefined();
+    for (const view of ['2.1', '1.2', '1.x']) {
+      const el = { ...vertical, details: { ...vertical.details, view } };
+      expect(maskReviewGroups({ ...multi, elements: [el] })[0]?.sample.item.place).toBeUndefined();
+    }
+  });
+  it('не проводит оси в промежутке между частями и сохраняет отдельные проверки', () => {
+    const separated = {
+      ...vertical,
+      polygons_pt: [
+        [
+          [
+            [20, 60],
+            [25, 60],
+            [25, 65],
+            [20, 65],
+          ],
+        ],
+        [
+          [
+            [35, 75],
+            [40, 75],
+            [40, 80],
+            [35, 80],
+          ],
+        ],
+      ],
+    };
+    const groups = maskReviewGroups({
+      ...multi,
+      elements: [separated, { ...vertical, id: 'b' }, { ...vertical, id: 'c' }],
+    });
+    expect(groups).toHaveLength(3);
+    expect(groups[0]?.sample.item.place).toBeUndefined();
+    expect(groups[1]?.sample.item.place).toBe(groups[2]?.sample.item.place);
+    const partial = maskReviewGroups({
+      ...multi,
+      elements: [separated],
+      axis_spans: [{ roi: 1, label: 'Б', start: [0, 0.18], end: [0.28, 0.18], paired: false }],
+    });
+    expect(partial[0]?.sample.item.place).toBe('Ось через контур: Б (одна марка)');
+  });
+  it('не переносит ориентир на плиту или за границу вида', () => {
+    const elements = [
+      { ...vertical, details: { ...vertical.details, origin: 'slab' } },
+      {
+        ...vertical,
+        id: 'outside-roi',
+        polygons_pt: [
+          [
+            [
+              [10, 30],
+              [40, 30],
+              [40, 80],
+            ],
+          ],
+        ],
+      },
+    ];
+    expect(maskReviewGroups({ ...multi, elements }).map((g) => g.sample.item.place)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
   it('различает причины проверки одинаковых маршей, в том числе зоны старой публикации', () => {
     const groups = maskReviewGroups({
       ...sheet,
@@ -90,6 +196,21 @@ describe('Узлы листа', () => {
     expect(result.point.x).toBe(0.9);
     expect(result.label).toContain('1:10:0:0');
     expect(sourceContour({ ...masks, page_index: 2 }, 'hole')).toBeNull();
+    const [original] = masks.elements;
+    if (!original) throw new Error('Нет исходной маски');
+    const ring = proof.source_ring_pt;
+    const cut = [
+      [24, 16],
+      [26, 16],
+      [26, 18],
+      [24, 18],
+    ];
+    for (const polygons_pt of [[[ring, cut]], [[ring], [cut]]]) {
+      expect(
+        sourceContour({ ...masks, elements: [{ ...original, polygons_pt }] }, 'hole'),
+      ).toBeNull();
+    }
+    expect(sourceContour({ ...masks, elements: [original, original] }, 'hole')).toBeNull();
     proof.ambiguous = 1;
     expect(sourceContour(masks, 'hole')).toBeNull();
   });

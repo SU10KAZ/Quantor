@@ -20,7 +20,6 @@ import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import { useStoredNumber } from '@/lib/cad/useStoredNumber';
 import { createConstructionsPainter } from '@/lib/cad/constructions-painter';
 import { createFacadesPainter } from '@/lib/cad/facades-painter';
-import { createMonolithPainter } from '@/lib/cad/monolith-painter';
 import { createSectionsPainter } from '@/lib/cad/sections-painter';
 import { createZonesPainter } from '@/lib/cad/zones-painter';
 import { formatNumber } from '@/lib/cad/view-format';
@@ -45,6 +44,7 @@ import { useWorkspaceStore } from '@/store/workspace';
 
 import type { ICadFloor3dLink } from './floor3d/CadFloor3dView';
 import { tabFromQuery } from './left-tab';
+import { createReviewPainter } from './mask-comparison';
 import { mepLayersOf, mepOf } from './mep-side';
 import type {
   IWorkspaceCadBarProps,
@@ -530,7 +530,7 @@ export const useWorkspaceCad = ({
   const monolithPainter = useMemo(
     () =>
       monolithState.paintData
-        ? createMonolithPainter(monolithState.paintData, { clear: cadPainter === null })
+        ? createReviewPainter(monolithState.paintData, { clear: cadPainter === null })
         : null,
     [monolithState.paintData, cadPainter],
   );

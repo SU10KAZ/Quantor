@@ -29,6 +29,19 @@ def test_control_axis_and_incompatible_spans() -> None:
     assert network.edges[0].directions["x"].control_mm == -30
 
 
+def test_span_vetoes_direct_and_indirect_alignment_on_either_axis() -> None:
+    ref = _axes("7", [0] * 4)
+    bad = _axes("7", [0, -20, 20, 0])
+    for name, base, shifted in (("x", ref, bad), ("y", ref[::-1], bad[::-1])):
+        assert cad_site_axes.candidate_anchor("7", shifted, base)
+        graph = cad_site_axes.audit(
+            "7", {"r": base, "bad": shifted, "p": shifted}, {"r": (0, 0), "bad": (0, 0)}
+        )
+        assert graph.edges[0].issues == [f"{name}: разность шагов осей превышает допуск"]
+        assert not graph.allows("r", "bad") and not graph.complete(3)
+        assert not graph.alternatives_mm
+
+
 def test_cycle_can_fail_even_when_all_three_edges_fit() -> None:
     ref = _axes("7", [0] * 11)
     a = _axes("7", [20] * 3 + [0] * 4)

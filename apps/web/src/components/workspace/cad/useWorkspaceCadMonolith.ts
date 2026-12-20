@@ -8,7 +8,7 @@ import { reviewOrder, reviewState, reviewSteps } from '@/lib/cad/manual-mask-rev
 import { maskRect, resolveMaskLink, sourceContour, type MaskLink } from '@/lib/cad/mask-review';
 import {
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
-  type IMonolithPaintData,
+  depthGroupBounds,
   maskLayer,
   monolithAxisLines,
   type MonolithLayerKey,
@@ -23,6 +23,7 @@ import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { extractCode } from '@/lib/errors';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
+import type { ReviewPaintData } from './mask-comparison';
 import type { IFrameIssue, IWorkspaceCadMonolith } from './types';
 
 const isFrameConflict = (error: unknown) =>
@@ -43,7 +44,7 @@ interface IUseWorkspaceCadMonolithInput {
 
 export interface IWorkspaceCadMonolithState {
   /** Данные для Canvas2D-рисовальщика поверх PDF; `null` — масок нет или показ выключен. */
-  readonly paintData: IMonolithPaintData | null;
+  readonly paintData: ReviewPaintData | null;
   readonly sourceSnap?: NonNullable<ReturnType<typeof sourceContour>>['snap'] & {
     readonly selected: CadZoneMaskRef;
   };
@@ -75,6 +76,8 @@ export const useWorkspaceCadMonolith = ({
     id: string;
     target?: MaskLink;
     sourceVersion?: string;
+    depthIndex?: number;
+    frameArea?: boolean;
   }>({
     version: '',
     id: '',
@@ -251,27 +254,33 @@ export const useWorkspaceCadMonolith = ({
       next: next?.page_index === monolithPageIndex ? undefined : next?.page_index,
     };
   }, [sheetsByPageIndex, monolithPageIndex, snapshotId]);
-  const active = useRef({ version, reviewKey, frame });
-  useLayoutEffect(() => {
-    active.current = { version, reviewKey, frame };
-  }, [version, reviewKey, frame]);
   const submitting = useRef(false);
   const target = focus.version === version ? focus.target : undefined;
   const linked =
     target && masksQuery.data ? resolveMaskLink(masksQuery.data.elements, target) : undefined;
   const focusId = linked?.id ?? (focus.version === version ? focus.id : '');
-  const contour = useMemo(
-    () =>
-      snapshotId &&
-      focusId &&
-      masksQuery.data?.page_index === monolithPageIndex &&
-      masksQuery.data?.revision_id === revisionId
-        ? sourceContour(masksQuery.data, focusId)
-        : null,
-    [snapshotId, focusId, masksQuery.data, monolithPageIndex, revisionId],
-  );
-  const sourceVersion = `${currentSheet?.updated_at}:${masksQuery.dataUpdatedAt}`;
-  const preview = visible && focus.sourceVersion === sourceVersion ? contour : null;
+  const depthIndex = focus.version === version ? focus.depthIndex : undefined;
+  const frameArea = focus.version === version && !!focus.frameArea;
+  const contour = useMemo(() => {
+    const data = masksQuery.data;
+    if (
+      !snapshotId ||
+      !focusId ||
+      !data ||
+      data.page_index !== monolithPageIndex ||
+      data.revision_id !== revisionId
+    )
+      return null;
+    return sourceContour(data, focusId);
+  }, [snapshotId, focusId, masksQuery.data, monolithPageIndex, revisionId]);
+  const sourceVersion = `${selectionKey}:${masksQuery.dataUpdatedAt}`;
+  const active = useRef({ version, reviewKey, frame, focusId, sourceVersion });
+  useLayoutEffect(() => {
+    active.current = { version, reviewKey, frame, focusId, sourceVersion };
+  }, [version, reviewKey, frame, focusId, sourceVersion]);
+  const canCompare = currentSheet?.has_masks && !masksQuery.isError && !sheetsQuery.isError;
+  const preview = visible && canCompare && focus.sourceVersion === sourceVersion ? contour : null;
+  if (focus.sourceVersion && !preview) setFocus({ ...focus, sourceVersion: undefined });
   const sourceSnap = useMemo(
     () =>
       preview && snapshotId
@@ -279,16 +288,22 @@ export const useWorkspaceCadMonolith = ({
         : undefined,
     [preview, snapshotId, focusId],
   );
-  const paintData = useMemo<IMonolithPaintData | null>(() => {
+  const paintData = useMemo<ReviewPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
     const axesCount = layerCounts.axes;
     const planRegionsCount = masksQuery.data.plan_regions_norm?.length ?? 0;
-    if (masksQuery.data.elements.length === 0 && axesCount === 0 && planRegionsCount === 0) {
+    if (
+      masksQuery.data.elements.length === 0 &&
+      axesCount === 0 &&
+      planRegionsCount === 0 &&
+      !masksQuery.data.depth_groups?.length
+    ) {
       return null;
     }
     const target = focusId ? masksQuery.data.elements.find((el) => el.id === focusId) : null;
     if (target)
       return {
+        original: preview ? target : undefined,
         masks: {
           ...masksQuery.data,
           elements: [preview ? { ...target, polygons_pt: [[preview.ring]] } : target],
@@ -311,10 +326,10 @@ export const useWorkspaceCadMonolith = ({
   if (sheet === null) {
     return { paintData: null, side: null, sheetsByPageIndex };
   }
-  const locateFrame = ([x, y, x1, y1]: NormalizedRect) => {
+  const locateFrame = ([x, y, x1, y1]: NormalizedRect, depthIndex?: number) => {
     onOpenPlan?.();
     setVisible(true);
-    setFocus({ version, id: '' });
+    setFocus({ version, id: '', depthIndex, frameArea: depthIndex === undefined });
     onFit({ x, y, width: x1 - x, height: y1 - y });
   };
   const refresh = () => {
@@ -369,6 +384,7 @@ export const useWorkspaceCadMonolith = ({
       (frame && !addition) ||
       (status === 'approved' &&
         (preview ||
+          frameArea ||
           (snapshotId && (!masksQuery.data || masksQuery.isError || !currentSheet.has_masks))))
     )
       return;
@@ -426,6 +442,7 @@ export const useWorkspaceCadMonolith = ({
     sheet,
     visible,
     onVisibleChange: (value) => {
+      if (active.current.frame && preview) return;
       if (!value && preview) setFocus({ version, id: focusId });
       setVisible(value);
     },
@@ -439,10 +456,13 @@ export const useWorkspaceCadMonolith = ({
             ? `/projects/${projectId}/building3d?source=masks&stairs=1&grid=${encodeURIComponent(stair.grid)}&level=${stair.floor}`
             : undefined,
           show: (index) => {
+            if (active.current.frame || active.current.reviewKey !== reviewKey) return;
             setFocus({ version, id: '' });
+            setSelectedFrame(null);
             setVisible(true);
             setGuide(index === null ? null : { key: reviewKey, step: index });
-            if (focusId) onFit(null);
+            if (focusId || depthIndex !== undefined || frameArea || index === reviewSteps.length)
+              onFit(null);
           },
           accept: () => {
             if (step === reviewSteps.length && visible && !focusId)
@@ -485,9 +505,10 @@ export const useWorkspaceCadMonolith = ({
             });
           },
           selectedFrame: selectedFrame?.index,
+          frameArea,
           locateFrame: (index) => {
             const item = sheet.review_frames?.[index];
-            if (!item || frame) return;
+            if (!item || active.current.frame || active.current.reviewKey !== reviewKey) return;
             setSelectedFrame(item.resolved ? null : { key: selectionKey, index });
             locateFrame(item.bbox_norm);
           },
@@ -500,32 +521,73 @@ export const useWorkspaceCadMonolith = ({
         }
       : undefined,
     onToggleLayer: (key) => {
+      if (active.current.frame || active.current.reviewKey !== reviewKey) return;
       setFocus({ version, id: '' });
       setGuide(null);
       setLayers({ ...reviewLayers, [key]: !reviewLayers[key] });
     },
     focusId,
     sourcePreview: !!preview,
-    onSourcePreview: contour
-      ? (enabled) =>
-          setFocus({
-            version,
-            id: focusId,
-            sourceVersion: enabled ? sourceVersion : undefined,
-          })
-      : undefined,
-    onFocusMask: (id) => setFocus({ version, id }),
+    onSourcePreview:
+      contour && canCompare
+        ? (enabled) => {
+            const current = active.current;
+            if (
+              current.frame ||
+              current.focusId !== focusId ||
+              current.sourceVersion !== sourceVersion
+            )
+              return;
+            setFocus({ version, id: focusId, sourceVersion: enabled ? sourceVersion : undefined });
+          }
+        : undefined,
+    onFocusMask: (id) => {
+      if (active.current.frame || active.current.reviewKey !== reviewKey) return;
+      setSelectedFrame(null);
+      setFocus({ version, id });
+    },
+    depthIndex,
+    onFitDepth: (index) => {
+      const data = masksQuery.data;
+      if (
+        !snapshotId ||
+        !data ||
+        data.page_index !== monolithPageIndex ||
+        data.revision_id !== revisionId ||
+        active.current.reviewKey !== reviewKey ||
+        active.current.frame ||
+        preview ||
+        (step !== null && !reviewLayers.depth_label)
+      )
+        return;
+      if (index === null) {
+        setFocus({ version, id: '' });
+        onFit(null);
+        return;
+      }
+      const bounds = depthGroupBounds(data, index);
+      if (!bounds) return;
+      if (!reviewLayers.depth_label) setLayers({ ...layers, depth_label: true });
+      setSelectedFrame(null);
+      locateFrame(bounds, index);
+    },
     onRelatedMask: (target) => {
+      if (active.current.frame || active.current.reviewKey !== reviewKey) return;
       const next = Number(target.view.split('.')[0]) - 1;
       if (!snapshotId || !sheetsByPageIndex.has(next)) return;
+      setSelectedFrame(null);
       setFocus({ version: `${revisionId}:${next}:${snapshotId}`, id: '', target });
       if (next !== pageIndex) onOpenPage(next);
     },
     onFitMask: (id) => {
+      if (active.current.frame || active.current.reviewKey !== reviewKey) return;
       const data = masksQuery.data;
       const el = data?.elements.find((item) => item.id === id);
-      if (data && el) onFit(maskRect(data, el));
-      else if (!id) onFit(null);
+      if (data && el) {
+        const both = preview && id === focusId;
+        const target = both ? { ...el, polygons_pt: [...el.polygons_pt, [preview.ring]] } : el;
+        onFit(maskRect(data, target));
+      } else if (!id) onFit(null);
     },
     layerCounts,
     masks: masksQuery.data ?? null,

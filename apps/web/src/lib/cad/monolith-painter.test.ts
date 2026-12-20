@@ -674,8 +674,34 @@ describe('createMonolithPainter', () => {
     expect(mock.setLineDash).toHaveBeenLastCalledWith([]);
     expect(mock.fillText.mock.calls.map((c) => c[0])).toEqual(['№1 · t=200']);
     expect(visible.touches(PLACEMENT, 1, [{ x: 185, y: 95, width: 20, height: 20 }])).toBe(true);
-    // Полоса над узкой рамкой марки задевает только текст подписи №1 · t=200 (ADR-0025: touches не строже paint)
-    expect(visible.touches(PLACEMENT, 1, [{ x: 245, y: 78, width: 10, height: 6 }])).toBe(true);
+    // Учитываем левую границу номера этажа и весь столбец, не перекрываем исходную отметку.
+    expect(mock.fillText).toHaveBeenCalledWith('№1 · t=200', 132, 87);
+    expect(visible.touches(PLACEMENT, 1, [{ x: 145, y: 78, width: 10, height: 6 }])).toBe(true);
     expect(visible.touches(PLACEMENT, 1, [{ x: 750, y: 350, width: 40, height: 40 }])).toBe(false);
+  });
+
+  it('оставляет отметку над толщиной видимой даже у верхней границы PDF', () => {
+    for (const top of [0, 60]) {
+      const masks: CadMonolithSheetMasksRead = {
+        ...sampleMasks(0),
+        elements: [],
+        depth_groups: [
+          {
+            bounds_pt: [100, 100, 200, 125],
+            thickness_mm: 300,
+            owners: [],
+            rows: [],
+            nearby: [{ top_mm: -100, bounds_pt: [100, top, 200, 99] }],
+          },
+        ],
+      };
+      const painter = createMonolithPainter(
+        { masks, visibleLayers: { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, depth_label: true } },
+        { clear: false },
+      );
+      const mock = mockContext();
+      painter.paint(mock.context, PLACEMENT, 1, null);
+      expect(mock.fillText).toHaveBeenCalledWith('№1 · t=300', 180, top === 0 ? 165 : 95);
+    }
   });
 });

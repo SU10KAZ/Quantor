@@ -4,7 +4,7 @@ import type {
 } from '@quantor/api-client';
 
 import { hasLocalGap } from './mask-review';
-import { maskLayer } from './monolith-painter';
+import { maskLayer, normalizeMonolithPoint, pdfAxisSpans } from './monolith-painter';
 import { reviewGroups, type ReviewPriority } from './review-groups';
 
 const stairChecks = new Map([
@@ -96,12 +96,76 @@ function location(masks: CadMonolithSheetMasksRead, el: Element) {
   return { place: `${a.join('–')} / ${b.join('–')}`, key: [view, a, b, shape] };
 }
 
+function verticalPlace(
+  masks: CadMonolithSheetMasksRead,
+  el: Element,
+  spans: ReturnType<typeof pdfAxisSpans>,
+) {
+  const roi = el.details?.roi;
+  if (typeof roi !== 'number' || el.details?.view !== `${masks.page_index}.${roi}`) return;
+  const lines = spans.get(roi);
+  const region = masks.plan_regions_norm?.[roi - 1];
+  if (!lines || !region || region.length !== 4) return;
+  const [x0, y0, x1, y1] = region;
+  const [width, height] = masks.page_size_pt;
+  if (
+    x0 === undefined ||
+    y0 === undefined ||
+    x1 === undefined ||
+    y1 === undefined ||
+    !(0 <= x0 && x0 < x1 && x1 <= 1 && 0 <= y0 && y0 < y1 && y1 <= 1) ||
+    !width ||
+    !height ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(width + height) ||
+    masks.rotation % 90 !== 0
+  )
+    return;
+  const labels = new Set<string>();
+  for (const [shell] of el.polygons_pt) {
+    if (!shell || shell.length < 3) return;
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const [x, y] of shell) {
+      if (x === undefined || y === undefined) return;
+      const [u, v] = normalizeMonolithPoint(x, y, width, height, masks.rotation);
+      if (!(x0 <= u && u <= x1 && y0 <= v && v <= y1)) return;
+      left = Math.min(left, u);
+      right = Math.max(right, u);
+      top = Math.min(top, v);
+      bottom = Math.max(bottom, v);
+    }
+    if (!(left < right && top < bottom)) return;
+    // У каждой связной части отдельно: прямая строго внутри поперечного
+    // диапазона, оба конца за контуром. Касание и короткий вынос пропускаем.
+    for (const {
+      label,
+      bounds: [a, b, c, d],
+      paired,
+    } of lines.values()) {
+      if (
+        (a === c && left < a && a < right && b < top && bottom < d) ||
+        (b === d && top < b && b < bottom && a < left && right < c)
+      )
+        labels.add(paired ? label : `${label} (одна марка)`);
+    }
+  }
+  if (labels.size)
+    return `${labels.size === 1 ? 'Ось' : 'Оси'} через контур: ${[...labels].join(', ')}`;
+}
+
 export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
+  const spans = pdfAxisSpans(masks);
   return reviewGroups(
     masks.elements.map((el) => {
       const d = el.details;
       const [priority, reason] = cause(el);
       const loc = priority !== 6 ? location(masks, el) : undefined;
+      const axes =
+        maskLayer(el) === 'vertical_review' ? verticalPlace(masks, el, spans) : undefined;
       const detail = [
         typeof d?.mm === 'number' && `${d.mm} мм`,
         typeof d?.top === 'number' && `верх ${d.top}`,
@@ -113,7 +177,7 @@ export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
         .filter(Boolean)
         .join(' · ');
       return {
-        item: { el, place: loc?.place, detail },
+        item: { el, place: axes ?? loc?.place, detail },
         priority,
         cause: reason,
         context: [
@@ -123,7 +187,7 @@ export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
           d?.reason,
           d?.state,
           d?.heights,
-          loc?.key ?? el.id,
+          axes ? el.id : (loc?.key ?? el.id),
         ],
         variant: JSON.stringify([detail, d?.opening_notes, d?.proposal, d?.support, d?.steel]),
       };

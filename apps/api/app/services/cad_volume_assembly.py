@@ -46,8 +46,14 @@ def _assemble(
         if (
             passport.pdf_revision != preview.revision_id
             or passport.masks_sha256 != preview.inputs_sha256
+            or preview.snapshot_sha256 != preview.inputs_sha256
             or not plan
             or plan.issues
+            or plan.excluded is not None
+            or n in source.draft.excluded
+            or row.view in preview.excluded
+            or row.floor not in plan.floors
+            or plan.thickness_mm != [row.thickness_mm]
             or plan.special
             or plan.grids != [grid]
             or scene.job_id != source.job
@@ -55,6 +61,7 @@ def _assemble(
             or scene.masks_sha256 != preview.inputs_sha256
             or not info
             or info.issues
+            or n not in info.plans.get(row.floor, [])
             or cad_site_passport.ambiguous_grid(plan.title, grid)
             or "захватк" in plan.title.casefold()
             or info.built.get(row.floor) != row.view
@@ -62,6 +69,19 @@ def _assemble(
             or info.thickness_mm.get(row.floor) != row.thickness_mm
         ):
             raise ValueError("Проекции этажа или паспорт не согласованы")
+        page = source.pages.get(n)
+        if not page or page.page != n:
+            raise ValueError("Нет исходного листа проекции этажа")
+        evidence = page.diagnostics.plan_evidence
+        if (
+            not evidence
+            or evidence.source != row.level_source
+            or evidence.roi != roi
+            or evidence.floors != plan.floors
+            or evidence.tops_mm.get(str(row.floor)) != row.top_mm
+            or evidence.thickness_mm != plan.thickness_mm
+        ):
+            raise ValueError("Марка этажа не согласована с исходным видом")
         # У типовых этажей вид общий, но отметка в сцене корпуса однозначна.
         matches = [level for level in scene.levels if level.top_mm == row.top_mm]
         projected = scene.views.get(row.view)
@@ -84,7 +104,17 @@ def _assemble(
                 p for v in preview.verticals_m.get(row.view, []) for p in v.polygons_m
             ]:
                 raise ValueError("Не совпадают контуры двух проекций")
-            page = source.pages[n]
+            if source.draft.view_sources.get(row.view) != cad_site_auto.page_digest(page):
+                raise ValueError("Исходный лист не совпадает с проекцией этажа")
+            # В заголовке типового вида могут быть только крайние отметки.
+            # Промежуточные проверяем по строкам таблицы для каждого этажа.
+            title = " ".join((page.sheet.title or "").split())
+            if (
+                plan.title != title
+                or plan.marks_mm != cad_site_passport._marks(title)
+                or not set(plan.marks_mm).issubset(evidence.tops_mm.values())
+            ):
+                raise ValueError("Заголовок или отметки паспорта не совпадают с планом")
             (region,) = page.diagnostics.region_candidates
             marks = region.building_axes.get(grid)
             if (
@@ -120,9 +150,7 @@ def _assemble(
             )
         levels.append(row.model_copy(update={"view": key}))
     network = cad_site_axes.audit(grid, axes, {k: v.offset_mm for k, v in views.items()})
-    if len(network.edges) != len(views) * (len(views) - 1) // 2 or any(
-        edge.issues for edge in network.edges
-    ):
+    if not network.complete(len(views)):
         raise ValueError("Не согласованы пролёты или цикл сдвигов")
     owners = {r.floor: (views[r.view].job_id, views[r.view].view.split(".")[0]) for r in levels}
     declared = set()
@@ -151,7 +179,9 @@ def _assemble(
         if lo.floor >= hi.floor or lo.top_mm >= hi.top_mm - hi.thickness_mm:
             raise ValueError("Повтор этажа или конфликт отметок")
         bottom, top = views[lo.view], views[hi.view]
-        if any(v.draft.passport.intermediate(grid, lo.top_mm, hi.top_mm) for v in volumes):
+        if lo.contact_hold or any(
+            v.draft.passport.intermediate(grid, lo.top_mm, hi.top_mm) for v in volumes
+        ):
             lo.vertical_top_mm = None
             continue
         if bottom.job_id == top.job_id:

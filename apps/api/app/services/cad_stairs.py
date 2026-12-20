@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,72 @@ from app.contracts.cad_slab_preview import CadSlabFloorRead, CadSlabPreviewRead,
 
 if TYPE_CHECKING:
     from app.services.cad_mask_site import Projection
+
+
+def _bound_pairs(page: MonolithPageFile) -> list[MonolithStairPair]:
+    """По одной зоне и одному видимому верхнему маршу на пару, до поворота PDF."""
+    diag = page.diagnostics
+    zones = [z for z in diag.opening_reviews if z.kind == "stairs"]
+    if not diag.stair_pairs or diag.opening_review_failed or len(diag.stair_pairs) > len(zones):
+        return []
+    runs = []
+    for element in page.elements:
+        if (
+            element.element_class != "stairs"
+            or element.details.get("view") != f"{page.page}.1"
+            or element.details.get("roi") != 1
+        ):
+            continue
+        for part in element.polygons_pt:
+            if len(part) != 1:
+                continue
+            ring = part[0]
+            if (
+                len(ring) != 5
+                or ring[0] != ring[-1]
+                or any(len(p) != 2 for p in ring)
+                or len({tuple(p) for p in ring}) != 4
+                or any((a[0] == b[0]) == (a[1] == b[1]) for a, b in pairwise(ring))
+            ):
+                continue
+            runs.append((ring, element.details.get("vertical_overlap")))
+
+    matches: list[tuple[int, int, MonolithStairPair]] = []
+    for pair in diag.stair_pairs:
+        axis = pair.axis
+        start = min(pair.lower_span_pt[0], pair.upper_span_pt[0])
+        end = max(pair.lower_span_pt[1], pair.upper_span_pt[1])
+        mid = pair.upper_pt[len(pair.upper_pt) // 2]
+        candidates = [
+            i
+            for i, zone in enumerate(zones)
+            if len(zone.ring_pt) == 5
+            and min(p[1 - axis] for p in zone.ring_pt) == start
+            and max(p[1 - axis] for p in zone.ring_pt) == end
+            and min(p[axis] for p in zone.ring_pt) < mid < max(p[axis] for p in zone.ring_pt)
+        ]
+        if len(candidates) != 1 or zones[candidates[0]].stair_hold:
+            continue
+        zone = zones[candidates[0]].ring_pt
+        left, right = min(p[axis] for p in zone), max(p[axis] for p in zone)
+        owners = []
+        for i, (ring, _) in enumerate(runs):
+            span = min(p[1 - axis] for p in ring), max(p[1 - axis] for p in ring)
+            if span != pair.upper_span_pt:
+                continue
+            lo, hi = min(p[axis] for p in ring), max(p[axis] for p in ring)
+            if not left <= lo < hi <= right:
+                continue
+            # Как в monolith_opening_reviews._flights: оба крайних штриха
+            # исходного ряда, включая допуск 0,1 pt на координаты рёбер.
+            ticks = [t for t in pair.upper_pt if lo - 0.1 <= t <= hi + 0.1]
+            if len(ticks) >= 6 and abs(min(ticks) - lo) <= 0.1 and abs(max(ticks) - hi) <= 0.1:
+                owners.append(i)
+        if len(owners) == 1 and not runs[owners[0]][1]:
+            matches.append((candidates[0], owners[0], pair))
+    zone_count = Counter(z for z, _, _ in matches)
+    run_count = Counter(r for _, r, _ in matches)
+    return [p for z, r, p in matches if zone_count[z] == run_count[r] == 1]
 
 
 def _project(
@@ -69,6 +136,7 @@ def project(
     model: CadSlabPreviewRead, pages: dict[int, MonolithPageFile], frames: dict[str, Projection]
 ) -> None:
     """Один и тот же типовой план обоих этажей; по разным видам не переносим."""
+    pairs: dict[str, list[MonolithStairPair]] = {}
     for low, high in pairwise(model.floors):
         if (
             low.grid != high.grid
@@ -86,15 +154,12 @@ def project(
             or low.view != f"{page.page}.1"
             or diag.line_warning
             or diag.view_fallback
-            or len(diag.stair_pairs) > sum(m.kind == "stairs" for m in diag.opening_reviews)
-            or not any(
-                e.element_class == "stairs" and not e.details.get("vertical_overlap")
-                for e in page.elements
-            )
         ):
             continue
+        if low.view not in pairs:
+            pairs[low.view] = _bound_pairs(page)
         frame = frames[low.view]
-        for pair in diag.stair_pairs:
+        for pair in pairs[low.view]:
             stair = _project(pair, frame, diag.rotation - frame.pdf_turn, low, high.top_mm)
             if stair:
                 model.stairs.append(stair)

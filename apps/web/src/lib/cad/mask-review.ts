@@ -14,8 +14,18 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** Только полное кольцо из однозначных исходных отрезков текущего листа. */
 export function sourceContour(masks: CadMonolithSheetMasksRead, id: string) {
-  const element = masks.elements.find((item) => item.id === id);
-  const proof = element?.details?.primitive_review;
+  const matches = masks.elements.filter((item) => item.id === id);
+  const [element] = matches;
+  // Одно кольцо не может заменить составную маску или скрыть её вырезы.
+  if (
+    matches.length !== 1 ||
+    !element ||
+    element.polygons_pt.length !== 1 ||
+    element.polygons_pt[0]?.length !== 1 ||
+    !maskRect(masks, element)
+  )
+    return null;
+  const proof = element.details?.primitive_review;
   const [w, h] = masks.page_size_pt;
   if (
     !w ||
@@ -58,7 +68,7 @@ export function sourceContour(masks: CadMonolithSheetMasksRead, id: string) {
     points.push([...normalizeMonolithPoint(pt[0], pt[1], w, h, masks.rotation)]);
   }
   if (!validContour(points) || new Set(ids).size !== ids.length) return null;
-  const grids = masks.region_grids?.filter((g) => g.roi === element?.details?.roi) ?? [];
+  const grids = masks.region_grids?.filter((g) => g.roi === element.details?.roi) ?? [];
   const k = grids.length
     ? grids.length === 1
       ? grids[0]?.mm_per_pt

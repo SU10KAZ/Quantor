@@ -37,6 +37,12 @@ class Network(BaseModel):
     alternatives_mm: dict[str, dict[str, tuple[float, float]]] = Field(default_factory=dict)
     conflicting_alternatives: list[str] = Field(default_factory=list)
 
+    def complete(self, view_count: int) -> bool:
+        """Для одинакового состава осей нужны все пары, включая пары без опоры."""
+        return len(self.edges) == view_count * (view_count - 1) // 2 and all(
+            not edge.issues for edge in self.edges
+        )
+
     def allows(self, a: str, b: str) -> bool:
         if a == b:
             return a not in self.isolated
@@ -62,6 +68,32 @@ def _direction(
     )
 
 
+def _axis_pair(a: str, b: str, left: site._Axes, right: site._Axes, tolerance: float) -> Edge:
+    edge = Edge(source=a, target=b, directions={})
+    for name, src, dst in zip("xy", left, right, strict=True):
+        d = _direction(src, dst)
+        if d:
+            edge.directions[name] = d
+        if not d or len(d.marks) < 3:
+            edge.issues.append(f"{name}: мало общих осей")
+            continue
+        if not d.ordered:
+            edge.issues.append(f"{name}: порядок марок")
+        if max(map(abs, d.residuals_mm.values())) > tolerance:
+            edge.issues.append(f"{name}: несовместимые пролёты")
+        if d.control_mm is not None and abs(d.control_mm) > tolerance:
+            edge.issues.append(f"{name}: контрольная ось")
+    return edge
+
+
+def candidate_anchor(grid: str, local: site._Axes, ref: site._Axes) -> bool:
+    """Только отбор для общей проверки. Спорный пролёт должен заблокировать всю группу."""
+    return (
+        all({k[0] for k in group} == {grid} for group in (*local, *ref))
+        and not _axis_pair("local", "ref", local, ref, site._MAX_RESIDUAL_MM).issues
+    )
+
+
 def audit(
     grid: str,
     axes: dict[str, site._Axes],
@@ -72,21 +104,12 @@ def audit(
     for (a, left), (b, right) in combinations(axes.items(), 2):
         if any({k[0] for k in group} != {grid} for group in (*left, *right)):
             continue
-        edge = Edge(source=a, target=b, directions={})
+        edge = _axis_pair(a, b, left, right, result.tolerance_mm)
         result.edges.append(edge)
-        for name, src, dst in zip("xy", left, right, strict=True):
-            d = _direction(src, dst)
-            if d:
-                edge.directions[name] = d
-            if not d or len(d.marks) < 3:
-                edge.issues.append(f"{name}: мало общих осей")
-                continue
-            if not d.ordered:
-                edge.issues.append(f"{name}: порядок марок")
-            if max(map(abs, d.residuals_mm.values())) > result.tolerance_mm:
-                edge.issues.append(f"{name}: несовместимые пролёты")
-            if d.control_mm is not None and abs(d.control_mm) > result.tolerance_mm:
-                edge.issues.append(f"{name}: контрольная ось")
+        # Противоположные отклонения двух осей складываются в одном пролёте.
+        for name, d in edge.directions.items():
+            if not all(abs(u - v) <= result.tolerance_mm for u, v in d.spans_mm):
+                edge.issues.append(f"{name}: разность шагов осей превышает допуск")
         # Фундаментальные циклы звезды: прямое A→B против A→опора→B.
         if ref in (a, b) or a not in offsets or b not in offsets:
             continue

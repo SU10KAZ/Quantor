@@ -523,6 +523,8 @@ export interface IWorkspaceCadMonolith {
     readonly drawFrame: (rect: NormalizedRect) => void;
     readonly saveFrame: (comment: string) => void;
     readonly selectedFrame?: number;
+    /** Приближена область замечания, включая закрытые записи из истории. */
+    readonly frameArea?: boolean;
     readonly locateFrame: (index: number) => void;
     readonly nextPage: () => void;
   };
@@ -532,6 +534,8 @@ export interface IWorkspaceCadMonolith {
   readonly onSourcePreview?: (enabled: boolean) => void;
   readonly onRelatedMask?: (target: MaskLink) => void;
   readonly onFitMask?: (id: string) => void;
+  readonly depthIndex?: number;
+  readonly onFitDepth?: (index: number | null) => void;
   /** Задание обработки монолита в очереди или выполняется. */
   readonly jobActive?: boolean;
   /** Последнее задание монолита ревизии; `null` — не запускалось. */

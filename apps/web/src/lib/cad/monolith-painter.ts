@@ -305,9 +305,10 @@ interface IPreparedDepthBox {
 }
 
 interface IPreparedDepthGroup {
+  readonly index: number;
   readonly label: string;
   readonly color: string;
-  readonly anchor: NormBounds;
+  readonly bounds: NormBounds;
   readonly boxes: readonly IPreparedDepthBox[];
 }
 
@@ -589,13 +590,11 @@ const prepareGrid = (
   return lines;
 };
 
-export const monolithAxisLines = (
-  masks: CadMonolithSheetMasksRead,
-): readonly IPreparedAxisLine[] => {
-  if (!masks.region_grids?.length) return prepareGrid(masks);
+export const pdfAxisSpans = (masks: CadMonolithSheetMasksRead) => {
   // Выносы из исходного PDF уже в координатах видимой страницы. Они заменяют
   // короткую линию только в своём виде, не объединяя координаты корпусов.
   const spans = new Map<number, Map<string, IPreparedAxisLine>>();
+  if (!masks.region_grids?.length) return spans;
   for (const { roi, label, start, end, paired } of masks.axis_spans ?? []) {
     const bounds = masks.plan_regions_norm?.[roi - 1];
     if (!bounds || !masks.region_grids.some((g) => g.roi === roi && g.axes)) continue;
@@ -622,6 +621,14 @@ export const monolithAxisLines = (
     });
     spans.set(roi, lines);
   }
+  return spans;
+};
+
+export const monolithAxisLines = (
+  masks: CadMonolithSheetMasksRead,
+): readonly IPreparedAxisLine[] => {
+  if (!masks.region_grids?.length) return prepareGrid(masks);
+  const spans = pdfAxisSpans(masks);
   const local = masks.region_grids.flatMap(({ roi, axes }) => {
     const bounds = masks.plan_regions_norm?.[roi - 1];
     if (!axes || !bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return [];
@@ -637,16 +644,12 @@ export const monolithAxisLines = (
 const prepareAxesLines = ({ masks, visibleLayers }: IMonolithPaintData) =>
   visibleLayers.axes ? monolithAxisLines(masks) : [];
 
-const prepareDepthGroups = ({
-  masks,
-  visibleLayers,
-}: IMonolithPaintData): readonly IPreparedDepthGroup[] => {
-  if (!visibleLayers.depth_label) return [];
+const prepareDepthGroups = (masks: CadMonolithSheetMasksRead): readonly IPreparedDepthGroup[] => {
   const groups = masks.depth_groups;
   if (!groups || groups.length === 0) return [];
   const pageWidth = masks.page_size_pt[0] ?? 0;
   const pageHeight = masks.page_size_pt[1] ?? 0;
-  if (pageWidth <= 0 || pageHeight <= 0) return [];
+  if (!Number.isFinite(pageWidth + pageHeight) || pageWidth <= 0 || pageHeight <= 0) return [];
 
   const normBox = (raw: readonly [number, number, number, number]): NormBounds | null => {
     const [x0, y0, x1, y1] = raw;
@@ -691,14 +694,31 @@ const prepareDepthGroups = ({
     }
     const color = DEPTH_GROUP_COLORS[i % DEPTH_GROUP_COLORS.length] ?? '#0e7490';
     prepared.push({
+      index: i,
       label: `№${i + 1} · t=${group.thickness_mm}`,
       color,
-      anchor,
+      bounds: boxes.reduce<NormBounds>(
+        ([x, y, u, v], { bounds: [left, top, right, bottom] }) => [
+          Math.min(x, left),
+          Math.min(y, top),
+          Math.max(u, right),
+          Math.max(v, bottom),
+        ],
+        anchor,
+      ),
       boxes,
     });
   }
   return prepared;
 };
+
+/** Весь столбец марки уже задан в видимых координатах PDF, включая номера этажей. */
+export function depthGroupBounds(
+  masks: CadMonolithSheetMasksRead,
+  index: number,
+): NormBounds | null {
+  return prepareDepthGroups(masks).find((g) => g.index === index)?.bounds ?? null;
+}
 
 type ScreenRects = readonly { x: number; y: number; width: number; height: number }[];
 
@@ -711,10 +731,15 @@ const polygonHits = (bounds: NormBounds, placement: SheetPlacement, rects: Scree
     rects,
   );
 
-const depthLabelPos = (group: IPreparedDepthGroup, placement: SheetPlacement) => ({
-  x: placement.x + group.anchor[0] * placement.width,
-  y: Math.max(placement.y + 10, placement.y + group.anchor[1] * placement.height - 2),
-});
+const depthLabelPos = (group: IPreparedDepthGroup, placement: SheetPlacement) => {
+  const [left, top, , bottom] = group.bounds;
+  // Подпись над всем столбцом, чтобы не перекрывать отметку над толщиной.
+  const above = top * placement.height - 3;
+  return {
+    x: placement.x + left * placement.width,
+    y: placement.y + (above >= 12 ? above : bottom * placement.height + 15),
+  };
+};
 
 const depthLabelHits = (
   group: IPreparedDepthGroup,
@@ -723,6 +748,7 @@ const depthLabelHits = (
 ): boolean => {
   if (placement.width < AXIS_LABEL_MIN_WIDTH) return false;
   const { x, y } = depthLabelPos(group, placement);
+  if (y > placement.y + placement.height) return false;
   const width = Math.max(80, group.label.length * 7);
   return boundsIntersectAny(x, y - 12, x + width, y, rects);
 };
@@ -740,7 +766,7 @@ export const createMonolithPainter = (
     options,
     preparePlanRois(data),
     prepareAxesLines(data),
-    prepareDepthGroups(data),
+    data.visibleLayers.depth_label ? prepareDepthGroups(data.masks) : [],
   );
 
 const differenceKinds = new Set([

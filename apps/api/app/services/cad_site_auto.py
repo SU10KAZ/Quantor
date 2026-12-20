@@ -36,6 +36,12 @@ class Draft:
     text_checked: set[int]
     reused: int
     passport: cad_site_passport.Passport
+    view_sources: dict[str, bytes]
+
+
+def page_digest(page: MonolithPageFile) -> bytes:
+    """Снимок входа конкретной проекции, включая геометрию, сетку и масштаб."""
+    return hashlib.sha256(page.model_dump_json().encode()).digest()
 
 
 @dataclass(frozen=True)
@@ -73,7 +79,7 @@ class ProjectionCache:
         observed: dict[str, cad_mask_site._Axes] | None = None,
     ) -> tuple[CadSiteViewRead, cad_mask_site._Axes]:
         old = self.views.get(key)
-        source = hashlib.sha256(page.model_dump_json().encode()).digest()
+        source = page_digest(page)
         if old and old.reference == reference and old.page == source:
             self.reused += 1
             if observed is not None:
@@ -438,4 +444,11 @@ def build(
             scenes[grid] = scene
     cache.views = {k: cache.views[k] for s in scenes.values() for k in s.views}
     passport.reconcile([row for rows in groups.values() for row in rows], excluded)
-    return Draft(scenes, excluded, checked, cache.reused, passport)
+    return Draft(
+        scenes,
+        excluded,
+        checked,
+        cache.reused,
+        passport,
+        {k: v.page for k, v in cache.views.items()},
+    )

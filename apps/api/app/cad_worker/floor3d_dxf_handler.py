@@ -3,7 +3,7 @@
 Скрипт не импортируется: он работает подпроцессом интерпретатора движка (`-I`, пустое окружение,
 новая группа процессов, пределы времени и памяти) по CLI-контракту:
 
-    <python> -I run_floor3d_dxf.py --model --out
+    <python> -I -X utf8 run_floor3d_dxf.py --model --out
 
 Скрипт лежит рядом со скриптом конструкций (тот же каталог `cad_walls` в `CAD_GENERATORS_ROOT`
 репозитория движка), отдельной настройки пути нет. Код выхода 2 - ошибка входа, причина -
@@ -74,7 +74,8 @@ def _argv(settings: Settings, *, model: Path, out: Path) -> list[str]:
     runner = walls_runner.with_name(SCRIPT_NAME) if walls_runner is not None else None
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
         raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "скрипт выгрузки 3D DXF не настроен")
-    return [python, "-I", str(runner), "--model", str(model), "--out", str(out)]
+    # В режиме -I настройки окружения не действуют. JSON в канале читаем как UTF-8.
+    return [python, "-I", "-X", "utf8", str(runner), "--model", str(model), "--out", str(out)]
 
 
 async def _checked_input(session: AsyncSession, job: Job, settings: Settings) -> _Input:

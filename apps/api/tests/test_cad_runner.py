@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +33,16 @@ def runner() -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def test_worker_uses_attempt_home(runner: ModuleType, tmp_path: Path) -> None:
+    env = runner._subprocess_env(tmp_path)
+    assert env["HOME"] == str(tmp_path)
+    if os.name == "nt":
+        assert env["USERPROFILE"] == str(tmp_path)
+        assert env["SYSTEMROOT"] == os.environ["SYSTEMROOT"]
+    else:
+        assert "USERPROFILE" not in env
 
 
 def _params(**patch: Any) -> bytes:

@@ -449,15 +449,7 @@ def _consistent_network(grid: str, bases: dict[str, cad_mask_site._Axes]) -> boo
             return False
         offsets[key] = (dx, dy)
     network = cad_site_axes.audit(grid, bases, offsets)
-    return len(network.edges) == len(bases) * (len(bases) - 1) // 2 and all(
-        not edge.issues
-        and all(
-            abs(a - b) <= network.tolerance_mm
-            for direction in edge.directions.values()
-            for a, b in direction.spans_mm
-        )
-        for edge in network.edges
-    )
+    return network.complete(len(bases))
 
 
 def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
@@ -557,8 +549,7 @@ def _bind_plain_grids(document: MonolithPagesFile, passport: Passport) -> None:
             for n, ref in candidates.items():
                 if any(a.keys() != b.keys() for a, b in zip(basis, ref, strict=True)):
                     continue
-                network = cad_site_axes.audit(grid, {"local": basis, "ref": ref}, {"ref": (0, 0)})
-                if network.allows("local", "ref"):
+                if cad_site_axes.candidate_anchor(grid, basis, ref):
                     possible.setdefault(grid, []).append(n)
                 else:
                     conflicts.add(grid)

@@ -46,9 +46,13 @@ export function MaskAcceptance({
   return (
     <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap justify-between gap-2">
-        <Link prefetch={false} href={review.href} className="text-accent underline">
-          ← Приёмка КР
-        </Link>
+        {draft ? (
+          <span className="text-muted">Сохраните замечание или отмените ввод</span>
+        ) : (
+          <Link prefetch={false} href={review.href} className="text-accent underline">
+            ← Приёмка КР
+          </Link>
+        )}
         <span className="text-muted">
           Принято в томе: {review.accepted} из {review.total}
         </span>
@@ -222,11 +226,19 @@ export function MaskAcceptance({
                   >
                     Назад
                   </Button>
-                  <Button compact disabled={busy} onClick={() => onVisibleChange(!visible)}>
+                  <Button
+                    compact
+                    disabled={busy || (draft && sourcePreview)}
+                    onClick={() => onVisibleChange(!visible)}
+                  >
                     {visible ? 'Только PDF' : 'Вернуть обводку'}
                   </Button>
                 </div>
-                {focusId ? (
+                {ready && review.frameArea ? (
+                  <Button disabled={busy || draft} onClick={() => show(step)}>
+                    Вернуться к листу целиком
+                  </Button>
+                ) : focusId ? (
                   <Button disabled={busy || draft} onClick={() => show(step)}>
                     Вернуться к сверке слоя
                   </Button>

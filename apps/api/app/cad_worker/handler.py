@@ -116,12 +116,16 @@ async def _run(
     `memory_limit_mb` - предел адресного пространства процесса (RLIMIT_AS) для генераторов без
     собственного контроля памяти; runner движка следит за памятью сам и предела не получает.
     """
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    if sys.platform == "win32" and os.environ.get("SYSTEMROOT"):
+        # Без системного каталога на Windows не загружается Winsock при импорте asyncio.
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     process = await asyncio.create_subprocess_exec(
         *argv,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        env=env,
         start_new_session=True,
         preexec_fn=_memory_limiter(memory_limit_mb) if memory_limit_mb else None,
     )

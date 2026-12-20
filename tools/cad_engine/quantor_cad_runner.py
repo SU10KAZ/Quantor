@@ -591,6 +591,7 @@ def _subprocess_env(base_dir: Path, extra: dict[str, str] | None = None) -> dict
                 env[key] = val
         env["TEMP"] = str(base_dir)
         env["TMP"] = str(base_dir)
+        env["USERPROFILE"] = str(base_dir)
     if extra:
         env.update(extra)
     return env
@@ -1202,6 +1203,17 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(value, Path):
             setattr(args, name, value.absolute())
     handlers = {"verify": verify, "run": run, "fixture": fixture, "style": style}
+    if os.name == "nt" and args.command in {"run", "style"}:
+        # ezdxf использует expanduser(): на Windows HOME для него недостаточно.
+        old_profile = os.environ.get("USERPROFILE")
+        os.environ["USERPROFILE"] = str(args.work)
+        try:
+            return handlers[args.command](args)
+        finally:
+            if old_profile is None:
+                os.environ.pop("USERPROFILE", None)
+            else:
+                os.environ["USERPROFILE"] = old_profile
     return handlers[args.command](args)
 
 

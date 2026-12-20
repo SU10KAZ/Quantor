@@ -28,6 +28,7 @@ from app.services import (
     cad_site_auto,
     cad_site_passport,
     cad_slab_preview,
+    cad_stairs,
     cad_volume_assembly,
 )
 from app.services.cad_monolith_regions import SheetRegionContext, check_plan_masks
@@ -194,7 +195,9 @@ def test_plain_grid_checks_each_span_and_all_sheets(reverse: bool) -> None:
         axes.x_pt["2"] += 0.2
         axes.x_pt["3"] -= 0.2
     # Каждая ось в пределах 20 мм от опоры, но один пролёт короче на 40 мм.
-    assert not passport().plans[3].grids
+    disputed = passport()
+    assert all(not disputed.plans[i].grids for i in (3, 4))
+    assert disputed.intermediate("8", 5000, 7000) == [4]
     for axes in (pages[2].axes, pages[2].diagnostics.axis_checks[0].axes):
         assert axes
         axes.x_pt["3"] += 0.2
@@ -242,14 +245,22 @@ def test_multiple_columns_must_agree_and_never_share_a_row() -> None:
 
 
 def _volume(
-    floor: int, delta: float = 0, *, grid: str = "8", shift: float = 0
+    floor: int,
+    delta: float = 0,
+    *,
+    grid: str = "8",
+    shift: float = 0,
+    count: int = 1,
+    inner: float = 0,
 ) -> cad_volume_assembly.Volume:
-    page = _fresh(1, floor, 1)
+    page = _fresh(1, floor, count)
     _control_grid(page)
     region = page.diagnostics.region_candidates[0]
     for axes in (page.axes, region.axes, region.building_axes["8"]):
         assert axes
         axes.x_pt["8/4"] += delta
+        axes.x_pt["8/2"] += inner
+        axes.x_pt["8/3"] -= inner
         axes.x_pt = {grid + n[1:]: x + shift for n, x in axes.x_pt.items()}
         axes.y_pt = {grid + n[1:]: y for n, y in axes.y_pt.items()}
     region.building_axes = {grid: region.building_axes["8"]}
@@ -266,6 +277,27 @@ def _volume(
     draft = cad_site_auto.build(doc, revision.id, job, digest)
     assert preview and draft.scenes
     return cad_volume_assembly.Volume(job, preview, {1: page}, draft)
+
+
+@pytest.mark.parametrize("inner", [0.125, 0.126, 0.2, -0.2])
+def test_volume_checks_opposing_axis_errors_in_each_span(inner: float) -> None:
+    low, high = _volume(2), _volume(3, shift=2, inner=inner)
+    other = [_volume(f, grid="9") for f in (2, 3)]
+    for pair in ([low, high], [high, low]):
+        scenes, holds = cad_volume_assembly.assemble([*pair, *other])
+        if inner == 0.125:  # 100 мм/pt, ровно 25 мм допуска на пролёт.
+            assert not holds and [s.grid for s in scenes] == ["8", "9"]
+            assert scenes[0].levels[0].vertical_top_mm == 8800
+        else:
+            assert [s.grid for s in scenes] == ["9"] and set(holds) == {"8"}
+            assert "пролёты" in holds["8"]
+
+
+def test_volume_checks_span_between_two_non_reference_views() -> None:
+    # Оба пролёта отличаются от опорного на 20 мм, друг от друга на 40 мм.
+    volumes = [_volume(2), _volume(3, inner=0.1), _volume(4, inner=-0.1)]
+    scenes, holds = cad_volume_assembly.assemble(volumes)
+    assert not scenes and "пролёты" in holds["8"]
 
 
 def test_volume_projection_keeps_independent_grids_and_pdf_origins() -> None:
@@ -286,6 +318,68 @@ def test_volume_projection_keeps_independent_grids_and_pdf_origins() -> None:
     high.draft.scenes["8"].levels[0].thickness_mm = 250
     scenes, holds = cad_volume_assembly.assemble([low, high, *other])
     assert [s.grid for s in scenes] == ["9"] and set(holds) == {"8"}
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "floor",
+        "index",
+        "depth",
+        "excluded",
+        "digest",
+        "missing",
+        "page",
+        "source",
+        "hold",
+        "mark",
+        "title",
+        "origin",
+    ],
+)
+def test_volume_checks_local_source_before_reprojection(defect: str) -> None:
+    low, high = _volume(2), _volume(3)
+    assert low.preview
+    plan = low.draft.passport.plans[1]
+    if defect == "floor":
+        plan.floors = [4]
+    elif defect == "index":
+        low.draft.passport.grids["8"].plans[2] = [4]
+    elif defect == "depth":
+        plan.thickness_mm = [220]
+    elif defect == "mark":
+        plan.marks_mm = [3100]
+    elif defect == "title":
+        plan.title = "План 1 этажа на отм. +3,100"
+    elif defect == "origin":
+        low.preview.floors[0].level_source = "table"
+    elif defect == "excluded":
+        plan.excluded = "Конфликт паспорта"
+    elif defect == "digest":
+        low.preview.snapshot_sha256 = "0" * 64
+    elif defect == "missing":
+        low.pages.clear()
+    elif defect == "page":
+        low.pages[1].page = 3
+    elif defect == "source":
+        # Обе проекции согласны друг с другом, но контур исходного листа уже другой.
+        low.pages[1].elements[-1].polygons_pt[0][0][2][0] += 2
+    else:
+        low.preview.floors[0].contact_hold = "Нет контакта"
+    other = [_volume(f, grid="9") for f in (2, 3)]
+    scenes, holds = cad_volume_assembly.assemble([low, high, *other])
+    assert [s.grid for s in scenes] == ["9"] and set(holds) == {"8"}
+    assert low.preview.floors[0].vertical_top_mm is None
+
+
+def test_volume_checks_interior_floors_against_table_with_abbreviated_title() -> None:
+    low, high = _volume(2, count=3), _volume(5)
+    assert low.preview and low.draft.passport.plans[1].marks_mm == [6000, 12000]
+    scenes, holds = cad_volume_assembly.assemble([low, high])
+    assert not holds and [r.floor for r in scenes[0].levels] == [2, 3, 4, 5]
+    assert scenes[0].levels[2].vertical_top_mm == 14800
+    low.preview.floors[1].level_source = "plan"
+    assert not cad_volume_assembly.assemble([low, high])[0]
 
 
 def test_different_publications_can_have_the_same_local_page() -> None:
@@ -447,8 +541,7 @@ def test_preview_and_scene_hold_the_same_interval(cause: str) -> None:
     assert [r.vertical_top_mm for r in draft.scenes["8"].levels] == [5800, None, None]
 
 
-async def test_stair_uses_grid_rotation_and_linked_slab_tops(db_session: AsyncSession) -> None:
-    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+def _stair_page() -> MonolithPageFile:
     page = _fresh(1, 2, 2)
     page.elements.append(
         MonolithElementFile(
@@ -478,6 +571,52 @@ async def test_stair_uses_grid_rotation_and_linked_slab_tops(db_session: AsyncSe
         )
     )
     assert check_plan_masks(page, None)[0]
+    return page
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_stair_needs_its_own_run_and_review_zone(transpose: bool) -> None:
+    page = _stair_page()
+    diag = page.diagnostics
+    pair = diag.stair_pairs[0]
+    zone = diag.opening_reviews[0]
+    run = page.elements[-1]
+    ring = run.polygons_pt[0][0]
+    if transpose:
+        pair.axis = 0
+        zone.ring_pt = [(y, x) for x, y in zone.ring_pt]
+        for point in ring:
+            point.reverse()
+    assert cad_stairs._bound_pairs(page) == [pair]
+    zone.stair_hold = "count"
+    assert not cad_stairs._bound_pairs(page)
+    zone.stair_hold = None
+    diag.opening_reviews.append(zone.model_copy())
+    assert not cad_stairs._bound_pairs(page)
+    diag.opening_reviews.pop()
+    run.details["view"] = "2.1"
+    assert not cad_stairs._bound_pairs(page)
+    run.details["view"] = "1.1"
+    other = run.model_copy(deep=True)
+    other.id = "nearby"
+    page.elements.append(other)
+    assert not cad_stairs._bound_pairs(page)
+    for point in other.polygons_pt[0][0]:
+        point[1 - pair.axis] += 5
+    assert cad_stairs._bound_pairs(page) == [pair]
+    run.details["vertical_overlap"] = True
+    assert not cad_stairs._bound_pairs(page)
+    run.details["vertical_overlap"] = False
+    # Конец исходного ряда между ступенями; поперечные границы совпадают.
+    for point in ring:
+        if point[pair.axis] == 57:
+            point[pair.axis] = 56
+    assert not cad_stairs._bound_pairs(page)
+
+
+async def test_stair_uses_grid_rotation_and_linked_slab_tops(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    page = _stair_page()
     doc = _document(page)
     revision = DocumentRevision(
         id=uuid4(), document_id=uuid4(), source_filename="p.pdf", source_sha256="b" * 64

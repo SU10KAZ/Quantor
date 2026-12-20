@@ -6,7 +6,9 @@ import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { reviewSteps } from '@/lib/cad/manual-mask-review';
 import { maskLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 
+import { ORIGINAL_STROKE, PREVIEW_STROKE } from './mask-comparison';
 import { MaskAcceptance } from './MaskAcceptance';
+import { MaskDepthReview } from './MaskDepthReview';
 import { MaskReviewQueue } from './MaskReviewQueue';
 import type { IWorkspaceCadMonolith } from './types';
 
@@ -38,8 +40,11 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
   focusId,
   onFocusMask,
   onFitMask,
+  review,
+  sourcePreview,
 }) => {
   if (!sheet.has_masks && !sheet.has_axes && !sheet.has_plan_region) return null;
+  const draft = review?.drawing || !!review?.draft;
   const shownLayers = MONOLITH_LAYERS.filter(({ key }) => layerCounts[key] > 0);
   return (
     <section
@@ -51,6 +56,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
           <input
             type="checkbox"
             checked={visible}
+            disabled={draft && sourcePreview}
             onChange={(event) => onVisibleChange(event.target.checked)}
             className="accent-accent"
           />
@@ -75,6 +81,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
           <span className="text-muted [overflow-wrap:anywhere]">Выделен контур {focusId}</span>
           <Button
             compact
+            disabled={draft}
             onClick={() => {
               onFocusMask?.('');
               onFitMask?.('');
@@ -94,6 +101,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
               <input
                 type="checkbox"
                 checked={layers[key]}
+                disabled={draft}
                 onChange={() => onToggleLayer(key)}
                 className="accent-accent"
               />
@@ -201,8 +209,31 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
           Показать маску КР
         </Button>
       )}
+      {snapshot &&
+      visible &&
+      masks?.depth_groups?.length &&
+      props.onFitDepth &&
+      (review?.step == null || step?.layers.includes('depth_label')) &&
+      review?.snapshotId &&
+      !masksError &&
+      !jobActive &&
+      !updating &&
+      !sourcePreview &&
+      !review?.drawing &&
+      !review?.draft ? (
+        <MaskDepthReview
+          key={`${sheet.id}:${sheet.updated_at}:${review?.step}`}
+          groups={masks.depth_groups}
+          selected={props.depthIndex}
+          conflict={masks.depth_conflict}
+          locate={props.onFitDepth}
+        />
+      ) : null}
       {snapshot && visible && queueMasks && queueMasks.elements.length > 0 && (
-        <div className="grid min-w-0 gap-[var(--s-3)]">
+        <fieldset
+          disabled={review?.drawing || !!review?.draft}
+          className="grid min-w-0 gap-[var(--s-3)] disabled:opacity-60"
+        >
           <strong>Проверка контуров</strong>
           <MaskReviewQueue
             key={`${sheet.id}:${latestJob.job_id}:${review?.step}`}
@@ -213,22 +244,49 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
             onFitMask={onFitMask}
           />
           {onSourcePreview && (
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={!!sourcePreview}
-                onChange={(event) => onSourcePreview(event.target.checked)}
-              />
-              Примерить контур по рёбрам PDF
-            </label>
+            <div className="grid min-w-0 gap-2 rounded border border-border bg-surface p-2">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={!!sourcePreview}
+                  onChange={(event) => onSourcePreview(event.target.checked)}
+                />
+                Примерить контур по рёбрам PDF
+              </label>
+              {sourcePreview && (
+                <>
+                  <div className="grid gap-1" aria-live="polite">
+                    <span className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="w-7 border-t-2 border-dashed"
+                        style={{ borderColor: ORIGINAL_STROKE }}
+                      />
+                      Исходная маска · пунктир
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="w-7 border-t-2"
+                        style={{ borderColor: PREVIEW_STROKE }}
+                      />
+                      По рёбрам PDF · сплошная
+                    </span>
+                  </div>
+                  <p className="text-muted">
+                    Примерка не сохранена. Привязка доступна по рёбрам PDF.
+                    {review?.drawing || review?.draft
+                      ? ' Сначала завершите или отмените замечание.'
+                      : ' Для приёмки вернитесь к исходной маске.'}
+                  </p>
+                  <Button compact onClick={() => onSourcePreview(false)}>
+                    Вернуть исходный контур
+                  </Button>
+                </>
+              )}
+            </div>
           )}
-          {sourcePreview && (
-            <p className="text-warning">
-              Предпросмотр. Для правки доступна привязка к рёбрам PDF. Для приёмки вернитесь к
-              исходной маске.
-            </p>
-          )}
-        </div>
+        </fieldset>
       )}
       {masksLoading && (
         <p className="m-0 text-micro text-muted" role="status">

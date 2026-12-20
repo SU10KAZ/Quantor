@@ -24,10 +24,11 @@ const field =
 const groupKey = (el: CadMonolithMaskElementRead) =>
   maskLayer(el) === 'vertical_review' ? 'vertical_review' : el.element_class;
 
-export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, onFitMask }: Props) {
-  const [filter, setFilter] = useState('');
-  const [sampleId, setSampleId] = useState('');
-  const groups = useMemo(() => maskReviewGroups(masks), [masks]);
+function queueOptions(
+  groups: ReturnType<typeof maskReviewGroups>,
+  filter: string,
+  sampleId: string,
+) {
   const ordered = groups.flatMap(({ typical, exceptions }) => [...typical, ...exceptions]);
   const classes = new Map<string, number>();
   for (const {
@@ -45,18 +46,64 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
     if (key === 'checks') return checks;
     return key ? ordered.filter(({ item }) => groupKey(item.el) === key) : ordered;
   };
-  const visible = byClass(filter);
+  const subset = byClass(filter);
+  // После обновления листа выбранной группы может уже не быть.
+  const activeFilter = subset.length ? filter : '';
+  const visible = activeFilter ? subset : ordered;
   const causes = groups.filter(
     (g) =>
       g.sample.priority !== 6 &&
-      (!filter ||
-        (filter === 'gaps'
+      (!activeFilter ||
+        (activeFilter === 'gaps'
           ? hasLocalGap(g.sample.item.el)
-          : groupKey(g.sample.item.el) === filter)),
+          : groupKey(g.sample.item.el) === activeFilter)),
   );
-  const group = causes.find((g) => g.sample.item.el.id === sampleId);
+  const group = causes.find((g) => filter === activeFilter && g.sample.item.el.id === sampleId);
   const entries = group ? [...group.typical, ...group.exceptions] : visible;
   const items = entries.map(({ item }) => item.el);
+  const filters = canFilter && (
+    <>
+      <option value="">Все группы ({ordered.length})</option>
+      {Array.from(classes, ([key, count]) => (
+        <option key={key} value={key}>
+          {labelForClass(key)} ({count})
+        </option>
+      ))}
+      {gaps.length > 0 && <option value="gaps">Зазоры у капителей ({gaps.length})</option>}
+      {checks.length > 0 && <option value="checks">Выборочная сверка ({checks.length})</option>}
+    </>
+  );
+  const causeOptions =
+    visible.length > 1 &&
+    causes.map(({ sample, typical, exceptions }) => (
+      <option key={sample.item.el.id} value={sample.item.el.id}>
+        {sample.cause} · {sample.item.place ?? 'оси не определены'} · {sample.item.el.id} ·
+        повторов: {typical.length - 1} · исключений: {exceptions.length}
+      </option>
+    ));
+  const maskOptions = entries.map(({ item: { el, detail, place }, cause }, index) => (
+    <option key={el.id} value={el.id}>
+      {group &&
+        (index === 0
+          ? 'Образец · '
+          : index >= group.typical.length
+            ? 'Исключение · '
+            : 'Повтор · ')}
+      {[cause, groupKey(el) === 'vertical_review' && place, el.id, detail]
+        .filter(Boolean)
+        .join(' · ')}
+    </option>
+  ));
+  return { filters, activeFilter, byClass, causeOptions, group, entries, items, maskOptions };
+}
+
+export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, onFitMask }: Props) {
+  const [filter, setFilter] = useState('');
+  const [sampleId, setSampleId] = useState('');
+  const groups = useMemo(() => maskReviewGroups(masks), [masks]);
+  // При переходе между контурами меняется выбор, состав списков остаётся прежним.
+  const { filters, activeFilter, byClass, causeOptions, group, entries, items, maskOptions } =
+    useMemo(() => queueOptions(groups, filter, sampleId), [groups, filter, sampleId]);
   const firstItem = items[0];
   const at = items.findIndex((el) => el.id === focusId);
   const selected = items[at];
@@ -72,11 +119,11 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       {masks.scale_confirmed === false && (
         <span className="text-warning">Сначала проверьте масштаб по видам.</span>
       )}
-      {canFilter && (
+      {filters && (
         <select
           aria-label="Группа масок"
           className={field}
-          value={filter}
+          value={activeFilter}
           onChange={(event) => {
             const key = event.target.value;
             setFilter(key);
@@ -84,17 +131,10 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
             choose(key ? (byClass(key)[0]?.item.el.id ?? '') : '');
           }}
         >
-          <option value="">Все группы ({masks.elements.length})</option>
-          {Array.from(classes, ([key, count]) => (
-            <option key={key} value={key}>
-              {labelForClass(key)} ({count})
-            </option>
-          ))}
-          {gaps.length > 0 && <option value="gaps">Зазоры у капителей ({gaps.length})</option>}
-          {checks.length > 0 && <option value="checks">Выборочная сверка ({checks.length})</option>}
+          {filters}
         </select>
       )}
-      {visible.length > 1 && !!causes.length && (
+      {causeOptions && !!causeOptions.length && (
         <select
           aria-label="Причина и узел"
           className={field}
@@ -104,13 +144,8 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
             choose(e.target.value);
           }}
         >
-          <option value="">Все причины по приоритету ({causes.length})</option>
-          {causes.map(({ sample, typical, exceptions }) => (
-            <option key={sample.item.el.id} value={sample.item.el.id}>
-              {sample.cause} · {sample.item.place ?? 'оси не определены'} · {sample.item.el.id} ·
-              повторов: {typical.length - 1} · исключений: {exceptions.length}
-            </option>
-          ))}
+          <option value="">Все причины по приоритету ({causeOptions.length})</option>
+          {causeOptions}
         </select>
       )}
       {group && items.length > 1 && (
@@ -127,17 +162,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
           onChange={(event) => choose(event.target.value)}
         >
           <option value="">Выберите контур</option>
-          {entries.map(({ item: { el, detail }, cause }, index) => (
-            <option key={el.id} value={el.id}>
-              {group &&
-                (index === 0
-                  ? 'Образец · '
-                  : index >= group.typical.length
-                    ? 'Исключение · '
-                    : 'Повтор · ')}
-              {[cause, el.id, detail].filter(Boolean).join(' · ')}
-            </option>
-          ))}
+          {maskOptions}
         </select>
       )}
       {items.length === 1 && firstItem && (

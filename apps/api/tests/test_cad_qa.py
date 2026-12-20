@@ -766,6 +766,20 @@ async def test_flag_off_closes_the_routes(
         assert response.json()["detail"]["code"] == "FEATURE_DISABLED"
 
 
+async def test_runner_can_load_asyncio_without_receiving_operator_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("QUANTOR_TEST_PRIVATE", "operator")
+    script = (
+        "import asyncio, os; "
+        "assert 'QUANTOR_TEST_PRIVATE' not in os.environ; "
+        "assert 'USERPROFILE' not in os.environ; "
+        "assert os.name != 'nt' or os.environ['SYSTEMROOT']"
+    )
+    code, output = await cad_handler._run([sys.executable, "-I", "-c", script], 10.0)
+    assert code == 0, output
+
+
 async def test_runner_timeout_terminates_descendants(tmp_path: Path) -> None:
     pid_file = tmp_path / "child.pid"
     script = (

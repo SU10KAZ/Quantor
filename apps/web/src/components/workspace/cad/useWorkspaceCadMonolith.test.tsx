@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { cadMonolithSheetsKey } from '@/lib/cad/monolith-queries';
 import { Camera } from '@/lib/viewer/camera';
 
+import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
 import { MaskAcceptance } from './MaskAcceptance';
 import { MaskFramePopover } from './MaskFramePopover';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
@@ -20,6 +21,7 @@ vi.mock('@quantor/api-client', () => ({
 
 it('примерка не заменяет маску, отключает приёмку и связывает замечание с опубликованным срезом', async () => {
   const client = new QueryClient();
+  const onFit = vi.fn();
   const sheet = {
     page_index: 1,
     has_masks: true,
@@ -81,7 +83,7 @@ it('примерка не заменяет маску, отключает при
         pageIndex: 0,
         load: true,
         onOpenPage: vi.fn(),
-        onFit: vi.fn(),
+        onFit,
       }),
     {
       wrapper: ({ children }: { children: ReactNode }) => (
@@ -92,6 +94,8 @@ it('примерка не заменяет маску, отключает при
   await waitFor(() => expect(result.current.side?.masks?.elements).toHaveLength(1));
   act(() => result.current.side?.onFocusMask?.('m'));
   act(() => result.current.side?.onSourcePreview?.(true));
+  const toggle = result.current.side?.onSourcePreview;
+  expect(result.current.paintData?.original).toBe(result.current.side?.masks?.elements[0]);
   expect(result.current.paintData?.masks.elements[0]?.polygons_pt).toEqual([[source]]);
   expect(result.current.side?.masks?.elements[0]?.polygons_pt).toEqual([[original]]);
   expect(result.current.sourceSnap?.points[0]).toEqual([0.2, 0.1]);
@@ -100,6 +104,16 @@ it('примерка не заменяет маску, отключает при
   expect(api.update).not.toHaveBeenCalled();
   act(() => result.current.side?.review?.startFrame());
   act(() => result.current.side?.review?.drawFrame([0.1, 0.1, 0.5, 0.5]));
+  act(() => {
+    toggle?.(false);
+    result.current.side?.onFocusMask?.('');
+    result.current.side?.onFitMask?.('');
+    result.current.side?.onToggleLayer('review');
+    result.current.side?.onVisibleChange(false);
+  });
+  expect(result.current.side?.sourcePreview).toBe(true);
+  expect(result.current.side?.focusId).toBe('m');
+  expect(onFit).not.toHaveBeenCalled();
   api.sheets.mockResolvedValue({
     data: {
       revision_id: 'r',
@@ -130,6 +144,8 @@ it('примерка не заменяет маску, отключает при
   expect(result.current.paintData?.masks.elements[0]?.polygons_pt).toEqual([[original]]);
   act(() => result.current.side?.review?.saveFrame('Сместить грань'));
   act(() => result.current.side?.review?.frameIssue?.recheck?.());
+  act(() => toggle?.(true));
+  expect(result.current.paintData?.original).toBeUndefined();
   expect(api.update).toHaveBeenCalledOnce();
   api.update.mockResolvedValueOnce({
     data: { ...sheet, revision_id: 'r', mask_status: 'needs_review', updated_at: 'v3' },
@@ -154,6 +170,155 @@ it('примерка не заменяет маску, отключает при
       },
     }),
   );
+});
+
+it('сравнивает на одном листе, сохраняет выбор при возврате и защищает черновик при перепубликации', async () => {
+  const client = new QueryClient();
+  const onFit = vi.fn();
+  const camera = new Camera();
+  const report = {
+    revision_id: 'r',
+    latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded', page_indexes: null },
+    published_job_id: 'j',
+    sheets: [
+      {
+        id: 's',
+        revision_id: 'r',
+        page_index: 1,
+        updated_at: 'v1',
+        mask_status: 'ready',
+        has_masks: true,
+        counts: { slab: 2 },
+        qa_notes: [],
+      },
+    ],
+  };
+  const original = [
+    [20, 10],
+    [50, 10],
+    [50, 30],
+    [20, 30],
+  ];
+  const proof = {
+    schema: 'cad_monolith.primitive_review.v1',
+    ambiguous: 0,
+    edge_match: true,
+    source_ring_pt: [
+      [10, 10],
+      [50, 10],
+      [50, 30],
+      [10, 30],
+    ],
+    edge_count: 4,
+    edges: original.map((_, side) => ({ side, primitive: `1:10:0:${side}` })),
+  };
+  api.sheets.mockResolvedValue({ data: report });
+  api.masks.mockResolvedValue({
+    data: {
+      revision_id: 'r',
+      page_index: 1,
+      page_size_pt: [100, 100],
+      rotation: 0,
+      elements: ['a', 'b'].map((id) => ({
+        id,
+        element_class: 'slab',
+        polygons_pt: [[original]],
+        details: { primitive_review: { ...proof, ambiguous: id === 'a' ? 0 : 1 } },
+      })),
+    },
+  });
+  api.update.mockReset();
+  function Panel() {
+    const { side, paintData, sourceSnap } = useWorkspaceCadMonolith({
+      projectId: 'p',
+      revisionId: 'r',
+      pageIndex: 0,
+      load: true,
+      onOpenPage: vi.fn(),
+      onFit,
+    });
+    const review = side?.review;
+    return side && review ? (
+      <>
+        <CadMonolithPanel {...side} />
+        <CadMonolithLayers {...side} />
+        <output data-testid="canvas">
+          {JSON.stringify([
+            paintData?.original?.id,
+            paintData?.masks.elements[0]?.polygons_pt,
+            sourceSnap?.selected,
+          ])}
+        </output>
+        {review.drawing && (
+          <button onClick={() => review.drawFrame([0.1, 0.1, 0.5, 0.5])}>Рамка</button>
+        )}
+        {review.draft && (
+          <MaskFramePopover
+            camera={camera}
+            page={{ width: 100, height: 100 }}
+            rect={review.draft}
+            number={1}
+            busy={side.updating}
+            error={side.updateError}
+            issue={review.frameIssue}
+            onSave={review.saveFrame}
+            onCancel={review.cancelFrame}
+          />
+        )}
+      </>
+    ) : null;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Panel />
+    </QueryClientProvider>,
+  );
+  const selection = await screen.findByLabelText('Выделить одну маску');
+  fireEvent.change(selection, { target: { value: 'a' } });
+  const toggle = screen.getByLabelText('Примерить контур по рёбрам PDF');
+  const before = screen.getByTestId('canvas').textContent;
+  fireEvent.click(toggle);
+  expect(screen.getByText('Исходная маска · пунктир')).toBeVisible();
+  expect(screen.getByText('По рёбрам PDF · сплошная')).toBeVisible();
+  expect(screen.getByTestId('canvas').textContent).toBe(
+    JSON.stringify(['a', [[proof.source_ring_pt]], { snapshot_id: 'j', mask_id: 'a' }]),
+  );
+  fireEvent.click(screen.getByText('К контуру'));
+  expect(onFit).toHaveBeenLastCalledWith({
+    x: 0.1 - 0.16,
+    y: 0.1 - 0.16,
+    width: 0.4 + 0.32,
+    height: 0.3 - 0.1 + 0.32,
+  });
+  fireEvent.click(screen.getByText('Вернуть исходный контур'));
+  expect(selection).toHaveValue('a');
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByTestId('canvas').textContent).toBe(before);
+  expect(onFit).toHaveBeenCalledTimes(2);
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByLabelText('Следующая маска'));
+  expect(selection).toHaveValue('b');
+  expect(screen.queryByLabelText('Примерить контур по рёбрам PDF')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Предыдущая маска'));
+  expect(screen.getByTestId('canvas').textContent).toBe(before);
+  fireEvent.click(screen.getByLabelText('Примерить контур по рёбрам PDF'));
+  fireEvent.click(screen.getByText('Отметить на PDF'));
+  expect(screen.getByText('Вернуть исходный контур')).toBeDisabled();
+  fireEvent.click(screen.getByText('Рамка'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Проверить грань' } });
+  expect(screen.getByLabelText('Примерить контур по рёбрам PDF')).toBeDisabled();
+  expect(screen.getByLabelText('Следующая маска')).toBeDisabled();
+  expect(screen.getByLabelText('Маска КР')).toBeDisabled();
+  for (const button of screen.getAllByText('Весь лист')) expect(button).toBeDisabled();
+  act(() => {
+    client.setQueryData(cadMonolithSheetsKey('p', 'r'), { ...report, published_job_id: 'new' });
+  });
+  await screen.findByText('Перепроверить на PDF');
+  expect(screen.getByRole('textbox')).toHaveValue('Проверить грань');
+  expect(screen.queryByText('Вернуть исходный контур')).toBeNull();
+  expect(screen.getByTestId('canvas').textContent).toBe(before);
+  expect(api.update).not.toHaveBeenCalled();
+  camera.dispose();
 });
 
 it('показывает слои, ждёт решения сервера и переходит к следующей готовой маске тома', async () => {
@@ -458,6 +623,32 @@ it('обходит открытые рамки по номерам списка,
   expect(api.update).not.toHaveBeenCalled();
 });
 
+it.each([false, true])(
+  'возвращает от рамки к листу перед приёмкой (закрыта: %s)',
+  async (resolved) => {
+    const { report, sheet, publish, onFit } = await mountReviewPanel();
+    const marked = {
+      ...sheet,
+      review_frames: [{ comment: 'Уточнить край', resolved, bbox_norm: [0, 0, 0.25, 0.25] }],
+    };
+    publish({ ...report, sheets: [marked] });
+    const jump = await screen.findByRole('button', { name: /Уточнить край/ });
+    fireEvent.click(jump);
+    fireEvent.click(screen.getByText('Начать со сверки осей'));
+    expect(onFit).toHaveBeenLastCalledWith(null);
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByText('Сверено · далее →'));
+    expect(screen.getByText('Принять весь лист')).toBeEnabled();
+    fireEvent.click(jump);
+    expect(onFit).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 0.25, height: 0.25 });
+    expect(screen.queryByText('Принять весь лист')).toBeNull();
+    fireEvent.click(screen.getByText('Вернуться к листу целиком'));
+    expect(onFit).toHaveBeenLastCalledWith(null);
+    expect(screen.getByText('Принять весь лист')).toBeEnabled();
+    expect(screen.queryByRole('button', { current: true })).toBeNull();
+    expect(api.update).not.toHaveBeenCalled();
+  },
+);
+
 it('повторная сверка: смена листа, версии или публикации сбрасывает выбор без перехода и записи', async () => {
   const { report, sheet, publish, navigate, onFit } = await mountReviewPanel();
   const marked = {
@@ -668,8 +859,11 @@ it.each([
   expect(api.update).toHaveBeenCalledOnce();
 });
 
-it('учитывает depth_groups в счётчике слоя depth_label', async () => {
+it('приближает марку со всеми отметками и номерами без повторного поворота или смены статуса', async () => {
   const client = new QueryClient();
+  const onFit = vi.fn();
+  const onOpenPlan = vi.fn();
+  api.update.mockClear();
   const sheet = {
     id: 's',
     revision_id: 'r',
@@ -683,7 +877,12 @@ it('учитывает depth_groups в счётчике слоя depth_label', a
   api.sheets.mockResolvedValue({
     data: {
       revision_id: 'r',
-      latest_job: { stage_mode: 'auto_masks', job_id: 'j', status: 'succeeded' },
+      latest_job: {
+        stage_mode: 'auto_masks',
+        job_id: 'j',
+        status: 'succeeded',
+        page_indexes: null,
+      },
       sheets: [sheet],
     },
   });
@@ -691,24 +890,52 @@ it('учитывает depth_groups в счётчике слоя depth_label', a
     data: {
       revision_id: 'r',
       page_index: 1,
+      page_size_pt: [200, 100],
+      rotation: 90,
       elements: [{ id: 'p', element_class: 'slab', polygons_pt: [] }],
       depth_groups: [
-        { bounds_pt: [10, 10, 20, 20], thickness_mm: 200, owners: ['slab'], rows: [], nearby: [] },
-        { bounds_pt: [30, 10, 40, 20], thickness_mm: 250, owners: ['slab'], rows: [], nearby: [] },
+        { bounds_pt: [10, 10, 20, 20], thickness_mm: 200, owners: [], rows: [], nearby: [] },
+        {
+          bounds_pt: [75, 65, 100, 75],
+          thickness_mm: 250,
+          owners: ['s1', 's2'],
+          rows: [
+            { top_mm: 0, bounds_pt: [70, 40, 100, 50], labels: [[1, [25, 40, 65, 50]]] },
+            {
+              top_mm: 3300,
+              bounds_pt: [70, 25, 100, 35],
+              labels: [
+                [2, [50, 25, 65, 35]],
+                [3, [52, 25, 66, 35]],
+              ],
+            },
+          ],
+          nearby: [
+            { top_mm: 0, bounds_pt: [70, 40, 100, 50] },
+            { top_mm: -120, bounds_pt: [100, 50, 150, 60] },
+          ],
+        },
       ],
       depth_conflict: true,
     },
   });
   function Probe() {
-    const { side } = useWorkspaceCadMonolith({
+    const { side, paintData } = useWorkspaceCadMonolith({
       projectId: 'p',
       revisionId: 'r',
       pageIndex: 0,
       load: true,
       onOpenPage: vi.fn(),
-      onFit: vi.fn(),
+      onOpenPlan,
+      onFit,
     });
-    return side ? <output data-testid="depth-count">{side.layerCounts.depth_label}</output> : null;
+    return side ? (
+      <>
+        <output data-testid="depth-count">{side.layerCounts.depth_label}</output>
+        <output data-testid="marks">{String(paintData?.visibleLayers.depth_label)}</output>
+        <CadMonolithPanel {...side} />
+      </>
+    ) : null;
   }
   render(
     <QueryClientProvider client={client}>
@@ -716,4 +943,32 @@ it('учитывает depth_groups в счётчике слоя depth_label', a
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.getByTestId('depth-count')).toHaveTextContent('2'));
+  expect(screen.getByTestId('marks')).toHaveTextContent('false');
+  fireEvent.click(screen.getByText('Толщина и отметки (2) · есть расхождения'));
+  expect(screen.getByRole('button', { name: /№1 · 200 мм/ })).toHaveTextContent(
+    'контур не определён',
+  );
+  expect(screen.getByText('Отметка не найдена')).toBeVisible();
+  const second = screen.getByRole('button', { name: /№2 · 250 мм/ });
+  expect(second).toHaveTextContent('несколько контуров: s1, s2');
+  expect(second).toHaveTextContent('Этаж 1 · 0.000');
+  expect(second).toHaveTextContent('Номера рядом: 2, 3 · +3.300');
+  expect(screen.getByText('Рядом без привязки: -0.120')).toBeVisible();
+  fireEvent.click(second);
+  expect(onFit).toHaveBeenCalledWith({ x: 0.125, y: 0.25, width: 0.625, height: 0.5 });
+  expect(onOpenPlan).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('marks')).toHaveTextContent('true');
+  fireEvent.click(screen.getByText('Начать со сверки осей'));
+  expect(onFit).toHaveBeenLastCalledWith(null);
+  expect(screen.queryByText(/Толщина и отметки/)).toBeNull();
+  fireEvent.click(screen.getByText('Сверено · далее →'));
+  expect(screen.getByText(/Толщина и отметки/)).toBeVisible();
+  fireEvent.click(screen.getByText('Отметить на PDF'));
+  expect(screen.queryByText(/Толщина и отметки/)).toBeNull();
+  expect(screen.getByText('Показать контур')).toBeDisabled();
+  expect(screen.queryByRole('link', { name: /Приёмка КР/ })).toBeNull();
+  fireEvent.click(screen.getByText('Отмена · Esc'));
+  expect(screen.getByText('Показать контур')).toBeEnabled();
+  expect(screen.getByRole('link', { name: /Приёмка КР/ })).toBeVisible();
+  expect(api.update).not.toHaveBeenCalled();
 });

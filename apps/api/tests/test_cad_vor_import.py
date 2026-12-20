@@ -16,13 +16,13 @@ from openpyxl import Workbook
 from app.services import cad_vor_import as vor
 from app.services.cad_vor_import import VorParseError
 
-HEADER = ["№ п/п", "Наименование работ", "Ед. изм.", "Кол-во"]
+HEADER: list[object] = ["№ п/п", "Наименование работ", "Ед. изм.", "Кол-во"]
 
 
 def workbook_bytes(sheets: dict[str, list[list[object]]], *, hidden: tuple[str, ...] = ()) -> bytes:
     """Книга Excel из строк листов; `hidden` - имена скрытых листов."""
     book = Workbook()
-    book.remove(book.active)
+    book.remove(book.worksheets[0])
     for title, rows in sheets.items():
         sheet = book.create_sheet(title)
         for row in rows:
@@ -159,6 +159,8 @@ def test_thickness_hint(text: str, expected: int | None) -> None:
 @pytest.mark.parametrize(
     "text",
     ["1" * 32_000, "1х" * 16_000, "1х " * 11_000, "1 " * 16_000, "1х" + " " * 32_000],
+    # Полный текст примера в PYTEST_CURRENT_TEST превышает лимит Windows.
+    ids=["digits", "dimensions", "spaced-dimensions", "spaced-digits", "trailing-spaces"],
 )
 def test_thickness_hint_is_not_redos_prone(text: str) -> None:
     started = time.perf_counter()
