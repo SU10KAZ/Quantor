@@ -4676,6 +4676,158 @@ export type CadFloorTrialRead = {
 };
 
 /**
+ * CadFrameEdge
+ */
+export type CadFrameEdge = {
+    /**
+     * Check
+     */
+    check: 'geometry-verified';
+    /**
+     * Frame
+     */
+    frame: [
+        Coordinate,
+        Coordinate,
+        Coordinate,
+        Coordinate
+    ];
+    index: Index;
+    /**
+     * Kind
+     */
+    kind: 'slab' | 'foundation';
+    maskId: MaskId;
+    original: Polygon;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Pdf
+     */
+    pdf: string;
+    /**
+     * Publication
+     */
+    publication: string;
+    /**
+     * Revision
+     */
+    revision: string;
+    /**
+     * Rotation
+     */
+    rotation: 0 | 90 | 180 | 270;
+    /**
+     * Schema
+     */
+    schema: 'review.geometry.v1';
+    size: Point;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Updatedat
+     */
+    updatedAt: string;
+    variant: Polygon;
+};
+
+/**
+ * CadFrameHold
+ */
+export type CadFrameHold = {
+    index: Index;
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
+ * CadFrameHole
+ */
+export type CadFrameHole = {
+    /**
+     * Check
+     */
+    check: 'geometry-verified';
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Frame
+     */
+    frame: [
+        Coordinate,
+        Coordinate,
+        Coordinate,
+        Coordinate
+    ];
+    index: Index;
+    /**
+     * Kind
+     */
+    kind: 'slab_hole';
+    maskId: MaskId;
+    original: Polygon;
+    owner: CadFrameOwner;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Pdf
+     */
+    pdf: string;
+    /**
+     * Publication
+     */
+    publication: string;
+    /**
+     * Revision
+     */
+    revision: string;
+    /**
+     * Risks
+     */
+    risks: Array<'ink' | 'seam'>;
+    /**
+     * Rotation
+     */
+    rotation: 0 | 90 | 180 | 270;
+    /**
+     * Schema
+     */
+    schema: 'review.hole.v1';
+    size: Point;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Updatedat
+     */
+    updatedAt: string;
+    variant: Polygon;
+};
+
+/**
+ * CadFrameOwner
+ */
+export type CadFrameOwner = {
+    id: MaskId;
+    original: Polygon;
+    /**
+     * Ring
+     */
+    ring: number;
+};
+
+/**
  * CadFrameRead
  *
  * Кадр координат DXF (мм) -> PDF (pt от левого верхнего угла страницы).
@@ -4707,6 +4859,60 @@ export type CadFrameRead = {
      * Units
      */
     units: string | null;
+};
+
+/**
+ * CadFrameReviewCreate
+ */
+export type CadFrameReviewCreate = {
+    /**
+     * Expected Updated At
+     */
+    expected_updated_at: string;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+};
+
+/**
+ * CadFrameReviewRead
+ */
+export type CadFrameReviewRead = {
+    /**
+     * Entries
+     */
+    entries: Array<CadFrameTrial>;
+    /**
+     * Holds
+     */
+    holds: Array<CadFrameHold>;
+    /**
+     * Status
+     */
+    status: 'unavailable' | 'idle' | 'queued' | 'running' | 'failed' | 'ready';
+};
+
+/**
+ * CadFrameTrial
+ */
+export type CadFrameTrial = {
+    /**
+     * Accepted
+     */
+    accepted: false;
+    /**
+     * Proposal
+     */
+    proposal: ({
+        schema: 'review.geometry.v1';
+    } & CadFrameEdge) | ({
+        schema: 'review.hole.v1';
+    } & CadFrameHole);
+    /**
+     * Review Only
+     */
+    review_only: true;
 };
 
 /**
@@ -24845,6 +25051,21 @@ export type WorkerRead = {
  */
 export type WorkspaceStatus = 'active' | 'suspended';
 
+export type Coordinate = number;
+
+export type Index = number;
+
+export type MaskId = string;
+
+export type Point = [
+    Coordinate,
+    Coordinate
+];
+
+export type Polygon = Array<Ring>;
+
+export type Ring = Array<Point>;
+
 /**
  * PasswordLoginRequest
  *
@@ -24880,6 +25101,15 @@ export type RegisterRequestWritable = {
      */
     password: string;
 };
+
+export type PointWritable = [
+    Coordinate,
+    Coordinate
+];
+
+export type PolygonWritable = Array<RingWritable>;
+
+export type RingWritable = Array<PointWritable>;
 
 export type ListAiPromptsData = {
     body?: never;
@@ -32709,6 +32939,82 @@ export type UpdateCadMonolithSheetResponses = {
 };
 
 export type UpdateCadMonolithSheetResponse = UpdateCadMonolithSheetResponses[keyof UpdateCadMonolithSheetResponses];
+
+export type ReadCadFrameReviewData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith/sheets/{page_index}/frame-review';
+};
+
+export type ReadCadFrameReviewErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadFrameReviewError = ReadCadFrameReviewErrors[keyof ReadCadFrameReviewErrors];
+
+export type ReadCadFrameReviewResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadFrameReviewRead;
+};
+
+export type ReadCadFrameReviewResponse = ReadCadFrameReviewResponses[keyof ReadCadFrameReviewResponses];
+
+export type CreateCadFrameReviewData = {
+    body: CadFrameReviewCreate;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith/sheets/{page_index}/frame-review';
+};
+
+export type CreateCadFrameReviewErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateCadFrameReviewError = CreateCadFrameReviewErrors[keyof CreateCadFrameReviewErrors];
+
+export type CreateCadFrameReviewResponses = {
+    /**
+     * Successful Response
+     */
+    202: CadFrameReviewRead;
+};
+
+export type CreateCadFrameReviewResponse = CreateCadFrameReviewResponses[keyof CreateCadFrameReviewResponses];
 
 export type ReadCadMonolithSheetMasksData = {
     body?: never;

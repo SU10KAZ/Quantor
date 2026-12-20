@@ -13,6 +13,7 @@ import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 
 const api = vi.hoisted(() => ({ sheets: vi.fn(), masks: vi.fn(), update: vi.fn() }));
 vi.mock('@quantor/api-client', () => ({
+  readCadFrameReview: async () => ({ data: { status: 'idle', entries: [], holds: [] } }),
   readCadMonolithSheets: api.sheets,
   readCadMonolithSheetMasks: api.masks,
   updateCadMonolithSheet: api.update,

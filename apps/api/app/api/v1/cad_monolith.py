@@ -23,6 +23,7 @@ from app.api.v1.deps import (
 )
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
+from app.contracts.cad_frame_review import CadFrameReviewCreate, CadFrameReviewRead
 from app.contracts.cad_monolith import (
     CadMonolithJobCreate,
     CadMonolithJobRead,
@@ -32,8 +33,8 @@ from app.contracts.cad_monolith import (
     CadMonolithSheetUpdate,
 )
 from app.contracts.cad_slab_preview import CadSlabEstimateRead
+from app.services import cad_frame_review, cad_monolith_estimates
 from app.services import cad_monolith as cad_monolith_service
-from app.services import cad_monolith_estimates
 
 router = APIRouter(
     prefix="/projects/{project_id}/revisions/{revision_id}/cad/monolith",
@@ -143,6 +144,46 @@ async def read_cad_monolith_sheet_masks(
     )
 
 
+@router.get(
+    "/sheets/{page_index}/frame-review",
+    operation_id="read_cad_frame_review",
+    summary="Получить варианты для замечаний текущей версии листа",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_frame_review(
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    page_index: Annotated[int, Path(ge=1)],
+    session: SessionDep,
+    storage: StorageDep,
+    context: AuthDep,
+) -> CadFrameReviewRead:
+    project, revision = await _scope(session, context, project_id, revision_id)
+    return await cad_frame_review.review(session, storage, project, revision, page_index)
+
+
+@router.post(
+    "/sheets/{page_index}/frame-review",
+    operation_id="create_cad_frame_review",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Повторно обвести открытые замечания листа для сравнения",
+    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+)
+async def create_cad_frame_review(
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    page_index: Annotated[int, Path(ge=1)],
+    body: CadFrameReviewCreate,
+    session: SessionDep,
+    storage: StorageDep,
+    context: AuthDep,
+) -> CadFrameReviewRead:
+    project, revision = await _scope(session, context, project_id, revision_id)
+    result = await cad_frame_review.review(session, storage, project, revision, page_index, body)
+    await session.commit()
+    return result
+
+
 @router.patch(
     "/sheets/{page_index}",
     response_model=CadMonolithSheetRead,
@@ -158,7 +199,7 @@ async def update_cad_monolith_sheet(
     session: SessionDep,
     context: AuthDep,
 ) -> CadMonolithSheetRead:
-    await _scope(session, context, project_id, revision_id)
+    project, revision = await _scope(session, context, project_id, revision_id)
     result = await cad_monolith_service.update_sheet(
         session,
         workspace_id=context.tenant,
@@ -167,6 +208,11 @@ async def update_cad_monolith_sheet(
         page_index=page_index,
         body=body,
     )
+    if body.add_frame and body.add_frame.snapshot_id and not body.add_frame.edge_ids:
+        # update_sheet уже удерживает блокировки ревизии и листа до commit.
+        source = await cad_frame_review.source(session, project, revision, page_index)
+        if source:
+            await cad_frame_review.enqueue(session, source)
     await session.commit()
     return result
 

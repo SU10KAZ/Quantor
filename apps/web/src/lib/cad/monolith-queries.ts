@@ -1,10 +1,14 @@
 'use client';
 
 import {
+  createCadFrameReview,
   createCadMonolithJob,
+  readCadFrameReview,
   readCadMonolithSheetMasks,
   readCadMonolithSheets,
   updateCadMonolithSheet,
+  type CadFrameReviewCreate,
+  type CadFrameReviewRead,
   type CadMonolithJobCreate,
   type CadMonolithJobRead,
   type CadMonolithRevisionRead,
@@ -42,6 +46,76 @@ const MASKS_STALE_MS = 30_000;
 
 export const isMonolithJobActive = (status: string | null | undefined): boolean =>
   status === 'queued' || status === 'running';
+
+/** Задание общее для рамок одной версии листа. POST запускается только кнопкой. */
+export function useCadFrameReview(
+  projectId: string,
+  sheet: CadMonolithSheetRead | null,
+  version: string,
+  enabled: boolean,
+) {
+  const client = useQueryClient();
+  const path = {
+    project_id: projectId,
+    revision_id: sheet?.revision_id ?? '',
+    page_index: sheet?.page_index ?? 0,
+  };
+  const key = [
+    'cad',
+    projectId,
+    path.revision_id,
+    'frame-review',
+    path.page_index,
+    version,
+  ] as const;
+  const query = useQuery<CadFrameReviewRead>({
+    queryKey: key,
+    enabled: enabled && !!sheet,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: ({ state }) =>
+      state.status !== 'error' && isMonolithJobActive(state.data?.status)
+        ? MONOLITH_POLL_MS
+        : false,
+    queryFn: async ({ signal }) =>
+      unwrap(await readCadFrameReview({ path, signal, throwOnError: true })),
+  });
+  const start = useMutation({
+    mutationKey: key,
+    retry: false,
+    networkMode: 'always',
+    mutationFn: async (body: CadFrameReviewCreate) =>
+      unwrap(await createCadFrameReview({ path, body, throwOnError: true })),
+    onSuccess: async (result) => {
+      // GET от повторного открытия во время запуска может вернуть прежнее idle.
+      if (client.getQueryData<CadFrameReviewRead>(key)?.status === 'idle')
+        await client.cancelQueries({ queryKey: key, exact: true });
+      // Пока шёл POST, повторное открытие листа могло уже получить результат через GET.
+      client.setQueryData<CadFrameReviewRead>(key, (previous) =>
+        previous && previous.status !== 'idle' ? previous : result,
+      );
+    },
+  });
+  const launch = (body: CadFrameReviewCreate) => {
+    if (
+      client.isMutating({ mutationKey: key }) ||
+      client.isFetching({ queryKey: key }) ||
+      client.getQueryData<CadFrameReviewRead>(key)?.status !== 'idle'
+    )
+      return;
+    start.mutate(body);
+  };
+  const refresh = () => {
+    if (start.isError) {
+      start.reset();
+      void client.invalidateQueries({
+        queryKey: cadMonolithSheetsKey(projectId, path.revision_id),
+      });
+    }
+    void query.refetch();
+  };
+  return { query, start, launch, refresh };
+}
 
 export const useCadMonolithSheets = (
   projectId: string,

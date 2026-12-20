@@ -277,10 +277,10 @@ export const useWorkspaceCadMonolith = ({
     return sourceContour(data, focusId);
   }, [snapshotId, focusId, masksQuery.data, monolithPageIndex, revisionId]);
   const sourceVersion = `${selectionKey}:${masksQuery.dataUpdatedAt}`;
-  const active = useRef({ version, reviewKey, frame, focusId, sourceVersion });
+  const active = useRef({ version, reviewKey, frame, focusId, sourceVersion, frameArea });
   useLayoutEffect(() => {
-    active.current = { version, reviewKey, frame, focusId, sourceVersion };
-  }, [version, reviewKey, frame, focusId, sourceVersion]);
+    active.current = { version, reviewKey, frame, focusId, sourceVersion, frameArea };
+  }, [version, reviewKey, frame, focusId, sourceVersion, frameArea]);
   const canCompare = currentSheet?.has_masks && !masksQuery.isError && !sheetsQuery.isError;
   const preview = visible && canCompare && focus.sourceVersion === sourceVersion ? contour : null;
   if (focus.sourceVersion && !preview) setFocus({ ...focus, sourceVersion: undefined });
@@ -292,8 +292,10 @@ export const useWorkspaceCadMonolith = ({
     [preview, snapshotId, focusId],
   );
   const { controls: comparison, paint: frameTrial } = useFrameTrial(
-    selectionKey,
+    projectId,
+    `${selectionKey}:${sourceSha ?? ''}`,
     load &&
+      editable &&
       visible &&
       canCompare &&
       frameArea &&
@@ -408,6 +410,8 @@ export const useWorkspaceCadMonolith = ({
   ) => {
     if (
       !currentSheet ||
+      active.current.reviewKey !== reviewKey ||
+      active.current.frame !== frame ||
       (maskMode && !snapshotId) ||
       submitting.current ||
       updateMutation.isPending ||
@@ -415,6 +419,7 @@ export const useWorkspaceCadMonolith = ({
       (frame && !addition) ||
       (status === 'approved' &&
         (preview ||
+          active.current.frameArea ||
           frameArea ||
           (snapshotId && (!masksQuery.data || masksQuery.isError || !currentSheet.has_masks))))
     )

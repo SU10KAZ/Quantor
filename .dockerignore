@@ -20,6 +20,7 @@
 # Образ CAD-исполнителя: runner, экстрактор осей, pins и lock; API копирует только pins.
 !tools/cad_engine/quantor_cad_runner.py
 !tools/cad_engine/monolith_axis_scale.py
+!tools/cad_engine/monolith_selection.py
 !tools/cad_engine/monolith_axis_spans.py
 !tools/cad_engine/monolith_layers.py
 !tools/cad_engine/monolith_line_views.py
@@ -53,6 +54,7 @@
 !tools/cad_engine/site_ortho.py
 !tools/cad_engine/site_elevation.py
 !tools/cad_engine/plan_review.py
+!tools/cad_engine/frame_review/*.py
 !tools/cad_engine/slab_inputs.py
 !tools/cad_engine/mask_inputs.py
 !tools/cad_engine/pins.json

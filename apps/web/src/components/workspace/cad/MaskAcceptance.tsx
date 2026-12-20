@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui';
 import { reviewSteps, reviewState } from '@/lib/cad/manual-mask-review';
 
+import { FrameReview } from './FrameReview';
 import type { IWorkspaceCadMonolith } from './types';
 
 type Props = IWorkspaceCadMonolith & { review: NonNullable<IWorkspaceCadMonolith['review']> };
@@ -144,89 +145,7 @@ export function MaskAcceptance({
                 </div>
               )}
             {comparison && !draft && at >= 0 && (
-              <div
-                role="group"
-                aria-label="Сравнение в рамке"
-                className="grid gap-2 border-t border-border pt-2 text-xs"
-              >
-                <strong>Замечание №{selected + 1} · сравнение в рамке</strong>
-                {comparison.pending || comparison.message ? (
-                  <p role="status">
-                    {comparison.pending ? 'Читаем варианты…' : comparison.message}
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap gap-1">
-                      {(
-                        [
-                          ['before', 'До'],
-                          ['after', 'После'],
-                          ['overlay', 'Наложение'],
-                        ] as const
-                      ).map(([key, title]) => (
-                        <Button
-                          key={key}
-                          compact
-                          aria-pressed={comparison.mode === key}
-                          variant={comparison.mode === key ? 'primary' : undefined}
-                          onClick={() => comparison.show(key)}
-                        >
-                          {title}
-                        </Button>
-                      ))}
-                    </div>
-                    {comparison.hole && (
-                      <div className="grid gap-1">
-                        {comparison.risks?.includes('material') && (
-                          <strong>
-                            Риск потери материала. По данным файла заливка не подтверждает границу.
-                            Вариант показан для разбора ошибки.
-                          </strong>
-                        )}
-                        {comparison.risks?.includes('ink') && (
-                          <p>
-                            По данным файла вырез захватывает тёмный штрих. Проверьте назначение
-                            линии.
-                          </p>
-                        )}
-                        {comparison.risks?.includes('seam') && (
-                          <p>Проверьте стык растровых вставок.</p>
-                        )}
-                        <p>
-                          Вырез плиты. Проверьте четыре стороны и углы по PDF. Прямоугольная граница
-                          сама по себе не подтверждает наличие проёма.
-                        </p>
-                      </div>
-                    )}
-                    <p>
-                      Показан один контур. Синий — опубликованная маска, оранжевый — локальный
-                      вариант. В наложении разница выделена жёлтым.
-                    </p>
-                    <Button compact onClick={() => comparison.open(null)}>
-                      Завершить сравнение
-                    </Button>
-                  </>
-                )}
-                {comparison.message && !comparison.pending && (
-                  <label className="grid gap-1">
-                    Открыть варианты с компьютера
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="w-full min-w-0"
-                      onChange={(event) => {
-                        const input = event.currentTarget;
-                        const file = input.files?.[0];
-                        input.value = '';
-                        if (file) comparison.open(file);
-                      }}
-                    />
-                  </label>
-                )}
-                <p className="text-muted">
-                  Файл остаётся в браузере. Сравнение не меняет маску и статус замечания.
-                </p>
-              </div>
+              <FrameReview comparison={comparison} number={selected + 1} />
             )}
             {step === null ? (
               <>

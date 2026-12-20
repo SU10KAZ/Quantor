@@ -1,4 +1,8 @@
-import type { CadMonolithFrameRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type {
+  CadFrameReviewRead,
+  CadMonolithFrameRead,
+  CadMonolithSheetMasksRead,
+} from '@quantor/api-client';
 import { z } from 'zod';
 
 import { normalizeMonolithPoint } from '@/lib/cad/monolith-painter';
@@ -7,7 +11,7 @@ import { segmentsTouch, strictlyInside } from '@/lib/cad/zone-split';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 import { validHoleTrial } from './frame-hole';
 
-// Формат локальной примерки. Вход недоверенный, даже если в нём указан результат проверки.
+// Файл и ответ сервера проверяем независимо от указанного в пакете результата проверки.
 const point = z.tuple([z.number(), z.number()]);
 const polygon = z
   .array(z.array(point).min(4).max(2049))
@@ -45,16 +49,73 @@ const proposal = z.discriminatedUnion('schema', [
     owner: z.strictObject({ id: z.string().min(1), ring: z.int().positive(), original: polygon }),
   }),
 ]);
-const pack = z
-  .array(
-    z.object({
-      review_only: z.literal(true),
-      accepted: z.literal(false),
-      proposal,
-    }),
+const item = z.object({
+  review_only: z.literal(true),
+  accepted: z.literal(false),
+  proposal,
+});
+const pack = z.array(item).min(1).max(64);
+// В старых файлах допустимы дополнительные поля диагностики; сервер отдаёт только вариант.
+const serverPack = z.array(item.strict()).max(64);
+
+/** Пакет с сервера относится к одному листу. Без вариантов допустимы только удержания. */
+export function reviewEntries(
+  result: CadFrameReviewRead,
+  masks: CadMonolithSheetMasksRead,
+  frames: readonly CadMonolithFrameRead[],
+  pdf: string,
+  publication: string,
+  updated: string,
+) {
+  if (
+    result.status !== 'ready' ||
+    !Array.isArray(result.entries) ||
+    !Array.isArray(result.holds) ||
+    frames.length > 64 ||
+    result.entries.length + result.holds.length !== frames.length
   )
-  .min(1)
-  .max(64);
+    return null;
+  const parsed = serverPack.safeParse(result.entries);
+  if (!parsed.success) return null;
+  const entries = parsed.data.map((e) => e.proposal);
+  const seen = new Set<number>();
+  for (const q of entries) {
+    const frame = frames[q.index];
+    if (
+      !frame ||
+      seen.has(q.index) ||
+      frame.edge_ids?.length ||
+      q.page !== masks.page_index ||
+      q.revision !== masks.revision_id ||
+      q.pdf !== pdf ||
+      !same(q.size, masks.page_size_pt) ||
+      q.rotation !== masks.rotation ||
+      q.publication !== publication ||
+      utc(q.updatedAt) !== utc(updated) ||
+      frame.resolved ||
+      frame.snapshot_id !== publication ||
+      !same(q.frame, frame.bbox_norm) ||
+      (q.schema === 'review.hole.v1'
+        ? !q.risks || q.risks.includes('material')
+        : q.kind !== 'slab' && q.kind !== 'foundation')
+    )
+      return null;
+    seen.add(q.index);
+  }
+  for (const hold of result.holds) {
+    if (
+      !hold ||
+      !Number.isInteger(hold.index) ||
+      !frames[hold.index] ||
+      seen.has(hold.index) ||
+      typeof hold.reason !== 'string' ||
+      !/^[a-z][a-z0-9_]{0,63}$/.test(hold.reason)
+    )
+      return null;
+    seen.add(hold.index);
+  }
+  return entries;
+}
 type Point = z.infer<typeof point>;
 type Proposal = z.infer<typeof proposal>;
 export type FrameMode = 'before' | 'after' | 'overlay';
@@ -72,6 +133,12 @@ export async function readProposals(file: File): Promise<Proposal[] | null> {
 
 const same = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((v, i) => v === b[i]);
+
+const utc = (v: string) =>
+  v
+    .replace(/\+00:00$/, 'Z')
+    .replace(/(\.\d*?[1-9])0+Z$/, '$1Z')
+    .replace(/\.0+Z$/, 'Z');
 
 function onSegment([x, y]: Point, [a, b]: Point, [c, d]: Point) {
   const dx = c - a,
@@ -179,11 +246,6 @@ export function frameProposal(
   const matches = entries.filter((q) => q.page === masks.page_index && q.index === index);
   const q = matches[0];
   if (!q) return { message: missing };
-  const utc = (v: string) =>
-    v
-      .replace(/\+00:00$/, 'Z')
-      .replace(/(\.\d*?[1-9])0+Z$/, '$1Z')
-      .replace(/\.0+Z$/, 'Z');
   if (utc(q.updatedAt) !== utc(updated)) return { message: stale };
   const elements = masks.elements.filter((e) => e.id === q.maskId);
   const original = elements[0];

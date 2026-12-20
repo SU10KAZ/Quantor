@@ -1,6 +1,10 @@
-import type { CadMonolithFrameRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type {
+  CadFrameReviewRead,
+  CadMonolithFrameRead,
+  CadMonolithSheetMasksRead,
+} from '@quantor/api-client';
 import { expect, it, vi } from 'vitest';
-import { frameProposal, readProposals } from './frame-proposal';
+import { frameProposal, readProposals, reviewEntries } from './frame-proposal';
 
 const original = [
   [
@@ -202,6 +206,30 @@ const opening = {
   variant: [rect(30, 30, 50, 50)],
 };
 const holeEntry = { ...entry, proposal: opening };
+
+it('для серверного выреза требует список рисков, запрещает material и проверяет привязку', () => {
+  const parse = (patch: Record<string, unknown>, frame = remark) => {
+    const response: CadFrameReviewRead = JSON.parse(
+      JSON.stringify({
+        status: 'ready',
+        entries: [{ ...holeEntry, proposal: { ...opening, ...patch } }],
+        holds: [],
+      }),
+    );
+    return reviewEntries(response, sheet, [frame], q.pdf, 'p', q.updatedAt);
+  };
+  expect(parse({})).toBeNull();
+  expect(parse({ risks: ['material'] })).toBeNull();
+  expect(parse({ risks: [], kind: 'slab' })).toBeNull();
+  expect(parse({ risks: [] }, { ...remark, edge_ids: ['edge'] })).toBeNull();
+  expect(parse({ risks: [] }, { ...remark, snapshot_id: 'old' })).toBeNull();
+  expect(parse({ risks: [] })).toHaveLength(1);
+  const entries = parse({ risks: ['ink', 'seam'] });
+  expect(frameProposal(entries, sheet, remark, 0, q.pdf, 'p', q.updatedAt).risks).toEqual([
+    'ink',
+    'seam',
+  ]);
+});
 
 it('показывает только вырез при другом начале и направлении обхода у плиты', async () => {
   const saved = structuredClone(sheet);

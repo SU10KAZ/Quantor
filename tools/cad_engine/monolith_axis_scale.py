@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 if TYPE_CHECKING:
     import pymupdf
+
     from cad_monolith.dimension_ticks import Control
     from cad_monolith.params import Params
 
@@ -392,6 +393,7 @@ def compute_scales_for_pdf(
         sys.path.insert(0, str(monolith_root))
 
     import pymupdf
+
     from cad_monolith import line_plans
     from cad_monolith.axes import PlanNotFoundError, locate_plan
     from cad_monolith.dimension_ticks import controls
@@ -506,10 +508,12 @@ def select_plans(pdf: Path, root: Path, params_path: Path | None, target: Path) 
     """Ровно предикат extract_pages(pages=None), без преждевременного построения осей."""
     sys.path.insert(0, str(root / "cad_monolith"))
     import pymupdf
-    from cad_monolith.params import load_params
-    from cad_monolith.pipeline import sheet_kind
-    from cad_monolith.version import GENERATOR_VERSION
 
+    from cad_monolith.params import load_params
+    from cad_monolith.version import GENERATOR_VERSION
+    from monolith_selection import selection_classifier
+
+    sheet_kind = selection_classifier()
     params = load_params(params_path)
     with pdf.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()

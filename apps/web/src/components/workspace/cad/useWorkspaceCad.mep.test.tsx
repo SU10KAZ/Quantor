@@ -121,6 +121,7 @@ vi.mock('@/lib/cad/facades-queries', () => ({
 }));
 vi.mock('@/lib/cad/useBuildingMasks', () => ({ useBuildingMasks: () => ({ data: undefined }) }));
 vi.mock('@/lib/cad/monolith-queries', () => ({
+  useCadFrameReview: () => ({ query: {}, start: {} }),
   useCadMonolithSheets: () => ({ data: undefined, isPending: false, isError: false, error: null }),
   useCadMonolithSheetMasks: () => ({
     data: undefined,

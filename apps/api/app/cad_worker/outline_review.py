@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cad_worker.frame_review import execute_frame_review
 from app.cad_worker.handler import CadError, _download, _run_while_owned, _still_owned
 from app.cad_worker.mep_handler import _download_artifact
 from app.cad_worker.walls_handler import _view_frame_of, _view_zone_of
@@ -21,6 +22,7 @@ from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import DocumentRevision, Job
 from app.services import cad, jobs
+from app.services.cad_frame_review import REVIEW_MODE
 from app.services.cad_walls import WALLS_JSON
 from app.storage.base import ObjectStorage
 
@@ -154,6 +156,8 @@ async def _prepare(
 async def execute_outline_review(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> Job:
+    if job.payload.get("review_mode") == REVIEW_MODE:
+        return await execute_frame_review(session, job, storage, settings)
     owner, attempt = job.worker_id, job.attempt
     await jobs.start(session, job=job, stage="codex_outline_review")
     await session.commit()

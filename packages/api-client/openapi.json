@@ -9510,6 +9510,308 @@
         "title": "CadFloorTrialRead",
         "type": "object"
       },
+      "CadFrameEdge": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "const": "geometry-verified",
+            "title": "Check",
+            "type": "string"
+          },
+          "frame": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              }
+            ],
+            "title": "Frame",
+            "type": "array"
+          },
+          "index": {
+            "$ref": "#/components/schemas/_Index"
+          },
+          "kind": {
+            "enum": [
+              "slab",
+              "foundation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "maskId": {
+            "$ref": "#/components/schemas/_MaskId"
+          },
+          "original": {
+            "$ref": "#/components/schemas/_Polygon"
+          },
+          "page": {
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pdf": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Pdf",
+            "type": "string"
+          },
+          "publication": {
+            "format": "uuid",
+            "title": "Publication",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          },
+          "rotation": {
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Rotation",
+            "type": "integer"
+          },
+          "schema": {
+            "const": "review.geometry.v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "size": {
+            "$ref": "#/components/schemas/_Point"
+          },
+          "source": {
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/_Polygon"
+          }
+        },
+        "required": [
+          "check",
+          "source",
+          "pdf",
+          "publication",
+          "revision",
+          "updatedAt",
+          "page",
+          "size",
+          "rotation",
+          "index",
+          "frame",
+          "maskId",
+          "original",
+          "variant",
+          "schema",
+          "kind"
+        ],
+        "title": "CadFrameEdge",
+        "type": "object"
+      },
+      "CadFrameHold": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "$ref": "#/components/schemas/_Index"
+          },
+          "reason": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "reason"
+        ],
+        "title": "CadFrameHold",
+        "type": "object"
+      },
+      "CadFrameHole": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "const": "geometry-verified",
+            "title": "Check",
+            "type": "string"
+          },
+          "comment": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Comment",
+            "type": "string"
+          },
+          "frame": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              },
+              {
+                "$ref": "#/components/schemas/_Coordinate"
+              }
+            ],
+            "title": "Frame",
+            "type": "array"
+          },
+          "index": {
+            "$ref": "#/components/schemas/_Index"
+          },
+          "kind": {
+            "const": "slab_hole",
+            "title": "Kind",
+            "type": "string"
+          },
+          "maskId": {
+            "$ref": "#/components/schemas/_MaskId"
+          },
+          "original": {
+            "$ref": "#/components/schemas/_Polygon"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/CadFrameOwner"
+          },
+          "page": {
+            "exclusiveMinimum": 0.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "pdf": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Pdf",
+            "type": "string"
+          },
+          "publication": {
+            "format": "uuid",
+            "title": "Publication",
+            "type": "string"
+          },
+          "revision": {
+            "format": "uuid",
+            "title": "Revision",
+            "type": "string"
+          },
+          "risks": {
+            "items": {
+              "enum": [
+                "ink",
+                "seam"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "title": "Risks",
+            "type": "array"
+          },
+          "rotation": {
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "title": "Rotation",
+            "type": "integer"
+          },
+          "schema": {
+            "const": "review.hole.v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "size": {
+            "$ref": "#/components/schemas/_Point"
+          },
+          "source": {
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "variant": {
+            "$ref": "#/components/schemas/_Polygon"
+          }
+        },
+        "required": [
+          "check",
+          "source",
+          "pdf",
+          "publication",
+          "revision",
+          "updatedAt",
+          "page",
+          "size",
+          "rotation",
+          "index",
+          "frame",
+          "maskId",
+          "original",
+          "variant",
+          "schema",
+          "kind",
+          "comment",
+          "risks",
+          "owner"
+        ],
+        "title": "CadFrameHole",
+        "type": "object"
+      },
+      "CadFrameOwner": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/_MaskId"
+          },
+          "original": {
+            "$ref": "#/components/schemas/_Polygon"
+          },
+          "ring": {
+            "exclusiveMaximum": 64.0,
+            "minimum": 1.0,
+            "title": "Ring",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "ring",
+          "original"
+        ],
+        "title": "CadFrameOwner",
+        "type": "object"
+      },
       "CadFrameRead": {
         "description": "Кадр координат DXF (мм) -> PDF (pt от левого верхнего угла страницы).\n\n`pt = origin_pt + (x_mm, -y_mm) / mm_per_pdf_point`. Подтверждён, только если масштаб\nпрошёл размерную проверку и движок указал начало координат DXF на странице.",
         "properties": {
@@ -9580,6 +9882,107 @@
           "mm_per_pdf_point"
         ],
         "title": "CadFrameRead",
+        "type": "object"
+      },
+      "CadFrameReviewCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "format": "date-time",
+            "title": "Expected Updated At",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "expected_updated_at"
+        ],
+        "title": "CadFrameReviewCreate",
+        "type": "object"
+      },
+      "CadFrameReviewRead": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/CadFrameTrial"
+            },
+            "maxItems": 64,
+            "title": "Entries",
+            "type": "array"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/CadFrameHold"
+            },
+            "maxItems": 64,
+            "title": "Holds",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "unavailable",
+              "idle",
+              "queued",
+              "running",
+              "failed",
+              "ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entries",
+          "holds",
+          "status"
+        ],
+        "title": "CadFrameReviewRead",
+        "type": "object"
+      },
+      "CadFrameTrial": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "const": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "proposal": {
+            "discriminator": {
+              "mapping": {
+                "review.geometry.v1": "#/components/schemas/CadFrameEdge",
+                "review.hole.v1": "#/components/schemas/CadFrameHole"
+              },
+              "propertyName": "schema"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CadFrameEdge"
+              },
+              {
+                "$ref": "#/components/schemas/CadFrameHole"
+              }
+            ],
+            "title": "Proposal"
+          },
+          "review_only": {
+            "const": true,
+            "title": "Review Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "review_only",
+          "accepted",
+          "proposal"
+        ],
+        "title": "CadFrameTrial",
         "type": "object"
       },
       "CadGapAxesRead": {
@@ -48360,6 +48763,49 @@
         ],
         "title": "WorkspaceStatus",
         "type": "string"
+      },
+      "_Coordinate": {
+        "minimum": 0.0,
+        "type": "number"
+      },
+      "_Index": {
+        "exclusiveMaximum": 64.0,
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "_MaskId": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "_Point": {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "$ref": "#/components/schemas/_Coordinate"
+          },
+          {
+            "$ref": "#/components/schemas/_Coordinate"
+          }
+        ],
+        "type": "array"
+      },
+      "_Polygon": {
+        "items": {
+          "$ref": "#/components/schemas/_Ring"
+        },
+        "maxItems": 64,
+        "minItems": 1,
+        "type": "array"
+      },
+      "_Ring": {
+        "items": {
+          "$ref": "#/components/schemas/_Point"
+        },
+        "maxItems": 2049,
+        "minItems": 4,
+        "type": "array"
       }
     }
   },
@@ -61466,6 +61912,140 @@
           }
         },
         "summary": "Обновить статус проверки и замечания по листу монолита КР",
+        "tags": [
+          "cad-monolith"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith/sheets/{page_index}/frame-review": {
+      "get": {
+        "operationId": "read_cad_frame_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Page Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadFrameReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Получить варианты для замечаний текущей версии листа",
+        "tags": [
+          "cad-monolith"
+        ]
+      },
+      "post": {
+        "operationId": "create_cad_frame_review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Page Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadFrameReviewCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadFrameReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Повторно обвести открытые замечания листа для сравнения",
         "tags": [
           "cad-monolith"
         ]

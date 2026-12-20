@@ -1770,6 +1770,7 @@ async def read_sheet_masks(
     project_id: uuid.UUID,
     revision_id: uuid.UUID,
     page_index: int,
+    expected_publication: uuid.UUID | None = None,
 ) -> CadMonolithSheetMasksRead:
     """Прочитать полигоны масок листа из объектного хранилища по ключу записи."""
     sheet = await get_sheet(
@@ -1785,6 +1786,8 @@ async def read_sheet_masks(
         session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
     )
     publication = await published_masks(session, latest)
+    if expected_publication and (not publication or publication.id != expected_publication):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Публикация масок изменилась")
     result = cad_service.current_result(publication) if publication else {}
     binding = result.get("binding_sha256", {}).get(str(page_index))
     openings = result.get("opening_reviews_sha256", {}).get(str(page_index))
@@ -1794,7 +1797,7 @@ async def read_sheet_masks(
     try:
         raw = await _read_storage_bytes(storage, sheet.polygons_storage_key)
         if (
-            (binding or openings or review_hash)
+            (expected_publication or binding or openings or review_hash)
             and publication
             and (
                 sheet.polygons_storage_key
@@ -1806,7 +1809,8 @@ async def read_sheet_masks(
                     publication.attempt,
                     page_index,
                 )
-                or hashlib.sha256(raw).hexdigest() != result["polygons_sha256"][str(page_index)]
+                or hashlib.sha256(raw).hexdigest()
+                != result.get("polygons_sha256", {}).get(str(page_index))
             )
         ):
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Изменился исходный лист")
