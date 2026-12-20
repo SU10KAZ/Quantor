@@ -19,6 +19,146 @@ vi.mock('@quantor/api-client', () => ({
   createCadMonolithJob: vi.fn(),
 }));
 
+it('сравнивает локальную кромку только в исходной рамке и снимает вариант при смене листа или вводе', async () => {
+  const client = new QueryClient();
+  const onFit = vi.fn();
+  const original = [
+    [
+      [10, 10],
+      [90, 10],
+      [90, 90],
+      [10, 90],
+      [10, 10],
+    ],
+  ];
+  const variant = [
+    [
+      [10, 10],
+      [20, 10],
+      [30, 12],
+      [40, 10],
+      [90, 10],
+      [90, 90],
+      [10, 90],
+      [10, 10],
+    ],
+  ];
+  const frame = { comment: 'Край', snapshot_id: 'p', bbox_norm: [0.2, 0.05, 0.4, 0.15] };
+  const sheet = {
+    id: 's',
+    revision_id: 'r',
+    page_index: 2,
+    mask_status: 'needs_review',
+    has_masks: true,
+    updated_at: 'v1',
+    qa_notes: [],
+    counts: { slab: 1 },
+    review_frames: [frame, { ...frame, comment: 'Другой' }],
+  };
+  const report = {
+    revision_id: 'r',
+    sheets: [sheet],
+    published_job_id: 'p',
+    latest_job: { stage_mode: 'auto_masks', job_id: 'p', status: 'succeeded' },
+  };
+  const pdf = 'a'.repeat(64);
+  const proposal = {
+    schema: 'review.geometry.v1',
+    check: 'geometry-verified',
+    source: 'Проверка',
+    pdf,
+    publication: 'p',
+    revision: 'r',
+    updatedAt: 'v1',
+    page: 2,
+    size: [100, 100],
+    rotation: 0,
+    index: 0,
+    frame: frame.bbox_norm,
+    maskId: 'm',
+    kind: 'slab',
+    original,
+    variant,
+  };
+  const text = async () => JSON.stringify([{ review_only: true, accepted: false, proposal }]);
+  const file = Object.assign(new File(['x'], 'test.json'), { text });
+  api.sheets.mockResolvedValue({ data: report });
+  api.masks.mockResolvedValue({
+    data: {
+      revision_id: 'r',
+      page_index: 2,
+      rotation: 0,
+      page_size_pt: [100, 100],
+      elements: [{ id: 'm', element_class: 'slab', polygons_pt: [original] }],
+    },
+  });
+  api.update.mockReset();
+  const { result } = renderHook(
+    () =>
+      useWorkspaceCadMonolith({
+        projectId: 'pr',
+        revisionId: 'r',
+        pageIndex: 1,
+        load: true,
+        sourceSha: pdf,
+        onOpenPage: vi.fn(),
+        onFit,
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  );
+  const review = () => result.current.side?.review;
+  const trial = () => result.current.paintData?.frameTrial;
+  await waitFor(() => expect(result.current.side?.masks?.elements).toHaveLength(1));
+  act(() => review()?.locateFrame(0));
+  expect(review()?.comparison?.message).toContain('Нет предложения');
+  let release: ((value: string) => void) | undefined;
+  const delayed = Object.assign(new File(['x'], 'late.json'), {
+    text: () =>
+      new Promise<string>((resolve) => {
+        release = resolve;
+      }),
+  });
+  act(() => review()?.comparison?.open(delayed));
+  act(() => review()?.locateFrame(1));
+  await act(async () => {
+    release?.(await text());
+  });
+  act(() => review()?.locateFrame(0));
+  expect(trial()).toBeUndefined();
+  await act(async () => review()?.comparison?.open(file));
+  expect(trial()?.mode).toBe('before');
+  onFit.mockClear();
+  for (const mode of ['after', 'overlay', 'before'] as const) {
+    act(() => review()?.comparison?.show(mode));
+    expect(trial()?.mode).toBe(mode);
+    expect(trial()?.candidate.polygons_pt).toEqual([variant]);
+    expect(result.current.paintData?.masks.elements[0]?.polygons_pt).toEqual([original]);
+    expect(result.current.sourceSnap).toBeUndefined();
+    act(() => result.current.side?.onSetStatus('approved'));
+  }
+  expect(onFit).not.toHaveBeenCalled();
+  act(() => review()?.locateFrame(1));
+  expect(trial()).toBeUndefined();
+  act(() => review()?.locateFrame(0));
+  act(() => review()?.comparison?.show('overlay'));
+  act(() => review()?.startFrame());
+  expect(trial()).toBeUndefined();
+  act(() => review()?.cancelFrame());
+  expect(trial()?.mode).toBe('before');
+  act(() =>
+    client.setQueryData(cadMonolithSheetsKey('pr', 'r'), {
+      ...report,
+      sheets: [{ ...sheet, updated_at: 'v2' }],
+    }),
+  );
+  await waitFor(() => expect(trial()).toBeUndefined());
+  expect(api.update).not.toHaveBeenCalled();
+});
+
 it('примерка не заменяет маску, отключает приёмку и связывает замечание с опубликованным срезом', async () => {
   const client = new QueryClient();
   const onFit = vi.fn();

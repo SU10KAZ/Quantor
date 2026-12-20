@@ -74,6 +74,7 @@ import { useWorkspaceCadZones, type IWorkspaceCadZonesState } from './useWorkspa
 interface IUseWorkspaceCadInput {
   projectId: string;
   revisionId: string | null;
+  sourceSha?: string;
   /** Документ (том) открытой ревизии: профиль оформления принадлежит ему; нет - раздела нет. */
   documentId?: string | null;
   /** Листы ревизии в порядке рабочей области: позиция листа в адресе - номер с 1. */
@@ -156,6 +157,7 @@ const EMPTY_MONOLITH_SHEETS: ReadonlyMap<number, CadMonolithSheetRead> = new Map
 export const useWorkspaceCad = ({
   projectId,
   revisionId,
+  sourceSha,
   documentId = null,
   sheets,
   sheet,
@@ -357,6 +359,7 @@ export const useWorkspaceCad = ({
   const monolithState = useWorkspaceCadMonolith({
     projectId,
     revisionId,
+    sourceSha,
     pageIndex,
     load: loadOverlay,
     onOpenPlan: () => setView3d(false),

@@ -25,7 +25,7 @@ export function MaskAcceptance({
   sourcePreview,
   layerCounts,
 }: Props) {
-  const { step, next, show } = review;
+  const { step, next, show, comparison } = review;
   const current = step === null ? undefined : reviewSteps[step];
   const count = current?.layers.reduce((sum, key) => sum + layerCounts[key], 0);
   const status = reviewState(sheet, review.snapshotId);
@@ -143,6 +143,68 @@ export function MaskAcceptance({
                   </div>
                 </div>
               )}
+            {comparison && !draft && at >= 0 && (
+              <div
+                role="group"
+                aria-label="Сравнение в рамке"
+                className="grid gap-2 border-t border-border pt-2 text-xs"
+              >
+                <strong>Замечание №{selected + 1} · сравнение в рамке</strong>
+                {comparison.pending || comparison.message ? (
+                  <p role="status">
+                    {comparison.pending ? 'Читаем варианты…' : comparison.message}
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          ['before', 'До'],
+                          ['after', 'После'],
+                          ['overlay', 'Наложение'],
+                        ] as const
+                      ).map(([key, title]) => (
+                        <Button
+                          key={key}
+                          compact
+                          aria-pressed={comparison.mode === key}
+                          variant={comparison.mode === key ? 'primary' : undefined}
+                          onClick={() => comparison.show(key)}
+                        >
+                          {title}
+                        </Button>
+                      ))}
+                    </div>
+                    <p>
+                      Показан один контур. Синий — опубликованная маска, оранжевый — локальный
+                      вариант. В наложении разница выделена жёлтым.
+                    </p>
+                    <Button compact onClick={() => comparison.open(null)}>
+                      Завершить сравнение
+                    </Button>
+                  </>
+                )}
+                {comparison.message && !comparison.pending && (
+                  <label className="grid gap-1">
+                    Открыть варианты с компьютера
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="w-full min-w-0"
+                      onChange={(event) => {
+                        const input = event.currentTarget;
+                        const file = input.files?.[0];
+                        input.value = '';
+                        if (file) comparison.open(file);
+                      }}
+                    />
+                  </label>
+                )}
+                <p className="text-muted">
+                  Файл остаётся в браузере. Сравнение не меняет маску и статус замечания.
+                </p>
+              </div>
+            )}
             {step === null ? (
               <>
                 <strong>Проверка по PDF · {reviewSteps.length} шага</strong>

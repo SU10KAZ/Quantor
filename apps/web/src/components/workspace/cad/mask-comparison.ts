@@ -8,6 +8,7 @@ import {
   normalizeMonolithPoint,
 } from '@/lib/cad/monolith-painter';
 import { composePainters } from '@/lib/cad/remarks-painter';
+import type { FrameMode } from './frame-proposal';
 
 export const ORIGINAL_STROKE = '#1d4ed8';
 export const PREVIEW_STROKE = '#c2410c';
@@ -15,11 +16,17 @@ export const PREVIEW_STROKE = '#c2410c';
 export interface ReviewPaintData extends IMonolithPaintData {
   /** Ссылка на выбранный элемент той же публикации, только на время примерки. */
   readonly original?: CadMonolithMaskElementRead;
+  readonly frameTrial?: {
+    original: CadMonolithMaskElementRead;
+    candidate: CadMonolithMaskElementRead;
+    mode: FrameMode;
+  };
 }
 
 export function createReviewPainter(data: ReviewPaintData, options: { clear: boolean }) {
-  const { masks, original } = data;
-  const candidate = masks.elements[0];
+  const { masks, frameTrial } = data;
+  const original = frameTrial?.original ?? data.original;
+  const candidate = frameTrial?.candidate ?? masks.elements[0];
   if (!original || !candidate || candidate.id !== original.id) {
     return createMonolithPainter(data, options);
   }
@@ -50,6 +57,18 @@ export function createReviewPainter(data: ReviewPaintData, options: { clear: boo
     }));
   const before = prepare(original);
   const after = prepare(candidate);
+  if (frameTrial && frameTrial.mode !== 'overlay') {
+    const first = frameTrial.mode === 'before';
+    return createPlanPainter(
+      [
+        {
+          style: { stroke: first ? ORIGINAL_STROKE : PREVIEW_STROKE, fill: 'transparent' },
+          polygons: first ? before : after,
+        },
+      ],
+      options,
+    );
+  }
   // Заливка evenodd выделяет промежуток между линиями. Совпадающие границы
   // видны как чередование цветов: поверх сплошной линии рисуем пунктир.
   const comparison = createPlanPainter(
@@ -63,7 +82,8 @@ export function createReviewPainter(data: ReviewPaintData, options: { clear: boo
     ],
     options,
   );
-  if (!data.visibleLayers.depth_label || !masks.depth_groups?.length) return comparison;
+  if (frameTrial || !data.visibleLayers.depth_label || !masks.depth_groups?.length)
+    return comparison;
   const labels = createMonolithPainter(
     { ...data, masks: { ...masks, elements: [] } },
     { clear: false },

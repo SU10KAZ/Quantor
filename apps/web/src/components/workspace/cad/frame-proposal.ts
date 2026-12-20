@@ -1,0 +1,186 @@
+import type { CadMonolithFrameRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
+import { z } from 'zod';
+
+import { normalizeMonolithPoint } from '@/lib/cad/monolith-painter';
+import { validContour } from '@/lib/cad/zone-contours';
+import { segmentsTouch, strictlyInside } from '@/lib/cad/zone-split';
+import type { NormalizedRect } from '@/lib/viewer/coordinates';
+
+// Формат локальной примерки. Вход недоверенный, даже если в нём указан результат проверки.
+const point = z.tuple([z.number(), z.number()]);
+const polygon = z
+  .array(z.array(point).min(4).max(2049))
+  .min(1)
+  .max(64)
+  .refine((rings) => rings.reduce((sum, r) => sum + r.length, 0) <= 2049);
+const proposal = z.strictObject({
+  schema: z.literal('review.geometry.v1'),
+  check: z.literal('geometry-verified'),
+  source: z.string().trim().min(1).max(140),
+  pdf: z.string().regex(/^[0-9a-f]{64}$/),
+  publication: z.string().min(1),
+  revision: z.string().min(1),
+  updatedAt: z.string().min(1).max(64),
+  page: z.int().positive(),
+  size: point,
+  rotation: z.number(),
+  index: z.int().nonnegative(),
+  frame: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  maskId: z.string().min(1),
+  kind: z.string().min(1),
+  original: polygon,
+  variant: polygon,
+});
+const pack = z
+  .array(
+    z.object({
+      review_only: z.literal(true),
+      accepted: z.literal(false),
+      proposal,
+    }),
+  )
+  .min(1)
+  .max(64);
+type Point = z.infer<typeof point>;
+type Proposal = z.infer<typeof proposal>;
+export type FrameMode = 'before' | 'after' | 'overlay';
+export const invalidFile = 'Не удалось прочитать варианты. Нужен файл сверки JSON до 1 МиБ.';
+export async function readProposals(file: File): Promise<Proposal[] | null> {
+  if (!file.size || file.size > 1024 * 1024) return null;
+  try {
+    const raw: unknown = JSON.parse(await file.text());
+    if (!Array.isArray(raw) || raw.length > 64) return null;
+    return pack.parse(raw).map((entry) => entry.proposal);
+  } catch {
+    return null;
+  }
+}
+
+const same = (a: readonly number[], b: readonly number[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+function onSegment([x, y]: Point, [a, b]: Point, [c, d]: Point) {
+  const dx = c - a,
+    dy = d - b;
+  if (dx === 0 && dy === 0) return Math.hypot(x - a, y - b) < 1e-10;
+  const t = Math.max(0, Math.min(1, ((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - a - t * dx, y - b - t * dy) < 1e-10;
+}
+
+/** Одна врезка во внешнее кольцо. Концы на прежних рёбрах, вся замена в рамке. */
+function localChange(a: Point[], b: Point[], rect: NormalizedRect) {
+  const start = b.findIndex((p, i) => !a[i] || !same(p, a[i]));
+  if (start < 1) return false;
+  let endA = a.length,
+    endB = b.length;
+  while (endA > start && endB > start && same(a[endA - 1]!, b[endB - 1]!)) {
+    endA--;
+    endB--;
+  }
+  if (endA === a.length || endB - start < 3) return false;
+  // Координаты вставки PDF в MuPDF проходят через float32.
+  const eps = 1e-7;
+  const [x, y, r, s] = rect;
+  const inside = ([u, v]: Point) => u >= x - eps && u <= r + eps && v >= y - eps && v <= s + eps;
+  if (
+    !a.slice(start, endA).every(inside) ||
+    !b.slice(start, endB).every(inside) ||
+    !onSegment(b[start]!, a[start - 1]!, a[start]!) ||
+    !onSegment(b[endB - 1]!, a[endA - 1]!, a[endA]!)
+  )
+    return false;
+  const old = [b[start]!, ...a.slice(start, endA), b[endB - 1]!];
+  // Разбиение того же отрезка дополнительными вершинами не является предложением.
+  return b
+    .slice(start + 1, endB - 1)
+    .some(
+      (p) =>
+        p[0] > x &&
+        p[0] < r &&
+        p[1] > y &&
+        p[1] < s &&
+        old.every((v, i) => i === 0 || !onSegment(p, old[i - 1]!, v)),
+    );
+}
+
+function validChange(q: Proposal) {
+  const [w, h] = q.size;
+  if (
+    w <= 0 ||
+    h <= 0 ||
+    ![0, 90, 180, 270].includes(q.rotation) ||
+    JSON.stringify(q.original.slice(1)) !== JSON.stringify(q.variant.slice(1))
+  )
+    return false;
+  const normalize = (ring: Point[]) =>
+    ring.map(([x, y]): Point => [...normalizeMonolithPoint(x, y, w, h, q.rotation)]);
+  const a = normalize(q.original[0]!);
+  const b = normalize(q.variant[0]!);
+  if (
+    !same(a[0]!, a.at(-1)!) ||
+    !same(b[0]!, b.at(-1)!) ||
+    !localChange(a, b, q.frame) ||
+    !validContour(a.slice(0, -1)) ||
+    !validContour(b.slice(0, -1))
+  )
+    return false;
+  return q.original.slice(1).every((ring) => {
+    const hole = normalize(ring);
+    return (
+      same(hole[0]!, hole.at(-1)!) &&
+      validContour(hole.slice(0, -1)) &&
+      strictlyInside(b.slice(0, -1), hole[0]!) &&
+      hole.every(
+        (p, i) => !i || b.every((v, j) => !j || !segmentsTouch(hole[i - 1]!, p, b[j - 1]!, v)),
+      )
+    );
+  });
+}
+
+export function frameProposal(
+  entries: Proposal[] | null | undefined,
+  masks: CadMonolithSheetMasksRead,
+  frame: CadMonolithFrameRead,
+  index: number,
+  pdf: string,
+  publication: string,
+  updated: string,
+) {
+  const stale = 'Публикация или лист изменились. Нужен новый вариант.';
+  if (!frame.snapshot_id || frame.snapshot_id !== publication || frame.resolved)
+    return { message: stale };
+  if (entries === null) return { message: invalidFile };
+  const missing = 'Нет предложения для этой рамки.';
+  if (!entries) return { message: missing };
+  if (entries.some((q) => q.pdf !== pdf || q.revision !== masks.revision_id))
+    return { message: 'Файл относится к другому PDF или ревизии.' };
+  if (entries.some((q) => q.publication !== publication)) return { message: stale };
+  const matches = entries.filter((q) => q.page === masks.page_index && q.index === index);
+  const q = matches[0];
+  if (!q) return { message: missing };
+  const utc = (v: string) =>
+    v
+      .replace(/\+00:00$/, 'Z')
+      .replace(/(\.\d*?[1-9])0+Z$/, '$1Z')
+      .replace(/\.0+Z$/, 'Z');
+  if (utc(q.updatedAt) !== utc(updated)) return { message: stale };
+  const elements = masks.elements.filter((e) => e.id === q.maskId);
+  const original = elements[0];
+  if (
+    matches.length !== 1 ||
+    !same(q.frame, frame.bbox_norm) ||
+    q.rotation !== masks.rotation ||
+    !same(q.size, masks.page_size_pt) ||
+    elements.length !== 1 ||
+    !original ||
+    original.element_class !== q.kind ||
+    original.polygons_pt.length !== 1 ||
+    JSON.stringify(original.polygons_pt[0]) !== JSON.stringify(q.original) ||
+    !validChange(q)
+  )
+    return { message: 'Проверьте рамку, исходную маску и границы изменения.' };
+  return {
+    original,
+    candidate: { id: original.id, element_class: original.element_class, polygons_pt: [q.variant] },
+  };
+}

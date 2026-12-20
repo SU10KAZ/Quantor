@@ -1,3 +1,4 @@
+import type { FrameTrialControls } from './useFrameTrial';
 import type {
   CadConstructionProps,
   CadConstructionRead,
@@ -523,6 +524,7 @@ export interface IWorkspaceCadMonolith {
     readonly drawFrame: (rect: NormalizedRect) => void;
     readonly saveFrame: (comment: string) => void;
     readonly selectedFrame?: number;
+    readonly comparison?: FrameTrialControls;
     /** Приближена область замечания, включая закрытые записи из истории. */
     readonly frameArea?: boolean;
     readonly locateFrame: (index: number) => void;

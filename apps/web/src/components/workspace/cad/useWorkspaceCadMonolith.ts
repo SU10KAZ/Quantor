@@ -25,6 +25,7 @@ import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
 import type { ReviewPaintData } from './mask-comparison';
 import type { IFrameIssue, IWorkspaceCadMonolith } from './types';
+import { useFrameTrial } from './useFrameTrial';
 
 const isFrameConflict = (error: unknown) =>
   extractCode(error) === 'CAD_RESULT_NOT_READY' ||
@@ -33,6 +34,7 @@ const isFrameConflict = (error: unknown) =>
 interface IUseWorkspaceCadMonolithInput {
   readonly projectId: string;
   readonly revisionId: string | null;
+  readonly sourceSha?: string;
   /** 0-based индекс страницы открытого листа в просмотрщике; `null` — лист не выбран. */
   readonly pageIndex: number | null;
   /** Флаг `cad.export` включён и ревизия открыта. */
@@ -64,6 +66,7 @@ export interface IWorkspaceCadMonolithState {
 export const useWorkspaceCadMonolith = ({
   projectId,
   revisionId,
+  sourceSha,
   pageIndex,
   load,
   onOpenPage,
@@ -288,6 +291,24 @@ export const useWorkspaceCadMonolith = ({
         : undefined,
     [preview, snapshotId, focusId],
   );
+  const { controls: comparison, paint: frameTrial } = useFrameTrial(
+    selectionKey,
+    load &&
+      visible &&
+      canCompare &&
+      frameArea &&
+      !frame &&
+      !jobActive &&
+      !updateMutation.isPending &&
+      !focusId &&
+      selectedFrame?.key === selectionKey
+      ? selectedFrame.index
+      : undefined,
+    currentSheet,
+    masksQuery.data,
+    sourceSha,
+    snapshotId,
+  );
   const paintData = useMemo<ReviewPaintData | null>(() => {
     if (!visible || currentSheet === null || !masksQuery.data) return null;
     const axesCount = layerCounts.axes;
@@ -318,8 +339,18 @@ export const useWorkspaceCadMonolith = ({
     return {
       masks: masksQuery.data,
       visibleLayers: reviewLayers,
+      frameTrial,
     };
-  }, [visible, currentSheet, masksQuery.data, reviewLayers, layerCounts.axes, focusId, preview]);
+  }, [
+    visible,
+    currentSheet,
+    masksQuery.data,
+    reviewLayers,
+    layerCounts.axes,
+    focusId,
+    preview,
+    frameTrial,
+  ]);
 
   // Даже если строка временно исчезла из реестра, оставляем открытым поле для копирования.
   const sheet = currentSheet ?? (frame?.rect ? { ...frame.sheet, has_masks: false } : null);
@@ -505,6 +536,7 @@ export const useWorkspaceCadMonolith = ({
             });
           },
           selectedFrame: selectedFrame?.index,
+          comparison,
           frameArea,
           locateFrame: (index) => {
             const item = sheet.review_frames?.[index];

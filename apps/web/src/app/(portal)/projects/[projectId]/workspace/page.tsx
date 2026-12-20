@@ -589,6 +589,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const cad = useWorkspaceCad({
     projectId,
     revisionId,
+    sourceSha: revision.data?.id === revisionId ? revision.data.source_sha256 : undefined,
     documentId: revision.data?.document_id ?? null,
     sheets: pages,
     sheet,
