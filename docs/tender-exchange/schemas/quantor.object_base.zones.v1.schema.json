@@ -25,7 +25,11 @@
           "type": "string"
         },
         "kind": {
-          "enum": ["room_apartment", "room_mop", "parking_space"],
+          "enum": [
+            "room_apartment",
+            "room_mop",
+            "parking_space"
+          ],
           "title": "Kind",
           "type": "string"
         },
@@ -80,7 +84,12 @@
           "title": "Room Type"
         }
       },
-      "required": ["id", "kind", "area_m2", "points"],
+      "required": [
+        "id",
+        "kind",
+        "area_m2",
+        "points"
+      ],
       "title": "ObjectBaseZone",
       "type": "object"
     }
@@ -102,7 +111,10 @@
       "type": "array"
     }
   },
-  "required": ["schema", "zones"],
+  "required": [
+    "schema",
+    "zones"
+  ],
   "title": "ObjectBaseZones",
   "type": "object"
 }

@@ -31,7 +31,12 @@
           "type": "array"
         }
       },
-      "required": ["mm_per_pdf_point", "origin_pt", "page_size_pt", "confirmed"],
+      "required": [
+        "mm_per_pdf_point",
+        "origin_pt",
+        "page_size_pt",
+        "confirmed"
+      ],
       "title": "ObjectBaseFrame",
       "type": "object"
     },
@@ -78,7 +83,11 @@
       "additionalProperties": false,
       "properties": {
         "alignment": {
-          "enum": ["reference", "axes", "none"],
+          "enum": [
+            "reference",
+            "axes",
+            "none"
+          ],
           "title": "Alignment",
           "type": "string"
         },
@@ -112,7 +121,13 @@
           "type": "number"
         }
       },
-      "required": ["group_key", "group_label", "offset_mm", "alignment", "alignment_axes"],
+      "required": [
+        "group_key",
+        "group_label",
+        "offset_mm",
+        "alignment",
+        "alignment_axes"
+      ],
       "title": "ObjectBasePlacement",
       "type": "object"
     }
@@ -158,7 +173,13 @@
       "type": "string"
     }
   },
-  "required": ["schema", "key", "frame", "level", "placement"],
+  "required": [
+    "schema",
+    "key",
+    "frame",
+    "level",
+    "placement"
+  ],
   "title": "ObjectBaseView",
   "type": "object"
 }

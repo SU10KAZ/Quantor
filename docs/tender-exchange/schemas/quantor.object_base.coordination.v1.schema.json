@@ -18,7 +18,10 @@
           "type": "string"
         },
         "orient": {
-          "enum": ["vertical", "horizontal"],
+          "enum": [
+            "vertical",
+            "horizontal"
+          ],
           "title": "Orient",
           "type": "string"
         },
@@ -40,7 +43,14 @@
           "type": "integer"
         }
       },
-      "required": ["label", "orient", "point_mm", "direction", "views", "spread_mm"],
+      "required": [
+        "label",
+        "orient",
+        "point_mm",
+        "direction",
+        "views",
+        "spread_mm"
+      ],
       "title": "ObjectBaseCoordinationAxis",
       "type": "object"
     },
@@ -70,7 +80,12 @@
           "type": "array"
         }
       },
-      "required": ["group_key", "group_label", "axes", "storeys"],
+      "required": [
+        "group_key",
+        "group_label",
+        "axes",
+        "storeys"
+      ],
       "title": "ObjectBaseCoordinationGroup",
       "type": "object"
     },
@@ -103,7 +118,12 @@
           "type": "array"
         }
       },
-      "required": ["label", "base_z_mm", "floor_height_mm", "view_keys"],
+      "required": [
+        "label",
+        "base_z_mm",
+        "floor_height_mm",
+        "view_keys"
+      ],
       "title": "ObjectBaseCoordinationStorey",
       "type": "object"
     }
@@ -143,7 +163,13 @@
       "type": "string"
     }
   },
-  "required": ["schema", "units", "frame", "groups", "doubts"],
+  "required": [
+    "schema",
+    "units",
+    "frame",
+    "groups",
+    "doubts"
+  ],
   "title": "ObjectBaseCoordination",
   "type": "object"
 }

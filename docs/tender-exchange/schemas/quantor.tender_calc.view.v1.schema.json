@@ -126,7 +126,13 @@
           "type": "string"
         },
         "type": {
-          "enum": ["fitting", "valve", "sleeve", "terminal", "equipment"],
+          "enum": [
+            "fitting",
+            "valve",
+            "sleeve",
+            "terminal",
+            "equipment"
+          ],
           "title": "Type",
           "type": "string"
         },
@@ -144,7 +150,13 @@
           "title": "W Mm"
         }
       },
-      "required": ["id", "system", "type", "layer", "pos"],
+      "required": [
+        "id",
+        "system",
+        "type",
+        "layer",
+        "pos"
+      ],
       "title": "CalcElement",
       "type": "object"
     },
@@ -210,7 +222,15 @@
           "title": "Insulation Mm"
         },
         "kind": {
-          "enum": ["route", "jumper", "riser", "leadin", "cable", "tray", "duct"],
+          "enum": [
+            "route",
+            "jumper",
+            "riser",
+            "leadin",
+            "cable",
+            "tray",
+            "duct"
+          ],
           "title": "Kind",
           "type": "string"
         },
@@ -263,7 +283,10 @@
         "shape": {
           "anyOf": [
             {
-              "enum": ["round", "rect"],
+              "enum": [
+                "round",
+                "rect"
+              ],
               "type": "string"
             },
             {
@@ -305,7 +328,13 @@
           "title": "W Mm"
         }
       },
-      "required": ["id", "system", "layer", "kind", "pts"],
+      "required": [
+        "id",
+        "system",
+        "layer",
+        "kind",
+        "pts"
+      ],
       "title": "CalcPolyline",
       "type": "object"
     }
@@ -355,7 +384,14 @@
       "type": "string"
     }
   },
-  "required": ["schema", "view_key", "dxf_sha256", "floors", "polylines", "elements"],
+  "required": [
+    "schema",
+    "view_key",
+    "dxf_sha256",
+    "floors",
+    "polylines",
+    "elements"
+  ],
   "title": "CalcViewFile",
   "type": "object"
 }

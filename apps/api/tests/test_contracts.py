@@ -78,6 +78,7 @@ class TestStageBoundaries:
         фасады и предпросмотр стиля — детерминированные скрипты исполнителя CAD;
         `cad_ai_review` и `cad_ai_vor_map` (ИИ-петля, ADR-0056) идут через внешний CLI
         вне процесса API, а `model_ifc_import` читает IFC без модели.
+        `tender_base_release` выпускает базу объекта после сборки общей сетки.
         """
         assert [job_type.value for job_type in JobType] == [
             "legacy_import",
@@ -100,6 +101,7 @@ class TestStageBoundaries:
             "doc_questions_search",
             "sheet_register_extract",
             "plan_align",
+            "tender_base_release",
         ]
 
     def test_no_job_type_invokes_a_model(self) -> None:

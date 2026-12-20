@@ -4,7 +4,11 @@
       "additionalProperties": false,
       "properties": {
         "alignment": {
-          "enum": ["reference", "axes", "none"],
+          "enum": [
+            "reference",
+            "axes",
+            "none"
+          ],
           "title": "Alignment",
           "type": "string"
         },
@@ -74,7 +78,10 @@
       "type": "string"
     }
   },
-  "required": ["schema", "floors"],
+  "required": [
+    "schema",
+    "floors"
+  ],
   "title": "ObjectBaseBuilding",
   "type": "object"
 }

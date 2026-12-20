@@ -32,7 +32,9 @@
           "type": "string"
         }
       },
-      "required": ["version"],
+      "required": [
+        "version"
+      ],
       "title": "ObjectBaseEngine",
       "type": "object"
     },
@@ -148,7 +150,10 @@
           "type": "string"
         }
       },
-      "required": ["id", "name"],
+      "required": [
+        "id",
+        "name"
+      ],
       "title": "ObjectBaseProject",
       "type": "object"
     },
@@ -179,7 +184,13 @@
           "type": "string"
         }
       },
-      "required": ["id", "number", "released_at", "released_by", "comment"],
+      "required": [
+        "id",
+        "number",
+        "released_at",
+        "released_by",
+        "comment"
+      ],
       "title": "ObjectBaseRelease",
       "type": "object"
     }

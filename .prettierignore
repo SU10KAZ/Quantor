@@ -10,6 +10,8 @@ test-results
 __pycache__
 packages/api-client/src
 packages/api-client/openapi.json
+# Файлы должны в точности совпадать с выводом python -m app.tender_schemas_export
+docs/tender-exchange/schemas/*.schema.json
 pnpm-lock.yaml
 _prompts
 # создаётся командой pnpm benchmark:measurement — правится только генератором
