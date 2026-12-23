@@ -18,20 +18,21 @@
   `not_in_legend` или `conflict` — предупреждение `material_check` (на статус не влияет);
 - длина = длина оси из walls.json (площадь в плане / измеренная толщина);
 - объём = длина x `t` x `H` (по номиналу: штриховка бывает шире номинала) плюс по
-  каждой двери конструкции ширина x `t` x max(0, `H` - высота двери): дверь стоит в разрыве стены
+  каждой двери конструкции ширина x `t` x max(0, `H` - верх проёма): дверь стоит в разрыве стены
   на плане, и надпроёмная часть в площадь плана не попадает. Монолитная перемычка над дверью
   в кладке или перегородке в объём хозяина не идёт: она отдельная группа итогов (`lintel`);
   дверь без разрыва в стене (`no_data`) надпроёмной части не даёт;
-- площадь стены = длина x `H` плюс по каждой двери ширина x max(0, `H` - высота двери): это
+- верх двери или разрыва от базы стены = чистый пол минус база плюс высота проёма;
+- площадь стены = длина x `H` плюс по каждой двери ширина x max(0, `H` - верх проёма): это
   поверхность под отделку, монолитная перемычка в ней остаётся;
 - монолитные перемычки (`lintel_material == monolith`) над проёмами (двери не `no_data` и разрывы
   `gap`) стен-хозяев не из монолита: объём = площадь контура `lintel` в плане x max(0, высота
-  стены хозяина - высота двери); у монолитного хозяина перемычка уже в его объёме; нет высоты,
+  стены хозяина - верх проёма); у монолитного хозяина перемычка уже в его объёме; нет высоты,
   толщины или хозяина — в итог не идёт, считается в `lintels_without_volume`;
 - каркасная перегородка ГКЛ (`frame_partition`) меряется площадью: длина и площадь стены как у
   кладки, объём не определён (`None`);
 - разрыв (`gap`) с высотой проёма из walls.json v1.9 (`opening_height_mm`) даёт надпроёмную
-  часть как дверь: ширина x `t` x max(0, `H` - высота проёма); перемычка на не-монолитном
+  часть как дверь: ширина x `t` x max(0, `H` - верх проёма); перемычка на не-монолитном
   хозяине в объём не идёт; происхождение высоты - `sources.gap_opening_height`. Разрыв без высоты
   (старый файл) в объём и площадь не входит и даёт предупреждение `opening_no_data` у несущей
   конструкции и счёт в `unaccounted_gap_openings`;
@@ -173,6 +174,21 @@ class EffectiveLevels:
         if self.floor_finish_mm is not None:
             return self.slab_top_mm + self.floor_finish_mm
         return self.elevation_mm if self.elevation_mm is not None else self.slab_top_mm
+
+    def above_opening_mm(self, wall_height_mm: int, opening_height_mm: int) -> int:
+        """От верха двери/разрыва до верха стены в тех же отметках, что и 3D этажа."""
+        if self.opening_floor_conflict:
+            return 0
+        head = self.opening_floor_z_mm + opening_height_mm
+        return max(0, self.base_z_mm + wall_height_mm - head)
+
+    @property
+    def opening_floor_conflict(self) -> bool:
+        """Чистый пол не ниже опоры и согласован с заданным пирогом."""
+        return self.slab_top_mm is not None and (
+            self.opening_floor_z_mm < self.base_z_mm
+            or (self.elevation_mm is not None and self.opening_floor_z_mm != self.elevation_mm)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,16 +574,18 @@ def _point_in_any_zone(point: tuple[float, float], zones: Sequence[PartitionZone
     return False
 
 
-def _wall_side_lengths(
+def _wall_side_coverage(
     shell: list[list[float]], zones: Sequence[PartitionZone]
-) -> tuple[float, float]:
-    """Суммарная длина граней контура с зоной и без зон: `(с_зоной_мм, без_зон_мм)`.
+) -> tuple[float, float, bool]:
+    """Длины граней с зонами и без них, наличие грани вдоль санузла.
 
     Учитываются длинные грани (не короче `SIDE_MIN_EDGE_MM`); пробы лежат на 150 мм от грани
     наружу, по 25/50/75 % её длины. Грань «без зон» - большинство проб вне всех зон помещений.
     """
     with_zone = 0.0
     without_zone = 0.0
+    wet = [zone for zone in zones if zone.room_type in WET_ROOM_TYPES]
+    wet_face = False
     n = len(shell)
     for i in range(n):
         ax, ay = shell[i][0], shell[i][1]
@@ -591,7 +609,68 @@ def _wall_side_lengths(
             without_zone += length
         else:
             with_zone += length
-    return with_zone, without_zone
+            # Касание углом или торцом не распространяет полную высоту санузла
+            # на весь участок. Большинство проб должно принадлежать одной зоне.
+            if not wet_face:
+                wet_face = any(
+                    sum(_in_ring(probe, zone.shell) for probe in probes) * 2 > len(probes)
+                    for zone in wet
+                )
+    return with_zone, without_zone, wet_face
+
+
+def _short_wet_wall(item: WallsConstruction, zones: Sequence[PartitionZone]) -> bool:
+    """Короткий прямой простенок: торцы отличаем по сечению, не по порогу длинных граней."""
+    shell = item.polygon.shell
+    if len(shell) != 4 or item.polygon.holes or item.thickness_status != "matched":
+        return False
+    # Единая начальная вершина и направление: после округления противоположные
+    # стороны могут отличаться на десятую мм. И пробы не должны зависеть от обхода.
+    index = min(range(4), key=shell.__getitem__)
+    a, b, c, d = shell[index:] + shell[:index]
+    if math.dist(a, b) < math.dist(a, d):
+        b, d = d, b
+    length, depth = item.length_axis_mm, item.thickness_measured_mm
+    if not 0 < depth < length < SIDE_MIN_EDGE_MM:
+        return False
+    # В walls.json координаты и размеры округлены до десятых мм. Проверяем
+    # обе стороны и диагонали, а не только габарит (косой торец, ниша).
+    diagonal = math.hypot(length, depth)
+    if any(
+        not math.isclose(actual, expected, abs_tol=0.1)
+        for actual, expected in (
+            (math.dist(a, d), depth),
+            (math.dist(a, b), length),
+            (math.dist(b, c), depth),
+            (math.dist(c, d), length),
+            (math.dist(a, c), diagonal),
+            (math.dist(b, d), diagonal),
+        )
+    ):
+        return False
+    # На каждой стороне все пробы в одном помещении, на противоположных
+    # сторонах — разные помещения. Перекрытие зон или пустота не дают высоту.
+    owners: set[int] = set()
+    for start, end, opposite in ((a, b, d), (d, c, a)):
+        normal_length = math.dist(start, opposite)
+        if not normal_length:
+            return False
+        side: set[int] = set()
+        for t in SIDE_PROBE_FRACTIONS:
+            x, y = (
+                start[i]
+                + (end[i] - start[i]) * t
+                + (start[i] - opposite[i]) * PARTITION_ZONE_REACH_MM / normal_length
+                for i in (0, 1)
+            )
+            hits = [i for i, zone in enumerate(zones) if _in_ring((x, y), zone.shell)]
+            if len(hits) != 1:
+                return False
+            side.add(hits[0])
+        if len(side) != 1:
+            return False
+        owners.update(side)
+    return len(owners) == 2 and any(zones[i].room_type in WET_ROOM_TYPES for i in owners)
 
 
 def classify_partition(
@@ -606,7 +685,7 @@ def classify_partition(
     непустым номером. Назначение, заданное человеком (наружная, межквартирная, МОП, шахта),
     правило отменяет; «внутренняя» его не отменяет. Нет зон - не перегородка. Класс:
 
-    - `bathroom_wall` - касается зоны санузла или ванной (ПГП 80): полная высота стены листа;
+    - `bathroom_wall` - грань вдоль санузла или ванной: полная высота стены листа;
     - `partition_unresolved` - недостаточное покрытие сторон зонами. Отсутствие соседней
       комнаты не подтверждает шахту; ответ о высоте маячного ряда тоже не применим;
     - `apartment_partition` - остальные: маячный ряд.
@@ -624,11 +703,15 @@ def classify_partition(
     numbers = {(zone.apartment_no or "").strip() for zone in touched}
     if len(numbers) != 1 or "" in numbers:
         return None
-    with_zone, without_zone = _wall_side_lengths(construction.polygon.shell, zones)
+    with_zone, without_zone, wet_face = _wall_side_coverage(construction.polygon.shell, touched)
+    if wet_face:
+        return "bathroom_wall"
+    if any(zone.room_type in WET_ROOM_TYPES for zone in touched):
+        if not (with_zone or without_zone) and _short_wet_wall(construction, touched):
+            return "bathroom_wall"
+        return "partition_unresolved"
     if without_zone > 0 and with_zone == 0:
         return None  # все грани без зон: не квартирная стена
-    if any(zone.room_type in WET_ROOM_TYPES for zone in touched):
-        return "bathroom_wall"
     if without_zone >= UNRESOLVED_SIDE_SHARE * (with_zone + without_zone):
         return "partition_unresolved"
     return "apartment_partition"
@@ -723,9 +806,62 @@ def pending_partition_openings(
     partition_heights: Mapping[str, PartitionHeight | PartitionRule],
     props_by_key: PropsByKey,
 ) -> frozenset[str]:
-    """Неизвестный откос не подтверждает ни дверь, ни разрыв маячного ряда."""
+    """Неизвестные по классификации откосы, в том числе у окон общего вида."""
     keys = {k for k, h in partition_heights.items() if isinstance(h, PartitionRule) and h.pending}
     return _jamb_openings(document, keys, props_by_key)
+
+
+@dataclass(frozen=True, slots=True)
+class OpeningReview:
+    pending: frozenset[str]
+    marker_gaps: frozenset[str]
+    warnings: list[tuple[str, str]]
+
+
+def review_openings(
+    document: WallsDocument,
+    partition_heights: Mapping[str, PartitionHeight | PartitionRule],
+    props_by_key: PropsByKey,
+    levels: EffectiveLevels,
+) -> OpeningReview:
+    """Общая проверка откосов для расчёта и детали, до выбора высоты самого проёма."""
+    pending = set(pending_partition_openings(document, partition_heights, props_by_key))
+    markers = marker_row_gap_ids(document, partition_heights, props_by_key)
+    defaults = CadConstructionProps()
+    heights = {
+        item.id: construction_height(
+            props_by_key.get(item.id, (defaults, False))[0], levels, partition_heights.get(item.id)
+        ).height_mm
+        for item in (*document.constructions, *document.frame_partitions)
+    }
+    issues: dict[str, list[str]] = defaultdict(list)
+    for o in document.openings:
+        if o.id in pending:
+            continue  # причина уже указана в partition_warnings для этого участка
+        if o.kind == "window" or (o.kind == "door" and o.status == "no_data"):
+            continue
+        tops = {heights.get(k) for k in (*o.adjacent_ids, o.host_id) if k is not None}
+        if None in tops:
+            issues["jamb_height_missing"].append(o.id)
+        elif o.id in markers:
+            continue  # доказанный разрыв выкладки не нуждается в перемычке
+        elif len(tops) > 1:
+            issues["jamb_height_conflict"].append(o.id)
+        elif levels.opening_floor_conflict:
+            issues["opening_floor_conflict"].append(o.id)
+        else:
+            continue
+        pending.add(o.id)
+    reasons = {
+        "jamb_height_missing": "Не определён верх откоса",
+        "jamb_height_conflict": "Разные верхи откосов",
+        "opening_floor_conflict": "Чистый пол противоречит отметке плиты или пирогу пола",
+    }
+    warnings = [
+        (code, f"{reasons[code]}. Проёмы отложены ({len(ids)}): {', '.join(ids[:10])}.")
+        for code, ids in issues.items()
+    ]
+    return OpeningReview(frozenset(pending), markers - pending, warnings)
 
 
 # Классы перегородок, у которых дверь - внутриквартирная (маячный ряд, санузел, обстройка шахты).
@@ -891,7 +1027,14 @@ FACADE_WINDOWS_CANDIDATE: Final = "facade_windows_candidate"
 
 def has_opening_height(opening: WallsOpening, spans: WindowSpans | None = None) -> bool:
     """Разрыв или окно с высотой проёма из walls.json или принятого вида фасада (дверь — нет)."""
-    if opening.kind not in ("gap", "window"):
+    if opening.kind == "gap":
+        return (
+            opening.opening_height_mm is not None
+            and opening.opening_height_mm > 0
+            and opening.opening_height_status
+            in (None, "observed", "manual", "operator", "derived", "assumption", "assumed")
+        )
+    if opening.kind != "window":
         return False
     return opening.opening_height_mm is not None or (
         spans is not None and opening.kind == "window" and opening.id in spans
@@ -929,13 +1072,15 @@ def _void_height_mm(
 
 
 def _gap_above_mm(
-    opening: WallsOpening, wall_height_mm: int, spans: WindowSpans | None = None
+    opening: WallsOpening, wall_height_mm: int, spans: WindowSpans | None, levels: EffectiveLevels
 ) -> float:
     """Кладка вне пустоты проёма: высота стены минус высота пустоты (окно - минус `head - sill`).
 
     Для разрыва и окна с высотой по плану пустота от пола; для окна с высотой фасада она между
     подоконником и верхом окна, кладка под подоконником и над окном остаётся.
     """
+    if opening.kind == "gap" and opening.opening_height_mm is not None:
+        return levels.above_opening_mm(wall_height_mm, opening.opening_height_mm)
     return max(0.0, float(wall_height_mm) - _void_height_mm(opening, float(wall_height_mm), spans))
 
 
@@ -1028,9 +1173,7 @@ def compute_construction(
     if height is None or door_height_missing:
         warnings.append("height_missing")
     if any(
-        (o.opening_height_mm is None and not has_opening_height(o, window_spans))
-        if o.kind != "door"
-        else o.status == "no_data"
+        not has_opening_height(o, window_spans) if o.kind != "door" else o.status == "no_data"
         for o in host_openings
     ):
         warnings.append("opening_no_data")
@@ -1055,11 +1198,12 @@ def compute_construction(
         base_mm3_per_h = length_mm * thickness
         length_m = length_mm / 1000
         if height is not None and not door_height_missing:
-            above_h = max(0.0, float(height) - float(door_height or 0))
+            above_h = levels.above_opening_mm(height, door_height) if door_height is not None else 0
             volume_above = math.fsum(o.width_mm * thickness * above_h for o in volume_doors)
             area_above = math.fsum(o.width_mm * above_h for o in doors)
             volume_above += math.fsum(
-                o.width_mm * thickness * _gap_above_mm(o, height, window_spans) for o in volume_gaps
+                o.width_mm * thickness * _gap_above_mm(o, height, window_spans, levels)
+                for o in volume_gaps
             )
             if window_spans:
                 # окно с монолитной перемычкой: над окном кладку заменяет перемычка (своя группа),
@@ -1070,7 +1214,7 @@ def compute_construction(
                     if o not in volume_gaps and o.id in window_spans and o.opening_height_mm is None
                 )
             area_above += math.fsum(
-                o.width_mm * _gap_above_mm(o, height, window_spans) for o in gaps
+                o.width_mm * _gap_above_mm(o, height, window_spans, levels) for o in gaps
             )
             if construction.kind != "frame_partition":
                 volume_m3 = (base_mm3_per_h * height + volume_above) / _MM3_IN_M3
@@ -1248,6 +1392,7 @@ def compute_lintels(
     levels: EffectiveLevels,
     partition_heights: Mapping[str, PartitionHeight | PartitionRule] | None = None,
     window_spans: WindowSpans | None = None,
+    review: OpeningReview | None = None,
 ) -> tuple[dict[float, LintelGroup], int]:
     """Монолитные перемычки над проёмами стен не из монолита: группы по толщине хозяина.
 
@@ -1257,11 +1402,15 @@ def compute_lintels(
     высотой по фасаду перемычка - от верха окна (`head`) до верха стены.
     """
     hosts = {c.id: c for c in items}
+    if review is None:
+        review = review_openings(document, partition_heights or {}, props_by_key, levels)
     groups: dict[float, LintelGroup] = defaultdict(LintelGroup)
     without_volume = 0
     door_height = levels.door_height.value_mm
     for opening in document.openings:
-        if opening.kind == "door" and opening.status == "no_data":
+        if opening.id in review.marker_gaps or (
+            opening.kind == "door" and opening.status == "no_data"
+        ):
             continue
         span = (
             window_spans.get(opening.id)
@@ -1281,6 +1430,13 @@ def compute_lintels(
         props = props_by_key.get(host.id, (CadConstructionProps(), False))[0]
         if not props.count_openings:
             continue
+        if (
+            opening.id in review.pending
+            or (opening.kind == "gap" and not has_opening_height(opening))
+            or (opening.kind != "window" and levels.opening_floor_conflict)
+        ):
+            without_volume += 1
+            continue
         thickness = (
             float(props.thickness_override_mm)
             if props.thickness_override_mm is not None
@@ -1289,15 +1445,17 @@ def compute_lintels(
         height = construction_height(
             props, levels, None if partition_heights is None else partition_heights.get(host.id)
         ).height_mm
-        opening_height = (
-            opening.opening_height_mm
-            if opening.kind != "door" and opening.opening_height_mm is not None
-            else (span.head_mm if span is not None else door_height)
-        )
+        opening_height = door_height if opening.kind == "door" else opening.opening_height_mm
+        if opening_height is None and span is not None:
+            opening_height = span.head_mm
         if thickness is None or height is None or opening_height is None:
             without_volume += 1
             continue
-        above = float(height) - float(opening_height)
+        above = (
+            float(height) - float(opening_height)
+            if opening.kind == "window"
+            else levels.above_opening_mm(height, opening_height)
+        )
         if above <= 0:
             continue
         group = groups[thickness]
@@ -1332,8 +1490,8 @@ def compute_sheet(
     )
     partition_heights = partition_heights_by_id(classes, partition)
     # Неизвестный откос имеет приоритет даже при доказанном маячном ряде с другой стороны.
-    pending = pending_partition_openings(document, partition_heights, props_by_key)
-    marker_gaps = marker_row_gap_ids(document, partition_heights, props_by_key) - pending
+    review = review_openings(document, partition_heights, props_by_key, levels)
+    pending, marker_gaps = review.pending, review.marker_gaps
     skipped = marker_gaps | pending
     excluded_doors = finish_excluded_doors(document, classes, partition, skipped)
     counted = (
@@ -1424,7 +1582,13 @@ def compute_sheet(
         return (KIND_ORDER.index(key[0]), key[1], key[2] or "")
 
     lintel_groups, lintels_without_volume = compute_lintels(
-        counted, items_all, props_by_key, levels, partition_heights, accepted_spans
+        document,
+        items_all,
+        props_by_key,
+        levels,
+        partition_heights,
+        accepted_spans,
+        review,
     )
     lintel_element: CadGroupElement = "lintel"
     lintel_totals = [
@@ -1477,7 +1641,11 @@ def compute_sheet(
         CadOpeningRead(
             id=o.id,
             kind=o.kind,
-            status="no_data" if o.id in pending else o.status,
+            status=(
+                "no_data"
+                if o.id in pending or (o.kind == "door" and levels.door_height.value_mm is None)
+                else o.status
+            ),
             host_id=o.host_id,
             adjacent_ids=o.adjacent_ids,
             width_mm=o.width_mm,
@@ -1504,8 +1672,10 @@ def compute_sheet(
         height_missing_count=height_missing_count,
         unaccounted_gap_openings=sum(
             1
-            for o in counted.openings
-            if o.kind != "door" and o.opening_height_mm is None and o.id not in accepted_spans
+            for o in document.openings
+            if o.kind != "door"
+            and o.id not in marker_gaps
+            and (o.id in pending or not has_opening_height(o, accepted_spans))
         ),
         door_openings_without_host=sum(
             1
@@ -1521,6 +1691,26 @@ def compute_sheet(
         door_count=len(counted_doors),
         doors_excluded_without_finish=len(excluded_doors),
     )
+    opening_warnings = list(review.warnings)
+    offset = levels.opening_floor_z_mm - levels.base_z_mm
+    if (
+        offset
+        and not levels.opening_floor_conflict
+        and any(
+            o.kind == "gap" or (o.kind == "door" and o.status != "no_data")
+            for o in counted.openings
+        )
+    ):
+        origin = document.heights.floor_finish_status
+        assumed = levels.floor_finish_mm is None or origin not in ("observed", "manual", "derived")
+        note = " (допущение)" if assumed else ""
+        opening_warnings.append(
+            (
+                "opening_floor_offset",
+                f"Верх дверей и разрывов отсчитывается от чистого пола: "
+                f"{offset:+d} мм относительно базы стены{note}.",
+            )
+        )
     return SheetResult(
         heights=heights_read(
             document.heights, levels, None if partition is None else partition.height
@@ -1532,6 +1722,7 @@ def compute_sheet(
         summary=summary,
         partition_warnings=[
             *partition_warnings(partition, partition_heights, props_by_key),
+            *opening_warnings,
             *([without_finish_warning(len(excluded_doors))] if without_finish(partition) else []),
             *(
                 [(WINDOW_HEIGHT_UNKNOWN, WINDOW_HEIGHT_UNKNOWN_MESSAGE)]

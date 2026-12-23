@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as csv from '@/lib/cad/finish-csv';
+
 const api = vi.hoisted(() => ({
   readCadFinishes: vi.fn(),
   listCadFinishTemplates: vi.fn(),
@@ -15,6 +17,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 import { CadFinishPanel } from './CadFinishPanel';
 import {
   finishZoneFixture,
+  mixedTotalsFixture,
   sheetFixture,
   templateFixture,
   wallsBreakdownFixture,
@@ -72,6 +75,67 @@ describe('ведомость отделки листа', () => {
     expect(within(byType).getByText('Коридор')).toBeInTheDocument();
   });
 
+  it('неполнота относится к своей строке, не скрывает известные значения и попадает в CSV', async () => {
+    const sheet = mixedTotalsFixture();
+    api.readCadFinishes.mockResolvedValue({ data: sheet });
+    renderPanel();
+    const layers = within(await screen.findByRole('table', { name: 'Итоги по слоям' }));
+    const rooms = within(screen.getByRole('table', { name: 'Итоги по типам помещений' }));
+    for (const table of [layers, rooms]) {
+      expect(table.getAllByText('Неполный итог')).toHaveLength(3);
+      expect(table.getAllByRole('rowheader')[0]).not.toHaveTextContent('Неполный итог');
+    }
+    const check = (row: HTMLElement, count: string, values: string[]) => {
+      const heading = within(row).getByRole('rowheader');
+      expect(heading).toHaveTextContent('Неполный итог');
+      expect(heading).toHaveTextContent(`Зон с неопределёнными данными: ${count}`);
+      expect(
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      ).toEqual(values);
+    };
+    check(layers.getByRole('row', { name: /Окраска/ }), '1 из 3', [
+      'Окраска',
+      'Краска',
+      '8,25',
+      '1,65 л',
+      '3',
+    ]);
+    check(layers.getByRole('row', { name: /Грунтовка/ }), '1 из 3', [
+      'Грунтовка',
+      'Краска',
+      '0,00',
+      '0 л',
+      '3',
+    ]);
+    check(layers.getByRole('row', { name: /=A1/ }), '3 из 3', ['=A1', 'Краска', '—', '—', '3']);
+    check(rooms.getByRole('row', { name: /Кухня/ }), '2 из 4', ['4', '21,00', '15,75', '21,00']);
+    check(rooms.getByRole('row', { name: /Жилая комната/ }), '2 из 4', [
+      '4',
+      '21,00',
+      '0,00',
+      '21,00',
+    ]);
+    check(rooms.getByRole('row', { name: /Лестничная клетка/ }), '4 из 4', [
+      '4',
+      '21,00',
+      '—',
+      '21,00',
+    ]);
+
+    const download = vi.spyOn(csv, 'downloadCsv').mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Скачать CSV' }));
+      expect(download).toHaveBeenCalledWith(
+        'otdelka-list-1.csv',
+        csv.buildFinishCsv(sheet, [templateFixture()]),
+      );
+    } finally {
+      download.mockRestore();
+    }
+  });
+
   it('не определено показывается «—», не 0', async () => {
     api.readCadFinishes.mockResolvedValue({
       data: sheetFixture({
@@ -111,9 +175,9 @@ describe('ведомость отделки листа', () => {
     const byLayer = screen.getByRole('region', { name: 'Итоги по слоям' });
     const cell = within(byLayer).getByText('Штукатурка').closest('tr') as HTMLElement;
     const values = within(cell).getAllByRole('cell');
+    expect(values[1]).toHaveTextContent('—');
     expect(values[2]).toHaveTextContent('—');
     expect(values[3]).toHaveTextContent('—');
-    expect(values[4]).toHaveTextContent('—');
   });
 
   it('раскрытие строки показывает слои зоны', async () => {
@@ -144,7 +208,9 @@ describe('ведомость отделки листа', () => {
     expect(cellsOf('ГКЛ')[2]).toHaveTextContent('4,05');
     expect(cellsOf('Двери (над проёмами)')[1]).toHaveTextContent('2,00');
     expect(cellsOf('Двери (над проёмами)')[2]).toHaveTextContent('0,90');
-    expect(cellsOf('Проёмы без двери')[1]).toHaveTextContent('0,80');
+    expect(cellsOf('Проёмы без двери или с дверью неизвестной высоты')[1]).toHaveTextContent(
+      '0,80',
+    );
     expect(cellsOf('Без стены')[1]).toHaveTextContent('0,30');
     expect(cellsOf('Откосы')[1]).toHaveTextContent('3,60');
     expect(cellsOf('Откосы')[2]).toHaveTextContent('0,54');

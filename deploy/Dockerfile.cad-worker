@@ -101,7 +101,7 @@ COPY tools/cad_engine/frame_review/*.py /app/tools/cad_engine/frame_review/
 COPY tools/cad_engine/monolith_selection.py /app/tools/cad_engine/
 COPY tools/cad_engine/monolith_layers.py tools/cad_engine/monolith_line_views.py tools/cad_engine/monolith_axis_spans.py /app/tools/cad_engine/
 COPY tools/cad_engine/mask_inputs.py tools/cad_engine/monolith_opening_reviews.py tools/cad_engine/monolith_stairs.py tools/cad_engine/monolith_raster_stairs.py /app/tools/cad_engine/
-COPY tools/cad_engine/site_repair.py tools/cad_engine/site_witness.py /app/tools/cad_engine/
+COPY tools/cad_engine/site_repair.py tools/cad_engine/site_witness.py tools/cad_engine/zones_mark_audit.py /app/tools/cad_engine/
 
 # Генераторы CAD из репозитория движка (закреплены в pins.json, раздел generators): `cad_mep` (трассы
 # и зоны, ADR-0036 п. 8) и `cad_walls` (конструкции кладки и монолита, ADR-0038; 3D DXF, ADR-0039).
@@ -162,7 +162,7 @@ USER quantor
 
 # В образ попадают только явно перечисленные модули. Проверяем импорты без дерева исходников.
 RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import frame_review.verify, monolith_selection"
-RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank, monolith_line_views, monolith_opening_reviews, monolith_stairs"
+RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank, monolith_line_views, monolith_opening_reviews, monolith_stairs, zones_mark_audit"
 
 # Одно задание за раз; исполнитель выходит с кодом != 0, если движок не прошёл проверку.
 CMD ["python", "-m", "app.cad_worker"]

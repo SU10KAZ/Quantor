@@ -3,25 +3,36 @@
 from __future__ import annotations
 
 from collections import Counter
+from fractions import Fraction
 from itertools import pairwise
+from math import fsum, isfinite
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.contracts.cad_slab_preview import CadMaskSiteRead
 from app.services.cad_slab_preview import Digest, ViewKey
+from app.services.geometry.validity import validate_polygon
 
 type Name = Annotated[str, Field(min_length=1, max_length=256)]
 type Minutes = Annotated[float, Field(ge=0)]
-type Key = tuple[Name, int]
+# JSON-массивы после json.loads остаются списками; скаляры внутри — строгие.
+type Key = Annotated[tuple[Name, int], Field(strict=False)]
 type ScaleMap = dict[Name, Annotated[float, Field(gt=0)] | None]
-type Ring = Annotated[list[tuple[float, float]], Field(min_length=3)]
+type Point = Annotated[tuple[float, float], Field(strict=False)]
+type Ring = list[Point]
 type Parts = list[Annotated[list[Ring], Field(min_length=1)]]
 type Edge = tuple[tuple[int, int], tuple[int, int]]
 
 
 class _Record(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_strip_whitespace=True)
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        str_strip_whitespace=True,
+        revalidate_instances="always",
+    )
 
 
 class Level(_Record):
@@ -34,7 +45,7 @@ class Level(_Record):
     vertical_view: ViewKey | None
     verticals_m: Parts | None
     # Целевой этаж в той же сетке и отметка низа его плиты.
-    link: tuple[int, int] | None
+    link: Annotated[tuple[int, int], Field(strict=False)] | None
     sources: list[Name] | None
 
     @property
@@ -68,6 +79,10 @@ class Truth(_Record):
         for row in self.levels:
             if row.slabs_m == []:
                 raise ValueError("Для неизвестной плиты используйте null")
+            for name, parts in (("slabs", row.slabs_m), ("verticals", row.verticals_m)):
+                for index, part in enumerate(parts or []):
+                    if issue := _issue(part):
+                        raise ValueError(f"Эталон {row.key} {name}[{index}]: {issue}")
             if row.link:
                 floor, z = row.link
                 target = by_key.get((row.grid, floor))
@@ -151,12 +166,89 @@ def _ring(ring: Ring) -> tuple[Edge, ...]:
     return tuple(sorted(edges))
 
 
-def _area(ring: Ring) -> float:
-    return abs(sum(x * v - y * u for (x, y), (u, v) in pairwise([*ring, ring[0]]))) / 2
+def _issue(part: list[Ring]) -> str | None:
+    # Помимо бюджета пар ядра ограничиваем вложенность (попарно по отверстиям)
+    # и повторное хеширование внешнего контура для каждого выреза.
+    if not part or any(not ring for ring in part):
+        return "too_few_vertices"
+    vertices = sum(map(len, part))
+    if vertices > 100_000 or len(part) * vertices > 2_000_000:
+        return "too_complex"
+    # Допускается ровно одно явное замыкание. Ни округления, ни склейки по ε.
+    rings = [r[:-1] if r[0] == r[-1] else r for r in part]
+    try:
+        issue = validate_polygon(rings[0], rings[1:])
+    except (OverflowError, ValueError):
+        return "numeric_range"
+    if issue:
+        return issue.code.value
+    try:
+        for ring in rings:
+            _ring(ring)
+    except OverflowError:
+        return "numeric_range"
+    except ValueError:
+        return "degenerate_mm"
+    try:
+        _net([rings])
+    except ValueError:
+        return "numeric_range"
+    return None
 
 
-def _net(parts: Parts) -> float:
-    return sum(_area(p[0]) - sum(_area(h) for h in p[1:]) for p in parts)
+def _checked(parts: Parts | None, name: str, errors: list[str]) -> Parts | None:
+    if parts is None:
+        return None
+    valid: Parts = []
+    for part in parts:
+        if issue := _issue(part):
+            errors.append(f"invalid_{name}:{issue}")
+        else:
+            valid.append(part)
+    return valid
+
+
+def _count(parts: Parts, kind: str) -> int:
+    return sum(len(part) - 1 for part in parts) if kind == "holes" else len(parts)
+
+
+def _finite(value: float | Fraction) -> float:
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError("numeric_range") from exc
+    if not isfinite(result) or (not result and value):
+        raise ValueError("numeric_range")
+    return result
+
+
+def _area(ring: Ring) -> Fraction:
+    # Знаменатели двоичных координат — степени двойки. На общей сетке
+    # перенос к первой точке, произведения и сумма точны даже у тонких колец.
+    scale = max(c.as_integer_ratio()[1] for point in ring for c in point)
+
+    def units(c: float) -> int:
+        n, d = c.as_integer_ratio()
+        return n * (scale // d)
+
+    x0, y0 = map(units, ring[0])
+    local = [(units(x) - x0, units(y) - y0) for x, y in ring]
+    twice = sum(x * v - y * u for (x, y), (u, v) in pairwise(local))
+    area = Fraction(abs(twice), 2 * scale * scale)
+    if _finite(area) <= 0:
+        raise ValueError("numeric_range")
+    return area
+
+
+def _net(parts: Parts) -> Fraction:
+    total = Fraction()
+    for outer, *holes in parts:
+        part = _area(outer) - sum((_area(h) for h in holes), Fraction())
+        if _finite(part) <= 0:
+            raise ValueError("numeric_range")
+        total += part
+    _finite(total)
+    return total
 
 
 def _features(parts: Parts, kind: str) -> Counter[object]:
@@ -174,7 +266,16 @@ def _features(parts: Parts, kind: str) -> Counter[object]:
 
 
 def ratio(n: float, d: float) -> dict[str, float | None]:
-    return {"numerator": n, "denominator": d, "value": n / d if d else None}
+    _finite(n)
+    _finite(d)
+    return {"numerator": n, "denominator": d, "value": _finite(n / d) if d else None}
+
+
+def _weight(values: list[float]) -> float:
+    try:
+        return _finite(fsum(values))
+    except OverflowError as exc:
+        raise ValueError("numeric_range") from exc
 
 
 def scale_score(expected: ScaleMap, actual: ScaleMap) -> dict[str, object]:
@@ -182,7 +283,7 @@ def scale_score(expected: ScaleMap, actual: ScaleMap) -> dict[str, object]:
     if not expected:
         return {"status": "BLOCKED", "reason": "missing_scale_truth"}
     errors = {
-        key: abs(value / base - 1)
+        key: _finite(abs(value / base - 1))
         for key, base in expected.items()
         if base is not None and (value := actual.get(key)) is not None
     }
@@ -203,8 +304,11 @@ def scale_score(expected: ScaleMap, actual: ScaleMap) -> dict[str, object]:
 
 
 def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, object]:
+    run = Snapshot.model_validate(run)
     if truth is None:
         return {"status": "BLOCKED", "reason": "missing_truth"}
+    truth = Truth.model_validate(truth)
+    _finite(minimum)
     if truth.pdf != run.pdf:
         raise ValueError("Эталон другого PDF")
     expected = {r.key: r for r in truth.levels}
@@ -214,7 +318,8 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
         raise ValueError("Неизвестный этаж no_model")
     n = len(expected)
     accepted = correct = unknown = unconfirmed = wrong_grid = assigned = modeled = 0
-    proven = volume = 0.0
+    proven: list[float] = []
+    volume: list[float] = []
     residuals: list[dict[str, object]] = []
     net: list[dict[str, object]] = []
     reasons: Counter[str] = Counter()
@@ -244,19 +349,21 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
                 unchecked.append("alignment")
             elif row.residual_mm > 25:
                 errors.append("alignment")
-        if ref.slabs_m and row and row.slabs_m is not None:
+        slabs = _checked(row.slabs_m if row else [], "slabs", errors)
+        verticals = _checked(row.verticals_m if row else [], "verticals", errors)
+        delta = None
+        if ref.slabs_m and row and slabs is not None and slabs == row.slabs_m:
             area = _net(ref.slabs_m)
-            delta = _net(row.slabs_m) - area
-            if area <= 0:
-                raise ValueError("Неположительная площадь плиты в эталоне")
-            relative = abs(delta) / area
+            difference = _net(slabs) - area
+            delta = _finite(difference)
+            relative = abs(difference) / area
             if relative > 0.01 + 1e-12:
                 errors.append("net_area")
             net.append(
                 {
                     "key": key,
                     "delta_m2": delta,
-                    "abs_relative_error": relative,
+                    "abs_relative_error": _finite(relative),
                 }
             )
         if ref.thickness_mm is None:
@@ -265,10 +372,10 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
             errors.append("thickness")
         if ref.verticals_m is not None and row and row.vertical_view != ref.vertical_view:
             errors.append("vertical_view")
-        for kind, wanted, found in (
-            ("contours", ref.slabs_m, row.slabs_m if row else []),
-            ("holes", ref.slabs_m, row.slabs_m if row else []),
-            ("verticals", ref.verticals_m, row.verticals_m if row else []),
+        for kind, wanted, found, original in (
+            ("contours", ref.slabs_m, slabs, row.slabs_m if row else []),
+            ("holes", ref.slabs_m, slabs, row.slabs_m if row else []),
+            ("verticals", ref.verticals_m, verticals, row.verticals_m if row else []),
         ):
             tally = metrics[kind]
             if wanted is None or found is None:
@@ -276,9 +383,11 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
                 tally["unknown"] += 1
                 continue
             a, b = _features(wanted, kind), _features(found, kind)
-            tally["matched"] += (a & b).total()
+            matched = (a & b).total()
+            tally["matched"] += matched
             tally["missed"] += (a - b).total()
-            tally["extra"] += (b - a).total()
+            # Невалидная часть не совпадает, но остаётся в знаменателе precision.
+            tally["extra"] += _count(original or [], kind) - matched
             if a != b:
                 errors.append(kind)
         link = row.link if row else None
@@ -316,9 +425,9 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
             if ref.sources:
                 errors.append("sources")
         if ref.volume_m3 is not None:
-            volume += ref.volume_m3
+            volume.append(ref.volume_m3)
             if sourced and not errors and not unchecked:
-                proven += ref.volume_m3
+                proven.append(ref.volume_m3)
         unknown += bool(unchecked)
         if not errors and not unchecked:
             correct += 1
@@ -331,24 +440,25 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
                     "key": key,
                     "errors": errors,
                     "unknown": unchecked,
-                    "net_delta_m2": _net(row.slabs_m) - _net(ref.slabs_m)
-                    if row and row.slabs_m is not None and ref.slabs_m
-                    else None,
+                    "net_delta_m2": delta,
                 }
             )
     for item in run.levels:
         if item.key not in expected or counts[item.key] > 1:
+            extra_errors = ["extra"] if item.key not in expected else []
+            _checked(item.slabs_m, "slabs", extra_errors)
+            _checked(item.verticals_m, "verticals", extra_errors)
+            if extra_errors:
+                reasons.update(extra_errors)
+                residuals.append({"key": item.key, "errors": extra_errors})
             for kind, parts in (
                 ("contours", item.slabs_m),
                 ("holes", item.slabs_m),
                 ("verticals", item.verticals_m),
             ):
                 if parts is not None:
-                    metrics[kind]["extra"] += _features(parts, kind).total()
+                    metrics[kind]["extra"] += _count(parts, kind)
             metrics["links"]["extra"] += int(item.link is not None)
-        if item.key not in expected:
-            reasons["extra"] += 1
-            residuals.append({"key": item.key, "errors": ["extra"]})
         if item.view in grids and item.grid not in grids[item.view]:
             wrong_grid += 1
     false = sum(r.accepted for r in run.levels) - accepted
@@ -384,7 +494,7 @@ def score(truth: Truth | None, run: Snapshot, minimum: float = 1) -> dict[str, o
         "unconfirmed_heights": unconfirmed,
         "false_accepts": false,
         "unchecked_levels": unknown,
-        "proven_volume_m3": ratio(proven, volume)
+        "proven_volume_m3": ratio(_weight(proven), _weight(volume))
         if all(r.volume_m3 is not None for r in truth.levels)
         else None,
         "metrics": metrics,

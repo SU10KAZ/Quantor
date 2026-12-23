@@ -14,8 +14,9 @@
 чистого пола `f` (= `b` + пирог пола, если база взята из верха плиты, иначе `f = b`): перемычка
 над проёмом — от `f + высота проёма` до верха стены; полотно двери — от `f` до
 `f + высота проёма`. Высота проёма — зона двери человека, содержащая середину перемычки
-(полотна), у разрыва `gap` затем `opening_height_mm` из walls.json, иначе действующая высота
-двери листа. У двери без разрыва (`no_data`) перемычки и полотна нет: предупреждение
+(полотна), у разрыва `gap` затем собственная `opening_height_mm` из walls.json,
+у двери — действующая высота двери листа. У двери без разрыва (`no_data`) перемычки и полотна нет:
+предупреждение
 `door_without_gap` берётся из walls.json.
 """
 
@@ -386,12 +387,12 @@ def build_floor3d(
     )
     partition_heights = cad_constructions.partition_heights_by_id(classes, partition)
     # Проём с откосом из маячного ряда - разрыв выкладки: ни полотна, ни перемычки.
-    marker_gaps = cad_constructions.marker_row_gap_ids(document, partition_heights, props_by_key)
-    pending = cad_constructions.pending_partition_openings(
-        document, partition_heights, props_by_key
+    review = cad_constructions.review_openings(document, partition_heights, props_by_key, levels)
+    warnings.extend(
+        CadFloor3dWarningRead(code=code, message=message) for code, message in review.warnings
     )
     # «Квартиры без отделки» (ответ к документации): у внутриквартирных дверей полотна нет.
-    skipped = marker_gaps | pending
+    skipped = review.marker_gaps | review.pending
     excluded_doors = cad_constructions.finish_excluded_doors(document, classes, partition, skipped)
     warnings.extend(
         CadFloor3dWarningRead(code=code, message=message)
@@ -441,6 +442,7 @@ def build_floor3d(
     lintel_material_by_id = {o.id: o.lintel_material for o in extras.openings}
     sheet_top = None if wall_height is None else base + wall_height
     door_height_missing = False
+    gaps_without_height: list[str] = []
     no_contour = 0
     no_lintel_room = 0
     windows_without_height = 0
@@ -524,6 +526,11 @@ def build_floor3d(
         source: CadValueSource | None
         if zone_height is not None:
             height_mm, source = zone_height, "manual"
+        elif opening.kind == "gap" and not cad_constructions.has_opening_height(opening):
+            # Разрыв не доказывает дверь. Оставляем его между контурами стен,
+            # не достраиваем перемычку по параметру дверей всего листа.
+            gaps_without_height.append(opening.id)
+            continue
         elif opening.kind != "door" and opening.opening_height_mm is not None:
             height_mm = opening.opening_height_mm
             source = cad_constructions.source_of(opening.opening_height_status or "assumption")
@@ -597,6 +604,17 @@ def build_floor3d(
                 code=FACADE_WINDOWS_UNACCEPTED,
                 message=(
                     f"Окна по непринятым видам фасадов: {unaccepted}, показаны как кандидаты."
+                ),
+            )
+        )
+    if gaps_without_height:
+        warnings.append(
+            CadFloor3dWarningRead(
+                code="gap_height_missing",
+                message=(
+                    "Разрывы без собственной высоты или зоны двери оставлены без перемычки "
+                    f"({len(gaps_without_height)}). ID: {', '.join(gaps_without_height[:10])}"
+                    + ("…" if len(gaps_without_height) > 10 else ".")
                 ),
             )
         )

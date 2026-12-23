@@ -368,29 +368,38 @@ def test_door_without_a_gap_gives_no_above_opening_part() -> None:
     assert lintel_group(result) is None and result.summary.lintels_without_volume == 0
 
 
-def test_gap_with_a_monolith_lintel_is_in_the_group() -> None:
+def test_gap_without_own_height_cannot_borrow_door_height_for_a_monolith_lintel() -> None:
     gap = with_lintel(opening("g1", "c1", kind="gap", status="no_data", width=1000.0))
     result = calc.compute_sheet(document([construction()], [gap]), {}, NO_LEVELS)
-    group = lintel_group(result)
-    assert group.count == 1 and group.volume_m3 == pytest.approx(0.14)
+    assert lintel_group(result) is None
+    assert result.summary.lintels_without_volume == 1
+    assert result.summary.unaccounted_gap_openings == 1
     # Разрыв по-прежнему не входит в объём стены и даёт предупреждение.
     assert result.constructions[0].computed.volume_m3 == pytest.approx(2.8)
     assert "opening_no_data" in result.constructions[0].computed.warnings
 
 
 def test_lintels_are_grouped_by_host_thickness_and_summed() -> None:
-    doc = document(
-        [construction("a"), construction("b", nominal=100.0, area=500_000.0)],
-        [
-            with_lintel(opening("d1", "a", width=900.0)),
-            with_lintel(opening("d2", "a", width=1000.0)),
-            with_lintel(opening("d3", "b", width=800.0)),
-        ],
-    )
-    groups = [g for g in calc.compute_sheet(doc, {}, NO_LEVELS).totals if g.element == "lintel"]
+    a = construction("a")
+    b = construction("b", nominal=100.0, area=500_000.0)
+    b["polygon"]["shell"] = [[0, 1000], [5000, 1000], [5000, 1100], [0, 1100]]
+    b["bbox"] = [0, 1000, 5000, 1100]
+    b["centroid"] = [2500, 1050]
+    # Две перемычки у противоположных торцов a, третья — у правого торца b.
+    entries = []
+    for key, host, x, width in (("d1", a, -900, 900), ("d2", a, 5000, 1000), ("d3", b, 5000, 800)):
+        _, y, _, top = host["bbox"]
+        item = opening(key, host["id"], width=width)
+        item.update(center=[x + width / 2, (y + top) / 2], thickness_mm=top - y)
+        ring = [[x, y], [x + width, y], [x + width, top], [x, top]]
+        entries.append(with_lintel(item, ring=ring))
+    result = calc.compute_sheet(document([a, b], entries), {}, NO_LEVELS)
+    assert result.summary.door_count == 3 and result.summary.lintels_without_volume == 0
+    groups = [g for g in result.totals if g.element == "lintel"]
     assert [(g.thickness_mm, g.count) for g in groups] == [(100.0, 1), (200.0, 2)]
-    assert groups[1].length_m == pytest.approx(1.9)
-    assert groups[1].volume_m3 == pytest.approx(2 * 0.14)
+    assert [g.length_m for g in groups] == [0.8, 1.9]
+    # Площади в плане 0,08 и 0,38 м², над проёмами 2,8 − 2,1 = 0,7 м.
+    assert [g.volume_m3 for g in groups] == [0.056, 0.266]
 
 
 def test_lintel_without_height_or_host_is_counted_as_without_volume() -> None:

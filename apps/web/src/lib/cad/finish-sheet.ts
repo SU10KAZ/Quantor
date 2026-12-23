@@ -37,6 +37,9 @@ export const formatMaterialQty = (qty: number | null, unit: string | null): stri
   qty === null ? DASH : `${QTY_FORMAT.format(qty)}${unit === null ? '' : ` ${unit}`}`;
 
 export const WALLS_UNLINKED_LABEL = 'по периметру (не привязано)';
+export const GAP_LABEL = 'Проёмы без двери или с дверью неизвестной высоты';
+export const INCOMPLETE_LABEL = 'Неполный итог';
+export const UNKNOWN_ZONES_LABEL = 'Зон с неопределёнными данными';
 
 export const TEMPLATE_SOURCE_LABELS: Readonly<
   Record<NonNullable<CadFinishZoneRead['template_source']>, string>

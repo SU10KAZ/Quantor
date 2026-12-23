@@ -547,6 +547,13 @@ def build_floor(
             if len(walls) >= MAX_WALLS_PER_FLOOR:
                 skipped += 1
                 continue
+            # Габарит этажа для камеры (включая последующий derived_stack)
+            # не задаёт верх стены. Решение сохраняется в кеше до совмещения
+            # и не требует наличия комнат или ручных параметров на листе.
+            top = tops.get(construction.id)
+            height_pending = construction.id in pending or (
+                top is None and levels.wall_height_mm is None
+            )
             # Поля уже проверены контрактом walls.json (тот же `CadConstructionKind`), кольцо -
             # целые мм из `wall_ring`: повторная проверка тысяч стен только тратит время.
             walls.append(
@@ -554,8 +561,8 @@ def build_floor(
                     id=construction.id,
                     kind=construction.kind,
                     shell=ring,
-                    top_mm=None if construction.id in pending else tops.get(construction.id),
-                    height_pending=construction.id in pending,
+                    top_mm=None if height_pending else top,
+                    height_pending=height_pending,
                 )
             )
         if skipped:

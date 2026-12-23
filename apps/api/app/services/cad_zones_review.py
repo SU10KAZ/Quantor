@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -39,12 +39,25 @@ def usable(zones: Sequence[CadZone]) -> list[CadZone]:
     return [zone for zone in zones if zone.quality_status != QUALITY_FAILED]
 
 
-def auto_origins(document: ZonesFile, generator_version: str | None) -> list[ZoneOrigin]:
+def auto_origins(
+    document: ZonesFile,
+    generator_version: str | None,
+    *,
+    extra_marks_by_index: Mapping[int, Sequence[str]] | None = None,
+) -> list[ZoneOrigin]:
     """Происхождение и итог сверки зон-помещений файла, в порядке `document.zones`."""
     twins = cad_quality.duplicate_polygons([zone.points for zone in document.zones])
     origins: list[ZoneOrigin] = []
     for index, zone in enumerate(document.zones):
         twin = twins.get(index)
+        merged_extra = tuple(
+            dict.fromkeys(
+                [
+                    *zone.extra_marks,
+                    *(extra_marks_by_index.get(index, ()) if extra_marks_by_index else ()),
+                ]
+            )
+        )
         quality = cad_quality.zone_quality(
             kind=zone.kind,
             name=zone.name,
@@ -53,6 +66,8 @@ def auto_origins(document: ZonesFile, generator_version: str | None) -> list[Zon
             expl_area_m2=zone.expl_area_m2,
             has_twin=twin is not None,
             twin_mark=None if twin is None else document.zones[twin].room_mark,
+            extra_marks=merged_extra,
+            notes=zone.notes,
         )
         origins.append(
             ZoneOrigin(

@@ -7,6 +7,7 @@ import type { CadFinishZoneRead } from '@quantor/api-client';
 import { cx } from '@/components/ui';
 import {
   DASH,
+  GAP_LABEL,
   WALLS_UNLINKED_LABEL,
   finishZoneTitle,
   formatFinishArea,
@@ -22,7 +23,7 @@ interface ICadFinishWallsBreakdownProps {
 
 /**
  * Блок «Стены по участкам» раскрытой строки зоны (ADR-0042, п. 6): монолит, кладка, ГКЛ,
- * двери (надпроёмная часть), проёмы без двери, участки без стены, откосы. Не привязано к
+ * двери (надпроёмная часть), прочие проёмы, участки без стены, откосы. Не привязано к
  * конструкциям - одна пометка, величин нет. Не определено - «—», не 0.
  */
 export const CadFinishWallsBreakdown: FC<ICadFinishWallsBreakdownProps> = ({ zone }) => {
@@ -72,7 +73,7 @@ export const CadFinishWallsBreakdown: FC<ICadFinishWallsBreakdownProps> = ({ zon
             <td className={NUM}>{formatFinishArea(breakdown.door_over_area_m2)}</td>
           </tr>
           <tr className="border-t border-border">
-            <td className={TD}>Проёмы без двери</td>
+            <td className={TD}>{GAP_LABEL}</td>
             <td className={NUM}>{formatFinishMeters(breakdown.gap_m)}</td>
             <td className={NUM}>{DASH}</td>
           </tr>

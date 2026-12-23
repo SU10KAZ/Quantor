@@ -570,20 +570,38 @@ def test_frame_partition_height_override_is_honoured() -> None:
     assert build_with_partition(props).walls[2].z_top_mm == BASE + 2500
 
 
-def test_lintel_over_a_frame_partition_ends_under_its_top() -> None:
+@pytest.mark.parametrize("match_jambs", [False, True])
+def test_lintel_over_a_frame_partition_requires_matching_tops(match_jambs: bool) -> None:
     raw = document_with_partition()
     raw["openings"][0]["host_id"] = PARTITION_ID
+    # Сосед из исходной привязки остаётся: меняется только его собственная высота.
+    props = {PARTITION_ID: (CadConstructionProps(height_override_mm=2500), True)}
+    if match_jambs:
+        props["aaaaaaaaaaaa"] = (CadConstructionProps(height_override_mm=2500), True)
+    extras = raw_extras()
+    extras["openings"][0]["leaf"] = LEAF
     model = f3d.build_floor3d(
         WallsDocument.model_validate(raw),
-        WallsFloorExtras.model_validate(raw_extras()),
-        props_by_key={PARTITION_ID: (CadConstructionProps(height_override_mm=2500), True)},
+        WallsFloorExtras.model_validate(extras),
+        props_by_key=props,
         overrides=NO_LEVELS,
         project_slab=None,
         hole_decisions={},
         door_zones=[],
     )
-    assert model.lintels[0].z_top_mm == BASE + 2500
-    assert model.lintels[0].host_id == PARTITION_ID
+    assert model.walls[2].z_top_mm == BASE + 2500
+    if not match_jambs:
+        assert model.walls[0].z_top_mm == BASE + 2800
+        assert codes(model) == ["slab_holes_unreviewed", "jamb_height_conflict"]
+        assert model.doors == [] and model.lintels == []
+        return
+    assert model.walls[0].z_top_mm == BASE + 2500
+    assert codes(model) == ["slab_holes_unreviewed"]
+    (lintel,) = model.lintels
+    (door,) = model.doors
+    assert (lintel.z_bottom_mm, lintel.z_top_mm) == (BASE + 2100, BASE + 2500)
+    assert lintel.host_id == door.host_id == PARTITION_ID
+    assert door.z_top_mm == lintel.z_bottom_mm
 
 
 def test_lintel_and_door_carry_the_host_id_of_the_opening() -> None:
@@ -706,12 +724,23 @@ def test_gap_zone_height_of_a_human_beats_the_opening_height() -> None:
     )
 
 
-def test_gap_without_height_uses_the_door_height_as_before() -> None:
+def test_gap_without_height_does_not_inherit_the_door_height() -> None:
     model = build_gap(gap_document(height=None))
-    assert (model.lintels[0].door_height_mm, model.lintels[0].door_height_source) == (
-        2100,
-        "assumption",
-    )
+    assert model.heights.door_height.value_mm == 2100
+    assert model.heights.door_height.source == "assumption"
+    assert model.lintels == [] and model.doors == []
+    assert codes(model) == ["slab_holes_unreviewed", "gap_height_missing"]
+    assert "door00000001" in model.warnings[1].message
+
+
+def test_gap_without_height_can_use_its_own_door_zone() -> None:
+    zone = f3d.DoorZoneMm((500.0, 100.0), (1500.0, 100.0), 2300)
+    model = build_gap(gap_document(height=None), [zone])
+    assert codes(model) == ["slab_holes_unreviewed"]
+    (lintel,) = model.lintels
+    assert lintel.kind == "gap"
+    assert (lintel.door_height_mm, lintel.door_height_source) == (2300, "manual")
+    assert (lintel.z_bottom_mm, lintel.z_top_mm) == (CLEAN_FLOOR + 2300, 53900)
 
 
 def test_unreviewed_holes_warning_counts_holes_without_a_decision() -> None:

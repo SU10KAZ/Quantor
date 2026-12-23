@@ -23,6 +23,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_constructions import WallsDocument
+from app.contracts.cad_zones_auto import ZonesFile
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.models import CadZone, Job
@@ -346,6 +347,84 @@ def test_zone_quality_without_data_and_structural_failures() -> None:
     rotated = [*square[2:], *square[:2]]
     other = [[0.5, 0.5], [0.6, 0.5], [0.6, 0.6]]
     assert cad_quality.duplicate_polygons([square, other, rotated]) == {0: 2, 2: 0}
+
+
+def test_zone_quality_fails_on_extra_marks_and_foreign_mark_notes() -> None:
+    extra_23 = cad_quality.zone_quality(
+        kind="room_apartment",
+        name="Спальня",
+        room_mark="1.8/5",
+        area_m2=12.3,
+        expl_area_m2=10.0,
+        extra_marks=["8"],
+    )
+    assert (extra_23.status, extra_23.reason) == (
+        "failed",
+        "в контур попал лишний номер помещения: 8",
+    )
+    extra_no_expl = cad_quality.zone_quality(
+        kind="room_apartment",
+        name="Спальня",
+        room_mark="1.8/5",
+        area_m2=12.3,
+        expl_area_m2=None,
+        extra_marks=["8", " 8 ", ""],
+    )
+    assert (extra_no_expl.status, extra_no_expl.reason) == (
+        "failed",
+        "в контур попал лишний номер помещения: 8",
+    )
+    foreign_note = cad_quality.zone_quality(
+        kind="room_apartment",
+        name="Кухня",
+        room_mark="3-1/2",
+        area_m2=10.0,
+        expl_area_m2=10.0,
+        notes=["в области стоят марки другой квартиры или МОП: 3-2/1"],
+    )
+    assert (foreign_note.status, foreign_note.reason) == (
+        "failed",
+        "в контур попали марки другой квартиры или МОП",
+    )
+    assert cad_quality.foreign_mark_note(["площадь отличается"]) is False
+
+    pts = [[0.1, 0.1], [0.2, 0.1], [0.2, 0.2], [0.1, 0.2]]
+    pts_b = [[0.3, 0.1], [0.4, 0.1], [0.4, 0.2], [0.3, 0.2]]
+    doc = ZonesFile.model_validate(
+        {
+            "schema": "quantor.cad_mep.zones.v1",
+            "page_index": 0,
+            "zones": [
+                {
+                    "kind": "room_apartment",
+                    "apartment_no": "1.8",
+                    "room_mark": "1.8/5",
+                    "name": "Жилая",
+                    "expl_area_m2": 10.0,
+                    "poly_area_m2": 10.2,
+                    "points": pts,
+                    "extra_marks": ["8"],
+                },
+                {
+                    "kind": "room_apartment",
+                    "apartment_no": "1.8",
+                    "room_mark": "1.8/6",
+                    "name": "Прихожая",
+                    "expl_area_m2": 5.0,
+                    "poly_area_m2": 5.0,
+                    "points": pts_b,
+                },
+            ],
+        }
+    )
+    origins = cad_zones_review.auto_origins(
+        doc, "cad_mep.v1", extra_marks_by_index={0: ["8", "3-2/1"]}
+    )
+    assert (origins[0].quality_status, origins[0].quality_reason) == (
+        "failed",
+        "в контур попал лишний номер помещения: 8, 3-2/1",
+    )
+    assert (origins[1].quality_status, origins[1].quality_reason) == ("ok", None)
 
 
 # ------------------------------------------------------------------ зоны: обработчик и API
@@ -794,3 +873,67 @@ async def test_migration_backfill_tells_auto_from_human_only_when_it_is_certain(
         assert rows["3-1/3"].source == "unknown"  # создана вне задания разметки
         assert (rows["3-1/1"].source, rows["3-1/1"].generator_version) == ("auto", "cad_mep.v1")
         assert sum(1 for z in rows.values() if z.source == "auto") == 6
+
+
+async def test_extra_mark_audit_marks_auto_zone_failed_and_excludes_from_slab(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    settings: Settings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audit_stub = tmp_path / "audit_stub.py"
+    audit_stub.write_text(
+        """
+import argparse, json, pathlib
+
+parser = argparse.ArgumentParser()
+for name in ("pdf", "page-index", "zones", "out"):
+    parser.add_argument("--" + name)
+args = parser.parse_args()
+out = pathlib.Path(args.out)
+out.parent.mkdir(parents=True, exist_ok=True)
+out.write_text(
+    json.dumps(
+        {
+            "schema": "quantor.cad_zones.mark_audit.v1",
+            "page_index": int(args.page_index),
+            "circles_found": 2,
+            "explicit_marks_found": 1,
+            "extra_marks_by_index": {"0": ["8"]},
+        }
+    ),
+    encoding="utf-8",
+)
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.cad_worker.zones_handler._audit_script", lambda: audit_stub)
+
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, job_id, _base = await _parent(api, db_session, fake_storage)
+        job = await _auto_zones(api, db_session, fake_storage, settings, project_id, job_id)
+
+        result = cad_service.result_of(job)
+        assert result["quality"] == {"ok": 2, "review": 1, "failed": 5}
+
+        zones = {
+            z["room_mark"]: z
+            for z in (await api.get(_zones_list_url(project_id, revision_id))).json()
+        }
+        assert zones["3-1/1"]["quality_status"] == "failed"
+        assert zones["3-1/1"]["quality_reason"] == "в контур попал лишний номер помещения: 8"
+
+        rows = list(await db_session.scalars(select(CadZone)))
+        usable_marks = {row.room_mark for row in cad_zones_review.usable(rows)}
+        assert "3-1/1" not in usable_marks
+        assert len(usable_marks) == 3
+
+        summary = (
+            await api.get(
+                f"/api/v1/projects/{project_id}/cad/zones/summary"
+                f"?revision_id={revision_id}&page_index=0"
+            )
+        ).json()
+        assert (summary["ok"], summary["review"], summary["failed"]) == (2, 1, 5)

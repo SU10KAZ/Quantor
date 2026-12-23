@@ -14,13 +14,15 @@
 
 from __future__ import annotations
 
+import math
 import uuid
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_constructions import CadConstructionProps, WallsDocument
@@ -46,7 +48,16 @@ from app.contracts.cad_zones import CadZoneRead
 from app.domain import JobStatus, JobType
 from app.models import Job
 from app.services import cad as cad_service
-from app.services import cad_construction_store, cad_floor3d, cad_views, cad_walls, cad_zones
+from app.services import (
+    cad_construction_store,
+    cad_constructions,
+    cad_floor3d,
+    cad_lift_openings,
+    cad_partitions,
+    cad_views,
+    cad_walls,
+    cad_zones,
+)
 from app.services.cad_constructions import (
     APARTMENT_ROOM_KIND,
     effective_levels,
@@ -73,17 +84,27 @@ SURFACES: Final[tuple[FinishSurface, ...]] = ("floor", "walls", "ceiling")
 # --------------------------------------------------------------------------- уровни листа
 
 
-def _views_with_dxf(parent: Job, page_index: int) -> list[int]:
-    """Виды страницы в текущем итоге родителя, у которых есть DXF (как в 3D-виде этажа)."""
-    views: list[int] = []
-    for page in cad_service.current_result(parent).get("pages", []):
-        if not isinstance(page, dict) or page.get("index") != page_index:
-            continue
-        for row in page.get("views", []):
-            view = row.get("view") if isinstance(row, dict) else None
-            if type(view) is int and cad_walls.view_has_dxf(parent, page_index, view) is not None:
-                views.append(view)
-    return sorted(views)
+def _sole_view(parent: Job, page_index: int) -> int | None:
+    """Зоны относятся к странице. Считаем все записи до отбора по DXF и готовности стен."""
+    params = parent.payload.get("params")
+    requested = params.get("pages") if isinstance(params, dict) else None
+    if not isinstance(requested, list) or requested.count(page_index) != 1:
+        return None
+    pages = cad_service.current_result(parent).get("pages")
+    if not isinstance(pages, list) or any(
+        not isinstance(page, dict) or type(page.get("index")) is not int for page in pages
+    ):
+        return None
+    matches = [page for page in pages if page["index"] == page_index]
+    if len(matches) != 1:
+        return None
+    views = matches[0].get("views")
+    if not isinstance(views, list) or len(views) != 1 or not isinstance(views[0], dict):
+        return None
+    view = views[0].get("view")
+    if type(view) is not int or not views[0].get("dxf"):
+        return None
+    return view
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +118,7 @@ async def _read_walls(
     storage: ObjectStorage, job: Job, revision_id: uuid.UUID, page_index: int, view: int
 ) -> _SheetWalls | None:
     """walls.json успешного задания вида; не читается или вне контракта - `None`."""
-    attempt = cad_service.result_of(job).get("attempt")
+    attempt = cad_service.current_result(job).get("attempt")
     name = f"{cad_service.view_folder(page_index, view)}/{cad_walls.WALLS_JSON}"
     artifact = cad_service.find_artifact(job, name)
     if type(attempt) is not int or artifact is None:
@@ -171,9 +192,7 @@ class FinishSheetContext:
 
     wall_height_mm: int | None
     walls: FinishWallsInput | None
-
-
-NO_SHEET = FinishSheetContext(None, None)
+    finishing: cad_constructions.ApartmentFinishing | None
 
 
 async def _sheet_frame(
@@ -224,6 +243,8 @@ def _edge_input(
     sheet: _SheetWalls,
     props: Mapping[str, tuple[CadConstructionProps, bool]],
     current_generator: str | None,
+    *,
+    review: cad_constructions.OpeningReview | None = None,
 ) -> tuple[list[EdgeConstruction], list[EdgeOpening]] | None:
     """Стены с основаниями и проёмы с перемычками; `None` - файл устарел (нет плиты и перемычек
     либо построен генератором старше закреплённого)."""
@@ -247,17 +268,26 @@ def _edge_input(
                 [_points(item.polygon.shell), *(_points(hole) for hole in item.polygon.holes)],
             )
         )
-    lintel_by_id = {item.id: item.lintel for item in extras.openings}
     openings: list[EdgeOpening] = []
+    ids = Counter(o.id for o in sheet.document.openings)
     for opening in sheet.document.openings:
-        lintel = lintel_by_id.get(opening.id)
+        # ID может повторяться: геометрия принадлежит записи, не последнему ID в extras.
+        lintel = opening.lintel
         if lintel is None or len(lintel) < 3:
             continue
-        # Окно (v1.12): без высоты проёма отделке не мешает. Окно в разрыве стены (`ok`) остаётся
-        # безымянным разрывом, как было до v1.12; окно в сплошной стене (`no_data`) - не проём.
-        if opening.kind == "window" and opening.status == "no_data":
+        # У двери/окна без разрыва стена сплошная даже при старом контуре перемычки.
+        # У gap статус no_data не отменяет самого разрыва.
+        if opening.kind in ("door", "window") and opening.status == "no_data":
             continue
-        edge_kind: Literal["door", "gap"] = "door" if opening.kind == "door" else "gap"
+        # До объединения с 05e защищаем только перенос решения по ключу:
+        # принадлежность маячному ряду не доказывается для двух записей одним ID.
+        marker_id = review is not None and opening.id in review.marker_gaps
+        pending = review is not None and opening.id in review.pending
+        uncertain_marker = marker_id and ids[opening.id] != 1
+        marker = marker_id and not pending and not uncertain_marker
+        edge_kind: Literal["door", "gap"] = (
+            "door" if opening.kind == "door" and not marker else "gap"
+        )
         host = base_by_id.get(opening.host_id) if opening.host_id is not None else None
         openings.append(
             EdgeOpening(
@@ -267,9 +297,97 @@ def _edge_input(
                 opening.width_mm,
                 opening.thickness_mm,
                 host,
+                pending=pending or uncertain_marker,
+                mixed_kind=uncertain_marker and edge_kind == "door",
+                ambiguous_bases=frozenset({host}) if uncertain_marker else frozenset(),
+                gap_height_known=cad_constructions.has_opening_height(opening),
+                gap_source="marker" if marker else "window" if opening.kind == "window" else "gap",
+                host_id=opening.host_id,
+                adjacent_ids=frozenset(opening.adjacent_ids),
+                opening_height_mm=opening.opening_height_mm,
             )
         )
     return constructions, openings
+
+
+def _reviewed_edges(
+    sheet: _SheetWalls,
+    props: Mapping[str, tuple[CadConstructionProps, bool]],
+    current_generator: str | None,
+    levels: cad_constructions.EffectiveLevels,
+    partition: cad_constructions.PartitionContext,
+) -> tuple[list[EdgeConstruction], list[EdgeOpening]] | None:
+    """Те же ответы и проверка обоих откосов, что у конструкций и 3D этажа."""
+    if sheet.extras is None:
+        return None
+    lift = cad_lift_openings.apply_lift_door_heights(sheet.document, sheet.extras, partition)
+    classes = cad_constructions.classify_partitions(
+        lift.document.constructions, props, partition.zones
+    )
+    heights = cad_constructions.partition_heights_by_id(classes, partition)
+    review = cad_constructions.review_openings(lift.document, heights, props, levels)
+    return _edge_input(
+        _SheetWalls(lift.document, sheet.extras), props, current_generator, review=review
+    )
+
+
+async def _page_walls(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    page_index: int,
+) -> tuple[Job, int, _SheetWalls] | None:
+    """Последнее успешное преобразование страницы, без отката к прежнему составу видов."""
+    parents = await session.scalars(
+        select(Job)
+        .where(
+            Job.workspace_id == workspace_id,
+            Job.project_id == project_id,
+            Job.job_type == JobType.CAD_PDF_CONVERT,
+            Job.status == JobStatus.SUCCEEDED,
+            Job.payload["revision_id"].astext == str(revision_id),
+            or_(
+                Job.payload["params"]["pages"].contains([page_index]),
+                Job.payload["cad_result"]["pages"].contains([{"index": page_index}]),
+            ),
+        )
+        .order_by(Job.created_at.desc())
+        .limit(2)
+    )
+    latest = parents.all()
+    if not latest or (len(latest) > 1 and latest[0].created_at == latest[1].created_at):
+        return None
+    parent = latest[0]
+    view = _sole_view(parent, page_index)
+    if view is None:
+        return None
+    dxf = cad_walls.view_has_dxf(parent, page_index, view)
+    if not dxf or not dxf.get("sha256"):
+        return None
+    jobs = await cad_walls.walls_jobs_of_view(
+        session, parent=parent, page_index=page_index, view=view
+    )
+    ready = next(
+        (
+            job
+            for job in jobs
+            if job.status is JobStatus.SUCCEEDED
+            and job.project_id == project_id
+            and job.payload.get("revision_id") == str(revision_id)
+            and job.payload.get("parent_attempt") == parent.attempt
+            and job.payload.get("view_dxf_sha256") == dxf["sha256"]
+        ),
+        None,
+    )
+    if ready is None:
+        return None
+    sheet = await _read_walls(storage, ready, revision_id, page_index, view)
+    if sheet is None or sheet.document.dxf_sha256 != dxf["sha256"]:
+        return None
+    return parent, view, sheet
 
 
 async def load_finish_context(
@@ -282,62 +400,51 @@ async def load_finish_context(
     page_index: int,
     current_generator: str | None = None,
 ) -> FinishSheetContext:
-    """Высота стен листа и привязка рёбер: тот же путь, что у 3D-вида этажа.
-
-    Берётся последнее успешное преобразование ревизии, первый его вид страницы с готовыми
-    конструкциями; уровни - `effective_levels` (переопределения человека, уровень проекта,
-    walls.json). Нет результата конструкций - `NO_SHEET`. Привязка рёбер (`walls`) есть, только
-    если результат новый (с перемычками) и кадр вида подтверждён.
-    """
-    parents = await session.scalars(
-        select(Job)
-        .where(
-            Job.workspace_id == workspace_id,
-            Job.project_id == project_id,
-            Job.job_type == JobType.CAD_PDF_CONVERT,
-            Job.status == JobStatus.SUCCEEDED,
-            Job.payload["revision_id"].astext == str(revision_id),
-        )
-        .order_by(Job.created_at.desc(), Job.id)
+    """Без доказанного единственного вида нет ни его высот, ни геометрии, ни области."""
+    selected = await _page_walls(
+        session,
+        storage,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        revision_id=revision_id,
+        page_index=page_index,
     )
-    for parent in parents:
-        for view in _views_with_dxf(parent, page_index):
-            jobs = await cad_walls.walls_jobs_of_view(
-                session, parent=parent, page_index=page_index, view=view
-            )
-            ready = next((job for job in jobs if job.status is JobStatus.SUCCEEDED), None)
-            if ready is None:
-                continue
-            sheet = await _read_walls(storage, ready, revision_id, page_index, view)
-            if sheet is None:
-                continue
-            overrides = await cad_construction_store.load_levels(
-                session, revision_id=revision_id, page_index=page_index, view=view
-            )
-            project_slab = await cad_construction_store.load_project_slab(
-                session, project_id=project_id
-            )
-            levels = effective_levels(sheet.document.heights, overrides, project_slab)
-            walls: FinishWallsInput | None = None
-            frame = await _sheet_frame(
-                session,
-                storage,
-                parent=parent,
-                revision_id=revision_id,
-                page_index=page_index,
-                view=view,
-            )
-            if frame is not None:
-                props = await cad_construction_store.load_props(
-                    session, revision_id=revision_id, page_index=page_index, view=view
-                )
-                linked = _edge_input(sheet, props, current_generator)
-                if linked is not None:
-                    walls = FinishWallsInput(
-                        linked[0], linked[1], frame, levels.door_height.value_mm
-                    )
-            return FinishSheetContext(levels.wall_height_mm, walls)
-    return NO_SHEET
+    if selected is None:
+        finishing = await cad_partitions.apartment_finishing(session, project_id=project_id)
+        return FinishSheetContext(None, None, finishing)
+    parent, view, sheet = selected
+    overrides = await cad_construction_store.load_levels(
+        session, revision_id=revision_id, page_index=page_index, view=view
+    )
+    project_slab = await cad_construction_store.load_project_slab(session, project_id=project_id)
+    levels = effective_levels(sheet.document.heights, overrides, project_slab)
+    frame = await _sheet_frame(
+        session, storage, parent=parent, revision_id=revision_id, page_index=page_index, view=view
+    )
+    title = sheet.document.heights.title
+    if frame is None:
+        finishing = await cad_partitions.apartment_finishing(
+            session, project_id=project_id, title=title
+        )
+        return FinishSheetContext(levels.wall_height_mm, None, finishing)
+    props = await cad_construction_store.load_props(
+        session, revision_id=revision_id, page_index=page_index, view=view
+    )
+    partition = await cad_partitions.load_partition_context(
+        session,
+        storage,
+        project_id=project_id,
+        parent=parent,
+        revision_id=revision_id,
+        page_index=page_index,
+        view=view,
+        title=title,
+    )
+    linked = _reviewed_edges(sheet, props, current_generator, levels, partition)
+    walls = None
+    if linked is not None:
+        walls = FinishWallsInput(linked[0], linked[1], frame, levels.door_height.value_mm)
+    return FinishSheetContext(levels.wall_height_mm, walls, partition.finishing)
 
 
 # --------------------------------------------------------------------------- расчёт
@@ -421,22 +528,25 @@ class _WallsCalc:
     """Стены зоны по привязке рёбер: длины (м) и площади (м2), раздельно по основаниям."""
 
     base_m: dict[Base, float]
-    door_m: float
-    gap_m: float
+    door_m: float | None
+    gap_m: float | None
     open_m: float
     has_gap: bool
+    gap_unknown_height: bool
     door_height_missing: bool
     # Площади известны только при известной высоте стен.
     base_area: dict[Base, float] | None
     # Надпроёмные части и откосы - по основанию стены-хозяина проёма (`None` - хозяин не найден).
     over_by_host: dict[Base | None, float] | None
+    unknown_over_hosts: set[Base | None]
     reveal_m: float | None
-    # `None` - откосы не определены: у двери нет высоты или у проёма нет толщины стены.
-    reveal_by_host: dict[Base | None, float] | None
+    reveal_by_host: dict[Base | None, float]
+    # Неопределённость откосов одной стены не должна терять слои по другим основаниям.
+    unknown_reveal_hosts: set[Base | None]
 
     @property
     def wall_area(self) -> float | None:
-        if self.base_area is None or self.over_by_host is None:
+        if self.base_area is None or self.over_by_host is None or self.unknown_over_hosts:
             return None
         return sum(self.base_area.values()) + sum(self.over_by_host.values())
 
@@ -446,7 +556,7 @@ def _door_height(
     door_zones: Sequence[cad_floor3d.DoorZoneMm],
     default_mm: int | None,
 ) -> int | None:
-    """Высота двери: зона двери человека рядом с перемычкой, иначе высота двери листа."""
+    """Высота из зоны человека; запасная высота листа допустима только для двери."""
     # Допуск и выбор ближайшей зоны - те же, что у перемычек в 3D-виде этажа.
     zone_height = cad_floor3d._zone_height_at(cad_floor3d.ring_centroid(opening.lintel), door_zones)
     return zone_height if zone_height is not None else default_mm
@@ -458,43 +568,88 @@ def _calc_walls(
     openings: Mapping[str, EdgeOpening],
     door_heights: Mapping[str, int | None],
 ) -> _WallsCalc:
+    def contact(key: str) -> EdgeOpening:
+        return edges.duplicates.get(key) or openings[key]
+
+    mixed_span = any(contact(key).mixed_kind for key in edges.door_mm)
     base_m = {base: edges.base_mm[base] / MM_PER_M for base in BASES}
     gap_mm = sum(edges.gap_mm.values())
     has_gap = gap_mm > 0
+    gap_unknown_height = any(
+        contact(key).gap_source != "marker"
+        and not contact(key).gap_height_known
+        and door_heights.get(key) is None
+        for key in edges.gap_mm
+    )
     door_m = 0.0
     door_height_missing = False
     over: dict[Base | None, float] = {}
+    unknown_over_hosts: set[Base | None] = set()
     reveal_m = 0.0
     reveal_area: dict[Base | None, float] = {}
-    reveal_defined = True
+    unknown_reveal_hosts: set[Base | None] = set()
+    reveal_length_known = True
     for opening_id, span_mm in edges.door_mm.items():
-        opening = openings[opening_id]
-        door_height = door_heights[opening_id]
-        if door_height is None:
-            # Высота двери неизвестна: участок отделке не подлежит, как проём без двери.
-            door_height_missing = True
-            reveal_defined = False
+        opening = contact(opening_id)
+        door_height = door_heights.get(opening_id)
+        if opening.mixed_kind:
+            continue
+        if door_height is None or door_height <= 0:
+            # В разбивке длина остаётся в gap, но площадь над дверью не равна нулю.
             gap_mm += span_mm
             continue
         door_m += span_mm / MM_PER_M
-        if height_mm is not None:
+        if height_mm is not None and not opening.pending and not opening.ambiguous_bases:
             over[opening.host_base] = over.get(opening.host_base, 0.0) + (
                 span_mm / MM_PER_M * max(height_mm - door_height, 0.0) / MM_PER_M
             )
-        length_m = (2.0 * door_height + min(span_mm, opening.width_mm)) / MM_PER_M
+    # Короткий контакт у косяка может не содержать ни одной пробы. Для откосов
+    # используем непрерывные контакты, не добавляя фиктивную длину к надпроёмной части.
+    for opening_id in sorted(edges.reveal_contacts):
+        opening = contact(opening_id)
+        door_height = door_heights.get(opening_id)
+        ambiguous = opening.ambiguous_bases
+        if (
+            not ambiguous
+            and len({door_heights[key] for key in opening.aliases if key in door_heights}) > 1
+        ):
+            ambiguous = frozenset({opening.host_base})
+        if ambiguous or opening.pending or door_height is None or door_height <= 0:
+            # Участок двери или подтверждённая сторона влияют и на слой без откосов.
+            # Одиночное касание угла без участка и без владения стороной — только на откосы.
+            affected = ambiguous or frozenset({opening.host_base})
+            if opening_id in edges.door_mm or opening_id in edges.full_doors:
+                unknown_over_hosts.update(affected)
+            unknown_reveal_hosts.update(affected)
+        if ambiguous:
+            reveal_length_known = False
+            continue
+        if door_height is None or door_height <= 0:
+            door_height_missing = True
+            reveal_length_known = False
+            continue
+        # Зона может огибать дугу открывания. Сумма контактов у косяков не равна ширине
+        # верхнего откоса. Нужны оба торца и однозначный владелец стороны проёма.
+        if opening_id not in edges.full_doors:
+            reveal_length_known = False
+            unknown_reveal_hosts.add(opening.host_base)
+            continue
+        length_m = (2.0 * door_height + opening.width_mm) / MM_PER_M
         reveal_m += length_m
-        if opening.thickness_mm is None:
-            reveal_defined = False
+        thickness = opening.thickness_mm
+        if opening.pending or thickness is None or not math.isfinite(thickness) or thickness <= 0:
+            unknown_reveal_hosts.add(opening.host_base)
         else:
             reveal_area[opening.host_base] = reveal_area.get(opening.host_base, 0.0) + (
-                length_m * (opening.thickness_mm / 2.0) / MM_PER_M
+                length_m * (thickness / 2.0) / MM_PER_M
             )
     return _WallsCalc(
         base_m=base_m,
-        door_m=door_m,
-        gap_m=gap_mm / MM_PER_M,
+        door_m=None if mixed_span else door_m,
+        gap_m=None if mixed_span else gap_mm / MM_PER_M,
         open_m=edges.open_mm / MM_PER_M,
         has_gap=has_gap,
+        gap_unknown_height=gap_unknown_height,
         door_height_missing=door_height_missing,
         base_area=(
             None
@@ -502,8 +657,10 @@ def _calc_walls(
             else {base: base_m[base] * height_mm / MM_PER_M for base in BASES}
         ),
         over_by_host=None if height_mm is None else over,
-        reveal_m=reveal_m if not door_height_missing else None,
-        reveal_by_host=reveal_area if reveal_defined else None,
+        unknown_over_hosts=unknown_over_hosts,
+        reveal_m=reveal_m if reveal_length_known else None,
+        reveal_by_host=reveal_area,
+        unknown_reveal_hosts=unknown_reveal_hosts,
     )
 
 
@@ -536,9 +693,13 @@ def _breakdown(calc: _WallsCalc | None) -> CadFinishWallsBreakdownRead:
             masonry=None if areas is None else areas["masonry"],
             gkl=None if areas is None else areas["gkl"],
         ),
-        door_over_area_m2=None if calc.over_by_host is None else sum(calc.over_by_host.values()),
+        door_over_area_m2=(
+            None
+            if calc.over_by_host is None or calc.unknown_over_hosts
+            else sum(calc.over_by_host.values())
+        ),
         reveal_m=calc.reveal_m,
-        reveal_area_m2=None if calc.reveal_by_host is None else sum(calc.reveal_by_host.values()),
+        reveal_area_m2=None if calc.unknown_reveal_hosts else sum(calc.reveal_by_host.values()),
     )
 
 
@@ -558,16 +719,21 @@ def _wall_layer_area(
     if calc.base_area is None or calc.over_by_host is None:
         return None
     allowed = set(BASES) if layer.bases is None else set(layer.bases)
+    all_bases = allowed == set(BASES)
+    if any(host is None or host in allowed for host in calc.unknown_over_hosts):
+        return None
+    if not all_bases and calc.over_by_host.get(None):
+        return None
     area = sum(calc.base_area[base] for base in BASES if base in allowed)
-    hosts = [host for host in calc.over_by_host if layer.bases is None or host in allowed]
+    hosts = [host for host in calc.over_by_host if all_bases or host in allowed]
     area += sum(calc.over_by_host[host] for host in hosts)
     if include_reveals:
-        if calc.reveal_by_host is None:
+        if any(host is None or host in allowed for host in calc.unknown_reveal_hosts):
+            return None
+        if not all_bases and None in calc.reveal_by_host:
             return None
         area += sum(
-            value
-            for host, value in calc.reveal_by_host.items()
-            if layer.bases is None or host in allowed
+            value for host, value in calc.reveal_by_host.items() if all_bases or host in allowed
         )
     return area
 
@@ -623,20 +789,23 @@ def build_finish_sheet(
     linked_ids: list[uuid.UUID] = []
     unlinked_ids: list[uuid.UUID] = []
 
-    index: EdgeIndex | None = None
+    linked_rooms: list[ZoneEdges | None] = [None] * len(rooms)
     openings: dict[str, EdgeOpening] = {}
     door_zones: list[cad_floor3d.DoorZoneMm] = []
     door_heights: dict[str, int | None] = {}
     if walls is not None and rooms:
         index = EdgeIndex(walls.constructions, walls.openings)
-        openings = {opening.id: opening for opening in walls.openings}
+        linked_rooms = index.link_rooms([_zone_ring_mm(zone, walls.frame) for zone in rooms])
+        openings = index.openings
         door_zones = cad_floor3d.door_zones_to_mm(
             [
                 cad_floor3d.DoorZoneNormalized(
                     [list(point) for point in zone.points], zone.door_height_mm
                 )
                 for zone in zones
-                if zone.kind == "door" and zone.door_height_mm is not None
+                if zone.kind == "door"
+                and zone.door_height_mm is not None
+                and zone.quality_status != "failed"
             ],
             page_width_pt=walls.frame.page_width_pt,
             page_height_pt=walls.frame.page_height_pt,
@@ -644,25 +813,27 @@ def build_finish_sheet(
             mm_per_pdf_point=walls.frame.mm_per_pdf_point,
         )
 
-    for zone in rooms:
+    for zone, edges in zip(rooms, linked_rooms, strict=True):
         skipped = apartment_without_finish and zone.kind == APARTMENT_ROOM_KIND
         template, source = (None, None) if skipped else _template_for(zone, by_id, by_type)
         height, height_source = _wall_height(template, levels_wall_height_mm)
         area = zone.area_m2
         calc: _WallsCalc | None = None
-        ring = _zone_ring_mm(zone, walls.frame) if walls is not None and index is not None else None
-        if walls is not None and index is not None and ring is not None:
-            edges = index.link_ring(ring)
-            for opening_id in edges.door_mm:
+        if walls is not None and edges is not None:
+            for opening_id in edges.reveal_contacts | edges.gap_mm.keys():
                 if opening_id not in door_heights:
-                    door_heights[opening_id] = _door_height(
-                        openings[opening_id], door_zones, walls.door_height_mm
-                    )
+                    opening = openings[opening_id]
+                    if opening.kind == "door":
+                        door_heights[opening_id] = _door_height(
+                            opening, door_zones, walls.door_height_mm
+                        )
+                    elif opening.gap_source == "gap":
+                        door_heights[opening_id] = _door_height(opening, door_zones, None)
             calc = _calc_walls(edges, height, openings, door_heights)
         if calc is not None:
             wall_area = calc.wall_area
             linked_ids.append(zone.id)
-            if calc.has_gap and not skipped:
+            if calc.gap_unknown_height and not skipped:
                 gap_unknown.append(zone.id)
             if calc.door_height_missing and not skipped:
                 no_door_height.append(zone.id)

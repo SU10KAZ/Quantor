@@ -1,8 +1,16 @@
-import type { CadFinishSheetRead, CadFinishTemplateRead } from '@quantor/api-client';
+import type {
+  CadFinishRoomTypeRead,
+  CadFinishSheetRead,
+  CadFinishTemplateRead,
+  CadFinishTotalRead,
+} from '@quantor/api-client';
 
 import {
+  GAP_LABEL,
   HEIGHT_SOURCE_LABELS,
+  INCOMPLETE_LABEL,
   TEMPLATE_SOURCE_LABELS,
+  UNKNOWN_ZONES_LABEL,
   WALLS_UNLINKED_LABEL,
   finishZoneTitle,
 } from './finish-sheet';
@@ -49,7 +57,7 @@ const ZONE_HEADER = [
   'ГКЛ, м2',
   'Двери, м',
   'Двери над проёмами, м2',
-  'Проёмы без двери, м',
+  `${GAP_LABEL}, м`,
   'Без стены, м',
   'Откосы, м',
   'Откосы, м2',
@@ -64,6 +72,13 @@ const ZONE_HEADER = [
   'Ед.',
 ];
 
+const STATUS_HEADER = ['Статус итога', UNKNOWN_ZONES_LABEL];
+
+const statusCells = (item: CadFinishTotalRead | CadFinishRoomTypeRead): string[] => [
+  textCell(item.incomplete ? INCOMPLETE_LABEL : 'Полный итог'),
+  String(item.unknown_zone_count),
+];
+
 const TOTALS_HEADER = [
   'Поверхность',
   'Работа',
@@ -72,9 +87,17 @@ const TOTALS_HEADER = [
   'Количество материала',
   'Ед.',
   'Зон',
+  ...STATUS_HEADER,
 ];
 
-const ROOM_TYPE_HEADER = ['Тип помещения', 'Зон', 'Пол, м2', 'Стены, м2', 'Потолок, м2'];
+const ROOM_TYPE_HEADER = [
+  'Тип помещения',
+  'Зон',
+  'Пол, м2',
+  'Стены, м2',
+  'Потолок, м2',
+  ...STATUS_HEADER,
+];
 
 /** Текст CSV: зоны со слоями, затем итоги по слоям и по типам помещений. */
 export const buildFinishCsv = (
@@ -145,6 +168,7 @@ export const buildFinishCsv = (
         numberCell(total.material_qty),
         textCell(total.material_unit),
         String(total.zone_count),
+        ...statusCells(total),
       ]),
     );
   }
@@ -158,6 +182,7 @@ export const buildFinishCsv = (
         numberCell(item.floor_area_m2),
         numberCell(item.wall_area_m2),
         numberCell(item.ceiling_area_m2),
+        ...statusCells(item),
       ]),
     );
   }

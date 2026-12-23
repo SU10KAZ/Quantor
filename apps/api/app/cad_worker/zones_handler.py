@@ -44,6 +44,7 @@ from app.cad_worker.handler import (
     _discard,
     _download,
     _fail,
+    _run,
     _run_while_owned,
     _sha256,
     _still_owned,
@@ -68,6 +69,137 @@ from app.services import jobs as jobs_service
 from app.storage.base import ObjectStorage
 
 log = get_logger(__name__)
+
+
+_MARK_AUDIT_SCHEMA = "quantor.cad_zones.mark_audit.v1"
+
+
+def _audit_script() -> Path | None:
+    """Путь к скрипту проверки лишних номеров помещений (`zones_mark_audit.py`)."""
+    here = Path(__file__).resolve()
+    for root in here.parents:
+        candidate = root / "tools/cad_engine/zones_mark_audit.py"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _parse_extra_marks(payload: object, zone_count: int) -> dict[int, list[str]] | None:
+    """Разбирает отчёт `quantor.cad_zones.mark_audit.v1` в карту `индекс -> лишние марки`."""
+    if not isinstance(payload, dict) or payload.get("schema") != _MARK_AUDIT_SCHEMA:
+        return None
+    raw_map = payload.get("extra_marks_by_index")
+    if not isinstance(raw_map, dict):
+        return None
+    parsed: dict[int, list[str]] = {}
+    for raw_key, raw_marks in raw_map.items():
+        if not isinstance(raw_key, str) or not raw_key.isdigit() or not isinstance(raw_marks, list):
+            continue
+        index = int(raw_key)
+        if not 0 <= index < zone_count:
+            continue
+        marks = [
+            cleaned for item in raw_marks if isinstance(item, str) and (cleaned := item.strip())
+        ]
+        if marks:
+            parsed[index] = marks
+    return parsed
+
+
+def _audit_argv(
+    settings: Settings,
+    *,
+    pdf: Path,
+    zones_file: Path,
+    page_index: int,
+    audit_out: Path,
+) -> list[str] | None:
+    python, script = settings.cad_engine_python.strip(), _audit_script()
+    if not python or script is None or not (Path(python).is_file() and script.is_file()):
+        return None
+    return [
+        python,
+        "-I",
+        "-B",
+        str(script),
+        "--pdf",
+        str(pdf),
+        "--page-index",
+        str(page_index),
+        "--zones",
+        str(zones_file),
+        "--out",
+        str(audit_out),
+    ]
+
+
+def _read_audit_marks(
+    audit_out: Path, zone_count: int
+) -> tuple[dict[int, list[str]] | None, str | None]:
+    if not audit_out.is_file():
+        return None, "missing_output"
+    try:
+        payload = json.loads(audit_out.read_bytes())
+    except (OSError, ValueError):
+        return None, "invalid_json"
+    parsed = _parse_extra_marks(payload, zone_count)
+    if parsed is None:
+        return None, "invalid_schema"
+    return parsed, None
+
+
+async def _audit_zone_marks(
+    session: AsyncSession,
+    *,
+    job: Job,
+    owner: str | None,
+    attempt: int,
+    settings: Settings,
+    pdf: Path,
+    zones_file: Path,
+    page_index: int,
+    zone_count: int,
+    audit_out: Path,
+) -> dict[int, list[str]] | None:
+    """Ищет на исходном PDF чужие номера помещений внутри авто-зон; при сбое не валит задание."""
+    if zone_count <= 0:
+        return {}
+    argv = await asyncio.to_thread(
+        _audit_argv,
+        settings,
+        pdf=pdf,
+        zones_file=zones_file,
+        page_index=page_index,
+        audit_out=audit_out,
+    )
+    if argv is None:
+        return {}
+    try:
+        code, output = await _run(
+            argv,
+            limit_seconds=min(float(settings.cad_total_timeout_seconds), 60.0),
+            memory_limit_mb=settings.cad_max_memory_mb,
+        )
+    except CadError as error:
+        if not await _still_owned(session, job, owner, attempt):
+            return None
+        log.warning("cad_zones_mark_audit_skipped", job_id=str(job.id), reason=error.code)
+        return {}
+    if not await _still_owned(session, job, owner, attempt):
+        return None
+    if code != 0:
+        log.warning(
+            "cad_zones_mark_audit_skipped",
+            job_id=str(job.id),
+            exit_code=code,
+            detail=output.decode("utf-8", errors="replace")[-300:],
+        )
+        return {}
+    parsed, reason = await asyncio.to_thread(_read_audit_marks, audit_out, zone_count)
+    if parsed is None:
+        log.warning("cad_zones_mark_audit_skipped", job_id=str(job.id), reason=reason)
+        return {}
+    return parsed
 
 
 class _NothingCreatedError(Exception):
@@ -189,6 +321,7 @@ async def _insert_zones(
     revision: DocumentRevision,
     document: ZonesFile,
     generator_version: str | None,
+    extra_marks_by_index: dict[int, list[str]] | None = None,
 ) -> tuple[int, int, int, dict[str, int]]:
     """Зоны и машино-места файла -> зоны листа через сервис зон.
 
@@ -203,7 +336,9 @@ async def _insert_zones(
         source="auto", generator_version=generator_version
     )
     for zone, origin in zip(
-        document.zones, review.auto_origins(document, generator_version), strict=True
+        document.zones,
+        review.auto_origins(document, generator_version, extra_marks_by_index=extra_marks_by_index),
+        strict=True,
     ):
         try:
             bodies.append(
@@ -379,6 +514,21 @@ async def execute_cad_zones(
         if not await _still_owned(session, job, owner, attempt):
             log.warning("cad_lease_lost", job_id=str(job.id))
             return job
+        extra_marks_by_index = await _audit_zone_marks(
+            session,
+            job=job,
+            owner=owner,
+            attempt=attempt,
+            settings=settings,
+            pdf=pdf,
+            zones_file=zones_file,
+            page_index=source.page_index,
+            zone_count=len(document.zones),
+            audit_out=attempt_dir / "zones_mark_audit.json",
+        )
+        if extra_marks_by_index is None:
+            log.warning("cad_lease_lost", job_id=str(job.id))
+            return job
         job.payload = cad_progress.phase_event(
             job.payload, attempt, "publish", "zones.json сверен, загрузка", cad_progress.now()
         )
@@ -430,6 +580,7 @@ async def execute_cad_zones(
                     generator_version=(
                         generator_version if isinstance(generator_version, str) else None
                     ),
+                    extra_marks_by_index=extra_marks_by_index,
                 )
                 if replace and created == 0:
                     raise _NothingCreatedError

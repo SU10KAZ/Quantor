@@ -21,7 +21,7 @@ from app.services import cad as cad_service
 from app.services import cad_monolith
 from app.services.cad_monolith_estimates import _line_columns, plan_rows
 from app.services.cad_monolith_regions import check_plan_masks
-from app.storage.base import ObjectStat, ObjectStorage, StoredObject
+from app.storage.base import ObjectNotFoundError, ObjectStat, ObjectStorage, StoredObject
 from tests.test_cad_fresh_masks import _document, _fresh
 
 
@@ -219,10 +219,15 @@ async def test_read_sheet_masks_exposes_depth_groups_without_changing_mask_sha(
     async def stream(key: str) -> AsyncIterator[bytes]:
         yield objects[key]
 
+    def stat(key: str) -> ObjectStat:
+        if key not in objects:
+            raise ObjectNotFoundError(key)
+        return ObjectStat(key, len(objects[key]), None, None, {})
+
     storage = MagicMock(spec=ObjectStorage)
     storage.put_bytes.side_effect = put
     storage.iter_stream.side_effect = stream
-    storage.stat.side_effect = lambda k: ObjectStat(k, len(objects[k]), None, None, {})
+    storage.stat.side_effect = stat
 
     workspace, project_id, revision, job_id = (UUID(int=i) for i in range(1, 5))
     artifact_key = cad_service.artifact_storage_key(
@@ -262,13 +267,16 @@ async def test_read_sheet_masks_exposes_depth_groups_without_changing_mask_sha(
             "revision_id": str(revision),
             "stage_mode": "auto_masks",
             "cad_result": {
+                "attempt": 1,
+                "processed_pages": [1],
+                "polygons_sha256": {"1": hashes[1]},
                 "artifacts": [
                     {
                         "name": cad_monolith.MONOLITH_PAGES_JSON,
                         "key": artifact_key,
                         "sha256": doc_sha,
                     }
-                ]
+                ],
             },
         },
     )

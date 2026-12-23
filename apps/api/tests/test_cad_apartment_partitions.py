@@ -637,10 +637,31 @@ def test_pending_second_jamb_blocks_door_even_with_full_height_host() -> None:
     assert first.height_mm is None and first.volume_m3 is None
     assert bath.volume_m3 == pytest.approx(2000 * 2800 * 80 / 1e9, abs=5e-5)
     manual = {PARTITION_ID: (props(height_override_mm=2600), False)}
-    resolved = sheet_two_pieces(context, adjacent=adjacent, host=SECOND_ID, entries=manual)
+    conflict = sheet_two_pieces(context, adjacent=adjacent, host=SECOND_ID, entries=manual)
+    assert [c.computed.height_mm for c in conflict.constructions] == [2600, 2800]
+    assert [code for code, _ in conflict.partition_warnings] == ["jamb_height_conflict"]
+    assert "d1" in conflict.partition_warnings[0][1]
+    assert conflict.summary.door_count == 0 and conflict.counted_doors == ()
+    assert conflict.openings[0].status == "no_data" and not conflict.openings[0].marker_row_gap
+    assert conflict.constructions[1].computed.volume_m3 == bath.volume_m3
+
+
+def test_manual_second_jamb_at_host_height_restores_one_door() -> None:
+    context = calc.PartitionContext(zones_with_bath_second_piece(), None)
+    resolved = sheet_two_pieces(
+        context,
+        adjacent=[PARTITION_ID, SECOND_ID],
+        host=SECOND_ID,
+        entries={PARTITION_ID: (props(height_override_mm=2800), False)},
+    )
+    assert resolved.partition_warnings == []
+    assert [c.computed.height_mm for c in resolved.constructions] == [2800, 2800]
+    assert resolved.constructions[0].computed.sources.height == "manual"
     assert resolved.summary.door_count == 1
+    assert resolved.counted_doors == (resolved.openings[0],)
     assert resolved.openings[0].status == "ok"
-    assert resolved.constructions[0].computed.height_mm == 2600
+    assert resolved.constructions[0].computed.volume_m3 == pytest.approx(0.448)
+    assert resolved.constructions[1].computed.volume_m3 == pytest.approx(0.4928)
 
 
 @pytest.mark.parametrize("host", [PARTITION_ID, SECOND_ID])
@@ -688,10 +709,33 @@ def test_beacon_jamb_makes_any_opening_kind_a_marker_gap() -> None:
         assert result.openings[0].marker_row_gap is True, kind
 
 
+def test_missing_neighbour_id_does_not_prove_a_full_height_jamb() -> None:
+    context = calc.PartitionContext(zones_with_bath_second_piece(), HEIGHT)
+    result = sheet_two_pieces(context, adjacent=[SECOND_ID, "bbbbbbbbbbbb"], host=SECOND_ID)
+    assert [code for code, _ in result.partition_warnings] == ["jamb_height_missing"]
+    assert "d1" in result.partition_warnings[0][1]
+    assert result.openings[0].status == "no_data" and not result.openings[0].marker_row_gap
+    assert result.summary.door_count == 0 and result.counted_doors == ()
+    assert result.constructions[1].computed.volume_m3 == pytest.approx(0.448)
+
+
 def test_door_beside_non_partition_neighbour_and_full_height_host_is_not_a_marker_gap() -> None:
     context = calc.PartitionContext(zones_with_bath_second_piece(), HEIGHT)
-    # хозяин - стена санузла, второй откос - не перегородка (колонна): оба откоса не маячный ряд
-    result = sheet_two_pieces(context, adjacent=[SECOND_ID, "bbbbbbbbbbbb"], host=SECOND_ID)
+    # За разрывом 800 мм от торца стены санузла (y=4300) стоит колонна 400 × 400.
+    column = construction(
+        "bbbbbbbbbbbb", kind="monolith_column", nominal=400, area=160000, axis=400
+    )
+    column["source_layers"] = ["Монолит"]
+    column["polygon"]["shell"] = [[2800, 5100], [3200, 5100], [3200, 5500], [2800, 5500]]
+    column["bbox"] = [2800, 5100, 3200, 5500]
+    column["centroid"] = [3000, 5300]
+    result = sheet_two_pieces(
+        context, adjacent=[SECOND_ID, "bbbbbbbbbbbb"], host=SECOND_ID, extra=[column]
+    )
+    assert result.partition_warnings == []
+    assert result.constructions[2].computed.height_mm == 2800
+    assert result.summary.door_count == 1 and result.counted_doors == (result.openings[0],)
+    assert result.openings[0].status == "ok"
     assert result.openings[0].marker_row_gap is False
     bath = result.constructions[1].computed
     assert bath.volume_m3 == pytest.approx((2000 * 2800 + 800 * 700) * 80 / 1e9, abs=5e-5)

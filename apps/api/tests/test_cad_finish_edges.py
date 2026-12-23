@@ -306,21 +306,47 @@ def test_sheet_door_zone_of_a_person_sets_the_door_height() -> None:
     assert result.zones[0].walls_breakdown.reveal_m == pytest.approx(2 * 2.0 + 0.9)
 
 
-def test_sheet_door_without_height_is_a_gap_with_a_warning() -> None:
-    template = _template(room_types=["living"], walls=[PRIMER])
-    include = template.model_copy(update={"walls_include_reveals": True})
-    result = sheet([room_zone()], [include], walls_input(door_height_mm=None))
+@pytest.mark.parametrize("reveals", [False, True])
+def test_sheet_door_without_height_is_a_gap_with_a_warning(reveals: bool) -> None:
+    template = _template(room_types=["living"], walls=[PRIMER]).model_copy(
+        update={"walls_include_reveals": reveals}
+    )
+    result = sheet([room_zone()], [template], walls_input(door_height_mm=None))
     (zone,) = result.zones
     breakdown = zone.walls_breakdown
     assert (breakdown.door_m, breakdown.gap_m) == pytest.approx((0.0, 0.9))
-    assert breakdown.door_over_area_m2 == 0.0
+    assert breakdown.door_over_area_m2 is None
     assert breakdown.reveal_m is None and breakdown.reveal_area_m2 is None
-    assert zone.wall_area_m2 == pytest.approx(15.3 * 2.8)
-    # Откосы не определены: слой, который должен их включать, не определён, а не занижен.
+    assert zone.wall_area_m2 is None
+    # Даже без откосов неизвестна площадь над дверью, а значит и расход слоя.
     assert zone.layers[0].area_m2 is None and zone.layers[0].material_qty is None
+    (total,) = result.totals
+    assert total.incomplete and total.unknown_zone_count == 1
+    assert total.area_m2 is None and total.material_qty is None
+    assert result.by_room_type[0].incomplete and result.by_room_type[0].wall_area_m2 is None
     codes = {warning.code: warning.zone_ids for warning in result.warnings}
     assert codes["door_height_missing"] == [zone.zone_id]
     assert "gap_unknown_height" not in codes
+
+
+@pytest.mark.parametrize("reveals", [False, True])
+@pytest.mark.parametrize("height", [2100, 2800])
+def test_known_height_proves_over_area(height: int, reveals: bool) -> None:
+    template = _template(room_types=["living"], walls=[PRIMER]).model_copy(
+        update={"walls_include_reveals": reveals}
+    )
+    result = sheet([room_zone()], [template], walls_input(door_height_mm=height))
+    (zone,) = result.zones
+    over = 0.9 * (2800 - height) / 1000
+    length = (2 * height + 900) / 1000
+    assert zone.walls_breakdown.door_over_area_m2 == pytest.approx(over)
+    assert zone.walls_breakdown.reveal_m == pytest.approx(length)
+    assert zone.wall_area_m2 == pytest.approx(15.3 * 2.8 + over)
+    area = 15.3 * 2.8 + over + (length / 10 if reveals else 0)
+    assert zone.layers[0].area_m2 == pytest.approx(area)
+    assert zone.layers[0].material_qty == pytest.approx(area * 0.4)
+    (total,) = result.totals
+    assert not total.incomplete and total.unknown_zone_count == 0
 
 
 def test_sheet_gap_has_no_height_and_is_not_finished() -> None:

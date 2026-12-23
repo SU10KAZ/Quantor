@@ -30,7 +30,6 @@ from app.services import cad as cad_service
 from app.services import (
     cad_finish_templates,
     cad_finishes,
-    cad_partitions,
     cad_zones,
     cad_zones_review,
 )
@@ -208,8 +207,8 @@ async def read_cad_finishes(
         templates=[cad_finish_templates.template_read(row) for row in templates],
         levels_wall_height_mm=context_sheet.wall_height_mm,
         walls=context_sheet.walls,
-        apartment_without_finish=await cad_partitions.apartment_without_finish(
-            session, project_id=project_id
+        apartment_without_finish=(
+            context_sheet.finishing is not None and context_sheet.finishing.without_finish
         ),
     )
 

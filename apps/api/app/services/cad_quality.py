@@ -32,6 +32,8 @@ ZONE_REVIEW_TOLERANCE_MOP: Final = 0.15
 # Зоны: площадь контура больше или меньше экспликации в разы - зона отклонена.
 ZONE_FAILED_AREA_RATIO_MAX: Final = 1.5
 ZONE_FAILED_AREA_RATIO_MIN: Final = 0.5
+# Примечание генератора об обнаружении в области зоны марок другой квартиры или МОП.
+FOREIGN_MARK_NOTE_FRAGMENT: Final = "в области стоят марки другой квартиры или МОП"
 
 # --------------------------------------------------------------------------- конструкции
 
@@ -174,6 +176,16 @@ def zone_tolerance(kind: str, name: str | None) -> float:
     return ZONE_REVIEW_TOLERANCE_APARTMENT_ROOM
 
 
+def foreign_mark_note(notes: Sequence[str]) -> bool:
+    """Есть ли среди примечаний генератора сигнал о марках другой квартиры или МОП."""
+    return any(FOREIGN_MARK_NOTE_FRAGMENT in note for note in notes)
+
+
+def _clean_extra_marks(extra_marks: Sequence[str]) -> tuple[str, ...]:
+    """Убирает пустые значения и дубли лишних марок, сохраняя порядок."""
+    return tuple(dict.fromkeys(cleaned for mark in extra_marks if (cleaned := mark.strip())))
+
+
 def zone_quality(
     *,
     kind: str,
@@ -183,12 +195,15 @@ def zone_quality(
     expl_area_m2: float | None,
     twin_mark: str | None = None,
     has_twin: bool = False,
+    extra_marks: Sequence[str] = (),
+    notes: Sequence[str] = (),
 ) -> ZoneQuality:
     """Итог сверки авто-зоны помещения с экспликацией листа.
 
-    `failed`: одинаковый контур у двух зон, зона слита из марок разных квартир, площадь больше
-    1,5 или меньше 0,5 экспликации. `review`: расхождение выше допуска вида зоны либо площадь
-    контура неизвестна. Экспликации нет - `ok` с пометкой.
+    `failed`: одинаковый контур у двух зон, зона слита из марок разных квартир, в контур попал
+    лишний номер помещения или марки другой квартиры/МОП, площадь больше 1,5 или меньше 0,5
+    экспликации. `review`: расхождение выше допуска вида зоны либо площадь контура неизвестна.
+    Экспликации нет - `ok` с пометкой.
     """
     if has_twin:
         other = f" ({twin_mark})" if twin_mark else ""
@@ -196,6 +211,11 @@ def zone_quality(
     apartments = merged_apartments(kind, room_mark)
     if apartments:
         return ZoneQuality("failed", f"зона слита из марок разных квартир: {', '.join(apartments)}")
+    extras = _clean_extra_marks(extra_marks)
+    if extras:
+        return ZoneQuality("failed", f"в контур попал лишний номер помещения: {', '.join(extras)}")
+    if foreign_mark_note(notes):
+        return ZoneQuality("failed", "в контур попали марки другой квартиры или МОП")
     if expl_area_m2 is None or expl_area_m2 <= 0:
         return ZoneQuality("ok", NO_EXPLICATION)
     if area_m2 is None or area_m2 <= 0:

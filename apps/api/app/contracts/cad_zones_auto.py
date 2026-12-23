@@ -63,13 +63,14 @@ class ZonesFileZone(BaseModel):
     expl_area_m2: float | None = None
     poly_area_m2: float | None = None
     notes: list[str] = Field(default_factory=list)
+    extra_marks: list[str] = Field(default_factory=list)
 
     @field_validator("expl_area_m2", "poly_area_m2", mode="before")
     @classmethod
     def _area(cls, value: object) -> float | None:
         return _area_or_none(value)
 
-    @field_validator("notes", mode="before")
+    @field_validator("notes", "extra_marks", mode="before")
     @classmethod
     def _notes(cls, value: object) -> list[str]:
         if not isinstance(value, list):

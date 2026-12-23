@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>КР · Проверка первого прохода</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font: 16px/1.5 system-ui;
+        color: #17233a;
+        background: #f4f6fa;
+        max-width: 1180px;
+        margin: auto;
+        padding: 2rem 3%;
+      }
+      h1 {
+        margin: 0.3rem 0;
+        font-size: clamp(24px, 4vw, 36px);
+      }
+      p {
+        max-width: 84ch;
+      }
+      small,
+      label {
+        font-size: 14px;
+        color: #445570;
+      }
+      input,
+      select,
+      button {
+        padding: 9px;
+        font: inherit;
+        border: 1px solid #becbdb;
+        border-radius: 6px;
+        color: inherit;
+        background: white;
+      }
+      input,
+      select {
+        width: 100%;
+        min-width: 0;
+      }
+      input:invalid {
+        border-color: #ad4423;
+      }
+      button {
+        cursor: pointer;
+        color: white;
+        background: #154fac;
+        border-color: #154fac;
+      }
+      section,
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: end;
+      }
+      label {
+        flex: 1 1 200px;
+      }
+      label.hash {
+        flex-grow: 2;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        align-items: center;
+        padding: 1rem 0;
+        background: #f4f6fa;
+        z-index: 1;
+      }
+      output {
+        font-weight: 600;
+        flex: auto;
+      }
+      .grid {
+        overflow: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 770px;
+        background: white;
+      }
+      th,
+      td {
+        font-size: 14px;
+        padding: 8px;
+        text-align: left;
+        border-bottom: 1px solid #dae2ed;
+      }
+      thead {
+        background: #e2ebf7;
+      }
+      select[data-state='ok'] {
+        background: #dff6ec;
+      }
+      select[data-state='issue'] {
+        background: #ffe7d4;
+      }
+      #error {
+        color: #982b18;
+      }
+      #resume {
+        max-width: 300px;
+      }
+      code {
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <small>QUANTOR · ПРИЁМКА КР · ЛОКАЛЬНАЯ ПРОВЕРКА</small>
+    <h1>Что готово с первого прохода?</h1>
+    <p>
+      Проверяйте исходную автоматическую обводку до правок. Сравните с PDF и отметьте все четыре
+      пункта. Если на виде действительно нет, например, лестницы и программа её не добавила,
+      выберите «Верно». Если результата для всего вида нет, выберите «Нет модели» во всех четырёх
+      столбцах.
+    </p>
+    <p>
+      Форма не изменяет данные портала. Перед закрытием сохраните JSON на компьютере. Чтобы
+      продолжить, откройте его здесь.
+    </p>
+    <section>
+      <label>Версия или публикация<input id="version" /></label>
+      <label>Проверяющий<input id="reviewer" /></label>
+      <label class="hash"
+        >SHA-256 исходного результата<input id="snapshot_sha256" pattern="[a-f0-9]{64}"
+      /></label>
+    </section>
+    <header>
+      <output id="summary"></output>
+      <label>Продолжить из JSON <input type="file" id="resume" accept=".json" /></label>
+      <button id="save">Сохранить JSON</button>
+    </header>
+    <div role="alert" id="error"></div>
+    <div class="grid">
+      <table>
+        <thead>
+          <tr>
+            <th>Вид</th>
+            <th>Оси и масштаб</th>
+            <th>Плиты и вырезы</th>
+            <th>Стены и колонны</th>
+            <th>Лестницы и спорные места</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p>
+      <small>Набор: <code id="digest"></code></small>
+    </p>
+    <script type="application/json" id="panel">
+      __PANEL_JSON__
+    </script>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const { projects, run: form } = JSON.parse(el('panel').textContent);
+      const ids = Object.keys(form.results);
+      const fields = ['version', 'reviewer', 'snapshot_sha256'];
+      const checks = ['axes', 'slabs', 'verticals', 'stairs'];
+      const labels = {
+        unknown: 'Не проверено',
+        pass: 'Верно',
+        missing: 'Пропуск',
+        extra: 'Лишнее',
+        wrong: 'Ошибка',
+        no_model: 'Нет модели',
+        critical: 'Критическая ошибка',
+      };
+      const controls = [];
+      let dirty = false;
+      el('digest').textContent = form.panel_sha256;
+      function update() {
+        const rows = Object.values(form.results).map((row) => Object.values(row));
+        const complete = rows.filter((row) => !row.includes('unknown')).length;
+        const good = rows.filter((row) => row.every((v) => v === 'pass')).length;
+        const critical = rows.filter((row) => row.includes('critical')).length;
+        let score = '—';
+        if (complete === rows.length) {
+          const totals = new Map();
+          for (const id of ids) {
+            const group = totals.get(projects[id]) ?? { passed: 0, count: 0 };
+            group.count++;
+            if (checks.every((key) => form.results[id][key] === 'pass')) group.passed++;
+            totals.set(projects[id], group);
+          }
+          const sum = Array.from(totals.values()).reduce((s, g) => s + g.passed / g.count, 0);
+          score = ((100 * sum) / totals.size).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+        }
+        el('summary').textContent =
+          `Балл: ${score} / 100 · проверено ${complete} из ${rows.length} · без правок ${good} · критических ${critical}`;
+        for (const [select, id, key] of controls) {
+          const value = form.results[id][key];
+          select.value = value;
+          select.dataset.state = value === 'unknown' ? '' : value === 'pass' ? 'ok' : 'issue';
+        }
+      }
+      for (const id of ids) {
+        const row = el('rows').insertRow();
+        row.insertCell().textContent = id;
+        for (const key of checks) {
+          const select = document.createElement('select');
+          select.setAttribute('aria-label', `${id} · ${key}`);
+          for (const [value, title] of Object.entries(labels)) select.add(new Option(title, value));
+          row.insertCell().append(select);
+          controls.push([select, id, key]);
+          select.onchange = () => {
+            form.results[id][key] = select.value;
+            dirty = true;
+            update();
+          };
+        }
+      }
+      for (const key of fields) {
+        el(key).value = form[key];
+        el(key).oninput = () => {
+          form[key] = el(key).value.trim();
+          dirty = true;
+        };
+      }
+      el('resume').onchange = async (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+        event.target.value = '';
+        try {
+          const data = JSON.parse(await file.text());
+          if (
+            form.panel_sha256 !== data.panel_sha256 ||
+            ids.length !== Object.keys(data.results).length ||
+            fields.some((k) => typeof data[k] !== 'string') ||
+            ids.some(
+              (id) =>
+                !Object.hasOwn(data.results, id) ||
+                Object.keys(data.results[id]).length !== checks.length ||
+                checks.some(
+                  (k) =>
+                    typeof data.results[id][k] !== 'string' ||
+                    !Object.hasOwn(labels, data.results[id][k]),
+                ),
+            )
+          )
+            throw new Error();
+          if (dirty && !confirm('Заменить несохранённые оценки данными файла?')) return;
+          form.results = data.results;
+          for (const key of fields) el(key).value = form[key] = data[key];
+          el('error').textContent = '';
+          dirty = false;
+          update();
+        } catch {
+          el('error').textContent = 'Проверьте формат файла и совпадение набора видов.';
+        }
+      };
+      el('save').onclick = () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(
+          new Blob([JSON.stringify(form, null, 2)], { type: 'application/json' }),
+        );
+        a.download = 'kr-review.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        dirty = false;
+      };
+      window.onbeforeunload = (event) => {
+        if (dirty) {
+          event.preventDefault();
+          event.returnValue = true;
+        }
+      };
+      update();
+    </script>
+  </body>
+</html>

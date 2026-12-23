@@ -14,7 +14,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import JobStatus, JobType
-from app.models import AuditEvent, CadMonolithSheet, CadZone, Job, ScaleCalibration, Workspace
+from app.models import (
+    AuditEvent,
+    CadMonolithSheet,
+    CadZone,
+    DocumentRevision,
+    Job,
+    Project,
+    ScaleCalibration,
+    Workspace,
+)
+from app.services.cad_monolith import masks_storage_key
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_api import FLAG_ON, _seed_revision
 from tests.test_cad_qa import (
@@ -126,13 +136,12 @@ async def test_crud_and_server_side_measures(
         assert stored.created_by is not None and stored.points == [[0.1, 0.5], [0.2, 0.5]]
 
 
-async def test_zone_audit_tracks_published_edges_and_rejects_stale_preview(
-    db_session: AsyncSession,
-    build_api: Callable[..., AsyncClient],
-    fake_storage: FakeObjectStorage,
-) -> None:
+async def _published_zone_mask(
+    db_session: AsyncSession, fake_storage: FakeObjectStorage
+) -> tuple[Project, DocumentRevision, Job]:
     project, revision = await _seed_revision(db_session)
-    key = f"cad/monolith/{revision.id}/p1.json"
+    job_id = uuid.uuid4()
+    key = masks_storage_key(project.workspace_id, project.id, revision.id, job_id, 1, 1)
     ring = [[20, 90], [20, 70], [50, 70], [50, 90]]
     proof = {
         "schema": "cad_monolith.primitive_review.v1",
@@ -148,17 +157,27 @@ async def test_zone_audit_tracks_published_edges_and_rejects_stale_preview(
         "polygons_pt": [[ring]],
         "details": {"primitive_review": proof},
     }
-    await fake_storage.put_bytes(
+    stored = await fake_storage.put_bytes(
         key,
         json.dumps({"page_size_pt": [100, 100], "rotation": 90, "elements": [mask]}).encode(),
         content_type="application/json",
     )
     job = Job(
+        id=job_id,
+        attempt=1,
         workspace_id=project.workspace_id,
         project_id=project.id,
         job_type=JobType.CAD_MONOLITH,
         status=JobStatus.SUCCEEDED,
-        payload={"revision_id": str(revision.id), "stage_mode": "auto_masks"},
+        payload={
+            "revision_id": str(revision.id),
+            "stage_mode": "auto_masks",
+            "cad_result": {
+                "attempt": 1,
+                "processed_pages": [1],
+                "polygons_sha256": {"1": stored.sha256},
+            },
+        },
     )
     db_session.add(job)
     db_session.add(
@@ -174,6 +193,38 @@ async def test_zone_audit_tracks_published_edges_and_rejects_stale_preview(
         )
     )
     await db_session.commit()
+    return project, revision, job
+
+
+async def test_unverified_mask_cannot_create_zone(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+) -> None:
+    project, revision, job = await _published_zone_mask(db_session, fake_storage)
+    job.payload = {
+        **job.payload,
+        "cad_result": {**job.payload["cad_result"], "polygons_sha256": {}},
+    }
+    await db_session.commit()
+    ref = {"snapshot_id": str(job.id), "mask_id": "m"}
+    async with build_api(make_context(), settings=FLAG_ON) as api:
+        url = f"/api/v1/projects/{project.id}/cad/zones"
+        response = await api.post(url, json=_room(str(revision.id), selected_mask=ref))
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "CAD_RESULT_NOT_READY"
+    # Тестовая зависимость отдаёт общую сессию; воспроизводим откат get_session.
+    await db_session.rollback()
+    assert await db_session.scalar(select(func.count()).select_from(CadZone)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(AuditEvent)) == 0
+
+
+async def test_zone_audit_tracks_published_edges_and_rejects_stale_preview(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+) -> None:
+    project, revision, job = await _published_zone_mask(db_session, fake_storage)
     ref = {"snapshot_id": str(job.id), "mask_id": "m"}
     async with build_api(make_context(), settings=FLAG_ON) as api:
         url = f"/api/v1/projects/{project.id}/cad/zones"

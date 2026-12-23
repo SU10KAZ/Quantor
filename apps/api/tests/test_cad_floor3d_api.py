@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dev import DEV_USER_ID
+from app.contracts.cad_floor3d import CadFloor3dLintelRead, CadFloor3dWarningRead
 from app.domain import Role
 from app.main import create_app
 from app.models import (
@@ -86,6 +87,23 @@ def _floor(project_id: str, job_id: str, tail: str = "floor3d") -> str:
 
 def _codes(body: dict[str, Any]) -> list[str]:
     return [w["code"] for w in body["warnings"]]
+
+
+def _only_door_lintel(body: Mapping[str, object]) -> Mapping[str, object]:
+    """Разрыв без собственной высоты не наследует параметр соседней двери."""
+    lintels = body["lintels"]
+    assert isinstance(lintels, list) and len(lintels) == 1
+    (door,) = lintels
+    assert isinstance(door, dict)
+    lintel = CadFloor3dLintelRead.model_validate(door, strict=True)
+    assert lintel.opening_id == "door00000001" and lintel.kind == "door"
+    warnings = body["warnings"]
+    assert isinstance(warnings, list)
+    issues = [CadFloor3dWarningRead.model_validate(w, strict=True) for w in warnings]
+    (issue,) = [w for w in issues if w.code == "gap_height_missing"]
+    assert "gap000000001" in issue.message
+    assert body["doors"] == []  # в заглушке нет контура полотна
+    return door
 
 
 # ------------------------------------------------------------------ без базы
@@ -311,13 +329,11 @@ async def test_floor3d_model_of_a_sheet(
         assert body["walls"][3]["family"] == "monolith"
         assert body["walls"][2]["thickness_nominal_mm"] is None
         assert all(w["z_bottom_mm"] == BASE and w["z_top_mm"] == BASE + 2800 for w in body["walls"])
-        lintels = {item["opening_id"]: item for item in body["lintels"]}
-        assert set(lintels) == {"door00000001", "gap000000001"}
-        door = lintels["door00000001"]
+        door = _only_door_lintel(body)
         assert (door["z_bottom_mm"], door["z_top_mm"]) == (BASE + 2100, BASE + 2800)
         assert (door["door_height_mm"], door["door_height_source"]) == (2100, "assumption")
         assert body["bbox"] == [0.0, 0.0, 6000.0, 4000.0]
-        assert _codes(body) == ["slab_holes_unreviewed"]
+        assert _codes(body) == ["slab_holes_unreviewed", "gap_height_missing"]
 
 
 async def test_old_walls_json_gives_walls_outdated(
@@ -362,11 +378,14 @@ async def test_walls_from_older_generator_than_the_pin_give_walls_outdated(
         body = (await api.get(_floor(project_id, job_id))).json()
         assert _codes(body) == ["slab_holes_unreviewed", "walls_outdated"]
         assert len(body["walls"]) == 4
-        # Версия совпадает с закреплённой или новее - предупреждения нет.
+        assert body["lintels"] == [] and body["doors"] == []
+        # При совместимой версии геометрия доступна, но высота разрыва всё ещё неизвестна.
         for pinned in ("cad_walls.v1", "cad_walls.v0.9"):
             write_pins(tmp_path, walls=params, walls_version=pinned)
             body = (await api.get(_floor(project_id, job_id))).json()
-            assert _codes(body) == ["slab_holes_unreviewed"], pinned
+            assert _codes(body) == ["slab_holes_unreviewed", "gap_height_missing"], pinned
+            door = _only_door_lintel(body)
+            assert (door["door_height_mm"], door["door_height_source"]) == (2100, "assumption")
 
 
 async def test_recompute_after_pin_change_creates_a_new_walls_job(
@@ -516,14 +535,25 @@ async def test_door_zone_sets_lintel_height_through_the_view_frame(
         )
         await _door_zone(api, project_id, revision_id, height=2300, mm=(500.0, 1500.0))
         body = (await api.get(_floor(project_id, job_id))).json()
-        lintels = {item["opening_id"]: item for item in body["lintels"]}
-        door = lintels["door00000001"]
+        assert _codes(body) == ["slab_holes_unreviewed", "gap_height_missing"]
+        door = _only_door_lintel(body)
         assert (door["door_height_mm"], door["door_height_source"]) == (2300, "manual")
         assert (door["z_bottom_mm"], door["z_top_mm"]) == (BASE + 2300, BASE + 2800)
-        # Окно-разрыв (середина перемычки в 2500 мм) зоной не затронуто.
-        assert lintels["gap000000001"]["door_height_source"] == "assumption"
-        assert lintels["gap000000001"]["door_height_mm"] == 2100
         assert "door_zones_unmapped" not in _codes(body)
+        # Только собственная зона разрыва (середина x=2500) даёт ему перемычку.
+        await _door_zone(api, project_id, revision_id, height=2200, mm=(2000.0, 3000.0))
+        after = (await api.get(_floor(project_id, job_id))).json()
+        assert _codes(after) == ["slab_holes_unreviewed"]
+        lintels = {item["opening_id"]: item for item in after["lintels"]}
+        assert len(after["lintels"]) == 2 and set(lintels) == {"door00000001", "gap000000001"}
+        assert lintels["door00000001"] == door
+        gap = lintels["gap000000001"]
+        assert (gap["kind"], gap["door_height_mm"], gap["door_height_source"]) == (
+            "gap",
+            2200,
+            "manual",
+        )
+        assert (gap["z_bottom_mm"], gap["z_top_mm"]) == (BASE + 2200, BASE + 2800)
 
 
 # ------------------------------------------------------------------ зоны помещений входом cad_walls
@@ -690,26 +720,29 @@ async def test_lift_door_gap_gets_its_height_in_3d_by_the_accepted_answer(
         )
         await lift_hall_zone(api, project_id, revision_id)
 
-        # Ответа нет: предупреждение, разрыв на высоте двери листа (допущение 2100).
+        # Отсутствие ответа по лифту и отсутствие высоты разрыва — разные причины.
         before = (await api.get(_floor(project_id, job_id))).json()
-        assert "lift_door_height_unknown" in _codes(before)
-        lift_before = next(i for i in before["lintels"] if i["opening_id"] == "gap000000001")
-        assert (lift_before["door_height_mm"], lift_before["door_height_source"]) == (
-            2100,
-            "assumption",
-        )
+        assert _codes(before) == [
+            "lift_door_height_unknown",
+            "slab_holes_unreviewed",
+            "gap_height_missing",
+        ]
+        door = _only_door_lintel(before)
+        assert (door["door_height_mm"], door["door_height_source"]) == (2100, "assumption")
 
         db_session.add(lift_answer(project_id, 2400))
         await db_session.commit()
 
         after = (await api.get(_floor(project_id, job_id))).json()
-        assert "lift_door_height_unknown" not in _codes(after)
+        assert _codes(after) == ["slab_holes_unreviewed"]
         lintels = {item["opening_id"]: item for item in after["lintels"]}
+        assert len(after["lintels"]) == 2 and set(lintels) == {"door00000001", "gap000000001"}
         lift = lintels["gap000000001"]
         assert (lift["z_bottom_mm"], lift["z_top_mm"]) == (BASE + 2400, BASE + 2800)
         assert (lift["door_height_mm"], lift["door_height_source"]) == (2400, "observed")
         # Дверь с блоком остаётся на высоте двери листа.
         assert lintels["door00000001"]["door_height_mm"] == 2100
+        assert lintels["door00000001"] == door
 
 
 # ------------------------------------------------------------------ окна по фасадам (ADR-0048)

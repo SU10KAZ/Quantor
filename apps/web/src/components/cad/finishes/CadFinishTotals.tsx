@@ -5,7 +5,13 @@ import type { FC } from 'react';
 import type { CadFinishRoomTypeRead, CadFinishTotalRead } from '@quantor/api-client';
 
 import { cx } from '@/components/ui';
-import { DASH, formatFinishArea, formatMaterialQty } from '@/lib/cad/finish-sheet';
+import {
+  DASH,
+  INCOMPLETE_LABEL,
+  UNKNOWN_ZONES_LABEL,
+  formatFinishArea,
+  formatMaterialQty,
+} from '@/lib/cad/finish-sheet';
 import { ROOM_TYPE_LABELS, SURFACE_LABELS } from '@/lib/cad/room-types';
 
 import { NUM, TD, TH } from './finish-table-styles';
@@ -14,6 +20,26 @@ interface ICadFinishTotalsProps {
   totals: readonly CadFinishTotalRead[];
   byRoomType: readonly CadFinishRoomTypeRead[];
 }
+
+const FIRST_COLUMN = 'sticky left-0 w-36 bg-surface text-left';
+
+const TotalHeading: FC<{ label: string; item: CadFinishTotalRead | CadFinishRoomTypeRead }> = ({
+  label,
+  item,
+}) => (
+  <th scope="row" className={cx(TD, FIRST_COLUMN, 'font-normal')}>
+    {label}
+    {item.incomplete && (
+      <span className="mt-1 block w-32 rounded-sm bg-warning-soft p-1 text-text">
+        <strong className="block">{INCOMPLETE_LABEL}</strong>
+        {UNKNOWN_ZONES_LABEL}:{' '}
+        <span className="whitespace-nowrap">
+          {item.unknown_zone_count} из {item.zone_count}
+        </span>
+      </span>
+    )}
+  </th>
+);
 
 /** Итоги ведомости: по слоям (поверхность, работа, материал) и по типам помещений. */
 export const CadFinishTotals: FC<ICadFinishTotalsProps> = ({ totals, byRoomType }) => (
@@ -25,11 +51,14 @@ export const CadFinishTotals: FC<ICadFinishTotalsProps> = ({ totals, byRoomType 
       {totals.length === 0 ? (
         <p className="text-xs text-muted">Итогов нет: слои не назначены.</p>
       ) : (
-        <div className="scroll-area min-w-0 overflow-x-auto overscroll-x-contain">
-          <table className="w-full min-w-[520px] border-collapse text-xs">
+        <div tabIndex={0} className="scroll-area min-w-0 overflow-x-auto overscroll-x-contain">
+          <table
+            aria-label="Итоги по слоям"
+            className="w-full min-w-[520px] border-collapse text-xs"
+          >
             <thead>
               <tr>
-                <th className={TH}>Поверхность</th>
+                <th className={cx(TH, FIRST_COLUMN)}>Поверхность</th>
                 <th className={TH}>Работа</th>
                 <th className={TH}>Материал</th>
                 <th className={cx(TH, 'text-right')}>Площадь, м²</th>
@@ -43,7 +72,7 @@ export const CadFinishTotals: FC<ICadFinishTotalsProps> = ({ totals, byRoomType 
                   key={`${total.surface}:${total.work}:${total.material ?? ''}:${index}`}
                   className="border-t border-border"
                 >
-                  <td className={TD}>{SURFACE_LABELS[total.surface]}</td>
+                  <TotalHeading label={SURFACE_LABELS[total.surface]} item={total} />
                   <td className={TD}>{total.work}</td>
                   <td className={TD}>{total.material ?? DASH}</td>
                   <td className={NUM}>{formatFinishArea(total.area_m2)}</td>
@@ -69,11 +98,14 @@ export const CadFinishTotals: FC<ICadFinishTotalsProps> = ({ totals, byRoomType 
       {byRoomType.length === 0 ? (
         <p className="text-xs text-muted">Типы помещений не заданы.</p>
       ) : (
-        <div className="scroll-area min-w-0 overflow-x-auto overscroll-x-contain">
-          <table className="w-full min-w-[420px] border-collapse text-xs">
+        <div tabIndex={0} className="scroll-area min-w-0 overflow-x-auto overscroll-x-contain">
+          <table
+            aria-label="Итоги по типам помещений"
+            className="w-full min-w-[420px] border-collapse text-xs"
+          >
             <thead>
               <tr>
-                <th className={TH}>Тип</th>
+                <th className={cx(TH, FIRST_COLUMN)}>Тип</th>
                 <th className={cx(TH, 'text-right')}>Зон</th>
                 <th className={cx(TH, 'text-right')}>Пол, м²</th>
                 <th className={cx(TH, 'text-right')}>Стены, м²</th>
@@ -83,7 +115,7 @@ export const CadFinishTotals: FC<ICadFinishTotalsProps> = ({ totals, byRoomType 
             <tbody>
               {byRoomType.map((item) => (
                 <tr key={item.room_type} className="border-t border-border">
-                  <td className={TD}>{ROOM_TYPE_LABELS[item.room_type]}</td>
+                  <TotalHeading label={ROOM_TYPE_LABELS[item.room_type]} item={item} />
                   <td className={NUM}>{item.zone_count}</td>
                   <td className={NUM}>{formatFinishArea(item.floor_area_m2)}</td>
                   <td className={NUM}>{formatFinishArea(item.wall_area_m2)}</td>

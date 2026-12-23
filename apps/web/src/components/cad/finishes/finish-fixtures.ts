@@ -106,3 +106,43 @@ export const sheetFixture = (patch: Partial<CadFinishSheetRead> = {}): CadFinish
   warnings: [],
   ...patch,
 });
+
+/** Серверные итоги намеренно не выводятся из единственной строки зоны. */
+export const mixedTotalsFixture = (): CadFinishSheetRead => {
+  const sheet = sheetFixture();
+  const layer = {
+    surface: 'walls',
+    work: 'Окраска',
+    material: 'Краска',
+    material_unit: 'л',
+    area_m2: 8.25,
+    material_qty: 1.65,
+    zone_count: 3,
+    unknown_zone_count: 1,
+    incomplete: true,
+  } as const;
+  const room = {
+    room_type: 'kitchen',
+    floor_area_m2: 21,
+    wall_area_m2: 15.75,
+    ceiling_area_m2: 21,
+    zone_count: 4,
+    unknown_zone_count: 2,
+    incomplete: true,
+  } as const;
+  return {
+    ...sheet,
+    totals: [
+      ...sheet.totals,
+      layer,
+      { ...layer, work: 'Грунтовка', area_m2: 0, material_qty: 0 },
+      { ...layer, work: '=A1', area_m2: null, material_qty: null, unknown_zone_count: 3 },
+    ],
+    by_room_type: [
+      ...sheet.by_room_type,
+      room,
+      { ...room, room_type: 'living', wall_area_m2: 0 },
+      { ...room, room_type: 'stair', wall_area_m2: null, unknown_zone_count: 4 },
+    ],
+  };
+};

@@ -57,6 +57,7 @@
 !tools/cad_engine/frame_review/*.py
 !tools/cad_engine/slab_inputs.py
 !tools/cad_engine/mask_inputs.py
+!tools/cad_engine/zones_mark_audit.py
 !tools/cad_engine/pins.json
 !tools/cad_engine/requirements.linux-cp312.lock.txt
 !tools/cad_model/requirements.linux-cp312.lock.txt

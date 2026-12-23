@@ -69,12 +69,12 @@ class WallInputs:
                 pending.add(key)
             else:
                 heights[key] = chosen.height_mm
+        review = calc.review_openings(document, rules, self.props, levels)
         return WallDecisions(
             heights,
             pending,
-            calc.pending_partition_openings(document, rules, self.props)
-            | calc.marker_row_gap_ids(document, rules, self.props),
-            calc.partition_warnings(context, rules, self.props),
+            review.pending | review.marker_gaps,
+            [*calc.partition_warnings(context, rules, self.props), *review.warnings],
         )
 
 

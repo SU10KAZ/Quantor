@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -15,22 +16,29 @@ from cad_monolith.axes import Window
 from cad_monolith.geom import poly_rings
 from cad_monolith.geometry_source import MIN_TILE, probe
 from cad_monolith.params import Params, load_params
-from cad_monolith.plan_masks import MaskProfile, _visible
+from cad_monolith.plan_masks import MaskProfile
 from cad_monolith.profile import apply_profile
 from cad_monolith.raster_tiles import _mask_to_polygons, _morph_close
 from cad_monolith.slab_pixels import Palette
 from cad_monolith.version import GENERATOR_VERSION, SCHEMA
 from monolith_view_masks import RasterLimit, View, process, window
 from numpy.typing import NDArray
+from outline_ring_paths import COLOR_OVER_FILL, ring_paths
+from outline_strokes import FILL, INK, Bounds, owners, survey
 from PIL import Image
 from shapely.errors import ShapelyError
 from shapely.geometry import Polygon
 
-FILL = 1
-INK = 2
 GAP = 3
+# Отдельная карта происхождения GAP. Цвет на рендере не доказывает
+# назначение надписи или линии и не разрешает заполнять разрыв.
+SOURCE_GAP = 1
+OTHER_OVER_FILL = 3
 MAX_RINGS = 4096
 MAX_VERTICES = 200_000
+MAX_TEXT_SAMPLES = 300_000
+MAX_TEXT_BOXES = 16_384
+MAX_TEXT_COMPARISONS = 10_000_000
 
 
 def classify(
@@ -41,9 +49,24 @@ def classify(
     excluded: list[tuple[int, int, int, int]],
 ) -> NDArray[np.uint8]:
     """Коды рабочей сетки. Даже на стыке тайлов белый пиксель остаётся пустым."""
+    return _classify(tiles, visible, profile, kernel, excluded)[0]
+
+
+def _classify(
+    tiles: NDArray[np.uint8],
+    visible: NDArray[np.uint8],
+    profile: MaskProfile,
+    kernel: int,
+    excluded: list[Bounds],
+) -> tuple[NDArray[np.uint8], NDArray[np.intp] | None]:
+    """Коды и индексы цветных наложений шире и уже ядра. None — исчерпан бюджет."""
     palette = Palette(profile.gray_min, profile.gray_max, profile.chroma)
     raw = palette.select(tiles)
+    for x, y, u, v in excluded:
+        raw[y:v, x:u] = False
     dark = np.zeros_like(raw)
+    color: list[NDArray[np.intp]] = []
+    remaining = MAX_TEXT_SAMPLES
     for y in range(0, len(raw), 128):
         band = slice(y, y + 128)
         patch = tiles[band]
@@ -51,19 +74,28 @@ def classify(
         high = np.maximum(np.maximum(red, green), blue)
         low = np.minimum(np.minimum(red, green), blue)
         # Штрихи PDF над заливкой не вырезают её, белая накладка имеет приоритет.
-        top = visible[band]
-        red, green, blue = top.transpose(2, 0, 1)
-        top_high = np.maximum(np.maximum(red, green), blue)
-        raw[band] &= palette.select(top) | (top_high < profile.gray_min)
         dark[band] = (
-            (high < profile.gray_min)
-            & (high <= 128)
-            & (high - low <= profile.chroma)
-            & (top_high <= profile.gray_max)
+            (high < profile.gray_min) & (high <= 128) & (high - low <= profile.chroma)
         )
-    for x, y, u, v in excluded:
-        raw[y:v, x:u] = False
-        dark[y:v, x:u] = False
+        if visible is not tiles:
+            top = visible[band]
+            red, green, blue = top.transpose(2, 0, 1)
+            top_high = np.maximum(np.maximum(red, green), blue)
+            keep = palette.select(top) | (top_high < profile.gray_min)
+            # Не храним ещё одну карту площадью до 100 Мп ради редких надписей.
+            if remaining >= 0:
+                lost = raw[band] & ~keep
+                if lost.any():
+                    top_low = np.minimum(np.minimum(red, green), blue)
+                    lost &= top_high - top_low > profile.chroma
+                    count = int(np.count_nonzero(lost))
+                    remaining -= count
+                    if remaining < 0:
+                        color.clear()
+                    elif count:
+                        color.append(np.flatnonzero(lost) + y * raw.shape[1])
+            raw[band] &= keep
+            dark[band] &= top_high <= profile.gray_max
 
     # Закрытие задаёт только область поиска. Без опоры за рамкой нельзя
     # продолжать заливку до края вида, поэтому поля дополняем пустотой.
@@ -76,7 +108,9 @@ def classify(
     codes = raw.astype(np.uint8)
     codes[gaps] = GAP
     codes[gaps & dark] = INK
-    return codes
+    if remaining < 0:
+        return codes, None
+    return codes, np.concatenate(color) if color else np.empty(0, dtype=np.intp)
 
 
 def envelopes(codes: NDArray[np.uint8]) -> list[Polygon]:
@@ -97,6 +131,40 @@ def envelopes(codes: NDArray[np.uint8]) -> list[Polygon]:
     return parts
 
 
+def _gap_sources(
+    codes: NDArray[np.uint8],
+    tiles: NDArray[np.uint8],
+    visible: NDArray[np.uint8],
+    profile: MaskProfile,
+) -> NDArray[np.uint8]:
+    """Сопоставить только узкие разрывы с их пикселями до наложений PDF."""
+    palette = Palette(profile.gray_min, profile.gray_max, profile.chroma)
+    sources = np.zeros_like(codes)
+    rows = max(1, 1_048_576 // codes.shape[1])
+    for y in range(0, len(codes), rows):
+        band = slice(y, y + rows)
+        gaps = codes[band] == GAP
+        if not gaps.any():
+            continue
+        pixels = tiles[band][gaps]
+        fill = palette.select(pixels[:, None, :])[:, 0]
+        color = np.ptp(visible[band][gaps], axis=1) > profile.chroma
+        labels = np.full(len(fill), SOURCE_GAP, dtype=np.uint8)
+        labels[fill] = OTHER_OVER_FILL
+        labels[fill & color] = COLOR_OVER_FILL
+        sources[band][gaps] = labels
+    return sources
+
+
+def _write_map(output: Path, codes: NDArray[np.uint8], palette: list[int]) -> str:
+    image = Image.fromarray(codes)
+    image.putpalette(palette)
+    with output.open("xb") as stream:
+        image.save(stream, format="PNG", bits=2)
+    with output.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def _samples(
     origin: float, rate: float, size: int, low: float, high: float, pixels: int
 ) -> tuple[slice, NDArray[np.intp]]:
@@ -106,6 +174,111 @@ def _samples(
     centers = (np.arange(start, stop) + 0.5) / rate + (origin - low)
     indices = np.floor(centers * pixels / (high - low)).astype(np.intp)
     return slice(start, stop), indices.clip(0, pixels - 1)
+
+
+def _source_rect(
+    images: list[page_cache.Record], win: Window, rate: float, rect: Bounds
+) -> dict[str, object] | None:
+    """Границы исходных пикселей, только если все центры принадлежат одной вставке."""
+    x, y, u, v = rect
+    left, top = win[0] + (x + 0.5) / rate, win[1] + (y + 0.5) / rate
+    right, bottom = win[0] + (u - 0.5) / rate, win[1] + (v - 0.5) / rate
+    for tile in images:
+        a, b, c, d = tile["bbox"]
+        if not (a <= left <= right < c and b <= top <= bottom < d):
+            continue
+        nx, ny = tile["width"], tile["height"]
+        if tile["transform"][0] == 0:
+            nx, ny = ny, nx
+        dx, dy = (c - a) / nx, (d - b) / ny
+        bounds = (
+            a + math.floor((left - a) / dx) * dx,
+            b + math.floor((top - b) / dy) * dy,
+            a + (math.floor((right - a) / dx) + 1) * dx,
+            b + (math.floor((bottom - b) / dy) + 1) * dy,
+        )
+        # Обратная проекция обязана дать ровно исходный набор центров.
+        pixels = tuple(
+            math.ceil((value - win[i % 2]) * rate - 0.5)
+            for i, value in enumerate(bounds)
+        )
+        if pixels != rect or any(
+            other is not tile
+            and pymupdf.Rect(other["bbox"]).intersects(pymupdf.Rect(bounds))
+            for other in images
+        ):
+            return None
+        return {"xref": tile["xref"], "bounds_pt": bounds}
+    return None
+
+
+def _white_rects(
+    page: pymupdf.Page,
+    win: Window,
+    rate: float,
+    tiles: NDArray[np.uint8],
+    codes: NDArray[np.uint8],
+    parts: list[Polygon],
+) -> list[dict[str, object]]:
+    """Адреса белых пикселей чистой мозаики. Кольца рабочей сетки не меняем."""
+    images = page_cache.images(page, xrefs=True)
+    if len(images) * sum(len(p.interiors) for p in parts) > 200_000:
+        return []
+    result: list[dict[str, object]] = []
+    h, w = codes.shape
+    budget = h * w
+    for part, shape in enumerate(parts):
+        for index, ring in enumerate(shape.interiors, 1):
+            x, y, u, v = map(int, ring.bounds)
+            area = (u - x) * (v - y)
+            if not (0 < x < u < w and 0 < y < v < h) or Polygon(ring).area != area:
+                continue
+            budget -= area
+            if budget < 0:
+                return []
+            if not (
+                np.all(codes[y - 1, x:u] == FILL)
+                and np.all(codes[v, x:u] == FILL)
+                and np.all(codes[y:v, x - 1] == FILL)
+                and np.all(codes[y:v, u] == FILL)
+                and tiles[y:v, x:u].min() == 255
+            ):
+                continue
+            source = _source_rect(images, win, rate, (x, y, u, v))
+            if source is not None:
+                result.append({"part": part, "ring": index, **source})
+    return result
+
+
+def _stroke_review(
+    codes: NDArray[np.uint8],
+    kernel: int,
+    parts: list[Polygon],
+    images: list[page_cache.Record],
+    win: Window,
+    rate: float,
+) -> dict[str, object]:
+    """Спорные варианты вырезов отдельно от колец. Частичный список не выдаём."""
+    rings = sum(1 + len(p.interiors) for p in parts)
+    vertices = sum(len(r.coords) for p in parts for r in (p.exterior, *p.interiors))
+    limit = min(MAX_RINGS - rings, (MAX_VERTICES - vertices) // 5)
+    try:
+        result = survey(codes, kernel, limit)
+        indices = owners(parts, result.isolated)
+    except (ValueError, ShapelyError) as exc:
+        return {"hold": str(exc)[:100]}
+    alternatives = []
+    for part, rect in zip(indices, result.isolated, strict=True):
+        source = None
+        if images and len(images) * len(indices) <= 200_000:
+            source = _source_rect(images, win, rate, rect)
+        alternatives.append({"part": part, "bounds_px": rect, "source": source})
+    return {
+        "aligned": result.aligned,
+        "crowded": result.crowded,
+        "clipped": result.clipped,
+        "alternatives": alternatives,
+    }
 
 
 def _supported_tile_colorspace(tile: dict[str, object]) -> bool:
@@ -121,6 +294,20 @@ def _supported_tile_colorspace(tile: dict[str, object]) -> bool:
             isinstance(cs_name, str) and cs_name.startswith("ICCBased(RGB,")
         )
     return False
+
+
+def _runs(indices: NDArray[np.intp]) -> list[tuple[slice, slice]]:
+    """Разбить исходные индексы на непрерывные интервалы без округлений."""
+    breaks = np.flatnonzero(np.diff(indices) != 1)
+    if not indices.size or breaks.size > 63:
+        return []
+    runs = []
+    start = 0
+    for stop in [*(breaks + 1).tolist(), len(indices)]:
+        first = int(indices[start])
+        runs.append((slice(start, stop), slice(first, first + stop - start)))
+        start = stop
+    return runs
 
 
 def registered_tiles(
@@ -191,11 +378,20 @@ def registered_tiles(
         if pixels.shape[:2] != (ny, nx):
             raise ValueError("different_tile_geometry")
         if flip_x:
-            cols = nx - 1 - cols
+            pixels = pixels[:, ::-1]
         if flip_y:
-            rows = ny - 1 - rows
+            pixels = pixels[::-1]
         if np.any(np.diff(cols) == 0) or np.any(np.diff(rows) == 0):
             resampled += 1
+        # При редких повторах строк и столбцов копируем те же отсчёты
+        # прямоугольниками. Для сложной пересборки оставляем исходный путь.
+        xs, ys = _runs(cols), _runs(rows)
+        if 0 < len(xs) * len(ys) <= 64:
+            for dest_y, src_y in ys:
+                for dest_x, src_x in xs:
+                    rgb[sy, sx][dest_y, dest_x] = pixels[src_y, src_x]
+            del pixels, pix
+            continue
         for i in range(0, len(rows), 128):
             band = rows[i : i + 128]
             rgb[sy.start + i : sy.start + i + len(band), sx] = pixels[
@@ -203,6 +399,236 @@ def registered_tiles(
             ]
         del pixels, pix
     return rgb, rate, resampled
+
+
+def _overlay_bounds(page: pymupdf.Page) -> list[Window] | None:
+    """Где поверх тайлов может быть краска. При неизвестной видимости сверяем всё."""
+    doc = page.parent
+    if (
+        doc is None
+        or doc.xref_get_key(page.xref, "Resources")[0] not in {"xref", "dict"}
+        or doc.xref_get_key(page.xref, "Resources/ExtGState")[0] != "null"
+        or page.get_xobjects()
+        or any(
+            item["type"] in {"clip", "group"}
+            for item in page_cache.drawings(page, extended=True)
+        )
+    ):
+        return None
+    images = page_cache.images(page, xrefs=True)
+    if any(
+        min(pymupdf.Rect(t["bbox"]).width, pymupdf.Rect(t["bbox"]).height) < MIN_TILE
+        or t["has-mask"]
+        for t in images
+    ):
+        return None
+    bounds: list[Window] = []
+    count = 0
+    for kind, rect in page.get_bboxlog():
+        if kind == "fill-image":
+            count += 1
+        elif (
+            kind in {"stroke-path", "fill-path", "fill-text", "stroke-text"}
+            and len(bounds) < 4096
+        ):
+            bounds.append(rect)
+        else:
+            return None
+    return bounds if count == len(images) else None
+
+
+@dataclass(frozen=True)
+class _RenderBuffer:
+    """У samples_mv нет владельца. Держим Pixmap до освобождения буфера NumPy."""
+
+    pix: pymupdf.Pixmap
+
+    def __buffer__(self, flags: int) -> memoryview:
+        samples: memoryview = self.pix.samples_mv
+        return samples.toreadonly()
+
+
+def _render(
+    page: pymupdf.Page, win: Window, rate: float, h: int, w: int
+) -> NDArray[np.uint8]:
+    clip = pymupdf.Rect(win) * page.rotation_matrix
+    matrix = page.derotation_matrix * pymupdf.Matrix(
+        rate, 0, 0, rate, -win[0] * rate, -win[1] * rate
+    )
+    pix = page.get_displaylist(annots=False).get_pixmap(
+        matrix=matrix, clip=clip, alpha=False
+    )
+    # MuPDF округляет почти целое значение вниз. Допускаем только недостающую
+    # неполную последнюю строку/колонку, уже исключённую из области проверки.
+    if (
+        pix.x
+        or pix.y
+        or pix.n != 3
+        or not math.floor((win[2] - win[0]) * rate) <= pix.width <= w
+        or not math.floor((win[3] - win[1]) * rate) <= pix.height <= h
+    ):
+        raise ValueError("unregistered_raster")
+    visible = np.frombuffer(memoryview(_RenderBuffer(pix)), dtype=np.uint8).reshape(
+        pix.height, pix.width, 3
+    )
+    if visible.shape[:2] != (h, w):
+        visible = np.pad(
+            visible,
+            ((0, h - pix.height), (0, w - pix.width), (0, 0)),
+            constant_values=255,
+        )
+    return visible
+
+
+def _visible_overlay(
+    page: pymupdf.Page, win: Window, rate: float, tiles: NDArray[np.uint8]
+) -> NDArray[np.uint8]:
+    """Вне наложений повторный рендер может сдвинуть шов относительно родных пикселей."""
+    bounds = _overlay_bounds(page)
+    if bounds == []:
+        return tiles
+    h, w = tiles.shape[:2]
+    visible = _render(page, win, rate, h, w)
+    if bounds is None:
+        return visible
+    # Оставляем запас на сглаживание и ограничиваем сумму площадей копирования.
+    result = tiles.copy()
+    budget = h * w
+    for x, y, u, v in bounds:
+        left, top = (
+            max(0, math.floor((x - win[0]) * rate) - 1),
+            max(0, math.floor((y - win[1]) * rate) - 1),
+        )
+        right, bottom = (
+            min(w, math.ceil((u - win[0]) * rate) + 1),
+            min(h, math.ceil((v - win[1]) * rate) + 1),
+        )
+        if left >= right or top >= bottom:
+            continue
+        budget -= (right - left) * (bottom - top)
+        if budget < 0:
+            return visible
+        result[top:bottom, left:right] = visible[top:bottom, left:right]
+    return result
+
+
+@dataclass(frozen=True)
+class _ColorSamples:
+    indices: NDArray[np.intp]
+    original: NDArray[np.uint8]
+    visible: NDArray[np.uint8]
+
+
+def _text_delta(
+    doc: pymupdf.Document,
+    page: pymupdf.Page,
+    win: Window,
+    rate: float,
+    samples: _ColorSamples,
+    shape: tuple[int, int],
+) -> NDArray[np.uint8]:
+    """Только цветные наложения над заливкой, исчезнувшие без текста PDF."""
+    h, w = shape
+    rows, cols = np.divmod(samples.indices, w)
+    inside = np.zeros(len(rows), dtype=bool)
+    graphics = []
+    budget = MAX_TEXT_COMPARISONS
+    count = 0
+    log = page.get_bboxlog()
+    for kind, rect in log:
+        if kind not in {"fill-text", "stroke-text"}:
+            graphics.append((kind, rect))
+            continue
+        count += 1
+        if count > MAX_TEXT_BOXES:
+            raise ValueError("ink_text_budget")
+        x, y, u, v = (
+            math.ceil((value - win[i % 2]) * rate - 0.5) for i, value in enumerate(rect)
+        )
+        # Один блок PDF может охватывать весь план. Отсчёты уже упорядочены
+        # по строкам, поэтому сверяем только попавшие в диапазон блока.
+        start, stop = np.searchsorted(rows, (y, v))
+        budget -= int(stop - start)
+        if budget < 0:
+            raise ValueError("ink_text_budget")
+        band = cols[start:stop]
+        inside[start:stop] |= (band >= x) & (band < u)
+    if not inside.any():
+        raise ValueError("no_color_under_text")
+    rows, cols = rows[inside], cols[inside]
+    # Не удаляем текст по прямоугольникам на растре: под буквами могут
+    # проходить белая линия, цветная выноска или щель исходного тайла.
+    with pymupdf.open() as copy:
+        copy.insert_pdf(
+            doc,
+            from_page=page.number,
+            to_page=page.number,
+            links=False,
+            annots=False,
+            widgets=False,
+        )
+        clean = copy[0]
+        # При переносе между документами может поменяться видимость слоёв.
+        if clean.get_bboxlog() != log or not np.array_equal(
+            _render(clean, win, rate, h, w)[rows, cols], samples.visible[inside]
+        ):
+            raise ValueError("ink_page_copy_changed")
+        clean.add_redact_annot(
+            clean.rect * clean.derotation_matrix, fill=False, cross_out=False
+        )
+        # В PyMuPDF 0 означает сохранить изображения и пути, удалить текст.
+        if not clean.apply_redactions(images=0, graphics=0, text=0):
+            raise ValueError("ink_text_removal_failed")
+        clean = copy.reload_page(clean)
+        if (
+            clean.rotation != page.rotation
+            or clean.rect != page.rect
+            or clean.cropbox != page.cropbox
+            or clean.get_bboxlog() != graphics
+        ):
+            raise ValueError("ink_graphics_changed")
+        rgb = _render(clean, win, rate, h, w)[rows, cols]
+    delta = np.zeros(shape, dtype=np.uint8)
+    delta[rows, cols] = np.all(rgb == samples.original[inside], axis=1)
+    if not delta.any():
+        raise ValueError("no_matching_text_pixels")
+    return delta
+
+
+def _text_alternative(
+    doc: pymupdf.Document,
+    page: pymupdf.Page,
+    win: Window,
+    rate: float,
+    samples: _ColorSamples,
+    codes: NDArray[np.uint8],
+    sources: NDArray[np.uint8],
+    output: Path,
+) -> dict[str, object]:
+    """Отдельная гипотеза с теми же лимитами; базовые карты не меняются."""
+    try:
+        delta = _text_delta(doc, page, win, rate, samples, codes.shape)
+        alternate = codes.copy()
+        alternate[delta != 0] = FILL
+        parts = envelopes(alternate)
+    except pymupdf.mupdf.FzErrorBase:
+        return {"hold": "ink_text_render_failed"}
+    except (ArithmeticError, RuntimeError, ValueError, ShapelyError) as exc:
+        return {"hold": str(exc)[:100]}
+    path = output.with_suffix(".text.png")
+    # 1 — узкий разрыв, 2 — область шире ядра или у внешней границы.
+    delta[(delta != 0) & (codes == 0)] = 2
+    return {
+        "review_only": True,
+        "map": path.name,
+        "map_sha256": _write_map(
+            path, delta, [255, 255, 255, 12, 136, 88, 30, 70, 180]
+        ),
+        "restored_px": int(np.count_nonzero(delta)),
+        "outside_gaps_px": int(np.count_nonzero(delta == 2)),
+        "envelopes_px": [poly_rings(p) for p in parts],
+        "path_review": ring_paths(page, parts, sources, delta, win, rate),
+    }
 
 
 def _inspect(
@@ -243,27 +669,75 @@ def _inspect(
     # Неполные пиксели на дальней границе выходят за разрешённое окно.
     full_w, full_h = math.floor((win[2] - x) * rate), math.floor((win[3] - y) * rate)
     excluded.extend([(full_w, 0, width, height), (0, full_h, width, height)])
-    visible = _visible(page, win, rate, tiles.shape)
-    codes = classify(tiles, visible, profile, kernel, excluded)
-    del tiles, visible
+    visible = _visible_overlay(page, win, rate, tiles)
+    overlay = visible is not tiles
+    codes, indices = _classify(tiles, visible, profile, kernel, excluded)
     if not np.any(codes == INK):
         raise ValueError("no_dark_gaps")
-    parts = envelopes(codes)
-    image = Image.fromarray(codes)
-    image.putpalette([255, 255, 255, 160, 207, 240, 218, 91, 20, 187, 72, 179])
-    with output.open("xb") as stream:
-        image.save(stream, format="PNG", bits=2)
+    sources = _gap_sources(codes, tiles, visible, profile)
+    clean_tiles = tiles if not overlay and not exclusions else None
+    samples = None
+    if indices is not None and indices.size:
+        samples = _ColorSamples(
+            indices, tiles.reshape(-1, 3)[indices], visible.reshape(-1, 3)[indices]
+        )
+    del visible, tiles
+    # Большое число колец не разрешает терять малые вырезы. Карту можно
+    # проверить независимо от полигонов, не повышая лимит векторизации.
+    geometry: dict[str, object]
+    try:
+        parts = envelopes(codes)
+    except ValueError as exc:
+        if str(exc) not in {"ink_ring_budget", "ink_vertex_budget"}:
+            raise
+        geometry = {"review_hold": str(exc)}
+    else:
+        geometry = {"envelopes_px": [poly_rings(p) for p in parts]}
+        if clean_tiles is not None:
+            geometry["source_white_rects"] = _white_rects(
+                page, win, rate, clean_tiles, codes, parts
+            )
+        geometry["stroke_review"] = _stroke_review(
+            codes,
+            kernel,
+            parts,
+            page_cache.images(page, xrefs=True) if clean_tiles is not None else [],
+            win,
+            rate,
+        )
+    if "review_hold" in geometry and (indices is None or samples is not None):
+        geometry["text_alternative"] = (
+            _text_alternative(doc, page, win, rate, samples, codes, sources, output)
+            if samples is not None
+            else {"hold": "ink_text_budget"}
+        )
+    del clean_tiles
+    digest = _write_map(
+        output, codes, [255, 255, 255, 160, 207, 240, 218, 91, 20, 187, 72, 179]
+    )
+    source_path = output.with_suffix(".gaps.png")
+    source_digest = _write_map(
+        source_path, sources, [255, 255, 255, 140, 50, 151, 0, 115, 160, 166, 90, 0]
+    )
     return {
         "window_pt": win,
         "px_per_pt": rate,
         "kernel_px": kernel,
+        "render_checked": overlay,
         "resampled_tiles": resampled,
         "fill_px": int(np.count_nonzero(codes == FILL)),
         "uncertain_ink_px": int(np.count_nonzero(codes == INK)),
         "preserved_gap_px": int(np.count_nonzero(codes == GAP)),
         "map": output.name,
-        "map_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
-        "envelopes_px": [poly_rings(p) for p in parts],
+        "map_sha256": digest,
+        "gap_sources": {
+            "map": source_path.name,
+            "map_sha256": source_digest,
+            "source_gap_px": int(np.count_nonzero(sources == SOURCE_GAP)),
+            "color_over_fill_px": int(np.count_nonzero(sources == COLOR_OVER_FILL)),
+            "other_over_fill_px": int(np.count_nonzero(sources == OTHER_OVER_FILL)),
+        },
+        **geometry,
     }
 
 
@@ -300,7 +774,7 @@ def inspect_page(
     if k is None or not all(scale.confirmed for scale in scales.values()):
         raise ValueError("unconfirmed_scale")
     try:
-        row["review"] = _inspect(
+        result = _inspect(
             doc,
             page,
             params,
@@ -311,6 +785,14 @@ def inspect_page(
         )
     except (ArithmeticError, RuntimeError, ValueError, ShapelyError) as exc:
         row["review_hold"] = str(exc)[:100]
+    else:
+        if "review_hold" in result:
+            row["review_hold"] = result.pop("review_hold")
+            if "text_alternative" in result:
+                row["text_alternative"] = result.pop("text_alternative")
+            row["map_only"] = result
+        else:
+            row["review"] = result
     return row
 
 
