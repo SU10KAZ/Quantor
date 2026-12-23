@@ -60,3 +60,4 @@ ADR не переписываются задним числом. Если реш
 | [0056](0056-zamknutaya-sistema-avtouluchsheniya-obvodki.md)                   | Замкнутая система автоулучшения обводки CAD/AI                                               | принято                |
 | [0057](0057-avtomaticheskaya-obvodka-bez-ruchnyh-shagov.md)                   | Автоматическая обводка стен без ручных шагов: паспорт, планы, масштаб, протокол по id        | принято                |
 | [0058](0058-poetapnaya-baza-i-maskirovanie-monolita.md)                       | Поэтапная координатная база, объектный шаблон и маскирование монолита КР                     | принято                |
+| [0061](0061-monolit-po-skhemam-kr-v-konture-cad.md)                           | Монолит по схемам КР в контуре CAD: генератор `cad_monolith`, 3D без генерации IFC           | принято                |
