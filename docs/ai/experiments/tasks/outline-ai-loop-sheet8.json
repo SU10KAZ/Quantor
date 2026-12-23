@@ -1,0 +1,36 @@
+{
+  "id": "outline-ai-loop-sheet8",
+  "title": "ИИ-петля обводки, лист 8",
+  "track": "cad-outline",
+  "goal": "Какая модель лучше ведёт петлю «стиль → правщик → проверщик» на одном листе.",
+  "input": {
+    "description": "Лист 8 (page_index 7) пилотного тома АР, движок 2026.11.30, cad_walls v1.31",
+    "ref": "private/quantor-ops/p8-models-2026-11-30/report.md",
+    "sha256": null
+  },
+  "reference": "Эталона обводки в этом сравнении не было: только показатели walls.json. Меньше стен без номинала — не то же, что правильная обводка. Карточка составлена 2026-12-23 по отчёту, после прогонов.",
+  "metrics": [
+    {
+      "key": "walls_without_nominal",
+      "title": "Стены без номинала в финале",
+      "unit": "шт",
+      "better": "lower"
+    },
+    {
+      "key": "ai_seconds",
+      "title": "Чистое время ИИ",
+      "unit": "с",
+      "better": "lower"
+    }
+  ],
+  "primary_metric": "walls_without_nominal",
+  "limits": {
+    "cost_usd": null,
+    "minutes": null
+  },
+  "data_policy": {
+    "allowed_providers": ["anthropic"],
+    "decision": "Пилот ИИ-петли по ADR-0055 и ADR-0056, модели из списка портала."
+  },
+  "created": "2026-11-30"
+}

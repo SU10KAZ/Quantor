@@ -14,6 +14,8 @@ packages/api-client/openapi.json
 docs/tender-exchange/schemas/*.schema.json
 pnpm-lock.yaml
 _prompts
+# создаётся командой pnpm ai exp report — правится только генератором
+docs/ai/experiments/REPORT.md
 # создаётся командой pnpm benchmark:measurement — правится только генератором
 docs/stage2a/benchmark-report.md
 docs/stage2a/benchmark-results.json

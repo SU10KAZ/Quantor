@@ -8,6 +8,7 @@
     "node": ">=20.9.0"
   },
   "scripts": {
+    "ai": "node scripts/ai.mjs",
     "api-client:check": "node scripts/gen-api-client.mjs --check",
     "api-client:generate": "node scripts/gen-api-client.mjs",
     "benchmark:geometry": "node scripts/py.mjs -m benchmarks.geometry_bench --out ../../docs/stage2b/benchmarks/05-geometry-validity.json",
@@ -36,6 +37,7 @@
     "prod": "node scripts/prod.mjs",
     "setup": "node scripts/setup.mjs",
     "test": "pnpm run test:api && pnpm run test:web",
+    "test:ai": "node --test scripts/ai.test.mjs",
     "test:api": "node scripts/py.mjs -m pytest",
     "test:benchmark-outline": "node scripts/py.mjs -m ruff check ../../tools/benchmark_outline && node scripts/py.mjs -m ruff format --check ../../tools/benchmark_outline && node scripts/py.mjs -m mypy --strict --config-file ../../tools/benchmark_outline/pyproject.toml ../../tools/benchmark_outline && node scripts/py.mjs -m pytest ../../tools/benchmark_outline -q -p no:cacheprovider",
     "test:e2e": "pnpm --filter @quantor/web test:e2e && pnpm --filter @quantor/admin test:e2e",

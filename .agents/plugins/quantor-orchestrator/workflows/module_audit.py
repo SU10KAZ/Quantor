@@ -15,7 +15,7 @@ targets = args.get("targets") or [
 ]
 question = str(
     args.get("question")
-    or "Кратко опиши назначение, ключевые точки входа, зависимости и потенциальные риски относительно GEMINI.md."
+    or "Кратко опиши назначение, ключевые точки входа, зависимости и потенциальные риски относительно AGENTS.md."
 )
 scout_type = str(args.get("scout_type") or "self")
 scout_model = str(args.get("model") or "flash_lite")
@@ -51,7 +51,7 @@ def _inspect(target):
         f"Вопрос: {question}\n"
         "Работай только на чтение. Верни сжатый структурированный ответ: "
         "summary (2–4 предложения), key_locations в формате `путь:строка — что там`, "
-        "risks (если есть реальные риски по GEMINI.md), unknowns (чего не удалось проверить)."
+        "risks (если есть реальные риски по AGENTS.md), unknowns (чего не удалось проверить)."
     )
     return agent(
         prompt=prompt,

@@ -1,0 +1,49 @@
+{
+  "id": "pdf-to-floor3d",
+  "title": "Сырой PDF → 3D монолита этажа",
+  "track": "kr-masks",
+  "goal": "Может ли модель сама, без нашего движка, построить монолит одного этажа по двум листам КР.",
+  "input": {
+    "description": "Вырезка PDF: план плиты и план вертикалей одного этажа; постановка task.md",
+    "ref": "private/quantor-ops/benchmark/minimax-floor/sandbox_in",
+    "sha256": "dd491cd5ca4348b7cdc5efdff50c9d2b85e9d0beaddb81320187056754c5febb"
+  },
+  "reference": "Наш офлайн-результат по тем же листам. Не истина: IoU 0,932 к маске АР. Совпадение объёма с ведомостью не доказательство — ведомость есть на листе. Карточка составлена 2026-12-23 по отчёту, после прогонов.",
+  "metrics": [
+    {
+      "key": "iou_vertical",
+      "title": "IoU вертикалей",
+      "unit": null,
+      "better": "higher"
+    },
+    {
+      "key": "iou_slab",
+      "title": "IoU плиты",
+      "unit": null,
+      "better": "higher"
+    },
+    {
+      "key": "slab_volume_dev_pct",
+      "title": "Объём плиты к эталону",
+      "unit": "%",
+      "better": "target",
+      "target": 0
+    },
+    {
+      "key": "columns_found",
+      "title": "Колонны из 4",
+      "unit": "шт",
+      "better": "higher"
+    }
+  ],
+  "primary_metric": "iou_vertical",
+  "limits": {
+    "cost_usd": 2,
+    "minutes": null
+  },
+  "data_policy": {
+    "allowed_providers": ["openrouter"],
+    "decision": "Владелец 2026-12-04: в OpenRouter/MiniMax — только листы 7, 14, 15 этого тома КР и их снимки."
+  },
+  "created": "2026-12-04"
+}

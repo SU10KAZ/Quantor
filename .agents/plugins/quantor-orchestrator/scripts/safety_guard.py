@@ -1,4 +1,4 @@
-"""PreToolUse safety guardrail for Quantor (GEMINI.md & ADR-0046 invariants).
+"""PreToolUse safety guardrail for Quantor (AGENTS.md & ADR-0046 invariants).
 
 Blocks:
 1. Mass git staging/committing (`git add -A`, `git add --all`, `git add .` / `./` / `.\\`,
@@ -107,16 +107,16 @@ _REDIRECT_OP_RE = re.compile(r"^\d?>>?$")
 _REMOTE_HOST_RE = re.compile(r"^(?:[^@:\s/\\]+@)?quantor:", re.I)
 
 _REASON_ENV = (
-    "Заблокировано предохранителем Quantor (GEMINI.md): "
+    "Заблокировано предохранителем Quantor (AGENTS.md): "
     "файл .env изменять запрещено — ключи и адреса задаёт пользователь."
 )
 _REASON_GIT_ADD = (
-    "Заблокировано предохранителем Quantor (GEMINI.md): "
+    "Заблокировано предохранителем Quantor (AGENTS.md): "
     "`git add -A` / `git add --all` / `git add .` запрещены из-за параллельных сессий. "
     "Индексируй только свои файлы поимённо: `git add <пути>`."
 )
 _REASON_GIT_COMMIT = (
-    "Заблокировано предохранителем Quantor (GEMINI.md): "
+    "Заблокировано предохранителем Quantor (AGENTS.md): "
     "`git commit -a` / `--all` запрещены из-за параллельных сессий. "
     "Используй поимённый `git add <пути>` и затем `git commit`."
 )

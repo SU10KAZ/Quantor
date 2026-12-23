@@ -105,10 +105,10 @@ else:
     axes = [
         {
             "name": "invariants",
-            "title": "Review: GEMINI.md invariants",
+            "title": "Review: AGENTS.md invariants",
             "model": "pro",
             "focus": (
-                "Проверь соблюдение инвариантов GEMINI.md / CLAUDE.md: "
+                "Проверь соблюдение инвариантов AGENTS.md: "
                 "детерминированный расчёт величин (без чисел от моделей), запрет автоопределения "
                 "масштаба (кроме ADR-0045), запрет данных ВОР как входа calc, разделение сущностей "
                 "(Region/PredictionCandidate/Measurement/Quantity/ProjectFact/ExpectedQuantity), "

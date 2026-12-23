@@ -197,7 +197,7 @@ class SafetyGuardTests(unittest.TestCase):
         decoded_ascii = fake_out.buffer.getvalue().decode("ascii")
         parsed = json.loads(decoded_ascii)
         self.assertEqual(parsed["decision"], "deny")
-        self.assertIn("GEMINI.md", parsed["reason"])
+        self.assertIn("AGENTS.md", parsed["reason"])
 
         bad_in = _FakeBinaryStream(b"{invalid json")
         bad_out = _FakeBinaryStream()
