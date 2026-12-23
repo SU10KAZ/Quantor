@@ -123,6 +123,7 @@ async def record(
             project_id=zone.project_id,
             revision_id=zone.revision_id,
             page_index=zone.page_index + 1,
+            expected_publication=ref.snapshot_id,
         )
         try:
             after["selected_mask"] = _edges(masks, ref, zone.points)
