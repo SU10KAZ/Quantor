@@ -1,6 +1,16 @@
+from collections.abc import Callable
+from dataclasses import replace
+
+import cad_monolith.plan_masks
+import monolith_raster_stairs
 import numpy as np
+import pymupdf
 import pytest
+from cad_monolith.params import load_params
+from cad_monolith.plan_masks import Layers
 from monolith_raster_stairs import stair_zones
+from monolith_view_masks import process
+from outline_control import fixture
 from PIL import Image, ImageDraw
 
 
@@ -29,3 +39,37 @@ def test_stair_break_and_regular_treads(turns: int, flip: bool, case: str) -> No
         assert sorted((u - x, v - y)) == [71, 135]
     else:
         assert not zones
+
+
+@pytest.mark.parametrize("source", ["tiles", "mixed", "vector", "single_raster"])
+@pytest.mark.parametrize("budget", [False, True])
+def test_view_masks_keeps_zones_only_for_tile_sources(
+    monkeypatch: pytest.MonkeyPatch, source: str, budget: bool
+) -> None:
+    raw, view, _ = fixture(100, "vector", 450)
+    original: Callable[..., Layers] = cad_monolith.plan_masks.extract
+    zone: dict[str, object] = {"roi": 1, "bounds_pt": (320.0, 320.0, 380.0, 380.0)}
+
+    def extract(*args: object, **kwargs: object) -> Layers:
+        return replace(original(*args, **kwargs), source=source)
+
+    def stairs(*args: object, **kwargs: object) -> list[dict[str, object]]:
+        if budget:
+            raise ValueError("stair_stroke_budget")
+        return [zone]
+
+    monkeypatch.setattr(cad_monolith.plan_masks, "extract", extract)
+    monkeypatch.setattr(monolith_raster_stairs, "tile_stairs", stairs)
+    with pymupdf.open(stream=raw, filetype="pdf") as doc:
+        result, _, _ = process(
+            doc, doc[0], load_params(None), [view], [], "horizontal", empty_sheet=False
+        )
+    diagnostics = result["diagnostics"]
+    assert isinstance(diagnostics, dict) and result["elements"]
+    searched = source in ("tiles", "mixed")
+    assert diagnostics.get("raster_stairs") == (
+        [zone] if searched and not budget else None
+    )
+    assert diagnostics.get("raster_stair_holds") == (
+        [1] if searched and budget else None
+    )

@@ -597,12 +597,58 @@ def _depth_disagreements(groups: list[MonolithDepthGroup]) -> list[str]:
     return notes
 
 
+_VIEW_REASONS = {
+    "overlapping_views": "пересекаются рамки планов",
+    "missing_axis_line": "не все оси подтверждены линиями",
+    "unassigned_grid": "линии осей найдены, принадлежность сетки корпусу не установлена",
+    "unverified_line_plan": "не удалось повторно проверить линейный план",
+    "composite_axis_marks": "составные марки осей: проверьте направления и группы сеток",
+    "unconfirmed_scale": "недостаточно размеров для проверки масштаба",
+    "ambiguous_scale": "есть несколько несовместимых масштабов",
+    "direction_mismatch": "масштабы по X и Y не совпадают",
+    "held_out_failure": "масштаб не прошёл независимую проверку по второй цепочке",
+    "printed_scale_veto": "надпись масштаба противоречит размерным цепочкам",
+    "no_span_candidates": "нет независимых пролётов по X и Y",
+    "insufficient_controls": "недостаточно независимых размерных подписей",
+    "shared_grid_dimensions": "одни размеры относятся к нескольким сеткам",
+    "service_dimension": "масштаб не подтверждён без подписей из исключённых областей",
+    "unlinked_dimension": "не удалось однозначно связать размер с подписью",
+    "reused_dimension": "подпись использована у нескольких размеров",
+    "scale_conflict": "размеры противоречат масштабу",
+    "incompatible_scales": "разные масштабы общей конструкции",
+    "incomplete_layers": "неполные слои конструкций",
+    "no_view_masks": "нет масок по локальным сеткам",
+    "ambiguous_legend": "неоднозначные образцы заливки в легенде",
+    "ambiguous_roof": "не разделены план покрытия и схема парапетов",
+    "missing_legend": "нет образца заливки вертикальных конструкций",
+    "multiple_directed_views": "несколько видов без прямоугольной сетки",
+    "unsupported_graphics": "не удалось проверить векторные заливки",
+    "raster_budget": "слишком большое растровое изображение",
+    "raster_run_budget": "слишком много разрывов заливки в строках растра",
+    "raster_component_budget": "слишком много отдельных фрагментов заливки и штрихов",
+    "raster_rect_budget": "слишком сложные границы растровых контуров",
+    "raster_review_budget": "слишком много спорных участков на растре",
+    "weak_hatch": "штриховка вертикалей не подтверждена образцом легенды",
+}
+
+
+# Начала пометок, которые check_plan_masks вычисляет заново при каждом разборе:
+# прежние строки с этими началами при повторной публикации не переносятся.
+_SCALE_RECHECK_NOTE: Final = "Масштаб не подтверждён при повторной проверке"
+_OFF_GRID_NOTE: Final = "Вне сетки корпуса"
+_TRUNCATED_REVIEW_NOTE: Final = "Список спорных участков неполный"
+RECOMPUTED_NOTE_PREFIXES: Final = (_SCALE_RECHECK_NOTE, _OFF_GRID_NOTE, _TRUNCATED_REVIEW_NOTE)
+
+
 def check_plan_masks(
     page: MonolithPageFile, ctx: SheetRegionContext | None
 ) -> tuple[bool, list[str]]:
     """Пометить однозначные виды для схемы листа. Не менять геометрию PDF и Region."""
     notes: list[str] = []
     plans = ctx.plan_regions_norm if ctx else []
+    if rejected := page.diagnostics.protected_scale_rejection:
+        cause = _VIEW_REASONS.get(rejected, "подтверждений масштаба недостаточно")
+        notes.append(f"{_SCALE_RECHECK_NOTE}: {cause}. Оставлена прежняя маска")
     if page.status == "error":
         notes.append("Ошибка разбора листа. Проверьте исходную страницу PDF")
     elif page.status == "no_plan":
@@ -625,40 +671,16 @@ def check_plan_masks(
         notes.append("Не удалось проверить дополнительные знаки проёмов на плане")
     if page.diagnostics.opening_reviews:
         notes.append("Проверьте возможные проёмы: показаны отдельно, из плиты не вычтены")
+    for roi_key, profile in page.diagnostics.view_profiles.items():
+        if profile.review_truncated:
+            notes.append(
+                f"{_TRUNCATED_REVIEW_NOTE}: вид {page.page}.{roi_key}. "
+                "Сверьте контур плиты с исходным PDF"
+            )
     if page.diagnostics.view_fallback:
-        reason = {
-            "overlapping_views": "пересекаются рамки планов",
-            "missing_axis_line": "не все оси подтверждены линиями",
-            "unassigned_grid": "линии осей найдены, принадлежность сетки корпусу не установлена",
-            "unverified_line_plan": "не удалось повторно проверить линейный план",
-            "composite_axis_marks": "составные марки осей: проверьте направления и группы сеток",
-            "unconfirmed_scale": "недостаточно размеров для проверки масштаба",
-            "ambiguous_scale": "есть несколько несовместимых масштабов",
-            "direction_mismatch": "масштабы по X и Y не совпадают",
-            "held_out_failure": "масштаб не прошёл независимую проверку по второй цепочке",
-            "printed_scale_veto": "надпись масштаба противоречит размерным цепочкам",
-            "no_span_candidates": "нет независимых пролётов по X и Y",
-            "insufficient_controls": "недостаточно независимых размерных подписей",
-            "shared_grid_dimensions": "одни размеры относятся к нескольким сеткам",
-            "service_dimension": "масштаб не подтверждён без подписей из исключённых областей",
-            "unlinked_dimension": "не удалось однозначно связать размер с подписью",
-            "reused_dimension": "подпись использована у нескольких размеров",
-            "scale_conflict": "размеры противоречат масштабу",
-            "incompatible_scales": "разные масштабы общей конструкции",
-            "incomplete_layers": "неполные слои конструкций",
-            "no_view_masks": "нет масок по локальным сеткам",
-            "ambiguous_legend": "неоднозначные образцы заливки в легенде",
-            "ambiguous_roof": "не разделены план покрытия и схема парапетов",
-            "missing_legend": "нет образца заливки вертикальных конструкций",
-            "multiple_directed_views": "несколько видов без прямоугольной сетки",
-            "unsupported_graphics": "не удалось проверить векторные заливки",
-            "raster_budget": "слишком большое растровое изображение",
-            "raster_run_budget": "слишком много разрывов заливки в строках растра",
-            "raster_component_budget": "слишком много отдельных фрагментов заливки и штрихов",
-            "raster_rect_budget": "слишком сложные границы растровых контуров",
-            "raster_review_budget": "слишком много спорных участков на растре",
-            "weak_hatch": "штриховка вертикалей не подтверждена образцом легенды",
-        }.get(page.diagnostics.view_fallback.partition(":")[0], "не подтверждены контуры видов")
+        reason = _VIEW_REASONS.get(
+            page.diagnostics.view_fallback.partition(":")[0], "не подтверждены контуры видов"
+        )
         failed_roi = page.diagnostics.raster_limit_roi
         if failed_roi and page.diagnostics.view_fallback.startswith("raster_"):
             status = "использован разбор целого листа" if page.elements else "обводка не построена"
@@ -700,6 +722,9 @@ def check_plan_masks(
     outside = sum(e.details.get("outside") is True for e in page.elements)
     if outside:
         notes.append(f"Проверьте вертикали за краем плиты: {outside}")
+    off_grid = sum(e.outside_grid and e.element_class in _UPRIGHTS for e in page.elements)
+    if off_grid:
+        notes.append(f"{_OFF_GRID_NOTE}: {off_grid}, в сборку не включены")
     if (
         not plans
         and page.sheet.mode == "vector_hatch"

@@ -10,7 +10,13 @@ import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 import { Button, cx, Skeleton, StatusBadge, type BadgeTone } from '@/components/ui';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
-import { OPENING_REVIEW_LAYER } from '@/lib/cad/monolith-painter';
+import { MONOLITH_LAYERS, OPENING_REVIEW_LAYER } from '@/lib/cad/monolith-painter';
+import {
+  drawStairCaption,
+  STAIR_HOLE_CAPTION,
+  STAIR_ZONE_CAPTION,
+  stairHoleIds,
+} from '@/lib/cad/stair-captions';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import {
   isMonolithJobActive,
@@ -28,7 +34,8 @@ export interface ICadMonolithSectionProps {
   readonly revisionId: string;
 }
 
-type MaskLayerKey = 'slab' | 'slab_hole' | 'shaft_review' | 'wall' | 'column' | 'other';
+type MaskLayerKey =
+  'slab' | 'slab_hole' | 'shaft_review' | 'wall' | 'column' | 'stair_review' | 'other';
 
 interface IMaskLayerStyle {
   readonly key: MaskLayerKey;
@@ -68,6 +75,9 @@ const MASK_LAYERS: readonly IMaskLayerStyle[] = [
     stroke: '#dc2626',
     swatch: '#dc2626',
   },
+  ...MONOLITH_LAYERS.flatMap((layer) =>
+    layer.key === 'stair_review' ? [{ ...layer, key: 'stair_review' as const }] : [],
+  ),
   {
     key: 'other',
     label: 'Прочие элементы',
@@ -83,7 +93,7 @@ const CANVAS_PADDING = 16;
 
 export const classifyMaskLayer = (elementClass: string): MaskLayerKey => {
   const normalized = elementClass.trim().toLowerCase();
-  if (normalized === 'shaft_review') return normalized;
+  if (normalized === 'shaft_review' || normalized === 'stair_review') return normalized;
   if (normalized === 'slab_hole' || normalized.includes('hole') || normalized.includes('opening')) {
     return 'slab_hole';
   }
@@ -241,6 +251,7 @@ const ELEMENT_CLASS_LABELS: Readonly<Record<string, string>> = {
   slab_hole: 'Проёмы',
   side_slab: 'Соседние части плит',
   shaft_review: 'Возможные проёмы',
+  stair_review: 'Лестницы на проверку',
   column: 'Колонны',
   pillar: 'Пилоны',
   wall: 'Стены',
@@ -360,6 +371,8 @@ const drawMasksToCanvas = (
     ctx.fillStyle = layer.fill;
     ctx.strokeStyle = layer.stroke;
     ctx.lineWidth = 1.25;
+    // Зона поиска, а не бетон: пунктир, как на листе.
+    ctx.setLineDash(layer.key === 'stair_review' ? [6, 3] : []);
 
     for (const element of masks.elements) {
       if (classifyMaskLayer(element.element_class) !== layer.key) continue;
@@ -388,6 +401,30 @@ const drawMasksToCanvas = (
       }
     }
   }
+  ctx.setLineDash([]);
+
+  const holes = stairHoleIds(
+    masks.elements,
+    (el) => classifyMaskLayer(el.element_class) === 'slab_hole',
+  );
+  for (const element of masks.elements) {
+    const key = classifyMaskLayer(element.element_class);
+    const zone = key === 'stair_review';
+    if (!visibleLayers[key] || (!zone && !holes.has(element.id))) continue;
+    const points = element.polygons_pt.flatMap((polygon) =>
+      (polygon[0] ?? []).map(([x = 0, y = 0]) => toCanvas(x, y)),
+    );
+    if (points.length === 0) continue;
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    ctx.textBaseline = zone ? 'bottom' : 'middle';
+    drawStairCaption(
+      ctx,
+      zone ? STAIR_ZONE_CAPTION : STAIR_HOLE_CAPTION,
+      (Math.min(...xs) + Math.max(...xs)) / 2,
+      zone ? Math.min(...ys) - 3 : (Math.min(...ys) + Math.max(...ys)) / 2,
+    );
+  }
 };
 
 export interface ICadMonolithMaskPreviewProps {
@@ -412,6 +449,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
     shaft_review: true,
     wall: true,
     column: true,
+    stair_review: true,
     other: true,
   });
 
@@ -422,6 +460,7 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
       shaft_review: 0,
       wall: 0,
       column: 0,
+      stair_review: 0,
       other: 0,
     };
     for (const el of masksQuery.data?.elements ?? []) {
@@ -520,7 +559,9 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
         <>
           <div className="mb-[var(--s-3)] flex flex-wrap items-center gap-[var(--s-3)]">
             {MASK_LAYERS.filter(({ key }) =>
-              key === 'other' || key === 'shaft_review' ? layerCounts[key] > 0 : true,
+              key === 'other' || key === 'shaft_review' || key === 'stair_review'
+                ? layerCounts[key] > 0
+                : true,
             ).map((layer) => (
               <label
                 key={layer.key}

@@ -624,3 +624,43 @@ def test_grid_plan_estimate_and_excel_export() -> None:
     control[2]["diagnostics"]["region_candidates"].pop()
     control[2]["scale"] = control[2]["diagnostics"]["view_scales"].pop("1.1")
     assert set(calculate()[1]) == {"2", "3"}
+
+
+async def test_outside_grid_vertical_has_no_volume(db_session: AsyncSession) -> None:
+    await db_session.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
+    snapshot = json.loads(
+        _snapshot(floors=[{"floor": n, "top_mm": n * 3200, "checked": True} for n in (3, 4)])
+    )
+    page = snapshot["document"]["pages"][0]
+    slab = page["elements"][0]
+    for name, width, extra in [("wall", 5, {}), ("column", 10, {"outside_grid": True})]:
+        page["elements"].append(
+            {
+                "id": name,
+                "class": name,
+                "details": {**slab["details"], **extra},
+                "polygons_pt": [[[[0, 0], [width, 0], [width, 10], [0, 10], [0, 0]]]],
+            }
+        )
+    raw = json.dumps(snapshot).encode()
+    bundle = MaskSet.model_validate_json(raw)
+    assert bundle.slabs
+    revision = DocumentRevision(
+        id=uuid.uuid4(),
+        document_id=uuid.uuid4(),
+        source_filename="p.pdf",
+        source_mime="application/pdf",
+        source_sha256=bundle.pdf,
+    )
+    preview = assemble(bundle.slabs.model_dump_json().encode(), revision)
+    preview.verticals_m = _verticals(raw, hashlib.sha256(raw).hexdigest(), preview)
+    assert [v.id for v in preview.verticals_m["3.1"]] == ["wall"]
+    joints = await cad_floor_joints.calculate(db_session, bundle, preview)
+    assert joints and joints.floors[0].vertical_count == 1
+    assert joints.floors[0].gross_m3 == pytest.approx(1.5)
+    prisms = await cad_floor_joints.automatic_prisms(db_session, preview)
+    assert prisms and prisms.gross_m3 == pytest.approx(1.5)
+    # Только вертикали вне сетки: объёма нет вовсе.
+    page["elements"] = [e for e in page["elements"] if e["id"] != "wall"]
+    bundle = MaskSet.model_validate_json(json.dumps(snapshot))
+    assert await cad_floor_joints.calculate(db_session, bundle, preview) is None

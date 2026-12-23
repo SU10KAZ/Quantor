@@ -44,6 +44,8 @@ export function schematicPlan(
     if (element.details?.view !== view) continue;
     const key = classifyMonolithLayer(element.element_class);
     if (!layers[key] || !['slab', 'wall', 'column', 'vertical'].includes(key)) continue;
+    // Вертикаль вне сетки осей в 3D не берём, как и в сборке корпуса; на плане листа она видна.
+    if (key !== 'slab' && element.details?.outside_grid === true) continue;
     for (const poly of element.polygons_pt) {
       const rings: Point2[][] = [];
       for (const ring of poly) {

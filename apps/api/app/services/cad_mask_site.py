@@ -283,6 +283,9 @@ def _view(
     view = CadSiteViewRead(slabs_m=[], verticals_m=[], residual_mm=residual)
     verticals = []
     for element in elements:
+        # Вне сетки корпус и этаж вида не подтверждены: в сборку не берём до решения человека.
+        if element.element_class not in _SLABS and element.outside_grid:
+            continue
         parts: list[cad_slab_preview.Part] = []
         for poly in element.polygons_pt:
             if not poly:

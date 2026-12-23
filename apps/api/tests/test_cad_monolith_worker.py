@@ -1280,6 +1280,7 @@ path('--out').write_text(json.dumps(data))
         "unnamed",
         "directed",
         "wrong_roi",
+        "mixed",
     ],
 )
 async def test_auto_masks_volume_to_building(
@@ -1345,8 +1346,8 @@ else:
         page["scale"]["source"] = "dimension_chains"
         key = "1"
     page["diagnostics"]["view_scales"] = {key:dict(page["scale"], dimensions=[1,2])}
-    if mode == "local":
-        page["sheet"]["mode"] = "revit_raster_tiles"
+    if mode in ("local", "mixed"):
+        page["sheet"]["mode"] = "mixed" if mode == "mixed" else "revit_raster_tiles"
         page["diagnostics"]["raster_stairs"] = [{"roi":1,"bounds_pt":[30,40,55,72]}]
         page["diagnostics"]["axis_spans"] = [
             {"roi":1,"label":"1","start":[100/1190.55,0.1],"end":[100/1190.55,0.7],"paired":True}
@@ -1418,7 +1419,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert source["job_id"] == str(job.id)
         sheets = source["sheets"]
         assert sheets[0]["has_mask_3d"] and sheets[0]["mask_status"] == "needs_review"
-        if mode == "local":
+        if mode in ("local", "mixed"):
             assert sheets[0]["building_keys"] == ["1"]
         elif mode in ("unnamed", "directed"):
             assert sheets[0]["building_keys"] == []
@@ -1433,7 +1434,8 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert hashlib.sha256(raw).hexdigest() == result["monolith_pages_sha256"]
         row = json.loads(raw)["pages"][0]
         assert row["elements"][0]["details"] == masks["elements"][0]["details"]
-        if mode == "local":
+        if mode in ("local", "mixed"):
+            # Первая сборка без защищённых листов тоже сохраняет слой проверки.
             assert masks["axis_spans"] == row["diagnostics"]["axis_spans"]
             stair = masks["elements"][-1]
             assert stair["element_class"] == "stair_review"
@@ -1460,6 +1462,9 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
             fake_storage.objects[span_key] = span_bytes
         else:
             assert masks["axis_spans"] == []
+            # Задание без слоя проверки читается по-прежнему.
+            assert "plan_reviews_sha256" not in result
+            assert all(e["element_class"] != "stair_review" for e in masks["elements"])
         estimate_url = f"{base}/slab-estimate?job_id={job.id}"
         estimate = await api.get(estimate_url)
         assert estimate.status_code == 200, estimate.text
@@ -1475,10 +1480,10 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
             assert masks["region_grids"][0]["axes"] is None
             assert masks["region_grids"][0]["scale_source"] == "dimension_chains"
             assert any("в двух направлениях" in note for note in sheets[0]["qa_notes"])
-        if mode in ("local", "unnamed", "directed"):
+        if mode in ("local", "mixed", "unnamed", "directed"):
             assert masks["elements"][0]["id"] == "local-wall"
             assert masks["region_grids"][0]["mm_per_pt"] == 35.28
-            grid_key = "1.1" if mode == "local" else "1"
+            grid_key = "1.1" if mode in ("local", "mixed") else "1"
             assert row["diagnostics"]["view_scales"][grid_key]["dimensions"] == [1, 2]
         if mode == "fallback":
             assert masks["elements"][0]["id"] == "p1_w1"
@@ -1729,3 +1734,149 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
                 else:
                     assert overlay["region_grids"][0]["warnings"]
                 assert latest["pipeline_stages"]["reconciliation_frozen"] is True
+
+
+async def test_auto_masks_keeps_protected_mask_when_scale_is_rejected(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Отказ масштаба на защищённом листе: задание проходит, маска прежняя, причина видна."""
+    settings = monolith_settings(monolith_tools, tmp_path).model_copy(
+        update={"cad_generators_root": str(monolith_tools.parent)}
+    )
+    script = tmp_path / "views.py"
+    script.write_text(
+        """
+import hashlib, json, pathlib, sys
+def path(flag):
+    return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
+data = json.loads(path("--masks").read_bytes())
+data["source"] = {"pdf_sha256": hashlib.sha256(path("--pdf").read_bytes()).hexdigest()}
+params = json.loads(path("--params").read_bytes())
+canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",",":"))
+data["params"] = {"sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+page, = data["pages"]
+local, = json.loads(path("--axes").read_bytes())["pages"]
+if "--protected-masks" in sys.argv:
+    assert sys.argv[sys.argv.index("--legacy-pages")+1] == "1"
+    page, = json.loads(path("--protected-masks").read_bytes())["pages"]
+    page["diagnostics"].pop("protected_scale_rejection", None)
+    if not pathlib.Path(__file__).with_name("scale_passed").exists():
+        page["diagnostics"]["protected_scale_rejection"] = "printed_scale_veto"
+    data["pages"] = [page]
+else:
+    page["diagnostics"] = local["diagnostics"]
+    page["axes"] = local["diagnostics"]["region_candidates"][0]["axes"]
+    page["scale"] = {"source":"axis_grid","status":"confirmed","mm_per_pt":35.28,
+                     "engine_status":"dimension_checks_passed"}
+    page["diagnostics"]["view_scales"] = {"1.1":dict(page["scale"], dimensions=[1,2])}
+    page["elements"][0]["id"] = "local-wall"
+    page["elements"][0]["details"]["roi"] = 1
+    page["diagnostics"]["view_profiles"] = {"1": {"review_truncated": True}}
+path("--out").write_text(json.dumps(data),encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(monolith_handler, "_VIEW_MASKS_SCRIPT", script)
+    _write_pins(
+        tmp_path,
+        monolith_tools / "params" / "v1.json",
+        supports_axes_only=True,
+        supports_plan_regions=True,
+    )
+    monkeypatch.setattr(monolith_ai_calibrate, "run_monolith_ai_calibrate", None)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id = await _upload(api, BROKEN_PDF)
+        base = _base_url(project_id, revision_id)
+        sheet = Sheet(revision_id=uuid.UUID(revision_id), page_index=0)
+        db_session.add(sheet)
+        await db_session.flush()
+        db_session.add(
+            Region(
+                sheet_id=sheet.id,
+                external_block_id="plan",
+                ordinal=1,
+                block_type="image",
+                shape_type=RegionShape.RECTANGLE,
+                coords_norm=[0.0, 0.0, 0.8, 0.8],
+                raw_content_md="План стен",
+                legacy_metadata={"type": "план"},
+            )
+        )
+        await db_session.commit()
+        _set_mode(monolith_tools, "closed")
+        queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks"})
+        job = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert job.status is JobStatus.SUCCEEDED, job.error_message
+        first = cad_service.result_of(job)
+        (before,) = (await api.get(f"{base}/sheets")).json()["sheets"]
+        truncated = "Список спорных участков неполный: вид 1.1. Сверьте контур плиты с исходным PDF"
+        assert truncated in before["qa_notes"]
+        assert before["mask_status"] == "needs_review"
+        masks = (await api.get(f"{base}/sheets/1/masks")).json()
+        # Ранняя публикация: лист защищён и повторно не разбирается.
+        job.payload = {**job.payload, "cad_result": {**first, "legacy_view_pages": [1]}}
+        await db_session.commit()
+        refresh = {"stage_mode": "auto_masks", "previous_job_id": str(job.id)}
+
+        # Принятый человеком лист не даёт поставить повторный разбор: статус не снимается.
+        approved = await api.patch(
+            f"{base}/sheets/1",
+            json={"mask_status": "approved", "expected_updated_at": before["updated_at"]},
+        )
+        assert approved.status_code == 200, approved.text
+        refused = await api.post(f"{base}/jobs", json=refresh)
+        assert refused.status_code == 409, refused.text
+        (kept,) = (await api.get(f"{base}/sheets")).json()["sheets"]
+        assert kept["mask_status"] == "approved"
+        reopened = await api.patch(
+            f"{base}/sheets/1",
+            json={"mask_status": "ready", "expected_updated_at": kept["updated_at"]},
+        )
+        assert reopened.status_code == 200, reopened.text
+
+        queued = await api.post(f"{base}/jobs", json=refresh)
+        assert queued.status_code == 202, queued.text
+        updated = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert updated.status is JobStatus.SUCCEEDED, updated.error_message
+        result = cad_service.result_of(updated)
+        assert result["polygons_sha256"] == first["polygons_sha256"]
+        (after,) = (await api.get(f"{base}/sheets")).json()["sheets"]
+        assert after["mask_status"] == "needs_review"
+        assert (
+            "Масштаб не подтверждён при повторной проверке: "
+            "надпись масштаба противоречит размерным цепочкам. Оставлена прежняя маска"
+        ) in after["qa_notes"]
+        assert (await api.get(f"{base}/sheets/1/masks")).json()["elements"] == masks["elements"]
+
+        # Повторная проверка прошла: машинные пометки прошлой попытки не остаются.
+        stale = [
+            next(note for note in after["qa_notes"] if "повторной проверке" in note),
+            "Вне сетки корпуса: 3, в сборку не включены",
+            "Список спорных участков неполный: вид 1.9. Сверьте контур плиты с исходным PDF",
+        ]
+        engineer = ["Масштаб сверен инженером по оси А", "Проверить узел"]
+        edit = await api.patch(
+            f"{base}/sheets/1",
+            json={
+                "mask_status": "needs_review",
+                "qa_notes": [engineer[0], *after["qa_notes"], *stale[1:], engineer[1]],
+                "expected_updated_at": after["updated_at"],
+            },
+        )
+        assert edit.status_code == 200, edit.text
+        (tmp_path / "scale_passed").touch()
+        queued = await api.post(
+            f"{base}/jobs", json={"stage_mode": "auto_masks", "previous_job_id": str(updated.id)}
+        )
+        assert queued.status_code == 202, queued.text
+        passed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert passed.status is JobStatus.SUCCEEDED, passed.error_message
+        (final,) = (await api.get(f"{base}/sheets")).json()["sheets"]
+        # Вычисленная заново пометка встаёт после сохранённых строк.
+        kept = [note for note in edit.json()["qa_notes"] if note not in [*stale, truncated]]
+        assert final["qa_notes"] == [*kept, truncated]

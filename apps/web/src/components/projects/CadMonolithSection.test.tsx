@@ -35,6 +35,7 @@ import {
   monolithStatusBadge,
   rotateMaskPoint,
 } from './CadMonolithSection';
+import { STAIR_CAPTION_COLOR, STAIR_CAPTION_HALO } from '@/lib/cad/stair-captions';
 
 const makeSheet = (overrides: Partial<CadMonolithSheetRead> = {}): CadMonolithSheetRead => ({
   id: 'sheet-1',
@@ -235,6 +236,70 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     expect(previewButtons[3]).toBeDisabled();
   });
 
+  it('показывает зону лестницы отдельным слоем, а не бетоном, и подписывает проём', async () => {
+    const user = userEvent.setup();
+    const box = (x: number, y: number, u: number, v: number) => [
+      [
+        [
+          [x, y],
+          [u, y],
+          [u, v],
+          [x, v],
+        ],
+      ],
+    ];
+    mocks.readMasks.mockResolvedValue({
+      data: makeMasks({
+        elements: [
+          { id: 'zone', element_class: 'stair_review', polygons_pt: box(100, 100, 300, 200) },
+          { id: 'hole', element_class: 'slab_hole', polygons_pt: box(150, 120, 200, 180) },
+        ],
+      }),
+    });
+    const fillText = vi.fn();
+    const strokeText = vi.fn();
+    const setLineDash = vi.fn();
+    const fakeContext = {
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      setLineDash,
+      fillText,
+      strokeText,
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((contextId: string) =>
+      contextId === '2d' ? fakeContext : null) as HTMLCanvasElement['getContext']);
+
+    renderWithQuery(
+      <CadMonolithMaskPreview
+        projectId="p-1"
+        revisionId="rev-1"
+        sheet={makeSheet()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const toggle = await screen.findByRole('checkbox', { name: /Лестницы на проверку \(1\)/ });
+    expect(screen.queryByRole('checkbox', { name: /Прочие/ })).not.toBeInTheDocument();
+    const labels = () => fillText.mock.calls.map(([label]) => label);
+    await waitFor(() => expect(labels()).toEqual(['Лестница · на проверку', 'Вероятно, лестница']));
+    expect(setLineDash).toHaveBeenCalledWith([6, 3]);
+    // Та же обводка и тот же цвет, что на листе.
+    expect(strokeText.mock.calls.map(([label]) => label)).toEqual(labels());
+    expect(fakeContext.strokeStyle).toBe(STAIR_CAPTION_HALO);
+    expect(fakeContext.fillStyle).toBe(STAIR_CAPTION_COLOR);
+
+    fillText.mockClear();
+    await user.click(toggle);
+    await waitFor(() => expect(labels()).toEqual(['Вероятно, лестница']));
+  });
+
   it('открывает предпросмотр на Canvas2D, переключает слои и обновляет статус листа', async () => {
     const user = userEvent.setup();
     const sheet = makeSheet({ page_index: 1, mask_status: 'ready' });
@@ -253,6 +318,7 @@ describe('секция конструктива КР (CadMonolithSection)', () =
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
+      setLineDash: vi.fn(),
       closePath: vi.fn(),
       fill: fillSpy,
       stroke: strokeSpy,
