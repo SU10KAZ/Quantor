@@ -19,6 +19,8 @@ interface IBuildingViewerCanvasProps {
   /** Наведённый этаж (мышь или список): подсвечивается. */
   readonly hoverKey: string | null;
   readonly exploded: boolean;
+  /** «Рентген»: стены скрыты, чтобы были видны линии расчётов. */
+  readonly wallsHidden: boolean;
   /** Команда «Вписать»: счётчик, чтобы повторное нажатие не терялось. */
   readonly fitSeq: number;
   /** Геометрия расчётов TENDER по этажам (слой «Расчёты», ADR-0051); нет - слоя нет. */
@@ -45,6 +47,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   selectedKey,
   hoverKey,
   exploded,
+  wallsHidden,
   fitSeq,
   calcItems,
   onHover,
@@ -64,10 +67,10 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
 
   // Колбэки читаются в момент события: смена пропсов движок не пересоздаёт.
   const handlers = useRef({ onHover, onSelect, onOpenDetail, onError });
-  const state = useRef({ selectedKey, hoverKey, exploded });
+  const state = useRef({ selectedKey, hoverKey, exploded, wallsHidden });
   useEffect(() => {
     handlers.current = { onHover, onSelect, onOpenDetail, onError };
-    state.current = { selectedKey, hoverKey, exploded };
+    state.current = { selectedKey, hoverKey, exploded, wallsHidden };
   });
 
   useEffect(() => {
@@ -100,6 +103,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
     current.setPlan(plan, readBuildingViewerColors());
     current.setStyle(state.current.selectedKey, state.current.hoverKey);
     current.setExploded(state.current.exploded);
+    current.setWallsHidden(state.current.wallsHidden);
   }, [plan]);
 
   useEffect(() => {
@@ -124,6 +128,10 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   useEffect(() => {
     view.current?.setExploded(exploded);
   }, [exploded]);
+
+  useEffect(() => {
+    view.current?.setWallsHidden(wallsHidden);
+  }, [wallsHidden]);
 
   useEffect(() => {
     if (fitSeq > 0) view.current?.fit();

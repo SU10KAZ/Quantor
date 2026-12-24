@@ -7,6 +7,8 @@ export const modelSelect =
 interface IModelViewToolsProps {
   exploded: boolean;
   onExplode?: () => void;
+  wallsHidden?: boolean;
+  onToggleWalls?: () => void;
   onFit: () => void;
   onBack?: () => void;
   labels?: boolean;
@@ -18,6 +20,8 @@ interface IModelViewToolsProps {
 export const ModelViewTools = ({
   exploded,
   onExplode,
+  wallsHidden = false,
+  onToggleWalls,
   onFit,
   onBack,
   labels,
@@ -51,6 +55,18 @@ export const ModelViewTools = ({
         {exploded ? 'Собрать этажи' : 'Разнести этажи'}
       </Button>
     )}
+    {onToggleWalls && (
+      <Button
+        variant="ghost"
+        className="aria-pressed:bg-accent-soft aria-pressed:text-accent"
+        icon={wallsHidden ? <IconEye /> : <IconEyeOff />}
+        aria-pressed={wallsHidden}
+        disabled={disabled}
+        onClick={onToggleWalls}
+      >
+        {wallsHidden ? 'Показать стены' : 'Скрыть стены'}
+      </Button>
+    )}
     {onLabels && (
       <Button
         variant="ghost"
@@ -62,7 +78,7 @@ export const ModelViewTools = ({
         onClick={onLabels}
       />
     )}
-    {(onExplode || onBack) && <span className="h-5 w-px bg-border" />}
+    {(onExplode || onToggleWalls || onBack) && <span className="h-5 w-px bg-border" />}
     <Button
       variant="ghost"
       onClick={onFit}

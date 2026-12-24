@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
-import type { IFloorEntry } from './building-viewer-floor';
+import type { IFloorEntry, Part } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
-import { readBuildingViewerColors, type IBuildingViewerColors } from './building-viewer-colors';
+import {
+  readBuildingViewerColors,
+  type IBuildingViewerColors,
+  type SlabTone,
+} from './building-viewer-colors';
 import { createGroupLabels } from './building-viewer-labels';
 import { attachPivotOrbit } from './pivot-orbit';
 
@@ -40,6 +44,8 @@ export interface IBuildingViewer {
   /** Выбранный этаж (акцент) и наведённый (подсветка); остальные этажи при выборе приглушаются. */
   setStyle: (selectedKey: string | null, hoverKey: string | null) => void;
   setExploded: (exploded: boolean) => void;
+  /** «Рентген»: стен нет, плиты едва видны, расчёты видны насквозь; камера не двигается. */
+  setWallsHidden: (hidden: boolean) => void;
   /**
    * Группы расчётов TENDER по ключу этажа (ADR-0051): становятся дочерними группе этажа и двигаются с ним
    * при разнесении; владелец групп освобождает их сам. `null` - слоя нет.
@@ -69,6 +75,26 @@ const GLASS_CANDIDATE_OPACITY = 0.22;
 /** Доля белого в цвете подоконной части и перемычки относительно кладки: как в 3D этажа. */
 const SILL_LIGHTEN = 0.4;
 const WHITE = new THREE.Color('white');
+/** Плиты при скрытых стенах: едва видны, чтобы не закрывать линии расчётов, но читать этажи. */
+const XRAY_SLAB_OPACITY = 0.12;
+const XRAY_SLAB_HOVER_OPACITY = 0.25;
+const XRAY_SLAB_SELECTED_OPACITY = 0.35;
+/** Расчёты рисуются после плит (у них порядок 0). */
+const XRAY_CALC_RENDER_ORDER = 1;
+/** Всё, что не плита: при скрытых стенах не показывается. */
+const NON_SLAB_PARTS: Readonly<Record<Exclude<Part, SlabTone>, true>> = {
+  monolith: true,
+  masonry: true,
+  sill: true,
+  glass: true,
+  glassCandidate: true,
+  volume: true,
+  interval: true,
+  estimate: true,
+  edited: true,
+  addition: true,
+  disputed: true,
+};
 
 /** Разнесение этажей: коэффициент, цель камеры и расстояние плывут от прежних значений к новым. */
 interface IExplodeAnim {
@@ -114,11 +140,15 @@ export const createBuildingViewer = (
   let selectedKey: string | null = null;
   let hoverKey: string | null = null;
   let exploded = false;
+  let wallsHidden = false;
   let factor = 0;
   let anim: IExplodeAnim | null = null;
   let signature = '';
   let groundY = -Infinity;
   let calcGroups: ReadonlyMap<string, THREE.Object3D> | null = null;
+  // Что изменено у расчётов ради «рентгена»: только это и возвращается обратно.
+  const xrayOrders = new Map<THREE.Object3D, number>();
+  const xrayMaterials = new Set<THREE.Material>();
 
   let disposed = false;
   let frame = 0;
@@ -242,6 +272,37 @@ export const createBuildingViewer = (
     }
   };
 
+  const restoreCalc = (): void => {
+    for (const [object, order] of xrayOrders) object.renderOrder = order;
+    for (const material of xrayMaterials) {
+      material.transparent = false;
+      material.needsUpdate = true;
+    }
+    xrayOrders.clear();
+    xrayMaterials.clear();
+  };
+
+  // Прозрачные объекты рисуются после непрозрачных: непрозрачные материалы расчётов переводятся туда же,
+  // иначе плиты легли бы поверх линий и приглушили их цвет.
+  const revealCalc = (): void => {
+    if (!wallsHidden) return;
+    for (const group of calcGroups?.values() ?? []) {
+      group.traverse((object) => {
+        if (!xrayOrders.has(object)) xrayOrders.set(object, object.renderOrder);
+        // Больший порядок сохраняется: изоляция остаётся после труб.
+        object.renderOrder = Math.max(object.renderOrder, XRAY_CALC_RENDER_ORDER);
+        if (!(object instanceof THREE.Mesh || object instanceof THREE.Line)) return;
+        const own: THREE.Material | THREE.Material[] = object.material;
+        for (const material of Array.isArray(own) ? own : [own]) {
+          if (material.transparent) continue;
+          material.transparent = true;
+          material.needsUpdate = true;
+          xrayMaterials.add(material);
+        }
+      });
+    }
+  };
+
   const reconcile = createFloorReconciler(root);
 
   const applyStyle = (): void => {
@@ -286,6 +347,14 @@ export const createBuildingViewer = (
         // Здание не поставлено на объект: его место условное, поэтому оно полупрозрачное.
         if (entry.ghost && !selected && part !== 'volume')
           opacity = Math.min(opacity, hovered ? 0.6 : GHOST_OPACITY);
+        const slab = !(part in NON_SLAB_PARTS);
+        mesh.visible = !wallsHidden || slab;
+        if (wallsHidden && slab)
+          opacity = selected
+            ? XRAY_SLAB_SELECTED_OPACITY
+            : hovered
+              ? XRAY_SLAB_HOVER_OPACITY
+              : XRAY_SLAB_OPACITY;
         mesh.material.opacity = opacity;
         // Смена прозрачности меняет вариант шейдера (OPAQUE): без `needsUpdate` он не перекомпилируется.
         if (mesh.material.transparent !== opacity < 1) {
@@ -310,7 +379,9 @@ export const createBuildingViewer = (
     );
     root.updateMatrixWorld(true);
     raycaster.setFromCamera(ndc, camera);
-    return raycaster.intersectObjects(pickTargets, false)[0] ?? null;
+    // `Raycaster` не смотрит на `visible`: скрытые стены убираются из целей здесь.
+    const targets = pickTargets.filter((target) => target.visible);
+    return raycaster.intersectObjects(targets, false)[0] ?? null;
   };
   const pivotOrbit = attachPivotOrbit({
     camera,
@@ -430,9 +501,11 @@ export const createBuildingViewer = (
       applyStyle();
     },
     setCalcGroups: (next) => {
+      restoreCalc();
       for (const group of calcGroups?.values() ?? []) group.removeFromParent();
       calcGroups = next;
       attachCalc();
+      revealCalc();
       requestRender();
     },
     setExploded: (next) => {
@@ -459,6 +532,13 @@ export const createBuildingViewer = (
       };
       requestRender();
     },
+    setWallsHidden: (next) => {
+      if (next === wallsHidden) return;
+      wallsHidden = next;
+      if (next) revealCalc();
+      else restoreCalc();
+      applyStyle();
+    },
     fit: () => fit(null),
     dispose: () => {
       disposed = true;
@@ -476,6 +556,7 @@ export const createBuildingViewer = (
       entries = reconcile(null);
       pickTargets = [];
       plan = null;
+      restoreCalc();
       calcGroups = null;
       renderer.dispose();
       renderer.forceContextLoss();

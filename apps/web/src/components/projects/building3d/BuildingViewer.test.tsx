@@ -20,12 +20,14 @@ vi.mock('./BuildingViewerCanvas', () => ({
     selectedKey,
     allGroups,
     exploded,
+    wallsHidden,
     onSelect,
     onOpenDetail,
   }: {
     selectedKey: string | null;
     allGroups: unknown[] | null;
     exploded: boolean;
+    wallsHidden: boolean;
     onSelect: (key: string | null) => void;
     onOpenDetail: (key: string) => void;
   }) => (
@@ -34,6 +36,7 @@ vi.mock('./BuildingViewerCanvas', () => ({
       data-selected={selectedKey ?? ''}
       data-all={String(allGroups !== null)}
       data-exploded={String(exploded)}
+      data-walls-hidden={String(wallsHidden)}
     >
       <button type="button" onClick={() => onSelect(null)}>
         снять выбор этажа
@@ -252,6 +255,20 @@ describe('Просмотрщик объекта', () => {
     expect(button).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('«Скрыть стены» переключает подпись и режим холста', async () => {
+    mount(NOTHING);
+    await screen.findByTestId('canvas');
+    const button = screen.getByRole('button', { name: 'Скрыть стены' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('canvas')).toHaveAttribute('data-walls-hidden', 'false');
+    fireEvent.click(button);
+    expect(screen.getByTestId('canvas')).toHaveAttribute('data-walls-hidden', 'true');
+    expect(button).toHaveAccessibleName('Показать стены');
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button);
+    expect(screen.getByTestId('canvas')).toHaveAttribute('data-walls-hidden', 'false');
+  });
+
   it('двойной щелчок открывает детальный вид в адресе', async () => {
     const change = mount(NOTHING);
     fireEvent.click(await screen.findByRole('button', { name: 'двойной щелчок по этажу' }));
@@ -262,6 +279,7 @@ describe('Просмотрщик объекта', () => {
     const change = mount({ ...NOTHING, floor: 'j1:0:0', detail: true });
     expect(await screen.findByTestId('floor3d')).toHaveAttribute('data-readonly', 'true');
     expect(screen.queryByRole('button', { name: 'Разнести этажи' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Скрыть стены' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /К зданию/ }));
     expect(change).toHaveBeenCalledWith({ ...NOTHING, floor: 'j1:0:0', detail: false });
   });

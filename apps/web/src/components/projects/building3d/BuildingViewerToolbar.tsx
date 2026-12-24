@@ -16,9 +16,11 @@ interface IBuildingViewerToolbarProps {
   /** Детальный вид этажа: вместо «Разнести» и «Вписать» - «К зданию». */
   readonly detail: boolean;
   readonly exploded: boolean;
+  readonly wallsHidden: boolean;
   /** Кнопки холста недоступны: нет этажей с отметкой или холст не запустился. */
   readonly disabled: boolean;
   readonly onToggleExploded: () => void;
+  readonly onToggleWalls: () => void;
   readonly onFit: () => void;
   readonly onBack: () => void;
 }
@@ -29,8 +31,10 @@ export const BuildingViewerToolbar: FC<IBuildingViewerToolbarProps> = ({
   onGroupChange,
   detail,
   exploded,
+  wallsHidden,
   disabled,
   onToggleExploded,
+  onToggleWalls,
   onFit,
   onBack,
 }) => (
@@ -56,6 +60,8 @@ export const BuildingViewerToolbar: FC<IBuildingViewerToolbarProps> = ({
         disabled={disabled}
         exploded={exploded}
         onExplode={onToggleExploded}
+        wallsHidden={wallsHidden}
+        onToggleWalls={onToggleWalls}
         onFit={onFit}
       />
     )}

@@ -90,6 +90,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   const query = useCadBuilding3dWalls(projectId);
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
+  const [wallsHidden, setWallsHidden] = useState(false);
   const [fitSeq, setFitSeq] = useState(0);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const [sideWidth, setSideWidth] = useResizableWidth(SIDE_WIDTH_KEY, SIDE_WIDTH);
@@ -178,6 +179,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           selectedKey={selection.floor}
           hoverKey={hoverKey}
           exploded={exploded}
+          wallsHidden={wallsHidden}
           fitSeq={fitSeq}
           calcItems={calc.items}
           onHover={setHoverKey}
@@ -295,12 +297,14 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
         groupValue={isAll ? ALL_GROUPS_KEY : (groupKey ?? '')}
         detail={detail}
         exploded={exploded}
+        wallsHidden={wallsHidden}
         disabled={!hasKnown || canvasError !== null}
         onGroupChange={(key) => {
           setHoverKey(null);
           onSelectionChange({ group: key, floor: null, detail: false });
         }}
         onToggleExploded={() => setExploded((value) => !value)}
+        onToggleWalls={() => setWallsHidden((value) => !value)}
         onFit={() => setFitSeq((value) => value + 1)}
         onBack={() => onSelectionChange({ ...selection, detail: false })}
       />
