@@ -3,9 +3,11 @@
 import type { CadMonolithSheetRead, CadPipelineSheetRead } from '@quantor/api-client';
 import { useCallback, useMemo, useState, type FC } from 'react';
 
+import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
 import { Button, Dialog, DialogActions, EmptyState, ErrorState, Skeleton } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
 import { useCadMonolithSheets } from '@/lib/cad/monolith-queries';
+import { useMonolithVolumes } from '@/lib/cad/monolith-volumes';
 import { sheetRows } from '@/lib/cad/pipeline-actions';
 import { isSheetStale, sheetSummary, type PipelineTone } from '@/lib/cad/pipeline';
 import { isPipelineSelectable, isStaleRecomputable } from '@/lib/cad/pipeline-batch';
@@ -19,7 +21,6 @@ import {
   type CadSheetFilter,
   type IBulkLaunchFailureView,
 } from './CadBulkLaunchBar';
-import { CadMonolithJobControls } from './CadMonolithSection';
 import { CadMonolithStagesBar } from './CadMonolithStagesBar';
 import { CadPipelineSheetRow } from './CadPipelineSheetRow';
 import { useBulkPipelineRun } from './useBulkPipelineRun';
@@ -69,6 +70,7 @@ export const DocumentCadPipeline: FC<{
 }> = ({ projectId, revisionId }) => {
   const pipeline = useCadPipeline(projectId, revisionId, true);
   const monolithQuery = useCadMonolithSheets(projectId, revisionId, true);
+  const volumes = useMonolithVolumes(projectId);
   const sheets = useSheets(revisionId);
   const known = useMemo(() => sheets.data?.items ?? [], [sheets.data]);
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
@@ -195,18 +197,19 @@ export const DocumentCadPipeline: FC<{
     );
   }
 
-  const hasMonolithSheets = (monolithQuery.data?.total_sheets ?? 0) > 0;
-  const monolithLatestJob = monolithQuery.data?.latest_job ?? null;
-  const monolithControls = !monolithQuery.isError ? (
-    <CadMonolithJobControls
+  // У тома КР запуск масок — первое действие; у остальных документов — после массового CAD.
+  const isKr =
+    (monolithQuery.data?.total_sheets ?? 0) > 0 ||
+    Boolean(monolithQuery.data?.latest_job) ||
+    !!volumes.data?.some((item) => item.revision_id === revisionId && item.suggested);
+  const monolithControls = (
+    <MonolithLaunch
       projectId={projectId}
       revisionId={revisionId}
-      hasSheets={hasMonolithSheets}
-      latestJob={monolithLatestJob}
-      label="Монолит КР"
+      title="Маски КР"
       className="rounded-[var(--radius-sm)] border border-border bg-surface-muted/25 px-[var(--s-3)] py-[var(--s-2)]"
     />
-  ) : null;
+  );
   const monolithStagesBar =
     !monolithQuery.isError && monolithQuery.data ? (
       <CadMonolithStagesBar
@@ -276,6 +279,7 @@ export const DocumentCadPipeline: FC<{
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
+      {isKr && monolithControls}
       <CadBulkLaunchBar
         plansCount={plans.length}
         withoutCadCount={
@@ -303,7 +307,7 @@ export const DocumentCadPipeline: FC<{
         filter={filter}
         onFilterChange={setFilter}
       />
-      {monolithControls}
+      {!isKr && monolithControls}
       {monolithStagesBar}
       <ClearableInput
         type="search"

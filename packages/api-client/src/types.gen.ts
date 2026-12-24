@@ -6123,15 +6123,41 @@ export type CadMonolithRevisionRead = {
      */
     approved_count: number;
     /**
+     * Current Generator Version
+     *
+     * Закреплённая версия движка для нового запуска
+     */
+    current_generator_version?: string | null;
+    /**
+     * Edited Sheets
+     *
+     * Листы, где меняли замечания, рамки или статус проверки
+     */
+    edited_sheets?: number;
+    /**
      * Failed Count
      */
     failed_count: number;
+    /**
+     * Generator Version
+     *
+     * Версия движка действующей публикации; null — неизвестна
+     */
+    generator_version?: string | null;
     latest_job?: CadMonolithJobRead | null;
+    /**
+     * Masks Built At
+     */
+    masks_built_at?: string | null;
     pipeline_stages?: CadMonolithPipelineStagesRead | null;
     /**
      * Published Job Id
      */
     published_job_id?: string | null;
+    /**
+     * Published Stage Mode
+     */
+    published_stage_mode?: string | null;
     /**
      * Ready Count
      */
@@ -6190,6 +6216,12 @@ export type CadMonolithSheetMasksRead = {
      */
     axis_spans?: Array<CadMonolithAxisSpan>;
     /**
+     * Current Generator Version
+     *
+     * Закреплённая версия движка для нового запуска
+     */
+    current_generator_version?: string | null;
+    /**
      * Depth Conflict
      */
     depth_conflict?: boolean | null;
@@ -6202,9 +6234,19 @@ export type CadMonolithSheetMasksRead = {
      */
     elements: Array<CadMonolithMaskElementRead>;
     /**
+     * Generator Version
+     *
+     * Версия движка, построившая эти контуры; null — неизвестна
+     */
+    generator_version?: string | null;
+    /**
      * Mask Status
      */
     mask_status: string;
+    /**
+     * Masks Built At
+     */
+    masks_built_at?: string | null;
     /**
      * Mm Per Pt
      */

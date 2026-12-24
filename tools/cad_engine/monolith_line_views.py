@@ -444,7 +444,11 @@ def bind(
         title, lines, tags, shapes, slabs[0]["id"], page.derotation_matrix
     )
     if any(
-        e["class"] in ("review", "zone", "unresolved_zone")
+        (
+            e["class"] in ("review", "zone", "unresolved_zone")
+            # Непроверенный знак проёма не меняет отметку и толщину плиты.
+            and e["details"].get("reason") != "opening_unconfirmed"
+        )
         or e["details"].get("outside")
         for e in row["elements"]
     ):

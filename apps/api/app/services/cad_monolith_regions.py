@@ -600,6 +600,7 @@ def _depth_disagreements(groups: list[MonolithDepthGroup]) -> list[str]:
 _VIEW_REASONS = {
     "overlapping_views": "пересекаются рамки планов",
     "missing_axis_line": "не все оси подтверждены линиями",
+    "loose_axis_marks": "у части марок осей нет своей линии, засечки масштаб не подтвердили",
     "unassigned_grid": "линии осей найдены, принадлежность сетки корпусу не установлена",
     "unverified_line_plan": "не удалось повторно проверить линейный план",
     "composite_axis_marks": "составные марки осей: проверьте направления и группы сеток",
@@ -637,7 +638,43 @@ _VIEW_REASONS = {
 _SCALE_RECHECK_NOTE: Final = "Масштаб не подтверждён при повторной проверке"
 _OFF_GRID_NOTE: Final = "Вне сетки корпуса"
 _TRUNCATED_REVIEW_NOTE: Final = "Список спорных участков неполный"
-RECOMPUTED_NOTE_PREFIXES: Final = (_SCALE_RECHECK_NOTE, _OFF_GRID_NOTE, _TRUNCATED_REVIEW_NOTE)
+_CAPITAL_NOTE: Final = "Капители прочитаны не полностью"
+_MIXED_HATCH_NOTE: Final = "Два шага штриховки на листе"
+_LOOSE_MARKS_NOTE: Final = "Марки осей без своей линии"
+_MARKER_NOTE: Final = "Проверьте марки осей"
+_MULTI_BUILDING_NOTE: Final = "На виде марки нескольких корпусов"
+RECOMPUTED_NOTE_PREFIXES: Final = (
+    _SCALE_RECHECK_NOTE,
+    _OFF_GRID_NOTE,
+    _TRUNCATED_REVIEW_NOTE,
+    _CAPITAL_NOTE,
+    _MIXED_HATCH_NOTE,
+    _LOOSE_MARKS_NOTE,
+    _MARKER_NOTE,
+    _MULTI_BUILDING_NOTE,
+)
+_NOTE_ITEMS: Final = 10
+
+
+def _listed(items: list[str]) -> str:
+    """Первые записи перечня и число остальных: подписей на листе бывают сотни."""
+    shown = ", ".join(items[:_NOTE_ITEMS])
+    return f"{shown} и ещё {len(items) - _NOTE_ITEMS}" if len(items) > _NOTE_ITEMS else shown
+
+
+def _grid_notes(page: MonolithPageFile) -> list[str]:
+    """Чего не хватает сеткам видов: марки без линий, повторы подписей, чужие корпуса."""
+    notes = []
+    for view in page.diagnostics.region_candidates:
+        place = f"вид {page.page}.{view.roi}"
+        if view.mark_grid and view.mark_grid.loose_marks:
+            loose = _listed(view.mark_grid.loose_marks)
+            notes.append(f"{_LOOSE_MARKS_NOTE}: {place}: {loose}. В сетку не вошли")
+        if view.marker_warnings:
+            notes.append(f"{_MARKER_NOTE}: {place}: {_listed(view.marker_warnings)}")
+        if view.multi_building and len(view.building_axes) < 2:
+            notes.append(f"{_MULTI_BUILDING_NOTE}: {place}. Проверьте, чьи оси вошли в сетку")
+    return notes
 
 
 def check_plan_masks(
@@ -662,6 +699,9 @@ def check_plan_masks(
         "fragment_plan": "Фрагмент плана: проверьте границы, стыки, проёмы и соседние захватки",
         "unstable_perimeter": "Не найден устойчивый замкнутый периметр плиты",
         "contact_perimeter": "Проверьте периметр плиты по контакту линий и опирание вертикалей",
+        "underlay_perimeter": "Проверьте периметр плиты: короткий участок взят с подложки",
+        "slab_holes_conflict": "Плита не построена: вырезы противоречат её контуру",
+        "mixed_hatch_step": "Редкая штриховка отдана на проверку: стена или зона плиты",
         "unscoped_depth": "Проверьте привязку марки толщины за пределами плиты",
         "ambiguous_plan_title": "Не удалось согласовать заголовок линейного плана со штампом",
     }.get(page.diagnostics.line_warning or "")
@@ -677,6 +717,16 @@ def check_plan_masks(
                 f"{_TRUNCATED_REVIEW_NOTE}: вид {page.page}.{roi_key}. "
                 "Сверьте контур плиты с исходным PDF"
             )
+        if profile.capital_note:
+            notes.append(
+                f"{_CAPITAL_NOTE}: вид {page.page}.{roi_key}. Сверьте подписи «h=…» с исходным PDF"
+            )
+    if page.diagnostics.line_warning != "mixed_hatch_step" and (
+        page.diagnostics.mixed_hatch_step
+        or any(profile.mixed_hatch_step for profile in page.diagnostics.view_profiles.values())
+    ):
+        notes.append(f"{_MIXED_HATCH_NOTE}: проверьте, где стены, а где зоны плиты")
+    notes.extend(_grid_notes(page))
     if page.diagnostics.view_fallback:
         reason = _VIEW_REASONS.get(
             page.diagnostics.view_fallback.partition(":")[0], "не подтверждены контуры видов"

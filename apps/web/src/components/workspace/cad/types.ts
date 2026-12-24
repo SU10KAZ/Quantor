@@ -475,6 +475,8 @@ export interface IWorkspaceCadSideProps {
   readonly style?: IWorkspaceCadStyle | null;
   /** Маски монолита КР текущего листа (`cad_monolith_sheets`); `null` или нет - блока нет. */
   readonly monolith?: IWorkspaceCadMonolith | null;
+  /** Том КР, у открытого листа которого масок ещё нет: нужна только кнопка построения. */
+  readonly monolithVolume?: IWorkspaceMonolithVolume | null;
 }
 
 export interface IFrameIssue {
@@ -483,9 +485,17 @@ export interface IFrameIssue {
   readonly recheck?: () => void;
 }
 
+/** Том КР, которому принадлежит открытый лист. */
+export interface IWorkspaceMonolithVolume {
+  readonly projectId: string;
+  readonly revisionId: string;
+}
+
 /** Блок управления маской монолита КР текущего листа в боковой панели CAD. */
 export interface IWorkspaceCadMonolith {
   readonly sheet: CadMonolithSheetRead;
+  /** Том для кнопки построения масок и метки версии; нет — блок не показывается. */
+  readonly launch?: IWorkspaceMonolithVolume | null;
   /** Отрисовка маски поверх PDF включена. */
   readonly visible: boolean;
   readonly onVisibleChange: (visible: boolean) => void;

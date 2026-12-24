@@ -2,6 +2,7 @@
 
 import { useMemo, type FC } from 'react';
 
+import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
 import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { reviewSteps } from '@/lib/cad/manual-mask-review';
 import { maskLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
@@ -29,6 +30,29 @@ const statusBadgeOf = (status: string): { readonly label: string; readonly tone:
   }
 };
 
+/** Есть ли что показывать в блоке слоёв листа. */
+export const hasMonolithLayers = (sheet: IWorkspaceCadMonolith['sheet']): boolean =>
+  sheet.has_masks || !!sheet.has_axes || !!sheet.has_plan_region;
+
+/** Версия контуров этого листа и построение всего тома. */
+const SheetMasksOrigin: FC<Pick<IWorkspaceCadMonolith, 'launch' | 'sheet' | 'masks'>> = ({
+  launch,
+  sheet,
+  masks,
+}) =>
+  launch ? (
+    <MonolithLaunch
+      {...launch}
+      sheetVersion={
+        !sheet.has_masks
+          ? undefined
+          : masks
+            ? { built: masks.generator_version, builtAt: masks.masks_built_at }
+            : null
+      }
+    />
+  ) : null;
+
 /** В просмотре доступна только настройка отображения, без действий со статусом. */
 export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
   sheet,
@@ -42,8 +66,10 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
   onFitMask,
   review,
   sourcePreview,
+  launch,
+  masks,
 }) => {
-  if (!sheet.has_masks && !sheet.has_axes && !sheet.has_plan_region) return null;
+  if (!hasMonolithLayers(sheet)) return null;
   const draft = review?.drawing || !!review?.draft;
   const shownLayers = MONOLITH_LAYERS.filter(({ key }) => layerCounts[key] > 0);
   return (
@@ -75,6 +101,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
           )}
         </div>
       </div>
+      <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} />
 
       {visible && focusId && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -127,6 +154,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
 ) => {
   const {
     review,
+    launch,
     sheet,
     sheetLabel,
     visible,
@@ -186,6 +214,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
           <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
         </div>
         {sheet.title && <p className="text-muted [overflow-wrap:anywhere]">{sheet.title}</p>}
+        <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} />
       </header>
       {review && (
         <MaskAcceptance key={`${sheet.id}:${sheet.updated_at}`} {...props} review={review} />
@@ -349,7 +378,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </div>
       )}
 
-      {jobActive && (
+      {jobActive && !launch && (
         <div className="flex items-center gap-[var(--s-1)]" role="status">
           <StatusBadge tone="accent">{activeJobLabel}</StatusBadge>
         </div>
@@ -361,7 +390,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </p>
       )}
 
-      {failedJobMessage && (
+      {failedJobMessage && !launch && (
         <p className="m-0 text-micro text-danger" role="alert">
           Ошибка обработки: {failedJobMessage}
         </p>

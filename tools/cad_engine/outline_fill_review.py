@@ -373,7 +373,19 @@ def _verticals(row: _Row, region: Polygon) -> tuple[BaseGeometry, BaseGeometry]:
                 or (
                     element["class"] == "review"
                     and element["details"]["reason"]
-                    in {"small_component", "outside_grid"}
+                    in {
+                        "small_component",
+                        "outside_grid",
+                        "opening_mark",
+                        "unhatched_gap",
+                        "unhatched_strip",
+                        "sparse_hatch",
+                        "edge_cut",
+                        "opening_unconfirmed",
+                        "pit_or_opening",
+                        "underlay_edge",
+                        "key_plan",
+                    }
                 )
             )
             and bool(element["polygons_pt"]),

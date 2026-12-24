@@ -5,18 +5,26 @@ import type { FC, ReactNode } from 'react';
 import { CadJobDetail } from '@/components/cad/CadJobDetail';
 import { CadResult } from '@/components/cad/CadResult';
 import { CadFilesSection } from '@/components/cad/viewer/CadFilesSection';
+import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
 import { CadScaleSection } from '@/components/cad/viewer/CadScaleSection';
 import { CadViewHeader } from '@/components/cad/viewer/CadViewHeader';
 import { ErrorState, Skeleton } from '@/components/ui';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 
-import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
+import { CadMonolithLayers, CadMonolithPanel, hasMonolithLayers } from './CadMonolithPanel';
 import { CadMonolithSheetSpec } from './CadMonolithSheetSpec';
 import type { IWorkspaceCadSideProps } from './types';
 
 type IWorkspaceCadSheetTabProps = Pick<
   IWorkspaceCadSideProps,
-  'sheetLabel' | 'floorTitle' | 'job' | 'viewLoading' | 'viewError' | 'view' | 'monolith'
+  | 'sheetLabel'
+  | 'floorTitle'
+  | 'job'
+  | 'viewLoading'
+  | 'viewError'
+  | 'view'
+  | 'monolith'
+  | 'monolithVolume'
 >;
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
@@ -49,7 +57,10 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   viewError,
   view,
   monolith = null,
+  monolithVolume = null,
 }) => {
+  const volumeLaunch =
+    !monolith && monolithVolume ? <MonolithLaunch {...monolithVolume} title="Маски КР" /> : null;
   const monolithSpec = monolith ? (
     <>
       <CadMonolithLayers {...monolith} />
@@ -61,10 +72,16 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
           masksError={monolith.masksError}
         />
       ) : (
-        <CadMonolithPanel {...monolith} />
+        // Версия и запуск уже показаны в блоке слоёв, если он есть.
+        <CadMonolithPanel
+          {...monolith}
+          launch={hasMonolithLayers(monolith.sheet) ? null : monolith.launch}
+        />
       )}
     </>
-  ) : null;
+  ) : (
+    volumeLaunch
+  );
 
   if (job === null) {
     return (
@@ -83,7 +100,8 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
               Лист <span className="text-text">{sheetLabel}</span>
             </p>
           )}
-          {monolithSpec ?? (
+          {monolithSpec}
+          {!monolith && (
             <>
               <p className="text-sm">Лист не преобразовывался</p>
               <p className="text-xs text-muted">
