@@ -81,7 +81,11 @@ describe('WorkspacePipelineBadge', () => {
   });
 
   it('ошибка этапа - в подписи', () => {
-    const sheet = pipelineSheet({ convert: stage({ status: 'failed' }), views: [] });
+    const sheet = pipelineSheet({
+      convert: stage({ status: 'failed' }),
+      views: [],
+      state: 'failed',
+    });
     mount({ pipeline: pipelineOfSheet(sheet) });
     expect(
       screen.getByRole('button', { name: 'Обработка листа: Ошибка: Вектор CAD' }),
@@ -106,7 +110,7 @@ describe('WorkspacePipelineBadge', () => {
   });
 
   it('лист без convert (convert=null), но с маской КР: показывает Принят КР и На проверке КР', () => {
-    const noConvert = pipelineSheet({ convert: null, views: [] });
+    const noConvert = pipelineSheet({ convert: null, views: [], state: 'idle' });
     const { rerender, props } = mount({
       pipeline: pipelineOfSheet(noConvert),
       monolith: monolithSheet({ mask_status: 'approved' }),

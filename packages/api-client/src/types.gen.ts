@@ -6679,6 +6679,10 @@ export type CadPipelineSheetRead = {
      */
     stale?: Array<CadPipelineStaleRead>;
     /**
+     * State
+     */
+    state: 'done' | 'review' | 'running' | 'failed' | 'idle';
+    /**
      * Title
      */
     title: string | null;

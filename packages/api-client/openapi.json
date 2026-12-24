@@ -13663,6 +13663,17 @@
             "title": "Stale",
             "type": "array"
           },
+          "state": {
+            "enum": [
+              "done",
+              "review",
+              "running",
+              "failed",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "title": {
             "anyOf": [
               {
@@ -13700,7 +13711,8 @@
           "calibrated",
           "convert",
           "scale_source",
-          "views"
+          "views",
+          "state"
         ],
         "title": "CadPipelineSheetRead",
         "type": "object"

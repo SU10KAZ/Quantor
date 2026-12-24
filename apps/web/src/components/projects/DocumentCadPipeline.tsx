@@ -58,6 +58,8 @@ const syntheticPipelineSheet = (monolith: CadMonolithSheetRead): CadPipelineShee
   update: null,
   stale: [],
   floor_title: null,
+  // Состояние такого листа берётся по статусу маски монолита, а не по этапам CAD.
+  state: 'idle',
 });
 
 /**

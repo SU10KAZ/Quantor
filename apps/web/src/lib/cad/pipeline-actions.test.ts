@@ -49,6 +49,7 @@ const sheet = (overrides: Partial<CadPipelineSheetRead> = {}): CadPipelineSheetR
   calibrated: true,
   convert: stage(),
   views: [view()],
+  state: 'idle',
   ...overrides,
 });
 

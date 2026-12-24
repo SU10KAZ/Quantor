@@ -77,14 +77,20 @@ const stage = (overrides: Partial<CadPipelineStageRead> = {}): CadPipelineStageR
   ...overrides,
 });
 
-/** Лист конвейера: `title`, `is_plan` и `scale_source` заполняются по умолчанию. */
-type SheetInput = Omit<CadPipelineSheetRead, 'title' | 'is_plan' | 'scale_source'> &
-  Partial<Pick<CadPipelineSheetRead, 'title' | 'is_plan' | 'scale_source'>>;
+/** Лист конвейера: `title`, `is_plan`, `scale_source` и `state` заполняются по умолчанию. */
+type SheetInput = Omit<CadPipelineSheetRead, 'title' | 'is_plan' | 'scale_source' | 'state'> &
+  Partial<Pick<CadPipelineSheetRead, 'title' | 'is_plan' | 'scale_source' | 'state'>>;
 
 const pipelineWith = (sheets: SheetInput[]): CadPipelineRead => ({
   revision_id: 'rev-1',
   server_time: '2026-11-11T10:00:00Z',
-  sheets: sheets.map((sheet) => ({ title: null, is_plan: true, scale_source: null, ...sheet })),
+  sheets: sheets.map((sheet) => ({
+    title: null,
+    is_plan: true,
+    scale_source: null,
+    state: 'idle',
+    ...sheet,
+  })),
 });
 
 const renderPanel = (node: ReactNode) => {
@@ -154,6 +160,7 @@ describe('панель обработки документа', () => {
           calibrated: true,
           convert: stage({ status: 'running', progress: 0.4 }),
           views: [],
+          state: 'running',
         },
         { page_index: 5, page_label: null, calibrated: false, convert: null, views: [] },
       ]),
@@ -283,6 +290,7 @@ describe('панель обработки документа', () => {
               floor3d: stage({ job_type: 'cad_floor3d_dxf' }),
             },
           ],
+          state: 'done',
         },
         {
           page_index: 1,
@@ -294,6 +302,7 @@ describe('панель обработки документа', () => {
             result_status: null,
           }),
           views: [],
+          state: 'failed',
         },
       ]),
     });

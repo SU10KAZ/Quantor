@@ -12,7 +12,6 @@ import { building3dKeys } from '@/lib/cad/building3d-queries';
 import { invalidatePartitionData } from '@/lib/cad/partition-queries';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
-  isUpdateActive,
   sheetSteps,
   sheetSummary,
   type IPipelineStep,
@@ -64,9 +63,6 @@ interface IStageSnapshot {
 }
 
 const NO_SHEETS: readonly CadPipelineSheetRead[] = [];
-
-/** Итог листа, пока идёт новый прогон CAD поверх готового результата. */
-export const UPDATING_SUMMARY: IPipelineSummary = { tone: 'accent', label: 'CAD обновляется' };
 
 const isActive = (stage: CadPipelineStageRead): boolean =>
   stage.status === 'queued' || stage.status === 'running';
@@ -172,13 +168,13 @@ export const useWorkspaceCadPipeline = ({
       calibrated: false,
       convert: null,
       views: [],
+      state: 'idle',
     });
   }, [sheet, pageIndex, data]);
-  // Новый прогон CAD поверх готового листа виден в бейдже сразу, а не только по его окончании.
-  const summary = useMemo<IPipelineSummary | null>(() => {
-    if (sheet === null) return null;
-    return isUpdateActive(sheet) ? UPDATING_SUMMARY : sheetSummary(sheet);
-  }, [sheet]);
+  const summary = useMemo<IPipelineSummary | null>(
+    () => (sheet === null ? null : sheetSummary(sheet)),
+    [sheet],
+  );
 
   // Предыдущий снимок этапов листа: переход «идёт -> закончился» сбрасывает связанные запросы.
   const previous = useRef<{ page: number | null; stages: Map<string, IStageSnapshot> } | null>(
