@@ -216,6 +216,8 @@ export interface ISaveProps {
   readonly props: CadConstructionProps;
   /** Не передано - признак «принято» не меняется. */
   readonly accepted?: boolean;
+  /** Результат на экране: сервер не примет плиту, если лист уже пересчитан. */
+  readonly wallsSha256?: string;
 }
 
 /** Параметры одной конструкции: ответ подставляется в кэш сразу, итоги листа перечитываются. */
@@ -224,12 +226,15 @@ export const useSaveConstructionProps = (
 ): UseMutationResult<CadConstructionRead, unknown, ISaveProps> => {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ key, props, accepted }) =>
+    mutationFn: async ({ key, props, accepted, wallsSha256 }) =>
       unwrap(
         await putCadConstructionProps({
           throwOnError: true,
           path: { ...pathOf(need(params)), construction_key: key },
-          body: accepted === undefined ? { props } : { props, accepted },
+          body:
+            accepted === undefined
+              ? { props }
+              : { props, accepted, walls_sha256: wallsSha256 ?? null },
         }),
       ),
     onSuccess: (updated) => {
@@ -246,6 +251,10 @@ export const useSaveConstructionProps = (
       );
       void client.invalidateQueries({ queryKey: constructionKeys.view(params) });
       invalidateSheet3d(client, params);
+    },
+    // Отказ «лист пересчитан»: на экране старая плита, перечитываем.
+    onError: () => {
+      if (params) void client.invalidateQueries({ queryKey: constructionKeys.view(params) });
     },
   });
 };

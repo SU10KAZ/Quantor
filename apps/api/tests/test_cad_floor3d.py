@@ -651,17 +651,60 @@ def test_base_is_the_slab_top_and_walls_slab_and_openings_follow_it() -> None:
     assert (model.lintels[0].z_bottom_mm, model.lintels[0].z_top_mm) == (53000, 53900)
 
 
-def test_manual_floor_elevation_is_not_reduced_by_the_floor_finish() -> None:
+def test_manual_floor_elevation_is_the_clean_floor() -> None:
     levels = CadSheetLevelsRead(
         floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None, floor_elevation_mm=60000
     )
     extras = raw_extras()
     extras["openings"][0]["leaf"] = LEAF
     model = build(heights_patch=V19, extras=extras, overrides=levels)
-    assert model.base_z_mm == 60000
-    assert model.slab is not None and model.slab.z_top_mm == 60000
+    assert model.base_z_mm == 59900
+    assert model.slab is not None and model.slab.z_top_mm == 59900
+    assert model.heights.floor_elevation_mm == 60000
     assert model.doors[0].z_bottom_mm == 60000
     assert model.lintels[0].z_bottom_mm == 60000 + 2100
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        V19,
+        # Кровля: отметка - верх кровли, вычтен кровельный пирог.
+        {**V19, "floor_elevation_basis": "roof_top", "floor_finish_mm": 0,
+         "slab_top_elevation_mm": V19["floor_elevation_mm"]},
+        # Верх плиты есть, пирог отдельным полем не назван.
+        {**V19, "floor_finish_mm": None},
+        # Верх плиты не определён и старый файл: база - сама отметка.
+        {**V19, "slab_top_elevation_mm": None},
+        {},
+    ],
+)  # fmt: skip
+def test_entering_the_same_elevation_changes_nothing(patch: dict[str, Any]) -> None:
+    # Аудит F08: ввод числа, которое уже прочитал движок, менял объём и поднимал стены в 3D.
+    auto = build(heights_patch=patch)
+    assert auto.heights.floor_elevation_mm is not None
+    levels = CadSheetLevelsRead(
+        floor_height_mm=None,
+        slab_thickness_mm=None,
+        door_height_mm=None,
+        floor_elevation_mm=auto.heights.floor_elevation_mm,
+    )
+    manual = build(heights_patch=patch, overrides=levels)
+    assert manual.heights.floor_elevation_source == "manual"
+    assert (manual.base_z_mm, manual.slab, manual.walls, manual.lintels) == (
+        auto.base_z_mm,
+        auto.slab,
+        auto.walls,
+        auto.lintels,
+    )
+
+
+def test_manual_elevation_without_the_sheet_one_uses_the_floor_finish_of_the_file() -> None:
+    levels = CadSheetLevelsRead(
+        floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None, floor_elevation_mm=60000
+    )
+    patch = {**V19, "floor_elevation_mm": None, "slab_top_elevation_mm": None}
+    assert build(heights_patch=patch, overrides=levels).base_z_mm == 59900
 
 
 def test_slab_top_null_in_new_file_falls_back_to_the_sheet_elevation() -> None:

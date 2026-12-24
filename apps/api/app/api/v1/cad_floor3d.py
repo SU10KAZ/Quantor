@@ -20,6 +20,7 @@ from app.api.v1.cad_constructions import (
     _Walls,
     door_zones_mm,
     facade_window_heights,
+    hole_decisions,
 )
 from app.api.v1.deps import (
     AuthDep,
@@ -104,9 +105,7 @@ async def _floor3d(
         session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
     )
     project_slab = await construction_store.load_project_slab(session, project_id=sheet.project_id)
-    decisions = await store.load_hole_decisions(
-        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
-    )
+    decisions, _carried = await hole_decisions(session, sheet, walls)
     zones, zone_issues = await door_zones_mm(session, storage, sheet)
     zone_warnings = [
         CadFloor3dWarningRead(code=code, message=message) for code, message in zone_issues

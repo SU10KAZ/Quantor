@@ -181,6 +181,7 @@ class ErrorCode(StrEnum):
     CAD_RECOMPUTE_SAME_PARAMS = "CAD_RECOMPUTE_SAME_PARAMS"
     # Конструкции кладки и монолита (ADR-0038): результата ещё нет / расчёт этого вида идёт.
     CAD_WALLS_NOT_READY = "CAD_WALLS_NOT_READY"
+    CAD_WALLS_CHANGED = "CAD_WALLS_CHANGED"
     CAD_WALLS_BUSY = "CAD_WALLS_BUSY"
     # Автоматическая разметка зон: на листе уже есть зоны / разметка этого вида уже идёт.
     CAD_ZONES_NOT_EMPTY = "CAD_ZONES_NOT_EMPTY"
@@ -388,6 +389,9 @@ MESSAGES: dict[ErrorCode, str] = {
         "Пересчёт с теми же отметкой и высотой даст тот же результат"
     ),
     ErrorCode.CAD_WALLS_NOT_READY: "Конструкции вида ещё не посчитаны",
+    ErrorCode.CAD_WALLS_CHANGED: (
+        "Лист пересчитан, пока вы его смотрели: проверьте плиту на новом результате и примите её"
+    ),
     ErrorCode.CAD_WALLS_BUSY: "Расчёт конструкций этого вида уже идёт",
     ErrorCode.CAD_ZONES_NOT_EMPTY: (
         "На листе есть зоны, созданные или правленные человеком либо неизвестного происхождения: "
@@ -590,6 +594,7 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_FLOOR_HEIGHT_NOT_FOUND: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_RECOMPUTE_SAME_PARAMS: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_WALLS_NOT_READY: status.HTTP_404_NOT_FOUND,
+    ErrorCode.CAD_WALLS_CHANGED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_WALLS_BUSY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ZONES_NOT_EMPTY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ZONES_BUSY: status.HTTP_409_CONFLICT,

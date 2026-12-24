@@ -7,8 +7,8 @@
 нет: вид в итоги обмера, calc и MEP не входит. Не определено — `None` и предупреждение, не 0.
 
 Высоты (мм): база `b` — верх плиты: `heights.slab_top_elevation_mm` из walls.json v1.9 (отметка
-листа АР — чистый пол минус пирог пола), иначе отметка листа (старый файл и ручная отметка этажа
-человека — без вычета пирога), иначе 0. Плита — от `b - t` до `b`; стена — от `b` до
+листа АР — чистый пол минус пирог пола; ручная отметка этажа — тоже чистый пол), иначе отметка
+листа (старый файл без пирога), иначе 0. Плита — от `b - t` до `b`; стена — от `b` до
 `b + (высота этажа - t)` (или своя высота конструкции от человека; у внутриквартирной перегородки
 при принятом ответе «Вопросов к документации» - `b +` высота маячного ряда). Проёмы отсчитываются от
 чистого пола `f` (= `b` + пирог пола, если база взята из верха плиты, иначе `f = b`): перемычка
@@ -48,6 +48,7 @@ from app.contracts.cad_floor3d import (
     CadFloor3dWarningRead,
     CadFloor3dWindowRead,
     WallsFloorExtras,
+    WallsSlabHole,
 )
 from app.services import cad_constructions
 from app.services.cad_constructions import PartitionContext, ProjectSlab
@@ -60,6 +61,9 @@ _KEY_LENGTH: Final = 12
 # Допуск: расстояние от середины перемычки до отрезка зоны двери. Человек рисует отрезок двери
 # по ширине проёма, а середина перемычки лежит на оси стены; допуск покрывает полтолщины стены.
 DOOR_ZONE_TOLERANCE_MM: Final = 300.0
+# Перенос решения по отверстию после пересчёта: сдвиг центроида и доля изменения площади.
+HOLE_CARRY_SHIFT_MM: Final = 50.0
+HOLE_CARRY_AREA_SHARE: Final = 0.05
 # Код предупреждения cad_walls: дверь без разрыва стены (перемычки и полотна нет).
 DOOR_WITHOUT_GAP: Final = "door_without_gap"
 # Код предупреждения cad_walls v1.9: плита по стенам, без зон помещений (контур требует проверки).
@@ -328,6 +332,31 @@ def unreviewed_holes_warning(
         SLAB_HOLES_UNREVIEWED,
         f"Отверстия плиты вычтены без проверки человеком: {count}",
     )
+
+
+def match_moved_holes(
+    orphans: Mapping[str, WallsSlabHole], current: Mapping[str, WallsSlabHole]
+) -> dict[str, str]:
+    """Прежний ключ отверстия -> ключ того же отверстия в текущем файле; неоднозначное - нет.
+
+    То же отверстие: центроид и площадь в допуске после пересчёта. Перенос - только когда пара
+    единственная с обеих сторон.
+    """
+
+    def same(old: WallsSlabHole, new: WallsSlabHole) -> bool:
+        (x0, y0), (x1, y1) = ring_centroid(old.shell), ring_centroid(new.shell)
+        return (
+            math.hypot(x1 - x0, y1 - y0) <= HOLE_CARRY_SHIFT_MM
+            and abs(new.area_mm2 - old.area_mm2) <= HOLE_CARRY_AREA_SHARE * old.area_mm2
+        )
+
+    pairs = [(o, n) for o, old in orphans.items() for n, new in current.items() if same(old, new)]
+    return {
+        o: n
+        for o, n in pairs
+        if sum(1 for pair in pairs if pair[0] == o) == 1
+        and sum(1 for pair in pairs if pair[1] == n) == 1
+    }
 
 
 def hole_keys(extras: WallsFloorExtras) -> list[str]:

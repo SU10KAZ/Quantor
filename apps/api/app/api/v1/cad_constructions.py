@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import uuid
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Annotated, Any, Final
 
@@ -111,6 +112,8 @@ class _Walls:
     extras: WallsFloorExtras
     # Прежние результаты вида (от нового к старому) для переноса осиротевших параметров.
     older: store.OlderWalls
+    # Плиты тех же прежних результатов: перенос решений по отверстиям.
+    older_extras: floor3d_store.OlderExtras
 
 
 async def _sheet(
@@ -167,17 +170,42 @@ async def _read_walls(storage: StorageDep, sheet: _Sheet, job: Job) -> tuple[str
     return sha256, cached
 
 
-def _older_walls(storage: StorageDep, sheet: _Sheet, jobs: list[Job]) -> store.OlderWalls:
+def _older_files(
+    storage: StorageDep, sheet: _Sheet, jobs: list[Job]
+) -> Callable[[], AsyncGenerator[CachedWalls]]:
     """Прежние файлы вида по одному, лениво; нечитаемый файл пропускается."""
 
-    async def iterate() -> AsyncGenerator[WallsDocument]:
+    async def iterate() -> AsyncGenerator[CachedWalls]:
         for job in jobs:
             try:
                 _sha256, cached = await _read_walls(storage, sheet, job)
             except (DomainError, HTTPException):
                 log.warning("cad_older_walls_unreadable", walls_job_id=str(job.id))
                 continue
-            yield cached.document
+            yield cached
+
+    return iterate
+
+
+def _older_walls(files: Callable[[], AsyncGenerator[CachedWalls]]) -> store.OlderWalls:
+    async def iterate() -> AsyncGenerator[WallsDocument]:
+        async with aclosing(files()) as items:
+            async for cached in items:
+                yield cached.document
+
+    return iterate
+
+
+def _older_extras(
+    files: Callable[[], AsyncGenerator[CachedWalls]],
+) -> floor3d_store.OlderExtras:
+    async def iterate() -> AsyncGenerator[WallsFloorExtras]:
+        async with aclosing(files()) as items:
+            async for cached in items:
+                try:
+                    yield await asyncio.to_thread(WallsFloorExtras.model_validate, cached.raw)
+                except ValidationError:
+                    continue
 
     return iterate
 
@@ -212,6 +240,7 @@ async def _load_walls(session: SessionDep, storage: StorageDep, sheet: _Sheet) -
     # Источники геометрии для переноса параметров — прежние успешные задания, в том числе по
     # другому DXF; свежее `ready` с чужим DXF сюда не попадает.
     older_jobs = succeeded[succeeded.index(ready) + 1 :][:OLDER_WALLS_LIMIT]
+    older = _older_files(storage, sheet, older_jobs)
     return _Walls(
         ready,
         sha256,
@@ -219,13 +248,14 @@ async def _load_walls(session: SessionDep, storage: StorageDep, sheet: _Sheet) -
         cached.raw,
         jobs[0],
         extras,
-        _older_walls(storage, sheet, older_jobs),
+        _older_walls(older),
+        _older_extras(older),
     )
 
 
 async def _load_props(session: SessionDep, sheet: _Sheet, walls: _Walls) -> store.PropsLoad:
     """Параметры листа; осиротевшие после пересчёта переносятся на конструкции по геометрии."""
-    return await store.reconcile_orphan_props(
+    loaded = await store.reconcile_orphan_props(
         session,
         revision_id=sheet.revision_id,
         page_index=sheet.page_index,
@@ -234,15 +264,69 @@ async def _load_props(session: SessionDep, sheet: _Sheet, walls: _Walls) -> stor
         slab_ids=cad_constructions.slab_ids(walls.extras.slab),
         older=walls.older,
     )
+    return await _checked_slabs(session, sheet, walls, loaded)
+
+
+async def _checked_slabs(
+    session: SessionDep, sheet: _Sheet, walls: _Walls, loaded: store.PropsLoad
+) -> store.PropsLoad:
+    """«Принято» у плиты действует, пока её контур тот же, что принимал человек (ADR-0038)."""
+    current = cad_slab.slab_outlines(walls.extras)
+    if not any(entry[1] for key, entry in loaded.props.items() if key in current):
+        return dataclasses.replace(loaded, stale_slabs=())
+    stored = await store.load_accepted_outlines(
+        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
+    )
+    accepted = {
+        key: None if raw is None else cad_slab.SlabOutline.model_validate(raw)
+        for key, raw in stored.items()
+        if key in current
+    }
+    props, stale = cad_slab.drop_stale_acceptance(loaded.props, accepted, current)
+    return dataclasses.replace(loaded, props=props, stale_slabs=tuple(stale))
+
+
+def _slab_outline_rows(walls: _Walls) -> dict[str, dict[str, object]]:
+    return {
+        key: outline.model_dump(mode="json")
+        for key, outline in cad_slab.slab_outlines(walls.extras).items()
+    }
+
+
+async def hole_decisions(
+    session: SessionDep, sheet: _Sheet, walls: _Walls, *, persist: bool = False
+) -> tuple[dict[str, bool], int]:
+    """Решения по отверстиям плиты листа с переносом после пересчёта и число записанных.
+
+    `persist` - только у запроса, который сам делает commit; остальные переносят в памяти.
+    """
+    return await floor3d_store.reconcile_hole_decisions(
+        session,
+        revision_id=sheet.revision_id,
+        page_index=sheet.page_index,
+        view=sheet.view,
+        current=walls.extras,
+        older=walls.older_extras,
+        persist=persist,
+    )
+
+
+def _require_seen_slab(
+    walls: _Walls, keys: Collection[str], accepted: bool | None, seen_sha256: str | None
+) -> None:
+    """Плиту принимают по тому результату, который видел человек: адрес `slab` не меняется."""
+    if not accepted or seen_sha256 is None or seen_sha256 == walls.sha256:
+        return
+    slabs = cad_constructions.slab_ids(walls.extras.slab)
+    if any(key in slabs for key in keys):
+        raise DomainError(ErrorCode.CAD_WALLS_CHANGED)
 
 
 async def _slabs(
     session: SessionDep, sheet: _Sheet, walls: _Walls
 ) -> list[cad_constructions.SlabInput]:
     """Части плиты листа с отверстиями, включёнными решениями человека (как в 3D); нет — []."""
-    decisions = await floor3d_store.load_hole_decisions(
-        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
-    )
+    decisions, _carried = await hole_decisions(session, sheet, walls)
     return cad_slab.slab_inputs(walls.extras, decisions)
 
 
@@ -428,7 +512,9 @@ async def _totals(
         props_now = await store.load_props(
             session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
         )
-        loaded = dataclasses.replace(loaded, props=props_now)
+        loaded = await _checked_slabs(
+            session, sheet, walls, dataclasses.replace(loaded, props=props_now)
+        )
     # Толщина плиты проекта из разреза (ADR-0039) сильнее walls.json, слабее переопределения листа.
     project_slab = await store.load_project_slab(session, project_id=sheet.project_id)
     slabs = await _slabs(session, sheet, walls)
@@ -520,9 +606,12 @@ async def read_cad_constructions(
 ) -> CadConstructionsRead:
     sheet = await _sheet(session, context, project_id, job_id, page_index, view)
     walls = await _load_walls(session, storage, sheet)
-    result, levels = await _totals(session, storage, sheet, walls)
-    if result.summary.props_carried_over:
-        # Перенос параметров на новые адреса — запись в базу при чтении.
+    # Порядок записи един у всех запросов: сначала параметры, потом отверстия (взаимоблокировка).
+    loaded = await _load_props(session, sheet, walls)
+    decisions, holes_carried = await hole_decisions(session, sheet, walls, persist=True)
+    result, levels = await _totals(session, storage, sheet, walls, loaded)
+    if result.summary.props_carried_over or holes_carried:
+        # Перенос параметров и решений на новые адреса — запись в базу при чтении.
         await session.commit()
     document = walls.document
     warnings = [
@@ -532,9 +621,16 @@ async def read_cad_constructions(
         CadWallsWarningRead(code=code, message=message)
         for code, message in result.partition_warnings
     )
-    decisions = await floor3d_store.load_hole_decisions(
-        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
-    )
+    if loaded.stale_slabs:
+        warnings.append(
+            CadWallsWarningRead(
+                code="slab_acceptance_stale",
+                message=(
+                    "Плита изменилась после принятия или её контур не был сохранён, отметка "
+                    "«Принято» снята: проверьте плиту и примите заново"
+                ),
+            )
+        )
     unreviewed = cad_floor3d.unreviewed_holes_warning(walls.extras, decisions)
     if unreviewed is not None:
         warnings.append(CadWallsWarningRead(code=unreviewed[0], message=unreviewed[1]))
@@ -598,6 +694,7 @@ async def bulk_cad_construction_props(
         raise DomainError(
             ErrorCode.VALIDATION_FAILED, f"Конструкции не найдены в результате вида: {len(unknown)}"
         )
+    _require_seen_slab(walls, keys, body.accepted, body.walls_sha256)
     loaded = await _load_props(session, sheet, walls)
     current = loaded.props
     updates: dict[str, store.PropsEntry] = {}
@@ -605,7 +702,9 @@ async def bulk_cad_construction_props(
         old_props, old_accepted = _stored_entry(current, key) or (CadConstructionProps(), False)
         new_props = store.merge_props(old_props, body.props_patch)
         new_accepted = old_accepted if body.accepted is None else body.accepted
-        if new_props != old_props or new_accepted != old_accepted:
+        # Ответ человека об устаревшем принятии плиты пишется, даже если значение то же.
+        answered = body.accepted is not None and key in loaded.stale_slabs
+        if new_props != old_props or new_accepted != old_accepted or answered:
             updates[key] = (new_props, new_accepted)
     await store.save_props(
         session,
@@ -614,6 +713,7 @@ async def bulk_cad_construction_props(
         page_index=page_index,
         view=view,
         entries=updates,
+        slab_outlines=_slab_outline_rows(walls),
         user_id=context.principal.user_id,
     )
     result, levels = await _totals(session, storage, sheet, walls, loaded)
@@ -645,6 +745,7 @@ async def put_cad_construction_props(
     walls = await _load_walls(session, storage, sheet)
     if construction_key not in _known_keys(walls):
         raise not_found("Конструкция")
+    _require_seen_slab(walls, [construction_key], body.accepted, body.walls_sha256)
     loaded = await _load_props(session, sheet, walls)
     existing = _stored_entry(loaded.props, construction_key)
     accepted = body.accepted if body.accepted is not None else (existing[1] if existing else False)
@@ -655,6 +756,7 @@ async def put_cad_construction_props(
         page_index=page_index,
         view=view,
         entries={construction_key: (body.props, accepted)},
+        slab_outlines=_slab_outline_rows(walls),
         user_id=context.principal.user_id,
     )
     result, _levels = await _totals(session, storage, sheet, walls, loaded)

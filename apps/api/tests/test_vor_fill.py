@@ -23,11 +23,13 @@ from app.contracts.cad_finishes import CadFinishWallsBreakdownRead as Breakdown
 from app.contracts.cad_vor import CadVorItemRead, CadVorLinkRead, CadVorSheetColumnsRead
 from app.contracts.cad_zones import CadZoneKind
 from app.contracts.vor_fill import VorObjectRead
-from app.services import vor_fill, vor_fill_export
+from app.services import cad_constructions as calc
+from app.services import cad_vor, vor_fill, vor_fill_export
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
 from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
 from tests.test_cad_constructions_api import _ready_sheet, walls_settings
+from tests.test_cad_constructions_calc import NO_LEVELS, document, section_item
 from tests.test_cad_vor_api import _upload, walls_tools  # noqa: F401
 from tests.test_cad_vor_import import workbook_bytes
 
@@ -315,6 +317,29 @@ def test_missing_constructions_mark_objects_and_name_the_sheet() -> None:
         "под окнами без материала - 21,60 м²."
     )
     assert vor_fill.missing_warning(sheets[:1]) is None
+
+
+def test_measured_column_on_two_sheets_is_one_object() -> None:
+    # Аудит F12: 548,7 и 551,4 мм давали два ключа, и позиция ВОР получала половину объёма.
+    results = [
+        calc.compute_sheet(document([section_item(measured=measured)]), {}, NO_LEVELS)
+        for measured in (548.7, 551.4)
+    ]
+    sheets = [vor_fill.SheetObjects.from_result(SOURCE, result) for result in results]
+    (column,) = vor_fill.build_objects(sheets, [])
+    assert column.group_key == "monolith_column|550|"
+    assert quantity(column, "m3") == pytest.approx(
+        sum(result.totals[0].volume_m3 or 0 for result in results), abs=1e-3
+    )
+    # Покрытие листа: конструкция находит связь своей группы, а не «не в ВОР».
+    coverage = cad_vor.build_coverage(
+        totals=results[0].totals,
+        constructions=results[0].constructions,
+        linked={},
+        thicknesses=[550],
+        has_vor=True,
+    )
+    assert coverage.not_in_vor_keys == ["col"] and coverage.thickness_not_in_vor == []
 
 
 def test_partition_has_no_volume_and_slab_uses_area() -> None:

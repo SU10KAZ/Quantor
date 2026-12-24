@@ -56,6 +56,9 @@ class CadConstructionProps(TimestampMixin, Base):
     accepted: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
     )
+    # Контур плиты при принятии (`cad_slab.SlabOutline`): адрес плиты не зависит от геометрии.
+    # У стен пусто - их адрес сам хеш геометрии.
+    accepted_outline: Mapped[dict[str, object] | None] = mapped_column(pg.JSONB(none_as_null=True))
     updated_by: Mapped[uuid.UUID | None] = mapped_column(pg.UUID(as_uuid=True))
 
     __table_args__ = (

@@ -379,7 +379,12 @@ class CadSheetLevelsWrite(BaseModel):
         default=None, ge=1500, le=3500, description="Высота дверного проёма, мм"
     )
     floor_elevation_mm: int | None = Field(
-        default=None, ge=-100000, le=500000, description="Отметка этажа = верх плиты, мм"
+        default=None,
+        ge=-100000,
+        le=500000,
+        description=(
+            "Отметка этажа, мм: чистый пол (у кровли - верх кровли); верх плиты ниже на пирог"
+        ),
     )
     window_sill_mm: int | None = Field(
         default=None,
@@ -413,6 +418,11 @@ class CadConstructionPropsPut(BaseModel):
     accepted: bool | None = Field(
         default=None, description="Принято человеком; не передано - прежнее значение"
     )
+    walls_sha256: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Результат, который видел человек: принять плиту другого результата нельзя",
+    )
 
 
 class CadConstructionPropsBulk(BaseModel):
@@ -428,6 +438,11 @@ class CadConstructionPropsBulk(BaseModel):
     props_patch: CadConstructionProps
     accepted: bool | None = Field(
         default=None, description="Принято человеком; не передано - прежнее значение"
+    )
+    walls_sha256: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Результат, который видел человек: принять плиту другого результата нельзя",
     )
 
 
@@ -514,6 +529,8 @@ class CadConstructionComputedRead(BaseModel):
     area_m2: float | None = None
     # Основание высоты; у плиты (высоты нет) - `None`.
     height_basis: CadHeightBasis | None = None
+    # Толщина группы итогов и ВОР; у монолита без номинала - измеренная с шагом 10 мм.
+    group_thickness_mm: float | None = None
 
 
 class CadConstructionMaterialRead(BaseModel):

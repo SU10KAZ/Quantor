@@ -149,7 +149,9 @@ describe('useWorkspaceCadConstructions', () => {
     });
     act(() => result.current.picker?.popover?.onAccept(true));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
-    expect(mocks.put.mock.calls[1]?.[0]).toMatchObject({ body: { props: {}, accepted: true } });
+    expect(mocks.put.mock.calls[1]?.[0]).toMatchObject({
+      body: { props: {}, accepted: true, walls_sha256: 'w' },
+    });
   });
 
   it('клик по пустому месту снимает выделение, закрытие карточки выделение оставляет', async () => {

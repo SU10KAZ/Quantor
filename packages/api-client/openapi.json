@@ -4558,6 +4558,17 @@
             ],
             "title": "Area M2"
           },
+          "group_thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Thickness Mm"
+          },
           "height_basis": {
             "anyOf": [
               {
@@ -5138,6 +5149,19 @@
           },
           "props_patch": {
             "$ref": "#/components/schemas/CadConstructionProps"
+          },
+          "walls_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Результат, который видел человек: принять плиту другого результата нельзя",
+            "title": "Walls Sha256"
           }
         },
         "required": [
@@ -5165,6 +5189,19 @@
           },
           "props": {
             "$ref": "#/components/schemas/CadConstructionProps"
+          },
+          "walls_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Результат, который видел человек: принять плиту другого результата нельзя",
+            "title": "Walls Sha256"
           }
         },
         "required": [
@@ -16796,7 +16833,7 @@
                 "type": "null"
               }
             ],
-            "description": "Отметка этажа = верх плиты, мм",
+            "description": "Отметка этажа, мм: чистый пол (у кровли - верх кровли); верх плиты ниже на пирог",
             "title": "Floor Elevation Mm"
           },
           "floor_height_mm": {

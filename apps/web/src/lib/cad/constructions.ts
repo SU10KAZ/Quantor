@@ -274,6 +274,10 @@ export const sameGroupIds = (
     .filter((item) => item.kind === target.kind && nominalOf(item) === nominalOf(target))
     .map((item) => item.id);
 
+/** Толщина группы итогов и ВОР: у монолита без номинала сервер округляет измеренную до 10 мм. */
+export const groupThickness = (construction: CadConstructionRead): number | null =>
+  construction.computed.group_thickness_mm ?? construction.computed.thickness_mm;
+
 /** Конструкции группы итогов: вид, номинал, материал; в итог входят только посчитанные. */
 export const groupIds = (
   constructions: readonly CadConstructionRead[],
@@ -288,7 +292,7 @@ export const groupIds = (
       (item) =>
         item.computed.status === 'ok' &&
         item.kind === group.kind &&
-        item.computed.thickness_mm === group.thickness_mm &&
+        groupThickness(item) === group.thickness_mm &&
         (item.material.value ?? null) === group.material,
     )
     .map((item) => item.id);

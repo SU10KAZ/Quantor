@@ -57,7 +57,7 @@ def test_head_from_clean_floor_once(kind: str, material: str, manual_base: bool)
         door_zones=[],
     )
     (lintel,) = model.lintels
-    above = 2700 - (2100 if kind == "door" else 2000) - (0 if manual_base else 100)
+    above = 2700 - (2100 if kind == "door" else 2000) - 100
     assert lintel.z_top_mm - lintel.z_bottom_mm == above
     computed = sheet.constructions[0].computed
     assert computed.sources.height == "manual"
@@ -70,10 +70,8 @@ def test_head_from_clean_floor_once(kind: str, material: str, manual_base: bool)
     assert sum(t.volume_m3 or 0 for t in sheet.totals) == pytest.approx(2.7 + above / 5000)
     assert sum(t.element == "lintel" for t in sheet.totals) == int(material == "monolith")
     notes = [msg for code, msg in sheet.partition_warnings if code == "opening_floor_offset"]
-    if manual_base:
-        assert not notes
-    else:
-        assert "+100 мм" in notes[0] and "допущение" in notes[0]
+    # Ручная отметка - тоже чистый пол (решение владельца 2026-12-24, ADR-0038): пирог вычтен.
+    assert "+100 мм" in notes[0] and "допущение" in notes[0]
 
 
 @pytest.mark.parametrize("height", [2199, 2200])

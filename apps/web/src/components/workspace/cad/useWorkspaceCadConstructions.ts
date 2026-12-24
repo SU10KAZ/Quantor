@@ -261,7 +261,12 @@ export const useWorkspaceCadConstructions = ({
           onAccept: (accepted: boolean) => {
             setPopoverError(null);
             saveProps.mutate(
-              { key: construction.id, props: construction.props, accepted },
+              {
+                key: construction.id,
+                props: construction.props,
+                accepted,
+                wallsSha256: data.walls_sha256,
+              },
               { onError: failure(setPopoverError) },
             );
           },

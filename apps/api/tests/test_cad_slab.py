@@ -10,7 +10,7 @@ from app.contracts.cad_constructions import CadConstructionProps, CadSheetLevels
 from app.contracts.cad_floor3d import WallsFloorExtras
 from app.services import cad_constructions as calc
 from app.services import cad_slab, cad_vor
-from app.services.cad_floor3d import hole_keys
+from app.services.cad_floor3d import hole_keys, match_moved_holes
 from tests.test_cad_constructions_calc import construction, document
 
 NO_LEVELS = CadSheetLevelsRead(floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None)
@@ -262,3 +262,60 @@ def test_extra_slab_part_takes_props_of_the_main_slab_until_it_has_its_own() -> 
     main, second = result.constructions[1:]
     assert main.computed.thickness_mm == 250.0 and second.computed.thickness_mm == 300.0
     assert second.accepted is False and second.material.value is None
+
+
+# ------------------------------------------------------ принятие и решения после пересчёта (F07)
+
+
+def moved_extras(*, width: float = 6000.0, hole_shift: float = 0.0) -> WallsFloorExtras:
+    raw = extras().model_dump(mode="json")
+    raw["slab"]["shell"] = [[0.0, 0.0], [width, 0.0], [width, 4000.0], [0.0, 4000.0]]
+    raw["slab"]["area_mm2"] = width * 4000.0
+    for point in raw["slab_holes"][1]["shell"]:
+        point[0] += hole_shift
+    return WallsFloorExtras.model_validate(raw)
+
+
+ACCEPTED = {"slab": (CadConstructionProps(thickness_override_mm=250), True)}
+
+
+def test_acceptance_survives_the_same_outline_and_falls_with_a_new_one() -> None:
+    before = cad_slab.slab_outlines(extras())
+    same = cad_slab.slab_outlines(moved_extras(width=6004.0))
+    assert cad_slab.drop_stale_acceptance(ACCEPTED, before, same) == (ACCEPTED, [])
+    other = cad_slab.slab_outlines(moved_extras(width=4000.0))
+    props, stale = cad_slab.drop_stale_acceptance(ACCEPTED, before, other)
+    assert stale == ["slab"]
+    # Снимается только принятие, толщина человека остаётся.
+    assert props == {"slab": (ACCEPTED["slab"][0], False)}
+
+
+def test_acceptance_falls_when_a_hole_disappears_but_not_when_it_moves() -> None:
+    before = cad_slab.slab_outlines(extras())
+    moved = cad_slab.slab_outlines(moved_extras(hole_shift=6.0))
+    assert cad_slab.drop_stale_acceptance(ACCEPTED, before, moved)[1] == []
+    fewer = extras()
+    fewer.slab_holes.pop()
+    current = cad_slab.slab_outlines(fewer)
+    assert cad_slab.drop_stale_acceptance(ACCEPTED, before, current)[1] == ["slab"]
+
+
+def test_acceptance_without_a_stored_outline_is_not_trusted() -> None:
+    current = cad_slab.slab_outlines(extras())
+    assert cad_slab.drop_stale_acceptance(ACCEPTED, {"slab": None}, current)[1] == ["slab"]
+
+
+def test_moved_hole_is_matched_only_when_the_pair_is_unique() -> None:
+    old = dict(zip(hole_keys(extras()), extras().slab_holes, strict=True))
+    moved = moved_extras(hole_shift=6.0)
+    new = dict(zip(hole_keys(moved), moved.slab_holes, strict=True))
+    old_key, new_key = hole_keys(extras())[1], hole_keys(moved)[1]
+    assert old_key != new_key
+    assert match_moved_holes({old_key: old[old_key]}, new) == {old_key: new_key}
+    twin = {**new, "twin": new[new_key]}
+    assert match_moved_holes({old_key: old[old_key]}, twin) == {}
+    # Два прежних отверстия на одно новое - тоже неоднозначно.
+    both = {old_key: old[old_key], "old-twin": old[old_key]}
+    assert match_moved_holes(both, new) == {}
+    far = moved_extras(hole_shift=80.0)
+    assert match_moved_holes({old_key: old[old_key]}, {"far": far.slab_holes[1]}) == {}

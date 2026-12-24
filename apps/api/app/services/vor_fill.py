@@ -148,7 +148,7 @@ class Missing:
         groups: dict[tuple[CadConstructionKind, float, CadMaterial | None], None] = {}
         kinds: set[CadConstructionKind] = set()
         for item in result.constructions:
-            thickness = item.computed.thickness_mm
+            thickness = item.computed.group_thickness_mm
             if item.computed.status == "thickness_check" or thickness is None:
                 kinds.add(item.kind)
             elif item.computed.status == "height_missing":

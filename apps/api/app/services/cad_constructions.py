@@ -101,6 +101,8 @@ _MM3_IN_M3: Final = 1e9
 LINTEL_MONOLITH: Final = "monolith"
 LINTEL_GROUP_KIND: Final[CadConstructionKind] = "monolith_wall"
 LINTEL_GROUP_MATERIAL: Final[CadMaterial] = "monolith_concrete"
+# Шаг группы монолита без номинала, мм: все номиналы монолита кратны 10.
+MEASURED_GROUP_STEP_MM: Final = 10
 
 
 def source_of(raw: str) -> CadValueSource | None:
@@ -144,7 +146,8 @@ class EffectiveLevels:
     elevation_source: CadValueSource | None = None
     # Лист разреза, если толщина плиты взята из уровня проекта.
     slab_sheet_ref: str | None = None
-    # Верх плиты из walls.json v1.9 (отметка листа - пирог пола); при ручной отметке - `None`.
+    # Верх плиты: отметка листа (из walls.json v1.9 или ручная) минус пирог пола; пирога в файле
+    # нет (старый файл) - `None`.
     slab_top_mm: int | None = None
     # Пирог пола (чистый пол - верх плиты) из walls.json; нужен, пока база взята из `slab_top_mm`.
     floor_finish_mm: int | None = None
@@ -154,10 +157,7 @@ class EffectiveLevels:
 
     @property
     def base_z_mm(self) -> int:
-        """База z этажа (верх плиты): верх плиты из walls.json, иначе отметка листа, иначе 0.
-
-        Ручная отметка этажа - без вычета пирога (как отметка верха плиты, что и было прежде).
-        """
+        """База z этажа (верх плиты): отметка минус пирог, без пирога - отметка листа, иначе 0."""
         if self.slab_top_mm is not None:
             return self.slab_top_mm
         return self.elevation_mm if self.elevation_mm is not None else 0
@@ -210,6 +210,15 @@ def _manual_only(override: int | None) -> LevelValue:
     return LevelValue(override, "manual" if override is not None else None, None)
 
 
+def _floor_build_up_mm(heights: WallsHeights) -> int | None:
+    """Пирог между отметкой листа и верхом плиты, как его вычел сам файл; не вычитал - `None`."""
+    if heights.floor_elevation_mm is None:
+        return heights.floor_finish_mm
+    if heights.slab_top_elevation_mm is None:
+        return None
+    return heights.floor_elevation_mm - heights.slab_top_elevation_mm
+
+
 def effective_levels(
     heights: WallsHeights,
     overrides: CadSheetLevelsRead,
@@ -218,8 +227,8 @@ def effective_levels(
     """Действующие высоты листа.
 
     Толщина плиты: переопределение листа, затем уровень проекта (ввод человека), затем walls.json.
-    Отметка этажа: переопределение листа, затем walls.json. Верх плиты (`slab_top_mm`) берётся из
-    walls.json v1.9 только без ручной отметки: отметку человека не поправляем на пирог пола.
+    Отметка этажа: переопределение листа, затем walls.json. Ручная отметка - чистый пол (у кровли -
+    верх кровли), как отметка листа: верх плиты ниже неё на тот же пирог, что у файла.
     """
     floor = _level(heights.floor_height_mm, heights.height_status, overrides.floor_height_mm)
     slab_ref: str | None = None
@@ -233,6 +242,8 @@ def effective_levels(
     slab_top: int | None = None
     if overrides.floor_elevation_mm is not None:
         elevation, elevation_source = overrides.floor_elevation_mm, "manual"
+        build_up = _floor_build_up_mm(heights)
+        slab_top = None if build_up is None else elevation - build_up
     else:
         elevation = heights.floor_elevation_mm
         slab_top = heights.slab_top_elevation_mm if elevation is not None else None
@@ -1014,6 +1025,13 @@ class Computed:
     # Площадь плиты нетто, м2; у стен `None`.
     area_m2: float | None = None
     height_basis: CadHeightBasis | None = None
+    # Толщина группы, если она не равна `thickness_mm` (`measured_group_mm`).
+    measured_group_mm: float | None = None
+
+    @property
+    def group_thickness_mm(self) -> float | None:
+        """Толщина в ключе группы итогов и ВОР; в расчёт величин не идёт."""
+        return self.thickness_mm if self.measured_group_mm is None else self.measured_group_mm
 
     def read(self) -> CadConstructionComputedRead:
         return CadConstructionComputedRead(
@@ -1027,6 +1045,7 @@ class Computed:
             warnings=self.warnings,
             area_m2=_round(self.area_m2, 3),
             height_basis=self.height_basis,
+            group_thickness_mm=self.group_thickness_mm,
         )
 
 
@@ -1142,6 +1161,15 @@ def has_measured_section(construction: WallsConstruction) -> bool:
     )
 
 
+def measured_group_mm(thickness_mm: float) -> float:
+    """Группа монолита без номинала: измеренная толщина, округлённая до 10 мм.
+
+    Одна колонна 550 на разных листах измеряется как 547...554: точный ключ дробил её на группы.
+    """
+    steps = math.floor(thickness_mm / MEASURED_GROUP_STEP_MM + 0.5)
+    return float(max(steps, 1) * MEASURED_GROUP_STEP_MM)
+
+
 def compute_construction(
     construction: WallsConstruction,
     host_openings: list[WallsOpening],
@@ -1164,15 +1192,17 @@ def compute_construction(
         material = effective_material(construction, props)
     thickness: float | None
     thickness_source: CadValueSource | None
+    group_mm: float | None = None
     if props.thickness_override_mm is not None:
         thickness, thickness_source = float(props.thickness_override_mm), "manual"
     elif construction.thickness_nominal_mm is not None:
         thickness, thickness_source = construction.thickness_nominal_mm, "derived"
     elif has_measured_section(construction):
         # cad_walls v1.17: монолит без номинала с габаритом сечения — толщина измеренная,
-        # длина оси × толщина = площадь в плане, объём = площадь × высота. Целые мм: толщина — ключ
-        # группы итогов и привязок ВОР, дробная часть от пересчёта к пересчёту плавает.
+        # длина оси × толщина = площадь в плане, объём = площадь × высота. Группа итогов и ВОР —
+        # с шагом 10 мм: измеренная толщина от листа к листу плавает.
         thickness, thickness_source = float(round(construction.thickness_measured_mm)), "derived"
+        group_mm = measured_group_mm(construction.thickness_measured_mm)
     else:
         thickness, thickness_source = None, None
 
@@ -1272,6 +1302,7 @@ def compute_construction(
         ),
         warnings=warnings,
         height_basis=chosen.basis,
+        measured_group_mm=group_mm,
     )
 
 
@@ -1482,7 +1513,7 @@ def compute_lintels(
         )
         if detached and opening.thickness_mm is not None:
             # толщина колонны к перемычке отношения не имеет: берётся толщина самого проёма
-            thickness = float(round(opening.thickness_mm))
+            thickness = measured_group_mm(opening.thickness_mm)
         height = construction_height(
             props, levels, None if partition_heights is None else partition_heights.get(host.id)
         ).height_mm
@@ -1656,8 +1687,8 @@ def compute_sheet(
             check_count += 1
         elif computed.status == "height_missing":
             height_missing_count += 1
-        elif computed.thickness_mm is not None:
-            groups[(item.kind, computed.thickness_mm, material.value)].append(computed)
+        elif computed.group_thickness_mm is not None:
+            groups[(item.kind, computed.group_thickness_mm, material.value)].append(computed)
         constructions.append(
             CadConstructionRead(
                 id=item.id,

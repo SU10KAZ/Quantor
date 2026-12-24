@@ -396,6 +396,23 @@ def test_window_between_columns_is_not_column_concrete(kind: str) -> None:
     assert without.summary.window_infill_count == 0 and lintel_group(without) is None
 
 
+def test_lintels_of_window_bays_share_a_group_when_the_measured_thickness_floats() -> None:
+    bays = [
+        {
+            **with_lintel(opening(key, "m", kind="window", status="no_data"), "monolith"),
+            "thickness_mm": thickness,
+        }
+        for key, thickness in (("w1", 198.6), ("w2", 201.4))
+    ]
+    doc = document([construction("m", kind="monolith_column")], bays)
+    spans = merge_manual_heights(FacadeMatch(), doc.openings, 900, 2400).heights
+    result = calc.compute_sheet(doc, {}, NO_LEVELS, window_heights=spans)
+    lintels = [t for t in result.totals if t.element == "lintel"]
+    assert [(t.thickness_mm, t.count) for t in lintels] == [(200.0, 2)]
+    # Объём - по контуру перемычки, от толщины группы не зависит: 2 x 1,0 x 0,2 x 0,4.
+    assert lintels[0].volume_m3 == pytest.approx(0.16)
+
+
 def test_window_cut_in_a_monolith_wall_stays_in_the_wall() -> None:
     window = with_lintel(opening("w1", "m", kind="window"), "monolith")
     doc = document([construction("m", kind="monolith_wall")], [window])
@@ -646,12 +663,12 @@ def test_effective_levels_base_from_slab_top_then_sheet_elevation_then_zero() ->
         50900,
         50900,
     )
-    # Ручная отметка этажа - без вычета пирога, проёмы от неё же.
+    # Ручная отметка этажа - чистый пол: верх плиты ниже на пирог файла, проёмы от чистого пола.
     manual = CadSheetLevelsRead(
         floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None, floor_elevation_mm=9000
     )
     levels = calc.effective_levels(new, manual)
-    assert (levels.base_z_mm, levels.opening_floor_z_mm, levels.slab_top_mm) == (9000, 9000, None)
+    assert (levels.base_z_mm, levels.opening_floor_z_mm, levels.slab_top_mm) == (8900, 9000, 8900)
     # Старый файл: отметка листа = база.
     old = document(
         [construction()],
@@ -748,6 +765,34 @@ def test_monolith_with_nominal_uses_the_nominal_not_the_measured_thickness() -> 
     assert computed.volume_m3 == pytest.approx(
         SECTION_AREA_MM2 / 649.9 * 400 * 2800 / 1e9, abs=1e-4
     )
+
+
+def test_measured_sections_of_one_column_fall_into_one_group_with_exact_volumes() -> None:
+    # Аудит F12: колонна 550 измерена на двух листах как 548,7 и 551,4.
+    doc = document([section_item("c1", measured=548.7), section_item("c2", measured=551.4)])
+    result = calc.compute_sheet(doc, {}, NO_LEVELS)
+    assert [(g.kind, g.thickness_mm, g.count) for g in result.totals] == [
+        ("monolith_column", 550.0, 2)
+    ]
+    # Величины считаются по своей толщине, шаг 10 мм - только в ключе группы.
+    assert [c.computed.thickness_mm for c in result.constructions] == [549.0, 551.0]
+    assert [c.computed.group_thickness_mm for c in result.constructions] == [550.0, 550.0]
+    assert result.totals[0].volume_m3 == pytest.approx(
+        sum(c.computed.volume_m3 or 0 for c in result.constructions), abs=1e-3
+    )
+
+
+def test_manual_thickness_keeps_its_own_group() -> None:
+    props = {"col": (CadConstructionProps(thickness_override_mm=225), False)}
+    result = calc.compute_sheet(document([section_item()]), props, NO_LEVELS)
+    assert [g.thickness_mm for g in result.totals] == [225.0]
+
+
+@pytest.mark.parametrize(
+    ("measured", "group"), [(547.0, 550.0), (545.0, 550.0), (544.9, 540.0), (3.0, 10.0)]
+)
+def test_measured_group_step(measured: float, group: float) -> None:
+    assert calc.measured_group_mm(measured) == group
 
 
 def test_thickness_override_beats_the_measured_section() -> None:

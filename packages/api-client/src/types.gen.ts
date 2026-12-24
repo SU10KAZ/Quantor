@@ -2342,6 +2342,10 @@ export type CadConstructionComputedRead = {
      */
     area_m2?: number | null;
     /**
+     * Group Thickness Mm
+     */
+    group_thickness_mm?: number | null;
+    /**
      * Height Basis
      */
     height_basis?: 'sheet' | 'manual' | 'apartment_partition' | 'bathroom_wall' | 'shaft_enclosure' | 'partition_unresolved' | null;
@@ -2584,6 +2588,12 @@ export type CadConstructionPropsBulk = {
      */
     keys: Array<string>;
     props_patch: CadConstructionProps;
+    /**
+     * Walls Sha256
+     *
+     * Результат, который видел человек: принять плиту другого результата нельзя
+     */
+    walls_sha256?: string | null;
 };
 
 /**
@@ -2599,6 +2609,12 @@ export type CadConstructionPropsPut = {
      */
     accepted?: boolean | null;
     props: CadConstructionProps;
+    /**
+     * Walls Sha256
+     *
+     * Результат, который видел человек: принять плиту другого результата нельзя
+     */
+    walls_sha256?: string | null;
 };
 
 /**
@@ -8279,7 +8295,7 @@ export type CadSheetLevelsWrite = {
     /**
      * Floor Elevation Mm
      *
-     * Отметка этажа = верх плиты, мм
+     * Отметка этажа, мм: чистый пол (у кровли - верх кровли); верх плиты ниже на пирог
      */
     floor_elevation_mm?: number | null;
     /**
