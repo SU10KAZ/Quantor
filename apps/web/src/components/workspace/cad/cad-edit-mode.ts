@@ -34,9 +34,18 @@ export const tabOwner = (id: string): CadSideMode | null => {
   return edit ? 'edit' : 'review';
 };
 
+/** Роли без права на правку режима не видят: зоны и трассы они смотрят в проверке. */
+const READER_TABS: readonly string[] = CAD_SIDE_TABS.review.flatMap((id) =>
+  id === 'layers' ? [id, 'zones'] : id === 'roof' ? [id, 'mep'] : [id],
+);
+
 /** Порядок разделов режима. У листа КР «Просмотр» стоит рядом с «Проверкой». */
-export const sideTabOrder = (mode: CadSideMode, maskSheet: boolean): readonly string[] => {
-  const order = CAD_SIDE_TABS[mode];
+export const sideTabOrder = (
+  mode: CadSideMode,
+  maskSheet: boolean,
+  reader = false,
+): readonly string[] => {
+  const order = reader && mode === 'review' ? READER_TABS : CAD_SIDE_TABS[mode];
   if (!maskSheet || !order.includes('job')) return order;
   return order.flatMap((id) => (id === 'job' ? [] : id === 'review' ? ['review', 'job'] : [id]));
 };

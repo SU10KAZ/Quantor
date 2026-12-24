@@ -47,6 +47,8 @@ export interface IWorkspaceCadSideEdit {
   readonly editing: boolean;
   /** На листе есть что править, и роль это может. */
   readonly available: boolean;
+  /** Роль без права на правку: зоны и трассы видны в проверке. */
+  readonly reader: boolean;
   /** Режим сейчас не сменить: причина написана у переключателя над чертежом. */
   readonly blocked: boolean;
   /** Конструкция, у которой нажали «Править»: форма параметров открыта сразу. */
@@ -66,6 +68,7 @@ interface IWorkspaceCadSideMode {
 const REVIEW_ONLY: IWorkspaceCadSideEdit = {
   editing: false,
   available: false,
+  reader: false,
   blocked: false,
   formFor: null,
   session: 0,
@@ -189,14 +192,14 @@ export const WorkspaceCadSide: FC<
     review: monolith?.sheet.has_masks === true,
     job: true,
     layers: shownView !== null,
-    zones: zones !== null && edit.available,
+    zones: zones !== null && (edit.available || edit.reader),
     constructions: shownView !== null && constructions !== null,
     roof: shownView !== null && roof !== null,
-    mep: shownView?.mep != null && edit.available,
+    mep: shownView?.mep != null && (edit.available || edit.reader),
     remarks: shownView !== null && !monolith?.review,
   };
   const idsOf = (mode: 'review' | 'edit') =>
-    sideTabOrder(mode, monolith !== null).filter((id) => present[id]);
+    sideTabOrder(mode, monolith !== null, edit.reader).filter((id) => present[id]);
   const shownIds = idsOf(editing ? 'edit' : 'review');
   const needsReview = present.review && maskSheet?.mask_status !== 'approved';
   const reviewDefault = present.sections

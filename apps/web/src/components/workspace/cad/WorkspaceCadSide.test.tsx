@@ -156,6 +156,7 @@ const SECTIONS = (isSectionPage: boolean) =>
 const EDIT: IWorkspaceCadSideEdit = {
   editing: true,
   available: true,
+  reader: false,
   blocked: false,
   formFor: null,
   session: 0,

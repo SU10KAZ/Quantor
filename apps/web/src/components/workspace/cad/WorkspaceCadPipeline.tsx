@@ -30,14 +30,10 @@ export const PIPELINE_PANEL_CONSTRUCTIONS = 'constructions';
 export const PIPELINE_PANEL_MEP = 'mep';
 
 /**
- * Доступные переходы из обработки листа, включая инструменты документа без готового DXF. «Трассы»
- * живут в режиме «Правка»: без права на неё туда не ведём.
+ * Доступные переходы из обработки листа, включая инструменты документа без готового DXF.
  */
-export const openablePanels = (
-  { side, left }: Pick<IWorkspaceCad, 'side' | 'left'>,
-  canEdit: boolean,
-): string[] => [
-  ...(canEdit && side.view?.mep ? [PIPELINE_PANEL_MEP] : []),
+export const openablePanels = ({ side, left }: Pick<IWorkspaceCad, 'side' | 'left'>): string[] => [
+  ...(side.view?.mep ? [PIPELINE_PANEL_MEP] : []),
   ...(side.view && side.constructions ? [PIPELINE_PANEL_CONSTRUCTIONS] : []),
   ...(side.style ? ['style'] : []),
   ...(left ? ['jobs'] : []),

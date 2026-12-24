@@ -183,8 +183,9 @@ export const useWorkspaceCadZones = ({
   const zoneList = list.data ?? NO_ZONES;
   const input = { kind, apartmentNo, doorHeight };
   const problem = zoneInputProblem(input);
-  const drawDisabledReason =
-    pageSize === null
+  const drawDisabledReason = !editing
+    ? 'Рисовать зоны может только роль с правом загрузки документов.'
+    : pageSize === null
       ? 'Рисование станет доступно, когда загрузится страница PDF.'
       : remarksCapturing
         ? 'Сначала закончите отметку участка в разделе «Замечания».'

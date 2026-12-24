@@ -441,15 +441,20 @@ describe('режим «Правка» листа CAD', () => {
     expect(openTabName()).toBe('Трассы');
   });
 
-  it('роль без права на правку: ни «Правка», ни «Править», ссылка ведёт на проверку', async () => {
+  it('роль без права на правку: режима нет, зоны и трассы смотрят в проверке', async () => {
     mocks.permissions = [];
     const { rerender } = render(<Harness sideParam="zones" chosen={construction({ id: 'a' })} />);
     expect(noButton('Правка')).toBeNull();
     expect(noButton('Готово')).toBeNull();
     expect(noButton('Править')).toBeNull();
-    expect(tabs()).toEqual(REVIEW_TABS);
+    expect(new Set(tabs())).toEqual(new Set([...REVIEW_TABS, 'Зоны', 'Трассы']));
+    expect(openTabName()).toBe('Зоны');
     fireEvent.click(button('окно: трассы'));
-    expect(tabs()).toEqual(REVIEW_TABS);
+    expect(openTabName()).toBe('Трассы');
+    fireEvent.click(screen.getByRole('tab', { name: 'Слои' }));
+    expect(openTabName()).toBe('Слои');
+    fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
+    expect(openTabName()).toBe('Зоны');
     // Сеанс дочитан: право есть - ссылка срабатывает.
     mocks.permissions = ['document.upload'];
     act(() => rerender(<Harness sideParam="zones" chosen={construction({ id: 'a' })} />));

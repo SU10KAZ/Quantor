@@ -25,6 +25,10 @@ import type { IWorkspaceCadSideEdit } from './WorkspaceCadSide';
 /** Право, которого сервер требует от всех операций правки: зоны, параметры, пересчёт, трассы, одобрение. */
 export const CAD_EDIT_PERMISSION = 'document.upload';
 
+/** Раздел действующего режима; без права на правку ссылка `?side=zones` открывает зоны в проверке. */
+const openedTab = (state: ICadModeState, editing: boolean, allowed: boolean): string | null =>
+  state.tabs[editing ? 'edit' : 'review'] ?? (allowed ? null : state.tabs.edit);
+
 export interface ICadSideMode {
   readonly state: ICadModeState;
   readonly setState: (update: (state: ICadModeState) => ICadModeState) => void;
@@ -50,7 +54,7 @@ export const useCadSideMode = (sideParam: string | null): ICadSideMode => {
   }
   const allowed = useHasPermission(CAD_EDIT_PERMISSION);
   const editing = state.editing && allowed;
-  return { state, setState, allowed, editing, sideTab: state.tabs[editing ? 'edit' : 'review'] };
+  return { state, setState, allowed, editing, sideTab: openedTab(state, editing, allowed) };
 };
 
 interface IControlsInput {
@@ -121,7 +125,11 @@ export const useCadEditControls = ({
   };
 
   const onSideTabChange = (id: string) =>
-    setState((current) => openTab(current, id, editing ? 'edit' : 'review'));
+    setState((current) =>
+      allowed
+        ? openTab(current, id, editing ? 'edit' : 'review')
+        : { ...current, tabs: { ...current.tabs, review: id } },
+    );
 
   return {
     editing,
@@ -139,17 +147,17 @@ export const useCadEditControls = ({
     side: {
       editing,
       available,
+      reader: !allowed,
       blocked: block !== null,
       formFor: state.formFor,
       session: state.session,
       drafts,
       onEditConstruction: (id) => enter('constructions', id),
     },
-    sideTab: state.tabs[editing ? 'edit' : 'review'],
+    sideTab: openedTab(state, editing, allowed),
     onSideTabChange,
     openPanel: (id) => {
-      const owner = tabOwner(id);
-      if (owner === 'edit' && !allowed) return;
+      const owner = allowed ? tabOwner(id) : null;
       if (owner === 'edit' && !state.editing) enter(id);
       else if (owner === 'review' && state.editing) requestLeave(id);
       else onSideTabChange(id);

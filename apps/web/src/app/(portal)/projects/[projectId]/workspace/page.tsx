@@ -821,7 +821,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   pipeline={pipeline}
                   cadOn={cadOn}
                   convert={cad.side.convert}
-                  openablePanels={openablePanels(cad, cadMode.allowed)}
+                  openablePanels={openablePanels(cad)}
                   onOpenPanel={editControls.openPanel}
                   monolith={cad.side.monolith?.sheet ?? null}
                 />
