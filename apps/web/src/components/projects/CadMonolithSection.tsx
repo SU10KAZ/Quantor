@@ -1,13 +1,10 @@
 'use client';
 
-import type {
-  CadMonolithJobRead,
-  CadMonolithSheetMasksRead,
-  CadMonolithSheetRead,
-} from '@quantor/api-client';
+import type { CadMonolithSheetMasksRead, CadMonolithSheetRead } from '@quantor/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
+import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
 import { Button, cx, Skeleton, StatusBadge, type BadgeTone } from '@/components/ui';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
 import { MONOLITH_LAYERS, OPENING_REVIEW_LAYER } from '@/lib/cad/monolith-painter';
@@ -19,10 +16,8 @@ import {
 } from '@/lib/cad/stair-captions';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import {
-  isMonolithJobActive,
   useCadMonolithSheetMasks,
   useCadMonolithSheets,
-  useCreateCadMonolithJob,
   useUpdateCadMonolithSheet,
 } from '@/lib/cad/monolith-queries';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
@@ -598,95 +593,6 @@ export const CadMonolithMaskPreview: FC<ICadMonolithMaskPreviewProps> = ({
   );
 };
 
-const monolithJobStatusBadge = (
-  status: string,
-): { readonly label: string; readonly tone: BadgeTone } | null => {
-  switch (status) {
-    case 'queued':
-      return { label: 'В очереди', tone: 'neutral' };
-    case 'running':
-      return { label: 'Выполняется', tone: 'accent' };
-    case 'failed':
-      return { label: 'Ошибка', tone: 'danger' };
-    default:
-      return null;
-  }
-};
-
-export interface ICadMonolithJobControlsProps {
-  readonly projectId: string;
-  readonly revisionId: string;
-  readonly hasSheets: boolean;
-  readonly latestJob: CadMonolithJobRead | null | undefined;
-  readonly label?: string;
-  readonly className?: string;
-}
-
-/**
- * Кнопка запуска/перезапуска распознавания монолита КР и компактный статус `latest_job`.
- */
-export const CadMonolithJobControls: FC<ICadMonolithJobControlsProps> = ({
-  projectId,
-  revisionId,
-  hasSheets,
-  latestJob,
-  label,
-  className,
-}) => {
-  const createJobMutation = useCreateCadMonolithJob(projectId, revisionId);
-  const active = isMonolithJobActive(latestJob?.status);
-  if (
-    latestJob?.stage_mode === 'mask_snapshot' ||
-    (latestJob?.stage_mode === 'auto_masks' && (hasSheets || latestJob.status === 'succeeded'))
-  )
-    return null;
-  const statusBadge = latestJob ? monolithJobStatusBadge(latestJob.status) : null;
-  const failedMessage =
-    latestJob?.status === 'failed' && latestJob.error_message ? latestJob.error_message : null;
-
-  return (
-    <div className={cx('flex flex-col gap-[var(--s-2)]', className)}>
-      <div className="flex flex-wrap items-center justify-between gap-[var(--s-2)]">
-        <div className="flex flex-wrap items-center gap-[var(--s-2)]">
-          {label && <span className="text-xs font-medium text-text">{label}</span>}
-          {statusBadge && <StatusBadge tone={statusBadge.tone}>{statusBadge.label}</StatusBadge>}
-        </div>
-        <Button
-          type="button"
-          variant={hasSheets ? 'default' : 'primary'}
-          compact
-          disabled={active || createJobMutation.isPending}
-          onClick={() =>
-            createJobMutation.mutate(hasSheets ? { force: true } : { stage_mode: 'auto_masks' })
-          }
-        >
-          {hasSheets ? 'Перезапустить монолит КР' : 'Распознать планы КР и построить 3D'}
-        </Button>
-      </div>
-      {!hasSheets && (
-        <p className="text-xs text-muted">
-          По исходному PDF: поиск планов, масштаба и осей, настройка шаблона, маски и 3D листов.
-          Высоты на схеме условные. Проверьте результат перед расчётом.
-        </p>
-      )}
-      {failedMessage && (
-        <p role="alert" className="m-0 text-xs text-danger [overflow-wrap:anywhere]">
-          {failedMessage}
-        </p>
-      )}
-      {createJobMutation.isError && (
-        <p role="alert" className="m-0 text-xs text-danger [overflow-wrap:anywhere]">
-          Не удалось запустить монолит КР:{' '}
-          {errorMessage(
-            extractCode(createJobMutation.error),
-            extractMessage(createJobMutation.error),
-          )}
-        </p>
-      )}
-    </div>
-  );
-};
-
 /**
  * Секция полистовых статусов конструктива КР (монолит) и Canvas2D-предпросмотра масок.
  * Если по ревизии нет данных монолита и нет задания `latest_job` (или запрос вернул ошибку),
@@ -763,13 +669,7 @@ export const CadMonolithSection: FC<ICadMonolithSectionProps> = ({ projectId, re
         </div>
       </div>
 
-      <CadMonolithJobControls
-        projectId={projectId}
-        revisionId={revisionId}
-        hasSheets={summary.total_sheets > 0}
-        latestJob={latestJob}
-        className="mb-[var(--s-3)]"
-      />
+      <MonolithLaunch projectId={projectId} revisionId={revisionId} className="mb-[var(--s-3)]" />
 
       <CadMonolithStagesBar
         projectId={projectId}

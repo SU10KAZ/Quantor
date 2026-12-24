@@ -208,6 +208,14 @@ class MonolithTotalFile(BaseModel):
     area_m2: float | None = None
 
 
+class MonolithMarkGrid(BaseModel):
+    """Сетка по маркам осей: подписи марок, у которых не нашлось своей линии."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    loose_marks: list[str] = Field(default_factory=list)
+
+
 class MonolithRegionCandidateFile(BaseModel):
     """Сетка одного вида в исходных PDF pt. Не подтверждает масштаб листа."""
 
@@ -221,6 +229,9 @@ class MonolithRegionCandidateFile(BaseModel):
     reason: str | None = None
     line_confirmed_marks: list[str] = Field(default_factory=list)
     marker_warnings: list[str] = Field(default_factory=list)
+    # Только чтение для заметок листа: дамп страницы и его SHA у старых листов не меняются.
+    multi_building: bool = Field(default=False, exclude=True)
+    mark_grid: MonolithMarkGrid | None = Field(default=None, exclude=True)
 
 
 class MonolithSlabFrame(BaseModel):
@@ -472,11 +483,13 @@ class MonolithRasterStair(BaseModel):
 
 
 class MonolithViewProfile(BaseModel):
-    """Из профиля вида читается только признак неполного списка спорных участков."""
+    """Из профиля вида читаются только признаки для заметок листа."""
 
     model_config = ConfigDict(extra="ignore")
 
     review_truncated: bool = False
+    capital_note: str | None = None
+    mixed_hatch_step: bool = False
 
 
 class MonolithDiagnosticsFile(BaseModel):
@@ -487,6 +500,8 @@ class MonolithDiagnosticsFile(BaseModel):
     page_size_pt: list[float] = Field(default_factory=list)
     rotation: int = 0
     line_warning: str | None = None
+    # Только чтение: на листе две группы шагов штриховки, редкая отдана на проверку.
+    mixed_hatch_step: bool = Field(default=False, exclude=True)
     view_fallback: str | None = None
     # Повторная проверка защищённого листа отклонила масштаб: маска оставлена прежней.
     protected_scale_rejection: str | None = Field(
@@ -719,6 +734,17 @@ class CadMonolithRevisionRead(BaseModel):
     published_job_id: UUID | None = None
     active_profile: CadMonolithProfileSummaryRead | None = None
     pipeline_stages: CadMonolithPipelineStagesRead | None = None
+    published_stage_mode: str | None = None
+    edited_sheets: int = Field(
+        default=0, description="Листы, где меняли замечания, рамки или статус проверки"
+    )
+    generator_version: str | None = Field(
+        default=None, description="Версия движка действующей публикации; null — неизвестна"
+    )
+    current_generator_version: str | None = Field(
+        default=None, description="Закреплённая версия движка для нового запуска"
+    )
+    masks_built_at: datetime | None = None
 
 
 class CadMonolithAxesRead(BaseModel):
@@ -774,6 +800,13 @@ class CadMonolithSheetMasksRead(BaseModel):
     axis_spans: list[CadMonolithAxisSpan] = Field(default_factory=list, max_length=512)
     depth_groups: list[MonolithDepthGroup] = Field(default_factory=list)
     depth_conflict: bool | None = None
+    generator_version: str | None = Field(
+        default=None, description="Версия движка, построившая эти контуры; null — неизвестна"
+    )
+    current_generator_version: str | None = Field(
+        default=None, description="Закреплённая версия движка для нового запуска"
+    )
+    masks_built_at: datetime | None = None
 
 
 class CadMonolithSheetUpdate(BaseModel):

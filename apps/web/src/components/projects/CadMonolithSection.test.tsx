@@ -6,7 +6,7 @@ import type {
   CadMonolithSheetRead,
 } from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +25,8 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   updateCadMonolithSheet: mocks.updateSheet,
   createCadMonolithJob: mocks.createJob,
 }));
+
+vi.mock('@/lib/session', () => ({ useHasPermission: () => true }));
 
 import {
   CadMonolithMaskPreview,
@@ -79,6 +81,7 @@ const makeRevision = (
   approved_count: sheets.filter((s) => s.mask_status === 'approved').length,
   failed_count: sheets.filter((s) => s.mask_status === 'failed').length,
   latest_job: null,
+  current_generator_version: 'cad_monolith.v0.20',
   sheets,
   ...overrides,
 });
@@ -416,9 +419,11 @@ describe('секция конструктива КР (CadMonolithSection)', () =
 
     const { unmount } = renderWithQuery(<CadMonolithSection projectId="p-1" revisionId="rev-1" />);
 
-    const restartBtn = await screen.findByRole('button', { name: 'Перезапустить монолит КР' });
+    const restartBtn = await screen.findByRole('button', { name: 'Построить заново' });
     expect(restartBtn).toBeEnabled();
     await user.click(restartBtn);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Построить заново' }));
     await waitFor(() => expect(mocks.createJob).toHaveBeenCalledTimes(1));
     expect(mocks.createJob).toHaveBeenCalledWith({
       throwOnError: true,
@@ -434,10 +439,8 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     const runningRender = renderWithQuery(
       <CadMonolithSection projectId="p-1" revisionId="rev-1" />,
     );
-    expect(await screen.findByText('Выполняется')).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Распознать планы КР и построить 3D' }),
-    ).toBeDisabled();
+    expect(await screen.findByText('Идёт построение')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Построить маски КР' })).toBeDisabled();
     runningRender.unmount();
 
     // Ошибка latest_job показывает текст error_message и позволяет повторный запуск.
@@ -451,8 +454,8 @@ describe('секция конструктива КР (CadMonolithSection)', () =
       }),
     });
     renderWithQuery(<CadMonolithSection projectId="p-1" revisionId="rev-1" />);
-    expect(await screen.findByText('Не удалось прочитать PDF ревизии')).toBeInTheDocument();
-    const startBtn = screen.getByRole('button', { name: 'Распознать планы КР и построить 3D' });
+    expect(await screen.findByText('Ошибка: Не удалось прочитать PDF ревизии')).toBeInTheDocument();
+    const startBtn = screen.getByRole('button', { name: 'Построить маски КР' });
     expect(startBtn).toBeEnabled();
     await user.click(startBtn);
     await waitFor(() => expect(mocks.createJob).toHaveBeenCalledTimes(1));
@@ -473,10 +476,11 @@ describe('секция конструктива КР (CadMonolithSection)', () =
     });
     mocks.createJob.mockResolvedValue({ data: makeJob({ status: 'queued' }) });
     renderWithQuery(<CadMonolithSection projectId="p-1" revisionId="rev-1" />);
-    const retry = await screen.findByRole('button', { name: 'Повторить поиск пропущенных планов' });
-    expect(screen.getByText(/Сохранён предыдущий результат/)).toBeInTheDocument();
-    expect(screen.queryByText('Перезапустить монолит КР')).not.toBeInTheDocument();
+    const retry = await screen.findByRole('button', { name: 'Построить заново' });
+    expect(screen.getByText(/Показаны прежние маски/)).toBeInTheDocument();
     await user.click(retry);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Построить заново' }));
     await waitFor(() =>
       expect(mocks.createJob).toHaveBeenCalledWith(
         expect.objectContaining({

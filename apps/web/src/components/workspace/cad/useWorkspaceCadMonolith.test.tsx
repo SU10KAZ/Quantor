@@ -11,14 +11,52 @@ import { MaskAcceptance } from './MaskAcceptance';
 import { MaskFramePopover } from './MaskFramePopover';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 
-const api = vi.hoisted(() => ({ sheets: vi.fn(), masks: vi.fn(), update: vi.fn() }));
+const api = vi.hoisted(() => ({
+  volumes: vi.fn(),
+  sheets: vi.fn(),
+  masks: vi.fn(),
+  update: vi.fn(),
+}));
 vi.mock('@quantor/api-client', () => ({
   readCadFrameReview: async () => ({ data: { status: 'idle', entries: [], holds: [] } }),
   readCadMonolithSheets: api.sheets,
   readCadMonolithSheetMasks: api.masks,
   updateCadMonolithSheet: api.update,
   createCadMonolithJob: vi.fn(),
+  listCadMonolithVolumes: api.volumes,
 }));
+
+it('необработанный том КР отличает от прочих документов по реестру томов', async () => {
+  api.sheets.mockResolvedValue({ data: { revision_id: 'r', sheets: [], latest_job: null } });
+  const open = () => {
+    const client = new QueryClient();
+    return renderHook(
+      () =>
+        useWorkspaceCadMonolith({
+          projectId: 'pr',
+          revisionId: 'r',
+          pageIndex: 0,
+          load: true,
+          onOpenPage: vi.fn(),
+          onFit: vi.fn(),
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    ).result;
+  };
+  api.volumes.mockResolvedValue({ data: [{ revision_id: 'r', suggested: true }] });
+  const kr = open();
+  await waitFor(() => expect(kr.current.volume).toEqual({ projectId: 'pr', revisionId: 'r' }));
+  expect(kr.current.side).toBeNull();
+  api.volumes.mockClear();
+  api.volumes.mockResolvedValue({ data: [{ revision_id: 'r', suggested: false }] });
+  const other = open();
+  await waitFor(() => expect(api.volumes).toHaveBeenCalled());
+  expect(other.current.volume).toBeNull();
+});
 
 it('сравнивает локальную кромку только в исходной рамке и снимает вариант при смене листа или вводе', async () => {
   const client = new QueryClient();

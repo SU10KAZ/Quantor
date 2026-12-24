@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,44 @@ async def test_scope_and_manual_run(
         for _ in range(2):
             assert (await api.post(url, json=body)).json()["status"] == "queued"
         assert len(list(await db_session.scalars(select(Job)))) == 2
+
+
+async def test_replaced_volume_hides_previous_outline(
+    db_session: AsyncSession, fake_storage: FakeObjectStorage, build_api: Callable[..., AsyncClient]
+) -> None:
+    """После замены тома вариант обводки прежних контуров не показывается и не запускается."""
+    url, old, sheet = await setup_sheet(db_session, fake_storage)
+    url += "/frame-review"
+    sheet.review_frames = [
+        {"snapshot_id": str(old.id), "comment": "Обводка", "bbox_norm": [0, 0, 1, 1]}
+    ]
+    await db_session.commit()
+    await db_session.refresh(sheet)
+    body = {"snapshot_id": str(old.id), "expected_updated_at": sheet.updated_at.isoformat()}
+    async with build_api(make_context(), settings=FLAG_ON) as api:
+        assert (await api.post(url, json=body)).json()["status"] == "queued"
+        new = Job(
+            id=uuid.uuid4(),
+            project_id=old.project_id,
+            workspace_id=old.workspace_id,
+            job_type=JobType.CAD_MONOLITH,
+            status=JobStatus.SUCCEEDED,
+            attempt=1,
+            created_at=old.created_at + timedelta(minutes=1),
+            payload={**old.payload, "previous_job_id": str(old.id), "replace_masks": True},
+        )
+        db_session.add(new)
+        sheet.polygons_storage_key = cad_monolith.masks_storage_key(
+            DEV_WORKSPACE_ID, sheet.project_id, sheet.revision_id, new.id, 1, 1
+        )
+        await db_session.commit()
+        await fake_storage.put_bytes(
+            sheet.polygons_storage_key, MASK, content_type="application/json"
+        )
+        await db_session.refresh(sheet)
+        assert (await api.get(url)).json()["status"] == "unavailable"
+        body["expected_updated_at"] = sheet.updated_at.isoformat()
+        assert (await api.post(url, json=body)).is_error
 
 
 @pytest.mark.parametrize(

@@ -18,8 +18,33 @@ const stairChecks = new Map([
   ['overlap', 'Проверьте пересечение площадки со стенами и колоннами'],
 ]);
 
+const engineReasons = new Map<string, [ReviewPriority, string]>([
+  ['opening_mark', [1, 'Ниша со знаком проёма · отверстие или стена']],
+  ['unhatched_gap', [1, 'Полоса без штриховки между стенами']],
+  ['unhatched_strip', [1, 'Полоса без штриховки · балка или стена']],
+  ['sparse_hatch', [1, 'Редкая штриховка · стена или плита']],
+  ['edge_cut', [1, 'Контур обрезан краем плана']],
+  ['pit_or_opening', [3, 'Приямок или отверстие']],
+  ['opening_unconfirmed', [3, 'Знак проёма без подтверждения · вырез не сделан']],
+  ['underlay_edge', [4, 'Край плиты взят с подложки']],
+  ['key_plan', [4, 'Контур на компоновочной схеме']],
+  ['capital_frame_not_found', [2, 'Капитель: рамка не найдена']],
+  ['capital_dimension_mismatch', [2, 'Капитель: размер не сошёлся с рамкой']],
+  ['capital_no_dimension', [2, 'Капитель: нет размера']],
+  ['capital_double_frame', [2, 'Капитель: двойная рамка']],
+  ['capital_label_conflict', [2, 'Капитель: разные подписи у одной рамки']],
+  ['capital_no_units', [2, 'Капитель: в подписи нет единиц']],
+  ['capital_outside_slab', [2, 'Капитель: рамка вне плиты']],
+  ['capital_slab_thickness_unknown', [2, 'Капитель: толщина плиты не прочитана']],
+  ['capital_geometry_error', [2, 'Капитель: негодная рамка']],
+  ['capital_not_thicker', [2, 'Капитель не толще плиты']],
+  ['capital_frame_overlap', [2, 'Капитель: рамки пересекаются']],
+]);
+
 function cause(el: Element): [ReviewPriority, string] {
   const d = el.details;
+  const known = typeof d?.reason === 'string' && engineReasons.get(d.reason);
+  if (known) return known;
   if (maskLayer(el) === 'vertical_review') return [0, 'Возможная вертикаль за сеткой осей'];
   if (d?.reason === 'outside_grid') return [0, 'За границей сетки'];
   if (d?.dimension_conflict === true) return [2, 'Грань совпала с размерной линией'];
