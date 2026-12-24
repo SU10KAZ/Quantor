@@ -24,7 +24,6 @@ import asyncio
 import bisect
 import contextlib
 import dataclasses
-import functools
 import math
 import re
 import statistics
@@ -623,24 +622,10 @@ def _resolve_overviews(
     items: Sequence[b3d.BuiltFloor],
     aligned: Sequence[CadBuilding3dFloorRead],
     superseded: dict[int, int],
-    pins: Sequence[SitePin],
-    grid_version: int | None,
 ) -> tuple[dict[int, int], dict[int, cad_building3d_overviews.Overview]]:
     """Общие планы этажей и дубли после них: часть, вернувшаяся вместо общего плана, - не дубль."""
 
-    @functools.cache
-    def placed() -> tuple[list[CadBuilding3dFloorRead], frozenset[str]]:
-        # Место на объекте нужно, только когда часть и общий план - в разных группах без общих осей.
-        placements = b3d.place_site_report(items, aligned, pins).placements
-        floors = list(aligned)
-        if grid_version is not None:
-            placements, floors = cad_building3d_grid.place_and_align_by_grid(
-                items, aligned, placements, grid_version
-            )
-        groups = frozenset(k for k, p in placements.items() if p.placement != "none")
-        return b3d.apply_placements(floors, placements), groups
-
-    overviews = cad_building3d_overviews.find_overviews(items, aligned, superseded, placed)
+    overviews = cad_building3d_overviews.find_overviews(items, aligned, superseded)
     returned = {i for o in overviews.values() if not o.forced for i in o.parts if i in superseded}
     if not returned:
         return superseded, overviews
@@ -668,7 +653,7 @@ def build_stack(
     superseded = find_superseded(items, aligned)
     overviews: dict[int, cad_building3d_overviews.Overview] = {}
     if any(cad_building3d_overviews.is_part(item) for item in items):
-        superseded, overviews = _resolve_overviews(items, aligned, superseded, pins, grid_version)
+        superseded, overviews = _resolve_overviews(items, aligned, superseded)
         for i, overview in overviews.items():
             items[i] = cad_building3d_overviews.reduced(items[i], overview.excluded)
     covered = {i for i, overview in overviews.items() if overview.covered}
@@ -1125,7 +1110,7 @@ async def build_building3d(
                 else cad_building3d_grid.floor_fit(item.axes, reference.axes),
                 item.coord_axes,
                 plan=cad_building3d_overviews.plan_sheet(
-                    sheet, _sheet_floors(sheet, item), item.footprints
+                    sheet, _sheet_floors(sheet, item), item.footprints.unpack()
                 ),
             )
         )
@@ -1166,7 +1151,7 @@ async def build_building3d(
     empty = {
         (sheet.revision_id, sheet.page_index, sheet.view)
         for sheet, item in zip(sheets, loaded, strict=True)
-        if sheet.plan_parts and not item.footprints
+        if sheet.plan_parts and not item.footprints.items
     }
     reduced_sheets: list[CadBuilding3dReducedSheetRead] = []
     for index, overview in sorted(stack.overviews.items()):
@@ -1187,6 +1172,7 @@ async def build_building3d(
                         view=sheet.view,
                         label=sheet.label,
                         excluded_ids=sorted(overview.excluded),
+                        slab_left=dict(overview.slab_left),
                         message=message,
                     )
                 )

@@ -235,6 +235,8 @@ class CadBuilding3dReducedSheetRead(BaseModel):
     label: str
     # Конструкции, части плиты (`slab`, `slab-N`) и проёмы, которые с этого листа не складываются.
     excluded_ids: list[str]
+    # Части плиты, стоящие на листах-частях не целиком: адрес -> доля, которая складывается (0..1).
+    slab_left: dict[str, float] = Field(default_factory=dict)
     message: str
 
 

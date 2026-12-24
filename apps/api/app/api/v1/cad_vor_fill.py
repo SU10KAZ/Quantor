@@ -66,6 +66,7 @@ from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 STAMP_PATTERN: Final = r"^\d{8}T\d{6}Z$"
 OVERVIEW_NOTE: Final = "общий план: без конструкций, посчитанных на планах частей"
+SLAB_NOTE: Final = "общий план: плита учтена частью"
 
 router = APIRouter(tags=["cad-vor"])
 
@@ -182,8 +183,9 @@ class _Repeats:
     # Повторный план этажа и общий план, целиком стоящий на планах частей: причина пропуска.
     duplicates: dict[_ViewKey, str]
     covered: dict[_ViewKey, str]
-    # Общий план, от которого складывается остаток: адреса, посчитанные на планах частей.
-    reduced: dict[_ViewKey, frozenset[str]]
+    # Общий план, от которого складывается остаток: адреса, посчитанные на планах частей, и доли
+    # частей плиты, оставшиеся в расчёте.
+    reduced: dict[_ViewKey, tuple[frozenset[str], dict[str, float]]]
     warnings: list[str]
 
 
@@ -206,7 +208,10 @@ async def _repeated_plans(
         skipped("superseded"),
         skipped("covered_by_parts"),
         {
-            (sheet.revision_id, sheet.page_index, sheet.view): frozenset(sheet.excluded_ids)
+            (sheet.revision_id, sheet.page_index, sheet.view): (
+                frozenset(sheet.excluded_ids),
+                sheet.slab_left,
+            )
             for sheet in building.reduced_sheets
         },
         [w.message for w in building.warnings if w.code in cad_building3d_overviews.WARNING_CODES],
@@ -335,12 +340,18 @@ async def _collect(
                             )
                     collected.skipped.append(duplicate)
                     continue
-            excluded = repeats.reduced.get(view_key, frozenset())
-            result, _levels = await _totals(session, storage, sheet, walls, excluded=excluded)
+            excluded, slab_left = repeats.reduced.get(view_key, (frozenset(), {}))
+            result, _levels = await _totals(
+                session, storage, sheet, walls, excluded=excluded, slab_left=slab_left
+            )
             collected.typical_sheets += 1 if floors.count > 1 else 0
             if floors.conflict is not None:
                 collected.floor_conflicts.append(f"{ref.label}: {floors.conflict}")
-            notes = [floors.note, OVERVIEW_NOTE if excluded else None]
+            notes = [
+                floors.note,
+                OVERVIEW_NOTE if excluded else None,
+                SLAB_NOTE if slab_left else None,
+            ]
             note = "; ".join(text for text in notes if text) or None
             source = vor_fill.SheetSource(
                 ref.label, ref.job_id, ref.page_index, ref.view, note, floors.count
@@ -356,7 +367,7 @@ async def _collect(
             collected.mop_zones += len(mop)
             if not mop:
                 continue
-            if excluded:
+            if view_key in repeats.reduced:
                 collected.overview_warnings.append(
                     f"{ref.label}: зоны МОП общего плана этажа ({len(mop)}) складываются целиком - "
                     "проверьте, что их нет на планах частей."

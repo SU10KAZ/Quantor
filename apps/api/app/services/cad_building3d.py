@@ -34,7 +34,7 @@ import statistics
 import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import ValidationError
@@ -73,7 +73,7 @@ from app.services import documents as documents_service
 from app.services.cad_constructions import EffectiveLevels, ProjectSlab, effective_levels
 from app.services.cad_facade_windows import SheetLevel
 from app.services.cad_floor_title import floors_text, format_floor_title
-from app.services.cad_plan_parts import Footprint, PlanSheet, footprints
+from app.services.cad_plan_parts import PackedFootprints, PlanSheet, footprints, pack
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
 from app.services.document_sections import SectionId, document_section
@@ -3500,7 +3500,7 @@ class _SheetFloor:
     # Оси с идентификаторами для координации ИИ (по кадру вида; нет кадра - пусто).
     coord_axes: tuple[CoordAxis, ...] = ()
     # Отпечатки конструкций (только у листа с `SheetRef.plan_parts`).
-    footprints: tuple[Footprint, ...] = ()
+    footprints: PackedFootprints = field(default_factory=PackedFootprints)
 
 
 # Ключ - всё, от чего зависит этаж листа: адрес и подпись листа, ключи артефактов (неизменны в
@@ -3662,10 +3662,10 @@ def _sheet_floor(
     if windows is not None and decisions is not None:
         # Не менять состав входа сопоставления фасадов: пропускаем проёмы при построении.
         windows = dataclasses.replace(windows, skipped_openings=decisions.skipped_openings)
-    prints = footprints(document, extras) if sheet.plan_parts else ()
+    prints = pack(footprints(document, extras)) if sheet.plan_parts else PackedFootprints()
     cost = (
         1
-        + sum(len(ring) for item in prints for ring in item.rings)
+        + prints.cost
         + (0 if windows is None else windows.points)
         + sum(len(ring) for ring in cores)
         + len(floor.outline)

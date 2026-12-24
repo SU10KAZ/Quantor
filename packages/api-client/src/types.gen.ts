@@ -2115,6 +2115,12 @@ export type CadBuilding3dReducedSheetRead = {
      */
     revision_id: string;
     /**
+     * Slab Left
+     */
+    slab_left?: {
+        [key: string]: number;
+    };
+    /**
      * View
      */
     view: number;

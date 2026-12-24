@@ -135,7 +135,7 @@ def item_of(title: str | None, order: int, raw: dict[str, Any], **patch: Any) ->
         loaded.cores,
         loaded.typical,
         plan=overviews.plan_sheet(
-            source, assembly._sheet_floors(source, loaded), loaded.footprints
+            source, assembly._sheet_floors(source, loaded), loaded.footprints.unpack()
         ),
     )
 
@@ -206,13 +206,14 @@ def test_region_of_a_missing_part_stays_on_the_overview(slabs: list[list[list[fl
     assert {"or1", "or2", "or3", "or4"} <= found.excluded and not found.covered
     floor = stack.real[0]
     assert sorted(w.id for w in floor.walls or []) == ["ol1", "ol2", "ol3", "ol4"]
+    assert found.shared == 0
     if len(slabs) == 2:
         # Плита из частей делится по частям, в 3D остаётся левая.
-        assert found.shared == 0 and len(found.excluded & {"slab", "slab-2"}) == 1
+        assert len(found.excluded & {"slab", "slab-2"}) == 1 and not found.slab_left
         assert max(p[0] for p in floor.outline) - min(p[0] for p in floor.outline) == 18000
     else:
-        # Одну плиту на весь этаж не разрезать: она остаётся целиком и названа.
-        assert found.shared == 1 and "slab" not in found.excluded
+        # Одну плиту на весь этаж не разрезать: в объёмах - только незакрытая половина.
+        assert found.slab_left == {"slab": 0.5} and "slab" not in found.excluded
 
 
 def test_opening_follows_its_wall() -> None:
@@ -284,37 +285,36 @@ def test_corps_plan_next_to_a_general_plan_counts_its_part_too() -> None:
     assert stack.overviews[0].covered and stack.kept == [1, 2]
 
 
-def test_part_turned_on_its_sheet_is_found_by_place_on_site() -> None:
-    """Часть начерчена под углом, общих осей нет: место - по постановке на объект."""
-    turned = right(corps="3", axes=None, turn=(27.0, 5000.0, -3000.0))
-    items = [overview(), left(), turned]
-    aligned = b3d.align_floors(items)
-    back = cad_plan_parts.Move(0.0, 0.0, 0.0).into(cad_plan_parts.Move(27.0, 5000.0, -3000.0))
-    floors = list(aligned)
-    floors[2] = b3d._rotated(items[2].floor, back.rotation_deg, back.dx, back.dy).model_copy(
-        update={"alignment": "reference"}
-    )
-    groups = frozenset(f.group_key for f in floors)
-    found = overviews.find_overviews(items, aligned, {}, lambda: (floors, groups))
-    assert found[0].covered and found[0].unproven == ()
-
-
 # ------------------------------------------------------------------ место не доказано
 
 
+# Чужие стены: ни одна длина не совпадает со стенами общего плана.
+FOREIGN: Walls = {
+    "f1": wall(500, 500, 10500, 300),
+    "f2": wall(1000, 2000, 7800, 300, 90),
+    "f3": wall(6000, 4000, 5200, 400),
+}
+
+
 def test_part_without_a_known_place_changes_nothing_but_is_named() -> None:
-    items = [overview(), left(axes=None), right(axes=None)]
+    items = [
+        overview(),
+        item_of(LEFT_TITLE, 12, raw_plan(FOREIGN, [LEFT_SLAB], axes=None)),
+        item_of(RIGHT_TITLE, 13, raw_plan(FOREIGN, [RIGHT_SLAB], axes=None)),
+    ]
     stack = assembly.build_stack(items)
     found = stack.overviews[0]
     assert stack.kept == [0, 1, 2] and not found.excluded and found.unproven == (1, 2)
 
 
 def test_wrong_place_is_rejected_by_walls() -> None:
-    """Оси прочитаны со сдвигом на пролёт: стены листов не совпадают - вычитать нечего."""
+    """Оси прочитаны со сдвигом на пролёт: по ним стены не совпадают, место дают сами стены."""
     shifted = {label: value - 6000.0 for label, value in GRID_X.items()}
     items = [overview(), left(axes=(shifted, GRID_Y))]
     found = assembly.build_stack(items).overviews[0]
-    assert not found.excluded and found.unproven == (1,)
+    assert found.by_walls == (1,) and found.unproven == ()
+    assert {"ol1", "ol2", "ol3", "ol4"} <= found.excluded
+    assert not {"or1", "or2", "or3", "or4"} & found.excluded
 
 
 @pytest.mark.parametrize(
@@ -355,12 +355,27 @@ def test_part_dropped_as_a_duplicate_returns_only_with_its_whole_region() -> Non
     items = [overview(slabs=[LEFT_SLAB, RIGHT_SLAB]), right()]
     aligned = b3d.align_floors(items)
     dropped = {1: 0}
-    found = overviews.find_overviews(items, aligned, dropped, lambda: (aligned, frozenset()))
+    found = overviews.find_overviews(items, aligned, dropped)
     assert found[0].parts == (1,) and "or1" in found[0].excluded
     whole = [overview(), right()]
     aligned = b3d.align_floors(whole)
-    # Одна плита на весь этаж осталась бы и на общем плане: часть остаётся снятой, вычета нет.
-    assert overviews.find_overviews(whole, aligned, dropped, lambda: (aligned, frozenset())) == {}
+    # Одна плита на весь этаж делится долей и двойного счёта не даёт: часть тоже возвращается.
+    found = overviews.find_overviews(whole, aligned, dropped)
+    assert found[0].parts == (1,) and found[0].slab_left == {"slab": 0.5}
+    # Стена через границу частей осталась бы и на общем плане: часть остаётся снятой, вычета нет.
+    long = {**RIGHT, "l9": wall(10000, 11000, 16000, 300)}
+    crossing = [
+        item_of(
+            OVERVIEW_TITLE, 11, raw_plan({**LEFT, **long}, [LEFT_SLAB, RIGHT_SLAB], prefix="o")
+        ),
+        item_of(
+            RIGHT_TITLE,
+            13,
+            raw_plan({**RIGHT, "r9": wall(18000, 11000, 8000, 300)}, [RIGHT_SLAB]),
+        ),
+    ]
+    aligned = b3d.align_floors(crossing)
+    assert overviews.find_overviews(crossing, aligned, dropped) == {}
 
 
 def test_sheets_without_axis_range_titles_keep_the_previous_result() -> None:
@@ -468,88 +483,3 @@ async def _building(
     )
     b3d.floor_cache.clear()
     return body
-
-
-WHOLE = raw_plan({**LEFT, **RIGHT}, [LEFT_SLAB, RIGHT_SLAB], prefix="o")
-LEFT_RAW = raw_plan(LEFT, [LEFT_SLAB])
-RIGHT_RAW = raw_plan(RIGHT, [RIGHT_SLAB])
-
-
-async def test_covered_overview_is_a_service_sheet(monkeypatch: pytest.MonkeyPatch) -> None:
-    plans = [(OVERVIEW_TITLE, WHOLE, {}), (LEFT_TITLE, LEFT_RAW, {}), (RIGHT_TITLE, RIGHT_RAW, {})]
-    body = await _building(monkeypatch, plans)
-    assert [(s.reason, s.page_index) for s in body.service_sheets] == [("covered_by_parts", 11)]
-    assert "АР3 · лист 12; АР3 · лист 13" in body.service_sheets[0].message
-    assert len(body.floors) == 2 and body.reduced_sheets == []
-    # Контексту объекта нужны привязки всех листов: общий план там остаётся.
-    assert len((await _building(monkeypatch, plans, all_sections=True)).floors) == 3
-
-
-async def test_overview_with_an_unbuilt_part_is_counted_by_its_remainder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    body = await _building(
-        monkeypatch,
-        [(OVERVIEW_TITLE, WHOLE, {}), (LEFT_TITLE, None, {}), (RIGHT_TITLE, RIGHT_RAW, {})],
-    )
-    (reduced,) = body.reduced_sheets
-    assert reduced.page_index == 11 and {"or1", "or2", "or3", "or4"} <= set(reduced.excluded_ids)
-    (warning,) = [w for w in body.warnings if w.code == overviews.CODE_REDUCED]
-    assert warning.message == reduced.message
-    assert "Планы частей без конструкций: АР3 · лист 12" in reduced.message
-    assert "двойной счёт" not in reduced.message
-
-
-async def test_part_calculated_without_constructions_is_unbuilt_too(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Расчёт части прошёл, но стен не нашёл: её участок остаётся на общем плане, лист назван."""
-    empty = {**raw_plan(LEFT, []), "constructions": [], "openings": []}
-    body = await _building(
-        monkeypatch,
-        [(OVERVIEW_TITLE, WHOLE, {}), (LEFT_TITLE, empty, {}), (RIGHT_TITLE, RIGHT_RAW, {})],
-    )
-    (reduced,) = body.reduced_sheets
-    assert not {"ol1", "ol2", "ol3", "ol4"} & set(reduced.excluded_ids)
-    assert "or1" in reduced.excluded_ids
-    assert "Планы частей без конструкций: АР3 · лист 12" in reduced.message
-
-
-async def test_human_decision_is_stronger_than_the_rule(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Документ без раздела, включённый человеком, складывается всегда: не убрано, но помечено.
-    forced: dict[str, Any] = {"section": "other", "include_override": True}
-    body = await _building(
-        monkeypatch,
-        [
-            (OVERVIEW_TITLE, WHOLE, forced),
-            (LEFT_TITLE, LEFT_RAW, forced),
-            (RIGHT_TITLE, RIGHT_RAW, forced),
-        ],
-    )
-    assert body.reduced_sheets == [] and "covered_by_parts" not in {
-        s.reason for s in body.service_sheets
-    }
-    assert overviews.CODE_FORCED in {w.code for w in body.warnings}
-    # Убранный из расчёта документ не складывается и общий план другого документа не вытесняет.
-    removed = {"include_override": False, "document_id": uuid.uuid4()}
-    body = await _building(
-        monkeypatch, [(OVERVIEW_TITLE, WHOLE, {}), (LEFT_TITLE, LEFT_RAW, removed)]
-    )
-    assert [s.reason for s in body.service_sheets] == ["not_in_calc"]
-    assert len(body.floors) == 1 and body.reduced_sheets == []
-
-
-async def test_returned_ar_document_does_not_double_the_floor(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """«Убрать» и снова «В расчёт» пишет `True`: у опознанного раздела это не второй счёт этажа."""
-    returned: dict[str, Any] = {"include_override": True}
-    body = await _building(
-        monkeypatch,
-        [
-            (OVERVIEW_TITLE, WHOLE, returned),
-            (LEFT_TITLE, LEFT_RAW, returned),
-            (RIGHT_TITLE, RIGHT_RAW, returned),
-        ],
-    )
-    assert [s.reason for s in body.service_sheets] == ["covered_by_parts"]

@@ -1353,11 +1353,13 @@ class SlabInput:
     shell: list[list[float]]
     area_mm2: float
     holes: list[tuple[list[list[float]], float]] = field(default_factory=list)
+    # Доля плиты, идущая в объёмы: остальное посчитано на планах частей этажа (ADR-0065).
+    share: float = 1.0
 
     @property
     def net_area_mm2(self) -> float:
-        """Площадь нетто: контур минус включённые отверстия, не меньше нуля."""
-        return max(0.0, self.area_mm2 - math.fsum(area for _shell, area in self.holes))
+        """Площадь нетто: контур минус включённые отверстия, не меньше нуля; от неё - доля."""
+        return max(0.0, self.area_mm2 - math.fsum(area for _shell, area in self.holes)) * self.share
 
 
 def _ring_centroid(shell: list[list[float]]) -> list[float]:

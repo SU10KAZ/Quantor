@@ -502,12 +502,13 @@ async def _totals(
     walls: _Walls,
     loaded: store.PropsLoad | None = None,
     excluded: frozenset[str] = frozenset(),
+    slab_left: Mapping[str, float] | None = None,
 ) -> tuple[cad_constructions.SheetResult, CadSheetLevelsRead]:
     """Расчёт листа; `loaded` — сверенные параметры вызывающего (после записи читаются заново).
 
     `excluded` — конструкции, части плиты и проёмы общего плана этажа, посчитанные на планах его
-    частей (ADR-0065). Параметры сверяются по полному файлу: иначе они выглядели бы
-    осиротевшими.
+    частей (ADR-0065); `slab_left` — доли частей плиты общего плана, оставшиеся в расчёте.
+    Параметры и принятые контуры сверяются по полному файлу: иначе они выглядели бы осиротевшими.
     """
     levels = await store.load_levels(
         session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
@@ -545,6 +546,8 @@ async def _totals(
     if excluded:
         document = cad_constructions.without_items(document, excluded)
         slabs = [slab for slab in slabs if slab.id not in excluded]
+    if slab_left:
+        slabs = [dataclasses.replace(s, share=slab_left.get(s.id, 1.0)) for s in slabs]
     result = await _compute(
         document,
         loaded,

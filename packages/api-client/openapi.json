@@ -4086,6 +4086,13 @@
             "title": "Revision Id",
             "type": "string"
           },
+          "slab_left": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Slab Left",
+            "type": "object"
+          },
           "view": {
             "title": "View",
             "type": "integer"

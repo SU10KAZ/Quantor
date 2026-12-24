@@ -3,7 +3,8 @@
 Чистая геометрия без базы и хранилища: отпечатки конструкций листа (`footprints`), участок,
 занятый конструкциями листа-части (`region_of`), подтверждение места части по стенам (`evidence`)
 и доля конструкции общего плана на участках частей (`wall_share`, `slab_share`). Клетки сетки
-служат только ответу «стоит или нет» - площади и объёмы по ним не считаются.
+служат только ответу «стоит или нет» - площади и объёмы по ним не считаются. Незакрытая частями
+доля плиты (`uncovered_share`) безразмерна: ею уменьшается площадь, посчитанная движком.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -32,6 +34,12 @@ WALL_CELL_MM: Final = 250.0
 # Шаг точек по контуру: не больше клетки, чтобы контур не проскакивал клетки.
 STEP_MM: Final = 200.0
 SLAB_CELL_MM: Final = 500.0
+# Шаг строк при расчёте незакрытой доли плиты: вдоль строки разность отрезков точная.
+SLAB_SCAN_MM: Final = 50.0
+# Место части подтверждено: на её участке хотя бы половина контура стен общего плана лежит на
+# стенах части (случайное совпадение чужого места - до четверти), всего не меньше 80 точек (16 м).
+PROOF_SHARE: Final = 0.5
+PROOF_MIN_POINTS: Final = 80
 # Проём без стены-хозяина - тот же, если центр проёма части не дальше.
 OPENING_REACH_MM: Final = 500.0
 
@@ -48,6 +56,42 @@ class Footprint:
     rings: tuple[Ring, ...]
     monolith: bool = False
     hosts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PackedFootprints:
+    """Отпечатки для кеша этажей: координаты всех колец подряд, 8 байт на точку."""
+
+    items: tuple[tuple[str, FootprintKind, tuple[int, ...], bool, tuple[str, ...]], ...] = ()
+    coords: array[int] = field(default_factory=lambda: array("i"))
+
+    @property
+    def cost(self) -> int:
+        """Вес в точках стен кеша этажей: упакованная точка легче обычной примерно в 16 раз."""
+        return len(self.items) + len(self.coords) // 32
+
+    def unpack(self) -> tuple[Footprint, ...]:
+        result: list[Footprint] = []
+        flat = self.coords
+        start = 0
+        for key, kind, sizes, monolith, hosts in self.items:
+            rings: list[Ring] = []
+            for size in sizes:
+                end = start + 2 * size
+                rings.append(tuple(zip(flat[start:end:2], flat[start + 1 : end : 2], strict=True)))
+                start = end
+            result.append(Footprint(key, kind, tuple(rings), monolith, hosts))
+        return tuple(result)
+
+
+def pack(items: Sequence[Footprint]) -> PackedFootprints:
+    return PackedFootprints(
+        tuple(
+            (item.id, item.kind, tuple(map(len, item.rings)), item.monolith, item.hosts)
+            for item in items
+        ),
+        array("i", (value for item in items for ring in item.rings for p in ring for value in p)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +204,8 @@ class Region:
     walls: set[Cell] = field(default_factory=set)
     slabs: set[Cell] = field(default_factory=set)
     openings: list[Point] = field(default_factory=list)
+    # Контуры плит: по ним считается незакрытая доля плиты общего плана.
+    slab_rings: list[Ring] = field(default_factory=list)
     # Габарит стен: участок листа без плиты.
     box: tuple[float, float, float, float] | None = None
 
@@ -167,6 +213,7 @@ class Region:
         self.walls |= other.walls
         self.slabs |= other.slabs
         self.openings.extend(other.openings)
+        self.slab_rings.extend(other.slab_rings)
 
     def contains(self, x: float, y: float) -> bool:
         """Точка на участке листа: на его плите, а без плиты - в габарите стен."""
@@ -193,17 +240,25 @@ def outline_points(rings: Iterable[Ring]) -> Iterator[Point]:
                 yield x0 + (x1 - x0) * step / count, y0 + (y1 - y0) * step / count
 
 
+def _spans(ring: Ring, y: float) -> list[tuple[float, float]]:
+    """Отрезки строки `y` внутри кольца, слева направо."""
+    cuts = sorted(
+        x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+        for (x0, y0), (x1, y1) in zip(ring, (*ring[1:], ring[0]), strict=True)
+        if (y0 > y) != (y1 > y)
+    )
+    return list(zip(cuts[::2], cuts[1::2], strict=True))
+
+
+def _rows(ring: Ring, size: float) -> range:
+    ys = [y for _, y in ring]
+    return range(math.floor(min(ys) / size), math.floor(max(ys) / size) + 1)
+
+
 def _filled(ring: Ring, size: float) -> Iterator[Cell]:
     """Клетки, центр которых внутри кольца: по строкам, без проверки каждой точки."""
-    ys = [y for _, y in ring]
-    for row in range(math.floor(min(ys) / size), math.floor(max(ys) / size) + 1):
-        y = (row + 0.5) * size
-        cuts = sorted(
-            x0 + (x1 - x0) * (y - y0) / (y1 - y0)
-            for (x0, y0), (x1, y1) in zip(ring, (*ring[1:], ring[0]), strict=True)
-            if (y0 > y) != (y1 > y)
-        )
-        for left, right in zip(cuts[::2], cuts[1::2], strict=True):
+    for row in _rows(ring, size):
+        for left, right in _spans(ring, (row + 0.5) * size):
             for column in range(math.ceil(left / size - 0.5), math.ceil(right / size - 0.5)):
                 yield column, row
 
@@ -219,6 +274,7 @@ def region_of(items: Iterable[Footprint]) -> Region:
         elif item.kind == "slab":
             for ring in item.rings:
                 region.slabs.update(_filled(ring, SLAB_CELL_MM))
+                region.slab_rings.append(ring)
         else:
             for x, y in outline_points(item.rings):
                 touched.add(_cell(x, y, WALL_CELL_MM))
@@ -243,6 +299,38 @@ def slab_share(item: Footprint, region: Region) -> float:
     """Доля части плиты, лежащая на плитах участка."""
     cells = {cell for ring in item.rings for cell in _filled(ring, SLAB_CELL_MM)}
     return len(cells & region.slabs) / len(cells) if cells else 0.0
+
+
+def _merged(spans: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Объединение отрезков: перекрытие плит частей не вычитается дважды."""
+    result: list[tuple[float, float]] = []
+    for left, right in sorted(spans):
+        if result and left <= result[-1][1]:
+            result[-1] = (result[-1][0], max(result[-1][1], right))
+        else:
+            result.append((left, right))
+    return result
+
+
+def uncovered_share(item: Footprint, slabs: Sequence[Ring]) -> float:
+    """Доля площади части плиты, не лежащая ни на одной из плит `slabs`, 0..1.
+
+    Строки с шагом `SLAB_SCAN_MM`, на каждой - точная разность отрезков. У плиты без площади
+    закрывать нечего: доля 1.
+    """
+    total = left = 0.0
+    for ring in item.rings:
+        for row in _rows(ring, SLAB_SCAN_MM):
+            y = (row + 0.5) * SLAB_SCAN_MM
+            own = _spans(ring, y)
+            if not own:
+                continue
+            covered = _merged(span for other in slabs for span in _spans(other, y))
+            for start, end in own:
+                taken = sum(max(0.0, min(end, b) - max(start, a)) for a, b in covered)
+                total += end - start
+                left += max(0.0, end - start - taken)
+    return left / total if total else 1.0
 
 
 def opening_known(item: Footprint, region: Region) -> bool:

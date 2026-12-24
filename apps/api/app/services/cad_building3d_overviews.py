@@ -6,35 +6,32 @@
 - конструкция общего плана не складывается, если на её месте стоят конструкции листов-частей;
 - конструкция, которой на частях нет, остаётся: участок непостроенной части не теряется;
 - не осталось ничего - лист уходит целиком (`covered`);
+- плита общего плана, стоящая на частях лишь частично, складывается незакрытой долей;
 - место части не подтверждено стенами обоих листов (а где стен почти нет - общими осями и плитой) -
   всё по-прежнему, но с предупреждением.
 
-Чистый расчёт по этажам листов; отпечатки конструкций - `cad_plan_parts`.
+Чистый расчёт по этажам листов; отпечатки конструкций - `cad_plan_parts`, место частей -
+`cad_building3d_overview_places`.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import functools
 import re
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 from app.contracts.cad_building3d import CadBuilding3dFloorRead
 from app.services import cad_building3d as b3d
 from app.services import cad_plan_parts as parts
+from app.services.cad_building3d_overview_places import (
+    COVERED_SHARE,
+    TOUCHED_SHARE,
+    place_parts,
+)
 from app.services.calc_sheets import is_forced
-
-# Доля конструкции общего плана на листах-частях, с которой она считается той же самой.
-COVERED_SHARE: Final = 0.9
-# Меньше этой доли - конструкции на частях нет; между долями она стоит и там, и там.
-TOUCHED_SHARE: Final = 0.1
-# Место части подтверждено: на её участке хотя бы половина контура стен общего плана лежит на
-# стенах части (случайное совпадение чужого места - до четверти), всего не меньше 80 точек (16 м).
-PROOF_SHARE: Final = 0.5
-PROOF_MIN_POINTS: Final = 80
 
 CODE_COVERED: Final = "overview_covered"
 CODE_REDUCED: Final = "overview_reduced"
@@ -42,8 +39,6 @@ CODE_UNPROVEN: Final = "overview_parts_unproven"
 CODE_FORCED: Final = "overview_forced"
 # Предупреждения, которые касаются объёмов: их повторяет ВОР.
 WARNING_CODES: Final = frozenset({CODE_REDUCED, CODE_UNPROVEN, CODE_FORCED})
-
-Placed = Callable[[], tuple[Sequence[CadBuilding3dFloorRead], frozenset[str]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +48,9 @@ class Overview:
     `excluded` - конструкции, части плиты и проёмы, посчитанные на листах `parts`; `left` - сколько
     конструкций остаётся, из них `shared` частично стоят и на частях. `unproven` - листы-части, чьё
     место на общем плане не подтверждено. `forced` - человек велел складывать документ всегда:
-    части найдены, но из общего плана ничего не убрано.
+    части найдены, но из общего плана ничего не убрано. `slab_left` - части плиты, стоящие на
+    частях не целиком: адрес -> доля, оставшаяся в расчёте; `slab_covered` - сколько процентов их
+    площади стоит на частях. `by_walls` - части, чьё место найдено только по стенам.
     """
 
     parts: tuple[int, ...]
@@ -63,6 +60,9 @@ class Overview:
     left: int = 0
     shared: int = 0
     forced: bool = False
+    slab_left: Mapping[str, float] = field(default_factory=dict)
+    slab_covered: int = 0
+    by_walls: tuple[int, ...] = ()
 
     @property
     def covered(self) -> bool:
@@ -194,104 +194,37 @@ def _candidate(overview: b3d.BuiltFloor, other: b3d.BuiltFloor) -> bool:
     )
 
 
-# --------------------------------------------------------------------------- место части
-
-
-def _move(floor: CadBuilding3dFloorRead) -> parts.Move:
-    return parts.Move(floor.rotation_deg, *floor.offset_mm)
-
-
-def _by_axes(items: Sequence[b3d.BuiltFloor], overview: int, part: int) -> parts.Move | None:
-    """Место по собственным общим осям двух листов."""
-    if not (items[overview].axes.usable and items[part].axes.usable):
-        return None
-    direct = b3d._align_by_labels(items[part], items[overview])
-    return _move(direct) if direct.alignment == "axes" else None
-
-
-def _moves(
-    items: Sequence[b3d.BuiltFloor],
-    aligned: Sequence[CadBuilding3dFloorRead],
-    placed: Placed,
-    overview: int,
-    part: int,
-) -> list[Callable[[], parts.Move | None]]:
-    """Способы перевести лист-часть в кадр общего плана, от прямого к косвенному."""
-
-    def by_group() -> parts.Move | None:
-        first, second = aligned[overview], aligned[part]
-        if first.group_key != second.group_key or "none" in (first.alignment, second.alignment):
-            return None
-        return _move(second).into(_move(first))
-
-    def by_site() -> parts.Move | None:
-        floors, groups = placed()
-        first, second = floors[overview], floors[part]
-        if "none" in (first.alignment, second.alignment) or not (
-            {first.group_key, second.group_key} <= groups
-        ):
-            return None
-        return _move(second).into(_move(first))
-
-    return [by_group, functools.partial(_by_axes, items, overview, part), by_site]
-
-
-def _located(
-    plan: parts.PlanSheet,
-    part_plan: parts.PlanSheet,
-    moves: Sequence[Callable[[], parts.Move | None]],
-    direct: Callable[[], parts.Move | None],
-) -> tuple[parts.Region | None, bool]:
-    """Участок части в кадре общего плана и нужно ли предупреждение, если место не подтверждено."""
-    doubt = True
-    for find in moves:
-        move = find()
-        if move is None:
-            continue
-        region = parts.region_of(parts.moved(part_plan.footprints, move))
-        total, hits = parts.evidence(plan.footprints, region)
-        if total >= PROOF_MIN_POINTS and hits >= PROOF_SHARE * total:
-            return region, False
-        # Стен общего плана на участке части нет и плиты не накладываются: двоиться нечему.
-        doubt = total >= PROOF_MIN_POINTS or any(
-            parts.slab_share(item, region) >= TOUCHED_SHARE
-            for item in plan.footprints
-            if item.kind == "slab"
-        )
-    # Стен на общем плане почти нет, сверять не с чем: место дают общие оси двух листов, если
-    # плита части при этом лежит на плите общего плана, а редкие стены не против.
-    move = direct() if doubt else None
-    if move is not None:
-        region = parts.region_of(parts.moved(part_plan.footprints, move))
-        total, hits = parts.evidence(plan.footprints, region)
-        common = len(region.slabs & parts.region_of(plan.footprints).slabs)
-        if (
-            region.slabs
-            and total < PROOF_MIN_POINTS
-            and hits >= PROOF_SHARE * total
-            and common >= COVERED_SHARE * len(region.slabs)
-        ):
-            return region, False
-    return None, doubt
-
-
 # --------------------------------------------------------------------------- решение
 
 
 def _share(item: parts.Footprint, region: parts.Region) -> float:
-    return parts.slab_share(item, region) if item.kind == "slab" else parts.wall_share(item, region)
+    """Доля конструкции на участке; у плиты - точная, по контурам, а не по клеткам."""
+    if item.kind == "slab":
+        return 1.0 - parts.uncovered_share(item, region.slab_rings)
+    return parts.wall_share(item, region)
 
 
-def _compare(
-    plan: parts.PlanSheet, regions: Mapping[int, parts.Region]
-) -> tuple[frozenset[str], list[parts.Footprint], list[parts.Footprint]]:
-    """Адреса, посчитанные на частях; оставшиеся конструкции; из них - стоящие и там, и там."""
+@dataclass(frozen=True, slots=True)
+class _Split:
+    """Конструкции общего плана относительно участков частей."""
+
+    excluded: frozenset[str]
+    left: list[parts.Footprint]
+    # Из оставшихся - стены, стоящие и там, и там: складываются целиком.
+    shared: list[parts.Footprint]
+    slab_left: dict[str, float]
+    slab_covered: int
+
+
+def _compare(plan: parts.PlanSheet, regions: Mapping[int, parts.Region]) -> _Split:
     union = parts.Region()
     for region in regions.values():
         union.add(region)
     excluded: set[str] = set()
     left: list[parts.Footprint] = []
     shared: list[parts.Footprint] = []
+    slab_left: dict[str, float] = {}
+    area = covered = 0.0
     for item in plan.footprints:
         if item.kind == "opening":
             continue
@@ -300,7 +233,15 @@ def _compare(
             excluded.add(item.id)
             continue
         left.append(item)
-        if share >= TOUCHED_SHARE:
+        if item.kind == "slab":
+            if share <= TOUCHED_SHARE:
+                continue
+            # Двойного счёта нет: в объёмы идёт только незакрытая доля.
+            slab_left[item.id] = round(1.0 - share, 4)
+            size = b3d._polygon_area(item.rings[0])
+            area += size
+            covered += size * share
+        elif share >= TOUCHED_SHARE:
             shared.append(item)
     for item in plan.footprints:
         # Проём следует за своей стеной; без стен рядом - за таким же проёмом на части.
@@ -310,14 +251,14 @@ def _compare(
             else parts.opening_known(item, union)
         ):
             excluded.add(item.id)
-    return frozenset(excluded), left, shared
+    percent = round(100 * covered / area) if area else 0
+    return _Split(frozenset(excluded), left, shared, slab_left, percent)
 
 
 def find_overviews(
     items: Sequence[b3d.BuiltFloor],
     aligned: Sequence[CadBuilding3dFloorRead],
     superseded: Mapping[int, int],
-    placed: Placed,
 ) -> dict[int, Overview]:
     """Общие планы этажей и что из них уже стоит на листах-частях.
 
@@ -325,63 +266,57 @@ def find_overviews(
     дубль этого же общего плана, возвращается вместо него, когда общий план её участок отдаёт
     целиком; иначе она остаётся снятой, а её участок считается по общему плану.
     """
+    planned = [i for i, item in enumerate(items) if item.plan is not None]
+    if not any(is_part(items[i]) for i in planned):
+        return {}
     result: dict[int, Overview] = {}
-    for index, item in enumerate(items):
+    for index in planned:
+        item = items[index]
         plan = item.plan
         if plan is None or plan.part or index in superseded:
             continue
         near = [
             i
-            for i, other in enumerate(items)
+            for i in planned
             if i != index
             and (i not in superseded or superseded[i] == index)
-            and _candidate(item, other)
+            and _candidate(item, items[i])
         ]
         if not any(is_part(items[i]) for i in near):
             continue
-        regions: dict[int, parts.Region] = {}
-        unproven: list[int] = []
-        for i in near:
-            part_plan = items[i].plan
-            if part_plan is None:
-                continue
-            region, doubt = _located(
-                plan,
-                part_plan,
-                _moves(items, aligned, placed, index, i),
-                functools.partial(_by_axes, items, index, i),
-            )
-            if region is not None:
-                regions[i] = region
-            elif doubt and part_plan.part and i not in superseded:
-                unproven.append(i)
+        found = place_parts(items, aligned, index, near, superseded)
+        regions, unproven = found.regions, found.unproven
         if plan.forced:
             counted = tuple(i for i in regions if i not in superseded)
             if counted or unproven:
-                result[index] = Overview(counted, tuple(unproven), forced=True)
+                walls = tuple(i for i in found.by_walls if i in counted)
+                result[index] = Overview(counted, unproven, forced=True, by_walls=walls)
             continue
         while True:
-            excluded, left, shared = _compare(plan, regions)
+            split = _compare(plan, regions)
             # Снятый дубль нельзя вернуть, пока на его участке остаётся конструкция общего плана.
             entangled = [
                 i
                 for i in regions
                 if i in superseded
-                and any(_share(one, regions[i]) >= TOUCHED_SHARE for one in shared)
+                and any(_share(one, regions[i]) >= TOUCHED_SHARE for one in split.shared)
             ]
             if not entangled:
                 break
             for i in entangled:
                 del regions[i]
-        if excluded or unproven:
+        if split.excluded or split.slab_left or unproven:
             count = sum(1 for one in plan.footprints if one.kind != "opening")
             result[index] = Overview(
                 tuple(regions),
-                tuple(unproven),
-                excluded,
-                removed=count - len(left),
-                left=len(left),
-                shared=len(shared),
+                unproven,
+                split.excluded,
+                removed=count - len(split.left),
+                left=len(split.left),
+                shared=len(split.shared),
+                slab_left=split.slab_left,
+                slab_covered=split.slab_covered,
+                by_walls=tuple(i for i in found.by_walls if i in regions),
             )
     return result
 
@@ -451,7 +386,7 @@ def messages(
                 f"частей: {counted}.",
             )
         )
-    elif overview.excluded:
+    elif overview.excluded or overview.slab_left:
         text = (
             f"{sheet.label}: общий план этажа складывается остатком. Конструкций посчитано на "
             f"планах частей - {overview.removed} ({counted}), осталось на общем плане - "
@@ -461,6 +396,11 @@ def messages(
             text += (
                 f" Из оставшихся частично стоят и на планах частей - {overview.shared}: сложены "
                 "целиком, возможен двойной счёт."
+            )
+        if overview.slab_left:
+            text += (
+                f" Плита общего плана учтена частью: {overview.slab_covered} % площади стоит на "
+                "планах частей."
             )
         waiting = unbuilt_parts(sheets, sheet, empty)
         if waiting:
