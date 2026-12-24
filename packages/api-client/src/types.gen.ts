@@ -6776,6 +6776,10 @@ export type CadPipelineViewRead = {
      */
     has_dxf: boolean;
     /**
+     * Open Remarks
+     */
+    open_remarks?: number;
+    /**
      * Page
      */
     page: number;

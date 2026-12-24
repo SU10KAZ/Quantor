@@ -14,6 +14,7 @@ import type { ShapeIndex } from '@/lib/viewer/shape-index';
 import type { ScaleDraft } from '@/lib/viewer/scale-draft';
 import type { ToolController } from '@/lib/viewer/tool-controller';
 import { DRAWING_MODES } from '@/lib/viewer/tool-machine';
+import { spaceBelongsToControl } from '@/lib/viewer/spaceKey';
 
 /**
  * Ввод просмотрщика: указатель, колесо и клавиши.
@@ -291,7 +292,7 @@ export const useViewportInput = ({
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTyping(event.target)) return;
 
-      if (event.code === 'Space') {
+      if (event.code === 'Space' && !spaceBelongsToControl(event.target)) {
         setSpacePressed(true);
         event.preventDefault();
       }

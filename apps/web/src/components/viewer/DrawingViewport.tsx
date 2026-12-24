@@ -9,7 +9,7 @@ import { useViewportInput } from '@/components/viewer/useViewportInput';
 import { useViewportLayers } from '@/components/viewer/useViewportLayers';
 import type { RenderBackend } from '@/lib/viewer/backend';
 import type { Camera, CameraState } from '@/lib/viewer/camera';
-import { decideFit, type IHostSize } from '@/lib/viewer/fit-gate';
+import { decideFit, isMeasurable, keepsView, type IHostSize } from '@/lib/viewer/fit-gate';
 import { GestureSettle } from '@/lib/viewer/gesture-settle';
 import { withMaskReview, type MaskMode } from '@/lib/viewer/mask-review';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
@@ -52,6 +52,8 @@ export interface ViewportSheet {
 
 interface IDrawingViewportProps {
   backend: RenderBackend | null;
+  /** Документ листа: вид сохраняется только между листами одного документа. */
+  documentKey?: string | null;
   sheet: ViewportSheet | null;
   regions: readonly OverlayRegion[];
   hiddenTypes: ReadonlySet<string>;
@@ -103,6 +105,7 @@ const NO_COLORS: Readonly<Record<string, string>> = {};
 
 export const DrawingViewport = ({
   backend,
+  documentKey = null,
   sheet,
   regions,
   hiddenTypes,
@@ -314,7 +317,12 @@ export const DrawingViewport = ({
     };
   }, [camera, settleLayers, settleRaster]);
 
-  // Вписываем лист только при его смене. Изменение размера области (панели слева и справа)
+  const fitted = useRef<{ readonly key: string | null; readonly content: IHostSize } | null>(null);
+  // Место области на экране живёт дольше листа: при смене листа строка над чертежом пропадает и
+  // возвращается, и оба сдвига должны погасить друг друга.
+  const place = useRef({ left: 0, top: 0 });
+
+  // Вписываем лист только при его смене и только если он другого размера. Изменение размера области (панели слева и справа)
   // вид не сбрасывает: лист остаётся на том же месте экрана, область лишь открывает или
   // закрывает края. Сдвиг левой кромки области компенсируется смещением камеры; холсты
   // слоёв под новый размер подгоняет принудительный кадр камеры.
@@ -328,19 +336,18 @@ export const DrawingViewport = ({
       height: element.clientHeight,
     });
 
+    const previous = fitted.current?.key === documentKey ? fitted.current.content : null;
     // Скрытая область (`hidden lg:flex` на узком окне) даёт размер 0x0: вписка при нём дала бы
     // минимальный масштаб. Откладываем её до первого ненулевого размера.
-    let fitPending = true;
-    let left = 0;
-    let top = 0;
+    let fitPending = !isMeasurable(hostSize()) || !keepsView(previous, content);
     const fitIfReady = (): boolean => {
       const size = hostSize();
       if (decideFit(size, fitPending) !== 'fit') return false;
       camera.fitPage(content, size);
       fitPending = false;
+      fitted.current = { key: documentKey, content };
       const rect = element.getBoundingClientRect();
-      left = rect.left;
-      top = rect.top;
+      place.current = { left: rect.left, top: rect.top };
       return true;
     };
     fitIfReady();
@@ -352,10 +359,9 @@ export const DrawingViewport = ({
         return;
       }
       const rect = element.getBoundingClientRect();
-      const deltaX = left - rect.left;
-      const deltaY = top - rect.top;
-      left = rect.left;
-      top = rect.top;
+      const deltaX = place.current.left - rect.left;
+      const deltaY = place.current.top - rect.top;
+      place.current = { left: rect.left, top: rect.top };
       if (deltaX !== 0 || deltaY !== 0) camera.panBy(deltaX, deltaY);
       applyCameraRef.current(camera.getState());
     };
@@ -363,7 +369,7 @@ export const DrawingViewport = ({
     const observer = new ResizeObserver(keepPlace);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [page, camera]);
+  }, [page, camera, documentKey]);
 
   const { handlers, panning, measuring } = useViewportInput({
     hostRef: host,

@@ -13885,6 +13885,11 @@
             "title": "Has Dxf",
             "type": "boolean"
           },
+          "open_remarks": {
+            "default": 0,
+            "title": "Open Remarks",
+            "type": "integer"
+          },
           "page": {
             "title": "Page",
             "type": "integer"

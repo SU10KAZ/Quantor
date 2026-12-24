@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { latestSheetJobs, readyDxfPages, shownSheetJobs, sheetJobsForPage } from './sheet-results';
+import {
+  approvedPages,
+  isViewApproved,
+  latestSheetJobs,
+  readyDxfPages,
+  shownSheetJobs,
+  sheetJobsForPage,
+} from './sheet-results';
 
 const job = (patch: Record<string, unknown>) =>
   ({
@@ -141,5 +148,43 @@ describe('ярлык «CAD» в списке листов', () => {
       { page_index: 3, convert: null },
     ]);
     expect([...pages]).toEqual([0]);
+  });
+});
+
+describe('одобрение листа', () => {
+  const view = (patch: { approved?: boolean; has_dxf?: boolean; open_remarks?: number } = {}) => ({
+    approved: false,
+    has_dxf: true,
+    ...patch,
+  });
+
+  it('лист одобрен, только когда одобрены все его виды', () => {
+    const pages = approvedPages([
+      { page_index: 0, views: [view({ approved: true }), view({ approved: true })] },
+      { page_index: 1, views: [view({ approved: true }), view()] },
+      { page_index: 2, views: [] },
+      // Вид без DXF одобрить нельзя: лист из-за него не остаётся непроверенным навсегда.
+      { page_index: 3, views: [view({ approved: true }), view({ has_dxf: false })] },
+      { page_index: 4, views: [view({ has_dxf: false })] },
+      // Замечание поставлено после одобрения.
+      { page_index: 5, views: [view({ approved: true, open_remarks: 1 })] },
+    ]);
+    expect([...pages]).toEqual([0, 3]);
+  });
+
+  it('решение относится к показываемому прогону и своему виду', () => {
+    const sheet = {
+      convert: { job_id: 'new' },
+      views: [
+        { view: 1, approved: true },
+        { view: 2, approved: false },
+        { view: 3, approved: true, open_remarks: 2 },
+      ],
+    };
+    expect(isViewApproved(sheet, 'new', 3)).toBe(false);
+    expect(isViewApproved(sheet, 'new', 1)).toBe(true);
+    expect(isViewApproved(sheet, 'new', 2)).toBe(false);
+    expect(isViewApproved(sheet, 'old', 1)).toBe(false);
+    expect(isViewApproved(null, 'new', 1)).toBe(false);
   });
 });

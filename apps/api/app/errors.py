@@ -140,6 +140,8 @@ class ErrorCode(StrEnum):
     # --- инфраструктура ---
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
     DATABASE_UNAVAILABLE = "DATABASE_UNAVAILABLE"
+    # База работает, но запрос отвергла: нарушенное ограничение, несовместимые данные или схема.
+    DATABASE_REJECTED = "DATABASE_REJECTED"
     CONTENT_NOT_AVAILABLE = "CONTENT_NOT_AVAILABLE"
 
     # --- задания ---
@@ -353,6 +355,7 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.GEOMETRY_INVALID: "Контур не годится для площади",
     ErrorCode.STORAGE_UNAVAILABLE: "Хранилище файлов недоступно",
     ErrorCode.DATABASE_UNAVAILABLE: "База данных недоступна",
+    ErrorCode.DATABASE_REJECTED: "Внутренняя ошибка портала: база отклонила запрос",
     ErrorCode.CONTENT_NOT_AVAILABLE: "Файл ревизии недоступен",
     ErrorCode.JOB_TRANSITION_INVALID: "Недопустимый переход состояния задания",
     ErrorCode.JOB_LEASE_LOST: "Исполнитель перестал отвечать, задание брошено",
@@ -563,6 +566,7 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.GEOMETRY_INVALID: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.STORAGE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.DATABASE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.DATABASE_REJECTED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.CONTENT_NOT_AVAILABLE: status.HTTP_404_NOT_FOUND,
     ErrorCode.JOB_TRANSITION_INVALID: status.HTTP_409_CONFLICT,
     # Брошенное задание и исчерпанный срок — это состояние задания, а не ошибка

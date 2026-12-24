@@ -9,7 +9,7 @@ import type {
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, use, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { CadRemarkCapture } from '@/components/cad/viewer/CadRemarkCapture';
 import { CadStyleCapture } from '@/components/cad/viewer/CadStyleCapture';
@@ -38,6 +38,7 @@ import { WorkspacePipelineBadge } from '@/components/workspace/cad/WorkspacePipe
 import { ScaleDialog } from '@/components/workspace/ScaleDialog';
 import { SheetList } from '@/components/workspace/SheetList';
 import { DrawingScaleBadge, type IDrawingScale } from '@/components/workspace/DrawingScaleBadge';
+import { DeleteMeasurementDialog } from '@/components/workspace/DeleteMeasurementDialog';
 import { SheetTabs, type ISheetTab } from '@/components/workspace/SheetTabs';
 import { TakeoffPanel, type TakeoffGeometry } from '@/components/workspace/TakeoffPanel';
 import { takeoffAccess, type ITakeoffAccess } from '@/components/workspace/takeoff-access';
@@ -52,6 +53,7 @@ import {
   replaceSheetTab,
   serializeSheetTabs,
 } from '@/lib/viewer/sheet-tabs';
+import { spaceBelongsToControl, watchFocusSource } from '@/lib/viewer/spaceKey';
 import { ToolController } from '@/lib/viewer/tool-controller';
 import type { ToolMode } from '@/lib/viewer/tool-machine';
 import { useDocumentBackend } from '@/components/viewer/useDocumentBackend';
@@ -75,7 +77,7 @@ import { cadEnabled } from '@/lib/cad/access';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 import { formatCadScale, formatScaleFromMmPerPt, NO_VALUE } from '@/lib/cad/view-format';
-import { readyDxfPages } from '@/lib/cad/sheet-results';
+import { approvedPages, isViewApproved, readyDxfPages } from '@/lib/cad/sheet-results';
 import { parseWorkspaceJob, sheetPosition } from '@/lib/cad/workspace-url';
 import { errorMessage } from '@/lib/errors';
 import { GEOMETRY_ISSUE_LABELS, geometryIssueOf } from '@/lib/geometry-issues';
@@ -176,6 +178,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const [zoomPercent, setZoomPercent] = useState(100);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [regionSearch, setRegionSearch] = useState('');
+  // Измерение, удаление которого ждёт подтверждения.
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   // Открытый раздел правой панели CAD: действия окна «Обработка» у бейджа открывают его, ссылка
   // со страницы проекта задаёт его в `?side=` (например, «Проверить вид» - «Трассы»).
   const [cadSideTab, setCadSideTab] = useState<string | null>(() => searchParams.get('side'));
@@ -380,6 +384,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
     setScaleError(null);
   }, [tools, setTool, setToolMode, scaleDraft, setScaleError]);
 
+  // Чем получен фокус - щелчком или клавиатурой: от этого зависит, чей пробел.
+  useEffect(() => watchFocusSource(), []);
+
   // Клавиатура: Enter завершает, Backspace убирает вершину черновика, Delete — выбранное
   // сохранённое измерение, Esc отменяет. Delete живёт над машиной состояний намеренно:
   // удаление — запрос к серверу, а не переход черновика (UX_MEASUREMENT_WORKFLOW).
@@ -412,19 +419,16 @@ const WorkspacePage = ({ params }: IPageProps) => {
 
       if (canDeleteSaved && (event.key === 'Delete' || event.key === 'Backspace')) {
         event.preventDefault();
-        const id = state.selectedId;
-        setTakeoffError(null);
-        removeMeasurement.mutate(id, {
-          onSuccess: () => tools.send({ type: 'selectMeasurement', measurementId: null }),
-          onError: (error) => setTakeoffError(describeTakeoffError(error)),
-        });
+        setDeletingId(state.selectedId);
         return;
       }
 
       if (event.key === 'Enter') tools.send({ type: 'finish' });
       if (event.key === 'Backspace') tools.send({ type: 'backspace' });
       if (event.key === 'Escape') tools.send({ type: 'cancel' });
-      if (event.code === 'Space') tools.send({ type: 'setPanOverride', pressed: true });
+      if (event.code === 'Space' && !spaceBelongsToControl(event.target)) {
+        tools.send({ type: 'setPanOverride', pressed: true });
+      }
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') tools.send({ type: 'setPanOverride', pressed: false });
@@ -436,7 +440,17 @@ const WorkspacePage = ({ params }: IPageProps) => {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keyup', onKeyUp);
     };
-  }, [tools, removeMeasurement, setTool, activatePointerTool]);
+  }, [tools, setTool, activatePointerTool]);
+
+  const confirmDelete = () => {
+    if (deletingId === null) return;
+    setTakeoffError(null);
+    removeMeasurement.mutate(deletingId, {
+      onSuccess: () => tools.send({ type: 'selectMeasurement', measurementId: null }),
+      onError: (error) => setTakeoffError(describeTakeoffError(error)),
+      onSettled: () => setDeletingId(null),
+    });
+  };
 
   // Esc отменяет черновик, не обращаясь к серверу.
   useEffect(() => {
@@ -464,14 +478,34 @@ const WorkspacePage = ({ params }: IPageProps) => {
     tools.resetForSheetChange();
   }, [sheetId, tools]);
 
-  const setQuery = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams.toString());
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === null) next.delete(key);
-      else next.set(key, value);
+  const setQuery = useCallback(
+    (changes: Record<string, string | null>) => {
+      const next = new URLSearchParams(searchParams.toString());
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+      }
+      router.replace(`/projects/${projectId}/workspace?${next.toString()}`, { scroll: false });
+    },
+    [searchParams, router, projectId],
+  );
+
+  // Режим - в адресе: обновление страницы и ссылка открывают тот же экран. `mode` в адресе занят
+  // видом CAD (план или 3D), поэтому параметр - `screen`. Хранилище читается напрямую: значение из
+  // рендера устарело бы сразу после восстановления режима.
+  const screenParam = searchParams.get('screen');
+  const screenRestored = useRef(false);
+  useEffect(() => {
+    if (!screenRestored.current) {
+      screenRestored.current = true;
+      if (screenParam === 'cad') setMode('cad');
     }
-    router.replace(`/projects/${projectId}/workspace?${next.toString()}`, { scroll: false });
-  };
+    const wanted = useWorkspaceStore.getState().mode === 'cad' ? 'cad' : null;
+    // Ссылки в CAD несут `tab=cad`: после ухода в «Листы» он вернул бы CAD при обновлении.
+    if (screenParam !== wanted) {
+      setQuery(wanted === null ? { screen: null, tab: null } : { screen: wanted });
+    }
+  }, [storedMode, screenParam, setMode, setQuery]);
 
   // Обычный переход заменяет активную вкладку, `newTab` (Ctrl + щелчок, средняя кнопка) - открывает
   // лист рядом с ней. Уже открытый лист только становится активным.
@@ -571,6 +605,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
   );
   // Ярлык «CAD» в списке листов - из того же ответа конвейера: в нём все листы ревизии.
   const cadReadyPages = useMemo(() => readyDxfPages(pipeline.sheets), [pipeline.sheets]);
+  const cadApprovedPages = useMemo(() => approvedPages(pipeline.sheets), [pipeline.sheets]);
 
   const cadSelection = parseWorkspaceJob(searchParams);
   const control = useFloorCheck({
@@ -868,6 +903,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   disabled={!sheetId || !takeoff.enabled || createItem.isPending}
                   onClick={() => {
                     setTakeoffError(null);
+                    // Рисование идёт только при открытой вкладке обмеров: с вкладки «Листы»
+                    // заводилась пустая строка, а щелчки по чертежу ничего не рисовали.
+                    setLeftTab('takeoff');
 
                     // Инструмент рисует только в строку своего типа: площадь в строке
                     // «Двери» нечем измерить — там считают штуки (ADR-0019). Раньше
@@ -889,10 +927,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                           setToolMode(mode);
                           tools.send({ type: 'setMode', mode });
                         },
-                        onError: (error) => {
-                          setLeftTab('takeoff');
-                          setTakeoffError(describeTakeoffError(error));
-                        },
+                        onError: (error) => setTakeoffError(describeTakeoffError(error)),
                       },
                     );
                   }}
@@ -955,6 +990,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                         title: item.title ?? null,
                         regionCount: item.region_count,
                         cad: cadReadyPages.has(item.page_index),
+                        approved: cadApprovedPages.has(item.page_index),
                         monolith: monolith
                           ? { status: monolith.mask_status, hasMasks: monolith.has_masks }
                           : null,
@@ -1034,11 +1070,21 @@ const WorkspacePage = ({ params }: IPageProps) => {
               onRetry={() => void content.refetch()}
               top={
                 control?.top ??
-                (mode === 'cad' && cad.bar ? <WorkspaceCadBar {...cad.bar} /> : null)
+                (mode === 'cad' && cad.bar ? (
+                  <WorkspaceCadBar
+                    {...cad.bar}
+                    approved={isViewApproved(
+                      pipeline.sheet,
+                      cad.bar.diagnostics?.job_id ?? null,
+                      cad.bar.view,
+                    )}
+                  />
+                ) : null)
               }
             >
               <DrawingViewport
                 backend={backend}
+                documentKey={revisionId}
                 sheet={viewportSheet}
                 regions={overlayRegions}
                 hiddenTypes={hiddenTypes}
@@ -1211,13 +1257,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   }
                   sheetLabel={sheet?.page_label ?? null}
                   canEdit
-                  onDelete={(id) => {
-                    removeMeasurement.mutate(id, {
-                      onSuccess: () =>
-                        tools.send({ type: 'selectMeasurement', measurementId: null }),
-                      onError: (error) => setTakeoffError(describeTakeoffError(error)),
-                    });
-                  }}
+                  onDelete={setDeletingId}
                 />
               ) : overlayVisible && selectedRegion ? (
                 <RegionInspector
@@ -1246,7 +1286,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 Масштаб чертежа:{' '}
                 {defaultCalibration ? (
                   <span className="tabular">
-                    {Number(defaultCalibration.mm_per_pt).toFixed(3)} мм/pt
+                    {formatScaleFromMmPerPt(Number(defaultCalibration.mm_per_pt))}
                   </span>
                 ) : (
                   'Не задан'
@@ -1272,6 +1312,12 @@ const WorkspacePage = ({ params }: IPageProps) => {
           }
         />
       </div>
+      <DeleteMeasurementDialog
+        open={deletingId !== null}
+        busy={removeMeasurement.isPending}
+        onClose={() => setDeletingId(null)}
+        onConfirm={confirmDelete}
+      />
     </>
   );
 };

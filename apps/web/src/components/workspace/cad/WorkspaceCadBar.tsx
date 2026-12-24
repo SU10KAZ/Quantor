@@ -20,6 +20,7 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
   onFit,
   notices,
   loading,
+  approved = false,
   floor3d = null,
 }) => {
   return (
@@ -30,7 +31,7 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
       <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--s-5)] gap-y-[var(--s-3)]">
         <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--s-4)] gap-y-[var(--s-2)]">
           {diagnostics ? (
-            <CadViewTitle diagnostics={diagnostics} />
+            <CadViewTitle diagnostics={diagnostics} approved={approved} />
           ) : (
             <strong className="text-sm">Маски КР</strong>
           )}

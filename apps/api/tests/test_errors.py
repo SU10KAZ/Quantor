@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
@@ -39,6 +40,40 @@ async def test_unreachable_database_returns_503_with_stable_code() -> None:
 
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == ErrorCode.DATABASE_UNAVAILABLE.value
+
+
+class _DriverError(Exception):
+    """Ошибка драйвера с кодом PostgreSQL, как её отдаёт asyncpg через SQLAlchemy."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__("Key (id)=(postgresql://quantor:password@localhost) already exists")
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "code"),
+    [
+        (IntegrityError("insert", {}, _DriverError("23503")), 500, ErrorCode.DATABASE_REJECTED),
+        (DBAPIError("select", {}, _DriverError("42P01")), 500, ErrorCode.DATABASE_REJECTED),
+        # Триггер неизменяемости поднимает исключение без своего кода.
+        (DBAPIError("update", {}, _DriverError("P0001")), 500, ErrorCode.DATABASE_REJECTED),
+        # Остановка сервера и исчерпанные соединения - недоступность, а не ошибка данных.
+        (DBAPIError("select", {}, _DriverError("57P01")), 503, ErrorCode.DATABASE_UNAVAILABLE),
+        (DBAPIError("select", {}, _DriverError("53300")), 503, ErrorCode.DATABASE_UNAVAILABLE),
+        (DBAPIError("select", {}, Exception("closed")), 503, ErrorCode.DATABASE_UNAVAILABLE),
+    ],
+)
+async def test_rejected_query_is_not_reported_as_unavailable_database(
+    error: Exception, status_code: int, code: ErrorCode
+) -> None:
+    client = await _client_with_failing_session(error)
+    async with client:
+        response = await client.get("/api/v1/projects")
+
+    assert response.status_code == status_code
+    assert response.json()["detail"]["code"] == code.value
+    for secret in SECRETS:
+        assert secret not in response.text, secret
 
 
 async def test_failure_response_does_not_leak_connection_details() -> None:

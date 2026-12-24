@@ -35,6 +35,8 @@ export const CadRemarkEditor: FC<ICadRemarkEditorProps> = ({
   // Форма открывается под листом: на телефоне она ниже экрана, и её нужно показать.
   useEffect(() => {
     form.current?.scrollIntoView?.({ block: 'nearest' });
+    // Участок отмечен - дальше человек пишет: курсор сразу в комментарии.
+    field.current?.focus({ preventScroll: true });
   }, []);
 
   const save = () => {
