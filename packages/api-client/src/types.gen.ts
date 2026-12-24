@@ -3192,6 +3192,14 @@ export type CadEomJobRead = {
      */
     finished_at: string | null;
     /**
+     * Floor Panel Width Mm
+     */
+    floor_panel_width_mm?: number | null;
+    /**
+     * Floor Panels
+     */
+    floor_panels?: number | null;
+    /**
      * Generator Version
      */
     generator_version: string | null;
@@ -3364,6 +3372,37 @@ export type CadEomRoutes3dOut = {
      * Quantities
      */
     quantities?: Array<CadEomQuantity>;
+};
+
+/**
+ * CadEomRoutesCreate
+ *
+ * Постановка ЭОМ и СС: вводы трасс механики и щиты этажа.
+ *
+ * Не заданы - генератор берёт минимум щитов (по 6 квартир на щит) и пишет замечание;
+ * ширина корпуса - по своей таблице.
+ */
+export type CadEomRoutesCreate = {
+    /**
+     * Attempt
+     */
+    attempt: number;
+    /**
+     * Floor Elevation Mm
+     */
+    floor_elevation_mm?: number | null;
+    /**
+     * Floor Height Mm
+     */
+    floor_height_mm?: number | null;
+    /**
+     * Floor Panel Width Mm
+     */
+    floor_panel_width_mm?: number | null;
+    /**
+     * Floor Panels
+     */
+    floor_panels?: number | null;
 };
 
 /**
@@ -33674,7 +33713,7 @@ export type ApproveCadViewResponses = {
 export type ApproveCadViewResponse = ApproveCadViewResponses[keyof ApproveCadViewResponses];
 
 export type CreateCadEomRoutesData = {
-    body: CadMepRoutesCreate;
+    body: CadEomRoutesCreate;
     path: {
         /**
          * Project Id

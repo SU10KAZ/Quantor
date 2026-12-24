@@ -40,6 +40,11 @@ PREVIEW_SCHEMA: Final = "quantor.cad_engine.preview.v1"
 ROUTES3D_SCHEMA: Final = "cad_eom_routes3d.v1"
 CANDIDATE_SCHEMA: Final = "quantor.cad_eom.candidate.v1"
 OUTPUT_FILES: Final = (ROUTES3D_JSON, CANDIDATE_JSON, ROUTES_DXF)
+# Границы вводов человека: щитов на этаже и ширина корпуса щита, мм.
+FLOOR_PANELS_MIN: Final = 1
+FLOOR_PANELS_MAX: Final = 12
+PANEL_WIDTH_MIN_MM: Final = 300
+PANEL_WIDTH_MAX_MM: Final = 1500
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,10 +83,15 @@ def eom_idempotency_key(
     floor_height_mm: int | None,
     clear_height_mm: int | None,
     slab_thickness_mm: int | None,
+    floor_panels: int | None = None,
+    floor_panel_width_mm: int | None = None,
+    replaces: uuid.UUID | None = None,
 ) -> str:
-    """То же одобрение, параметры, версия генератора и уровни - то же задание.
+    """То же одобрение, параметры, версия генератора, уровни и щиты - то же задание.
 
-    Пересчёта у ЭОМ нет: другая отметка, высота этажа или уровни - новое задание.
+    Пересчёта у ЭОМ нет: другая отметка, высота этажа, уровни, число или ширина щитов -
+    новое задание. `replaces` - задание листа, которое оно сменяет: возврат к прежним вводам
+    (2 щита, 3, снова 2) строится заново, иначе лист показывал бы предыдущее как новейшее.
     """
     digest = hashlib.sha256(
         "|".join(
@@ -93,6 +103,9 @@ def eom_idempotency_key(
                 f"height={floor_height_mm}",
                 f"clear={clear_height_mm}",
                 f"slab={slab_thickness_mm}",
+                f"panels={floor_panels}",
+                f"panel_width={floor_panel_width_mm}",
+                f"replaces={replaces}",
             )
         ).encode()
     ).hexdigest()
@@ -113,6 +126,8 @@ async def schedule_eom(
     clear_height_mm: int | None = None,
     slab_thickness_mm: int | None = None,
     levels_source: str = "none",
+    floor_panels: int | None = None,
+    floor_panel_width_mm: int | None = None,
 ) -> Job:
     """Задание `cad_eom_route` по одобренному виду - те же проверки входа, что у трасс механики.
 
@@ -158,6 +173,30 @@ async def schedule_eom(
     if dxf is None or dxf.get("sha256") != approval.artifact_sha256:
         raise DomainError(ErrorCode.CAD_INPUT_INVALID, "DXF вида не совпадает с одобренным")
     params = load_params(settings)
+    # Вводы, от которых зависит результат: совпали с новейшим заданием листа - это оно и есть.
+    inputs: dict[str, object] = {
+        "approval_id": str(approval.id),
+        "floor_elevation_mm": floor_elevation_mm,
+        "floor_height_mm": floor_height_mm,
+        "clear_height_mm": clear_height_mm,
+        "slab_thickness_mm": slab_thickness_mm,
+        "floor_panels": floor_panels,
+        "floor_panel_width_mm": floor_panel_width_mm,
+        "params_sha256": params.sha256,
+        "generator_version": params.generator_version,
+    }
+    latest = await latest_eom_job(
+        session,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        revision_id=uuid.UUID(str(job.payload["revision_id"])),
+        page_index=page_index,
+        view=view,
+    )
+    if latest is not None and all(latest.payload.get(key) == inputs[key] for key in inputs):
+        return await cad_service.requeue_if_retryable_failure(
+            session, latest, settings=settings, refresh=False
+        )
     route = await jobs_service.enqueue(
         session,
         job_type=JobType.CAD_EOM_ROUTE,
@@ -171,6 +210,9 @@ async def schedule_eom(
             floor_height_mm=floor_height_mm,
             clear_height_mm=clear_height_mm,
             slab_thickness_mm=slab_thickness_mm,
+            floor_panels=floor_panels,
+            floor_panel_width_mm=floor_panel_width_mm,
+            replaces=latest.id if latest is not None else None,
         ),
         # Поля входа - те же, что у `cad_mep_route`: исполнитель проверяет их общей функцией.
         payload={
@@ -180,14 +222,8 @@ async def schedule_eom(
             "page_index": page_index,
             "view": view,
             "view_dxf_sha256": approval.artifact_sha256,
-            "approval_id": str(approval.id),
-            "floor_elevation_mm": floor_elevation_mm,
-            "floor_height_mm": floor_height_mm,
-            "clear_height_mm": clear_height_mm,
-            "slab_thickness_mm": slab_thickness_mm,
+            **inputs,
             "levels_source": levels_source,
-            "params_sha256": params.sha256,
-            "generator_version": params.generator_version,
             "engine_version": params.generator_version,
         },
     )

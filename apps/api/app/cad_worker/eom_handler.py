@@ -7,7 +7,7 @@
 
     <python> -I run_eom.py --pdf --page-index --view-dxf --scale --preview --params --out
         --view-folder [--floor-elevation-mm] [--floor-height-mm] [--clear-height-mm]
-        [--slab-thickness-mm] --approval-id
+        [--slab-thickness-mm] [--floor-panels] [--floor-panel-width-mm] --approval-id
 
 Коды выхода: 0 - готово; 2 - ошибка входа; 3 - ЭОМ и СС не построены (причина - одной строкой
 JSON `{"code", "message"}` в stderr). Выход строго по контракту: `views/<вид>/eom_routes3d.json`,
@@ -83,6 +83,8 @@ def generator_argv(
         ("--floor-height-mm", "floor_height_mm"),
         ("--clear-height-mm", "clear_height_mm"),
         ("--slab-thickness-mm", "slab_thickness_mm"),
+        ("--floor-panels", "floor_panels"),
+        ("--floor-panel-width-mm", "floor_panel_width_mm"),
     ):
         value = cad_mep_service.payload_int(job, key)
         if value is not None:

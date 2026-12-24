@@ -11,15 +11,27 @@ import json
 import sys
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker import HANDLERS
-from app.cad_worker.eom_handler import execute_cad_eom_route, generator_failure
-from app.contracts.cad_eom import CadEomFileElement, element_out
+from app.cad_worker.eom_handler import (
+    execute_cad_eom_route,
+    generator_argv,
+    generator_failure,
+)
+from app.contracts.cad_eom import (
+    CadEomFileElement,
+    CadEomJobRead,
+    CadEomRoutesCreate,
+    element_out,
+)
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import ErrorCode
@@ -40,7 +52,7 @@ import argparse, json, pathlib, sys
 parser = argparse.ArgumentParser()
 for name in ("pdf", "page-index", "view-dxf", "scale", "preview", "params", "out", "view-folder",
              "floor-elevation-mm", "floor-height-mm", "approval-id",
-             "clear-height-mm", "slab-thickness-mm"):
+             "clear-height-mm", "slab-thickness-mm", "floor-panels", "floor-panel-width-mm"):
     parser.add_argument("--" + name)
 args = parser.parse_args()
 for name in ("pdf", "view_dxf", "scale", "preview", "params"):
@@ -92,7 +104,11 @@ if elevation != 77777:
             {"system": "ЭОМ: питающие линии", "item": "ППГнг(А)-HF 5×6", "unit": "м", "qty": 12.5,
              "route_m": 10.0, "formula": "(10 + 2×1,5) × 1,07", "source": "ИОС1.1 л.67"},
             {"system": "СС: трассы", "item": "Лоток СБ", "unit": "м", "qty": "много"}],
-        "issues": [{"code": "tray_assumed", "message": "Сечение лотка условное"}]}))
+        "issues": [{"code": "tray_assumed", "message": "Сечение лотка условное"}] + [
+            {"code": flag, "message": flag + "=" + value}
+            for flag, value in (("floor_panels", args.floor_panels),
+                                ("floor_panel_width_mm", args.floor_panel_width_mm))
+            if value is not None]}))
 """
 
 
@@ -231,10 +247,94 @@ def test_idempotency_key_changes_with_levels_and_version() -> None:
                 key(floor_height_mm=3000),
                 key(slab_thickness_mm=250),
                 key(generator_version="cad_eom.v0.2"),
+                key(floor_panels=2),
+                key(floor_panels=3),
+                key(floor_panel_width_mm=800),
+                key(floor_panel_width_mm=900),
+                key(replaces=uuid.uuid4()),
             }
         )
-        == 4
+        == 9
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("floor_panels", 0),
+        ("floor_panels", 13),
+        ("floor_panel_width_mm", 299),
+        ("floor_panel_width_mm", 1501),
+    ],
+)
+def test_panel_inputs_out_of_bounds_are_refused(field: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        CadEomRoutesCreate.model_validate({"attempt": 1, field: value})
+
+
+def test_panel_inputs_are_optional_and_bounded_inclusively() -> None:
+    empty = CadEomRoutesCreate.model_validate({"attempt": 1})
+    assert empty.floor_panels is None and empty.floor_panel_width_mm is None
+    for panels, width in ((1, 300), (12, 1500)):
+        body = CadEomRoutesCreate.model_validate(
+            {"attempt": 1, "floor_panels": panels, "floor_panel_width_mm": width}
+        )
+        assert (body.floor_panels, body.floor_panel_width_mm) == (panels, width)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({}, []),
+        ({"floor_panels": None, "floor_panel_width_mm": None}, []),
+        ({"floor_panels": 2}, ["--floor-panels", "2"]),
+        (
+            {"floor_panels": 3, "floor_panel_width_mm": 800},
+            ["--floor-panels", "3", "--floor-panel-width-mm", "800"],
+        ),
+    ],
+)
+def test_generator_argv_passes_panel_flags_only_when_set(
+    tools: Path, tmp_path: Path, payload: dict[str, int | None], expected: list[str]
+) -> None:
+    argv = generator_argv(
+        eom_settings(tools, tmp_path),
+        source=tmp_path / "source.pdf",
+        parent_files={
+            name: tmp_path / name for name in ("plan_candidates.dxf", "scale.json", "preview.json")
+        },
+        params=tmp_path / "params.json",
+        out=tmp_path / "out",
+        job=Job(payload={"approval_id": "a", **payload}),
+        folder=FOLDER,
+        page_index=0,
+    )
+    found = [
+        part
+        for flag, value in pairwise(argv)
+        if flag.startswith("--floor-panel")
+        for part in (flag, value)
+    ]
+    assert found == expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"floor_panels": 2, "floor_panel_width_mm": 800}, (2, 800)),
+        ({"floor_panels": None, "floor_panel_width_mm": None}, (None, None)),
+        ({}, (None, None)),
+        ({"floor_panels": True, "floor_panel_width_mm": "800"}, (None, None)),
+    ],
+)
+def test_job_read_returns_panel_inputs(
+    payload: dict[str, object], expected: tuple[int | None, int | None]
+) -> None:
+    job = Job(
+        id=uuid.uuid4(), status=JobStatus.QUEUED, payload=payload, created_at=datetime.now(UTC)
+    )
+    read = CadEomJobRead.of(job)
+    assert (read.floor_panels, read.floor_panel_width_mm) == expected
 
 
 def test_generator_exit_codes_map_to_eom_errors() -> None:
@@ -358,3 +458,83 @@ async def test_eom_needs_the_approved_view(
         )
         assert refused.status_code == 409
         assert refused.json()["detail"]["code"] == "CAD_VIEW_NOT_APPROVED"
+
+
+async def test_panel_inputs_reach_the_payload_and_the_generator(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = eom_settings(tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, job_id, base = await _parent(api, db_session, fake_storage)
+        view = f"{base}/{job_id}/views/0/1"
+        assert (await api.post(f"{view}/approval", json=APPROVAL)).status_code == 201
+        body = {"attempt": 1, "floor_elevation_mm": 47600, "floor_height_mm": 3300}
+        refused = await api.post(f"{view}/eom-routes", json=body | {"floor_panels": 13})
+        assert refused.status_code == 422
+        queued = await api.post(
+            f"{view}/eom-routes",
+            json=body | {"floor_panels": 2, "floor_panel_width_mm": 800},
+        )
+        assert queued.status_code == 202, queued.text
+        eom_id = str(queued.json()["job_id"])
+
+        job = await _run_eom_worker(db_session, fake_storage, settings, eom_id)
+        assert job.status is JobStatus.SUCCEEDED, (job.error_code, job.error_message)
+        assert job.payload["floor_panels"] == 2
+        assert job.payload["floor_panel_width_mm"] == 800
+        state = await api.get(
+            f"/api/v1/projects/{project_id}/cad/eom/job",
+            params={"revision_id": revision_id, "page_index": 0, "view": 1},
+        )
+        assert state.status_code == 200, state.text
+        assert (state.json()["floor_panels"], state.json()["floor_panel_width_mm"]) == (2, 800)
+        read = await api.get(
+            f"/api/v1/projects/{project_id}/cad/eom/routes3d",
+            params={"revision_id": revision_id, "page_index": 0, "view": 1},
+        )
+        assert read.status_code == 200, read.text
+        assert read.json()["issues"][1:] == ["floor_panels=2", "floor_panel_width_mm=800"]
+
+
+async def test_returning_to_the_earlier_panel_count_builds_it_anew(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    tools: Path,
+    tmp_path: Path,
+) -> None:
+    """2 щита, 3, снова 2: лист показывает последнее построенное; повтор подряд - то же задание."""
+    settings = eom_settings(tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, job_id, base = await _parent(api, db_session, fake_storage)
+        view = f"{base}/{job_id}/views/0/1"
+        assert (await api.post(f"{view}/approval", json=APPROVAL)).status_code == 201
+        seen: list[str] = []
+        for count in (2, 2, 3, 2, 2):
+            queued = await api.post(
+                f"{view}/eom-routes",
+                json={
+                    "attempt": 1,
+                    "floor_elevation_mm": 47600,
+                    "floor_height_mm": 3300,
+                    "floor_panels": count,
+                },
+            )
+            assert queued.status_code == 202, queued.text
+            eom_id = str(queued.json()["job_id"])
+            if eom_id not in seen:
+                job = await _run_eom_worker(db_session, fake_storage, settings, eom_id)
+                assert job.status is JobStatus.SUCCEEDED, (job.error_code, job.error_message)
+            seen.append(eom_id)
+            read = await api.get(
+                f"/api/v1/projects/{project_id}/cad/eom/routes3d",
+                params={"revision_id": revision_id, "page_index": 0, "view": 1},
+            )
+            assert read.json()["job_id"] == eom_id
+            assert f"floor_panels={count}" in read.json()["issues"]
+        assert seen[0] == seen[1] and seen[3] == seen[4]
+        assert len(set(seen)) == 3

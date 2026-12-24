@@ -6254,6 +6254,28 @@
             ],
             "title": "Finished At"
           },
+          "floor_panel_width_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Panel Width Mm"
+          },
+          "floor_panels": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Panels"
+          },
           "generator_version": {
             "anyOf": [
               {
@@ -6671,6 +6693,74 @@
           "elements"
         ],
         "title": "CadEomRoutes3dOut",
+        "type": "object"
+      },
+      "CadEomRoutesCreate": {
+        "additionalProperties": false,
+        "description": "Постановка ЭОМ и СС: вводы трасс механики и щиты этажа.\n\nНе заданы - генератор берёт минимум щитов (по 6 квартир на щит) и пишет замечание;\nширина корпуса - по своей таблице.",
+        "properties": {
+          "attempt": {
+            "minimum": 1.0,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "floor_elevation_mm": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -100000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Elevation Mm"
+          },
+          "floor_height_mm": {
+            "anyOf": [
+              {
+                "maximum": 6000.0,
+                "minimum": 2000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Height Mm"
+          },
+          "floor_panel_width_mm": {
+            "anyOf": [
+              {
+                "maximum": 1500.0,
+                "minimum": 300.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Panel Width Mm"
+          },
+          "floor_panels": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Panels"
+          }
+        },
+        "required": [
+          "attempt"
+        ],
+        "title": "CadEomRoutesCreate",
         "type": "object"
       },
       "CadEventRead": {
@@ -63312,7 +63402,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CadMepRoutesCreate"
+                "$ref": "#/components/schemas/CadEomRoutesCreate"
               }
             }
           },

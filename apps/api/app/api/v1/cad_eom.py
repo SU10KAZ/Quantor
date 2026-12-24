@@ -30,9 +30,9 @@ from app.contracts.cad_eom import (
     CadEomJobRead,
     CadEomRoutes3dFile,
     CadEomRoutes3dOut,
+    CadEomRoutesCreate,
     routes3d_read,
 )
-from app.contracts.cad_mep import CadMepRoutesCreate
 from app.domain import JobType
 from app.errors import DomainError, ErrorCode, not_found
 from app.services import cad as cad_service
@@ -60,7 +60,7 @@ async def create_cad_eom_routes(
     job_id: uuid.UUID,
     page_index: int,
     view: int,
-    body: CadMepRoutesCreate,
+    body: CadEomRoutesCreate,
     session: SessionDep,
     context: AuthDep,
     settings: SettingsDep,
@@ -101,6 +101,8 @@ async def create_cad_eom_routes(
         clear_height_mm=levels.clear_height_mm,
         slab_thickness_mm=levels.slab_thickness_mm,
         levels_source=levels.source,
+        floor_panels=body.floor_panels,
+        floor_panel_width_mm=body.floor_panel_width_mm,
     )
     await session.commit()
     return CadEomJobRead.of(route)

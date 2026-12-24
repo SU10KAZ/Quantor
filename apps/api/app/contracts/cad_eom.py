@@ -20,14 +20,38 @@ from app.contracts.cad_mep import (
     ROUTE3D_MAX_SIZE_MM,
     ROUTE3D_MAX_SUBTYPE,
     CadMepRoute3dPolyline,
+    CadMepRoutesCreate,
 )
 from app.domain import JobStatus
 from app.models import Job
+from app.services import cad_eom as cad_eom_service
 from app.services import cad_mep as cad_mep_service
 
 _Size = Annotated[float, Field(ge=0, le=ROUTE3D_MAX_SIZE_MM)]
 _Coord = Annotated[float, Field(ge=-1e9, le=1e9)]
 _MAX_TEXT = 200
+
+
+class CadEomRoutesCreate(CadMepRoutesCreate):
+    """Постановка ЭОМ и СС: вводы трасс механики и щиты этажа.
+
+    Не заданы - генератор берёт минимум щитов (по 6 квартир на щит) и пишет замечание;
+    ширина корпуса - по своей таблице.
+    """
+
+    floor_panels: (
+        Annotated[
+            int, Field(ge=cad_eom_service.FLOOR_PANELS_MIN, le=cad_eom_service.FLOOR_PANELS_MAX)
+        ]
+        | None
+    ) = None
+    floor_panel_width_mm: (
+        Annotated[
+            int,
+            Field(ge=cad_eom_service.PANEL_WIDTH_MIN_MM, le=cad_eom_service.PANEL_WIDTH_MAX_MM),
+        ]
+        | None
+    ) = None
 
 
 class CadEomFilePolyline(BaseModel):
@@ -137,6 +161,10 @@ class CadEomRoutes3dOut(BaseModel):
     issues: list[str] = Field(default_factory=list)
 
 
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 class CadEomJobRead(BaseModel):
     """Состояние задания ЭОМ и СС листа."""
 
@@ -149,6 +177,9 @@ class CadEomJobRead(BaseModel):
     generator_version: str | None
     created_at: datetime
     finished_at: datetime | None
+    # Щиты, с которыми поставлено задание; None - не заданы (или задание старое).
+    floor_panels: int | None = None
+    floor_panel_width_mm: int | None = None
 
     @classmethod
     def of(cls, job: Job) -> CadEomJobRead:
@@ -163,6 +194,8 @@ class CadEomJobRead(BaseModel):
             generator_version=version if isinstance(version, str) else None,
             created_at=job.created_at,
             finished_at=job.finished_at,
+            floor_panels=_int_or_none(job.payload.get("floor_panels")),
+            floor_panel_width_mm=_int_or_none(job.payload.get("floor_panel_width_mm")),
         )
 
 

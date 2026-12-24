@@ -120,6 +120,13 @@ const routeState = (patch: Partial<NonNullable<IWorkspaceCadMep['route']>> = {})
 
 const failure = (code: string) => ({ detail: { code } });
 
+const buildButton = () => screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' });
+/** Отправка открывается, когда прочитано последнее задание листа. */
+const submitBuild = async () => {
+  await waitFor(() => expect(buildButton()).toBeEnabled());
+  fireEvent.click(buildButton());
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   api.downloadCadArtifact.mockResolvedValue({ data: candidate });
@@ -209,7 +216,7 @@ describe('вкладка «Трассы»: построение', () => {
       screen.getByText('Отметка и высота этажа будут определены по документации.'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Отметка пола, мм' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(value.onSelectRoute).toHaveBeenCalledWith('job-route'));
     expect(api.createCadMepRoutes.mock.calls[0]?.[0]).toMatchObject({
       body: { attempt: 2, floor_elevation_mm: null, floor_height_mm: null },
@@ -229,7 +236,7 @@ describe('вкладка «Трассы»: построение', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Высота этажа, мм' }), {
       target: { value: '3300' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
     expect(api.createCadMepRoutes).toHaveBeenCalledTimes(1);
     expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
@@ -241,7 +248,7 @@ describe('вкладка «Трассы»: построение', () => {
   it('трассы не поставлены - ЭОМ и СС не ставятся', async () => {
     api.createCadMepRoutes.mockRejectedValue(failure('CAD_VIEW_NOT_APPROVED'));
     mount(mep({ approval: decision('view_approval') }));
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     expect(await screen.findByText('Вид не одобрен: сначала одобрите его.')).toBeInTheDocument();
     expect(api.createCadEomRoutes).not.toHaveBeenCalled();
   });
@@ -253,7 +260,7 @@ describe('вкладка «Трассы»: построение', () => {
     api.createCadEomRoutes.mockRejectedValue(failure('CAD_VIEW_NOT_APPROVED'));
     const value = mep({ approval: decision('view_approval') });
     mount(value);
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(value.onSelectRoute).toHaveBeenCalledWith('job-route'));
     expect(await screen.findByText(/^ЭОМ и СС не поставлены: Вид не одобрен/)).toBeInTheDocument();
   });
@@ -264,7 +271,7 @@ describe('вкладка «Трассы»: построение', () => {
     });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(value.onSelectRoute).toHaveBeenCalledWith('job-route'));
     expect(screen.queryByText(/с этими параметрами/)).toBeNull();
   });
@@ -275,7 +282,7 @@ describe('вкладка «Трассы»: построение', () => {
     });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(value.onSelectRoute).toHaveBeenCalledWith('job-route'));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Трассы с этими параметрами уже построены — открыт готовый результат.',
@@ -288,7 +295,7 @@ describe('вкладка «Трассы»: построение', () => {
     });
     const value = mep({ approval: decision('view_approval') });
     mount(value);
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     expect(
       await screen.findByText(
         /несколько принятых уровней с разной высотой — уточните уровни на листе разреза/,
@@ -296,15 +303,178 @@ describe('вкладка «Трассы»: построение', () => {
     ).toBeInTheDocument();
   });
 
-  it('неверный ручной ввод не уходит на сервер', () => {
+  it('неверный ручной ввод не уходит на сервер', async () => {
     mount(mep({ approval: decision('view_approval') }));
     fireEvent.click(screen.getByRole('button', { name: 'Задать вручную' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Высота этажа, мм' }), {
       target: { value: '1500' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     expect(api.createCadMepRoutes).not.toHaveBeenCalled();
     expect(screen.getByText(/Высота этажа вне пределов/)).toBeInTheDocument();
+  });
+
+  it('число и ширина щитов уходят только в ЭОМ и СС', async () => {
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
+    mount(mep({ approval: decision('view_approval') }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Щитов на этаже' }), {
+      target: { value: '2' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ширина щита, мм' }), {
+      target: { value: '800' },
+    });
+    await submitBuild();
+    await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
+    expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
+      body: { floor_panels: 2, floor_panel_width_mm: 800 },
+    });
+    const sent = api.createCadMepRoutes.mock.calls[0]?.[0] as { body: object };
+    expect(sent.body).not.toHaveProperty('floor_panels');
+    expect(sent.body).not.toHaveProperty('floor_panel_width_mm');
+  });
+
+  it('пустые поля щитов уходят как null', async () => {
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
+    mount(mep({ approval: decision('view_approval') }));
+    await submitBuild();
+    await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
+    expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
+      body: { floor_panels: null, floor_panel_width_mm: null },
+    });
+  });
+
+  const lastEomJob = (patch: Record<string, unknown> = {}) => ({
+    data: { job_id: 'job-eom', status: 'failed', finished_at: null, ...patch },
+  });
+  const panelsField = () => screen.getByRole('textbox', { name: 'Щитов на этаже' });
+  const widthField = () => screen.getByRole('textbox', { name: 'Ширина щита, мм' });
+  const routesCreated = () =>
+    api.createCadMepRoutes.mockResolvedValue({
+      data: { job_id: 'job-route', status: 'queued', attempt: 0 },
+    });
+
+  it('поля щитов открываются со значениями последнего задания, они и уходят', async () => {
+    routesCreated();
+    api.readCadEomJob.mockResolvedValue(lastEomJob({ floor_panels: 3, floor_panel_width_mm: 900 }));
+    mount(mep({ approval: decision('view_approval') }));
+    await waitFor(() => expect(panelsField()).toHaveValue('3'));
+    expect(widthField()).toHaveValue('900');
+    await submitBuild();
+    await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
+    expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
+      body: { floor_panels: 3, floor_panel_width_mm: 900 },
+    });
+  });
+
+  it('очищенное поле щитов уходит как null', async () => {
+    routesCreated();
+    api.readCadEomJob.mockResolvedValue(lastEomJob({ floor_panels: 3, floor_panel_width_mm: 900 }));
+    mount(mep({ approval: decision('view_approval') }));
+    await waitFor(() => expect(panelsField()).toHaveValue('3'));
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить: Щитов на этаже' }));
+    expect(panelsField()).toHaveValue('');
+    await submitBuild();
+    await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
+    expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
+      body: { floor_panels: null, floor_panel_width_mm: 900 },
+    });
+  });
+
+  it('в последнем задании щиты не заданы - поля пустые, строки об ошибке нет', async () => {
+    api.readCadEomJob.mockResolvedValue(
+      lastEomJob({ floor_panels: null, floor_panel_width_mm: null }),
+    );
+    mount(mep({ approval: decision('view_approval') }));
+    await waitFor(() => expect(buildButton()).toBeEnabled());
+    expect(panelsField()).toHaveValue('');
+    expect(widthField()).toHaveValue('');
+    expect(screen.queryByText(/Прошлые значения щитов не прочитаны/)).toBeNull();
+  });
+
+  it('пока последнее задание читается, отправки нет', () => {
+    api.readCadEomJob.mockReturnValue(new Promise(() => undefined));
+    mount(mep({ approval: decision('view_approval') }));
+    expect(buildButton()).toBeDisabled();
+    fireEvent.click(buildButton());
+    expect(api.createCadMepRoutes).not.toHaveBeenCalled();
+  });
+
+  it('последнее задание не прочиталось - строка с предупреждением, отправка открыта', async () => {
+    api.readCadEomJob.mockRejectedValue(failure('INTERNAL_ERROR'));
+    mount(mep({ approval: decision('view_approval') }));
+    expect(
+      await screen.findByText('Прошлые значения щитов не прочитаны: проверьте поля.'),
+    ).toHaveAttribute('role', 'note');
+    expect(panelsField()).toHaveValue('');
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it('лист сменён до ответа механики - ЭОМ и СС всё равно ставятся на прежний лист', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    api.createCadMepRoutes.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSelectRoute = vi.fn();
+    const view = (pageIndex: number) => (
+      <QueryClientProvider client={client}>
+        <CadMepPanel
+          {...mep({
+            parent: { ...PARENT, pageIndex },
+            approval: decision('view_approval'),
+            onSelectRoute,
+          })}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(80));
+    fireEvent.change(panelsField(), { target: { value: '3' } });
+    fireEvent.change(widthField(), { target: { value: '900' } });
+    await submitBuild();
+    await waitFor(() => expect(api.createCadMepRoutes).toHaveBeenCalledTimes(1));
+    rerender(view(81));
+    expect(api.createCadEomRoutes).not.toHaveBeenCalled();
+    answer({ data: { job_id: 'job-route', status: 'queued', attempt: 0 } });
+    await waitFor(() => expect(api.createCadEomRoutes).toHaveBeenCalledTimes(1));
+    expect(api.createCadEomRoutes.mock.calls[0]?.[0]).toMatchObject({
+      path: { project_id: 'p1', revision_id: 'r1', job_id: 'job-parent', page_index: 80, view: 1 },
+      body: { attempt: 2, floor_panels: 3, floor_panel_width_mm: 900 },
+    });
+    // Трассы прежнего листа на новом не открываются.
+    expect(onSelectRoute).not.toHaveBeenCalled();
+  });
+
+  it('на другом листе введённые щиты не остаются', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (pageIndex: number) => (
+      <QueryClientProvider client={client}>
+        <CadMepPanel
+          {...mep({ parent: { ...PARENT, pageIndex }, approval: decision('view_approval') })}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(80));
+    fireEvent.change(panelsField(), { target: { value: '5' } });
+    rerender(view(81));
+    expect(panelsField()).toHaveValue('');
+  });
+
+  it.each([
+    ['Щитов на этаже', '13', /Число щитов вне пределов/],
+    ['Ширина щита, мм', '200', /Ширина щита вне пределов/],
+  ])('неверное поле «%s» не уходит на сервер', async (name, value, message) => {
+    mount(mep({ approval: decision('view_approval') }));
+    fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
+    await submitBuild();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(api.createCadMepRoutes).not.toHaveBeenCalled();
+    expect(api.createCadEomRoutes).not.toHaveBeenCalled();
   });
 
   it('у полей есть крестик очистки', () => {
@@ -329,7 +499,7 @@ describe('вкладка «Трассы»: построение', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Высота этажа, мм' }), {
       target: { value: '3300' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     await waitFor(() => expect(value.onSelectRoute).toHaveBeenCalledWith('job-route'));
     expect(api.createCadMepRoutes.mock.calls[0]?.[0]).toMatchObject({
       path: { job_id: 'job-parent', page_index: 80, view: 1 },
@@ -347,7 +517,7 @@ describe('вкладка «Трассы»: построение', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Высота этажа, мм' }), {
       target: { value: '3000' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Построить трассы, ЭОМ и СС' }));
+    await submitBuild();
     expect(await screen.findByText('Вид не одобрен: сначала одобрите его.')).toBeInTheDocument();
   });
 });

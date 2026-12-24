@@ -64,6 +64,8 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
             )}
             {approval ? (
               <CadMepBuild
+                // Другой лист или вид - новая форма: введённое для прежнего не переносится.
+                key={`${parent.projectId}:${parent.revisionId}:${parent.pageIndex}:${parent.view}`}
                 parent={parent}
                 onCreated={onSelectRoute}
                 hasRoutes={routeJobs.some((item) => item.approval_id === approval.id)}

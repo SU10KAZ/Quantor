@@ -139,6 +139,9 @@ export const useCadEomRoutes3d = (sheet: ICadEomSheet, enabled: boolean): CadEom
 export interface IEomBuildInput {
   floorElevationMm: number | null;
   floorHeightMm: number | null;
+  /** Щиты этажа - только у ЭОМ и СС: число и ширина корпуса, мм; `null` - решает генератор. */
+  floorPanels?: number | null;
+  floorPanelWidthMm?: number | null;
 }
 
 /** Построить ЭОМ и СС по одобренному виду (`parent` - задание CAD и попытка вида). */
@@ -163,6 +166,8 @@ export const useBuildEom = (
             attempt: parent.attempt,
             floor_elevation_mm: input ? input.floorElevationMm : null,
             floor_height_mm: input ? input.floorHeightMm : null,
+            floor_panels: input ? (input.floorPanels ?? null) : null,
+            floor_panel_width_mm: input ? (input.floorPanelWidthMm ?? null) : null,
           },
         }),
       ),

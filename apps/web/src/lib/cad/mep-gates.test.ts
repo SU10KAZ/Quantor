@@ -6,9 +6,11 @@ import {
   approveBlock,
   elevationError,
   floorHeightError,
+  floorPanelsError,
   mepErrorText,
   needsManualFloor,
   optionalMm,
+  panelWidthError,
   parseMm,
   recomputeBlock,
 } from './mep-gates';
@@ -43,6 +45,29 @@ describe('вводы человека', () => {
     expect(elevationError('-100001')).toMatch(/вне пределов/);
     expect(elevationError('1000001')).toMatch(/вне пределов/);
     expect(elevationError('abc')).toMatch(/целое число/);
+  });
+});
+
+describe('щиты этажа', () => {
+  it('пустые поля - не ошибка', () => {
+    expect(floorPanelsError('')).toBeNull();
+    expect(panelWidthError('  ')).toBeNull();
+  });
+
+  it('границы контракта: щитов 1-12, ширина 300-1500 мм', () => {
+    expect(floorPanelsError('1')).toBeNull();
+    expect(floorPanelsError('12')).toBeNull();
+    expect(floorPanelsError('0')).toBe('Число щитов вне пределов 1…12.');
+    expect(floorPanelsError('13')).toBe('Число щитов вне пределов 1…12.');
+    expect(panelWidthError('300')).toBeNull();
+    expect(panelWidthError('1500')).toBeNull();
+    expect(panelWidthError('299')).toBe('Ширина щита вне пределов 300…1500 мм.');
+    expect(panelWidthError('1501')).toBe('Ширина щита вне пределов 300…1500 мм.');
+  });
+
+  it('не целое - отдельный текст', () => {
+    expect(floorPanelsError('2,5')).toBe('Число щитов - целое число.');
+    expect(panelWidthError('abc')).toBe('Ширина - целое число миллиметров.');
   });
 });
 
