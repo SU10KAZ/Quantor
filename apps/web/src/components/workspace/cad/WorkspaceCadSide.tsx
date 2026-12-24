@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FC } from 'react';
 import { CadJobList } from '@/components/cad/CadJobList';
 import { CadMepPanel } from '@/components/cad/mep/CadMepPanel';
 import { CadRisersPanel } from '@/components/cad/risers/CadRisersPanel';
+import { RoofPanel } from '@/components/cad/roof/RoofPanel';
 import { CadLayersPanel } from '@/components/cad/viewer/CadLayersPanel';
 import { CadRemarksPanel } from '@/components/cad/viewer/CadRemarksPanel';
 import { CadSidePanel, type ICadSideTab } from '@/components/cad/viewer/CadSidePanel';
@@ -61,6 +62,7 @@ export const WorkspaceCadSide: FC<
   zones = null,
   constructions = null,
   constructionCard = null,
+  roof = null,
   finishes = null,
   sections = null,
   style = null,
@@ -236,6 +238,21 @@ export const WorkspaceCadSide: FC<
             id: 'constructions',
             label: 'Конструкции',
             content: <ConstructionsPanel {...constructions} />,
+          },
+        ]
+      : []),
+    ...(shownView && roof
+      ? [
+          {
+            id: 'roof',
+            label: 'Кровля',
+            // Свой экземпляр на каждый вид: ошибка и подтверждение другого листа не переносятся.
+            content: (
+              <RoofPanel
+                key={`${roof.params.revisionId}:${roof.params.jobId}:${roof.params.pageIndex}:${roof.params.view}`}
+                {...roof}
+              />
+            ),
           },
         ]
       : []),

@@ -637,6 +637,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     enabled: cadOn,
     active: mode === 'cad',
     styleOpen: cadSideTab === 'style',
+    sideTab: cadSideTab,
     tabParam: searchParams.get('tab'),
     jobParam: cadSelection.job,
     viewParam: cadSelection.view,

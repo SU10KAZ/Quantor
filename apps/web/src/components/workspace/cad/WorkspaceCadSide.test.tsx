@@ -52,6 +52,17 @@ vi.mock('@/components/cad/MonolithLaunch', () => ({
   ),
 }));
 vi.mock('./CadStylePanel', () => ({ CadStylePanel: () => <p>панель профиля</p> }));
+// Кровля читает сервер; её раздел проверяет RoofPanel.test.tsx.
+vi.mock('@/components/cad/roof/RoofPanel', async () => {
+  const { useState } = await import('react');
+  return {
+    // Лист, с которым панель смонтирована: сменился вид - нужен новый экземпляр.
+    RoofPanel: ({ params }: { params: { pageIndex: number } }) => {
+      const [mounted] = useState(params.pageIndex);
+      return <p>панель кровли листа {mounted}</p>;
+    },
+  };
+});
 // Отделка читает сервер; её раздел проверяет WorkspaceCadSideFinishes.test.tsx.
 vi.mock('@/components/cad/finishes/CadFinishPanel', () => ({
   CadFinishPanel: () => <p>панель отделки</p>,
@@ -814,5 +825,59 @@ describe('WorkspaceCadSide', () => {
     mount();
     expect(screen.queryByText('Задания документа')).toBeNull();
     expect(screen.queryByText('Профиль оформления')).toBeNull();
+  });
+});
+
+describe('раздел «Кровля»', () => {
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+  const props: IWorkspaceCadSideProps = {
+    state: 'ready',
+    sheetLabel: '1',
+    loadError: null,
+    onRetry: vi.fn(),
+    job: JOB,
+    convert: CONVERT,
+    viewLoading: false,
+    viewError: null,
+    view: VIEW,
+    constructions: {
+      status: 'loading',
+      data: null,
+      notReadyText: null,
+      loadError: null,
+      onReload: vi.fn(),
+      calculating: false,
+      actionError: null,
+      onCompute: vi.fn(),
+      levelsSaving: false,
+      onSaveLevels: vi.fn(),
+      activeGroup: null,
+      onSelectGroup: vi.fn(),
+    },
+  };
+  const roofOf = (pageIndex: number) =>
+    ({ params: { revisionId: 'r1', jobId: 'j1', pageIndex, view: 1 } }) as NonNullable<
+      IWorkspaceCadSideProps['roof']
+    >;
+  const roof = roofOf(0);
+
+  it('есть только у листа кровли и стоит сразу после «Конструкций»', () => {
+    const { rerender } = render(<WorkspaceCadSide {...props} roof={null} />);
+    expect(tabs()).not.toContain('Кровля');
+    rerender(<WorkspaceCadSide {...props} roof={roof} />);
+    const names = tabs();
+    expect(names[names.indexOf('Конструкции') + 1]).toBe('Кровля');
+  });
+
+  it('у другого листа свой экземпляр раздела: ошибка и подтверждение не переносятся', () => {
+    const { rerender } = render(<WorkspaceCadSide {...props} roof={roof} />);
+    expect(screen.getByText('панель кровли листа 0')).toBeInTheDocument();
+    rerender(<WorkspaceCadSide {...props} roof={roofOf(1)} />);
+    expect(screen.getByText('панель кровли листа 1')).toBeInTheDocument();
+  });
+
+  it('без показанного вида раздела нет', () => {
+    render(<WorkspaceCadSide {...props} view={null} roof={roof} />);
+    expect(screen.queryByRole('tab', { name: 'Кровля' })).toBeNull();
   });
 });

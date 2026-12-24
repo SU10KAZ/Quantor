@@ -1,9 +1,9 @@
 """Заполнение ВОР Заказчика (ADR-0055, п. 7): сравнение количеств и выгрузка копии формы.
 
-Объекты сверки собираются по последним успешным конструкциям листов проекта и ведомостям отделки
-зон МОП; количества - только от движка, количества Заказчика ни во что не подставляются. Маршруты
-закрыты флагом пространства `cad.export` (флаг наследуется от роутера `cad_vor`); чтение -
-DOCUMENT_READ, выгрузка - DOCUMENT_UPLOAD. Цен в выгрузке нет.
+Объекты сверки собираются по последним успешным конструкциям листов проекта, ведомостям отделки
+зон МОП и принятым участкам кровли; количества - только от движка, количества Заказчика ни во что
+не подставляются. Маршруты закрыты флагом пространства `cad.export` (флаг наследуется от роутера
+`cad_vor`); чтение - DOCUMENT_READ, выгрузка - DOCUMENT_UPLOAD. Цен в выгрузке нет.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from app.contracts.ai_vor_map import (
     AiVorMapUnmatchedRead,
 )
 from app.contracts.cad_constructions import WallsDocument
+from app.contracts.cad_roof import CadRoofSheetRead
 from app.contracts.cad_vor import CadVorSheetColumnsRead
 from app.contracts.vor_fill import VorFillExportRead, VorFillRead, VorObjectKind, VorObjectRead
 from app.domain import JobStatus
@@ -46,6 +47,8 @@ from app.services import (
     cad_finish_templates,
     cad_finishes,
     cad_partitions,
+    cad_roof,
+    cad_roof_templates,
     cad_zones,
     cad_zones_review,
     calc_sheets,
@@ -145,6 +148,7 @@ class _Collected:
     def __init__(self) -> None:
         self.sheets: list[vor_fill.SheetObjects] = []
         self.finishes: list[vor_fill.FinishObjects] = []
+        self.roofs: list[vor_fill.RoofObjects] = []
         self.skipped: list[str] = []
         self.mop_zones = 0
         self.typical_sheets = 0
@@ -152,6 +156,15 @@ class _Collected:
         self.other_sections = 0
         self.not_in_calc = 0
         self.duplicates = 0
+
+
+def _relevant_roof(roof: CadRoofSheetRead, title_kind: str | None) -> bool:
+    """Лист, о кровле которого есть что сказать: участки, потерянные решения или план кровли."""
+    if roof.areas or roof.lost_decisions:
+        return True
+    return roof.status != "not_roof" and (
+        roof.status is not None or title_kind in ("roof", "roof_exit")
+    )
 
 
 async def _duplicate_plans(
@@ -210,6 +223,10 @@ async def _collect(
         cad_finish_templates.template_read(row)
         for row in await cad_finish_templates.list_templates(session, project_id=project.id)
     ]
+    roof_templates = [
+        cad_roof_templates.template_read(row)
+        for row in await cad_roof_templates.list_templates(session, project_id=project.id)
+    ]
     pages_done: set[tuple[uuid.UUID, int]] = set()
     for ref in selection.sheets:
         if ref.walls_key is None:
@@ -218,9 +235,32 @@ async def _collect(
         try:
             sheet = await _sheet(session, context, project.id, ref.job_id, ref.page_index, ref.view)
             walls = await _load_walls(session, storage, sheet)
+            roof = await cad_roof.load_roof_sheet(
+                session,
+                storage,
+                parent=sheet.parent,
+                key=cad_roof.RoofSheetKey(project.id, ref.revision_id, ref.page_index, ref.view),
+                document=walls.document,
+                walls_sha256=walls.sha256,
+                templates=roof_templates,
+            )
+            title = walls.document.heights.title
+            roof_objects = (
+                vor_fill.RoofObjects(
+                    vor_fill.SheetSource(ref.label, ref.job_id, ref.page_index, ref.view), roof
+                )
+                if _relevant_roof(roof, None if title is None else title.kind)
+                else None
+            )
             problem = cad_building3d.plan_problem(walls.document, ref.passport_kind)
             if problem is not None:
-                collected.skipped.append(f"{ref.label}: {problem}")
+                # Лист кровли без плана этажа входит в ВОР только своей кровлей (ADR-0064).
+                only_roof = ""
+                if roof_objects is not None:
+                    collected.roofs.append(roof_objects)
+                    if roof_objects.accepted_m2:
+                        only_roof = " (в ВОР вошла только кровля)"
+                collected.skipped.append(f"{ref.label}: {problem}{only_roof}")
                 continue
             floors = _sheet_floors(
                 _title_floors(walls.document), ref.passport_floor_from, ref.passport_floor_to
@@ -230,6 +270,11 @@ async def _collect(
                 collected.duplicates += 1
                 floors = _without_repeated_floor(walls.document, floors)
                 if floors.count == 0:
+                    if roof_objects is not None and roof_objects.accepted_m2:
+                        duplicate += (
+                            " Принятая кровля этого листа в ВОР тоже не добавлена: "
+                            f"{roof_objects.accepted_m2:.2f} м²."
+                        )
                     collected.skipped.append(duplicate)
                     continue
             result, _levels = await _totals(session, storage, sheet, walls)
@@ -240,6 +285,8 @@ async def _collect(
                 ref.label, ref.job_id, ref.page_index, ref.view, floors.note, floors.count
             )
             collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
+            if roof_objects is not None:
+                collected.roofs.append(roof_objects)
             page = (ref.revision_id, ref.page_index)
             if page in pages_done:
                 continue
@@ -285,7 +332,7 @@ async def _build(
     project: Project,
 ) -> tuple[VorFillRead, CadVorDocument | None]:
     collected = await _collect(session, storage, settings, context, project)
-    objects = vor_fill.build_objects(collected.sheets, collected.finishes)
+    objects = vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
     by_key = {obj.group_key: obj for obj in objects}
     document = await vor_service.current_document(session, project_id=project.id)
     links = [
@@ -309,6 +356,7 @@ async def _build(
     excluded = _exclusions_warning(collected)
     if excluded is not None:
         warnings.append(excluded)
+    warnings.extend(vor_fill.roof_warnings(collected.roofs))
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:
         warnings.append(missing)
@@ -324,7 +372,10 @@ async def _build(
         unlinked=[obj for obj in objects if obj.group_key not in linked_keys],
         objects=objects,
         unavailable=vor_fill.unavailable_kinds(
-            objects, sheets_count=len(collected.sheets), mop_zones_count=collected.mop_zones
+            objects,
+            sheets_count=len(collected.sheets),
+            mop_zones_count=collected.mop_zones,
+            roof_areas_count=sum(len(roof.sheet.areas) for roof in collected.roofs),
         ),
         warnings=warnings,
         skipped_sheets=collected.skipped,
@@ -440,6 +491,8 @@ async def download_vor_fill(
 def _object_kind(key: str) -> VorObjectKind:
     if key.startswith("door|"):
         return "door"
+    if key.startswith("roof|"):
+        return "roof"
     return "finish" if key.startswith("finish|") else "construction"
 
 
@@ -452,7 +505,7 @@ async def _project_objects(
 ) -> list[VorObjectRead]:
     """Объекты проекта тем же расчётом, что у `GET /vor/fill`."""
     collected = await _collect(session, storage, settings, context, project)
-    return vor_fill.build_objects(collected.sheets, collected.finishes)
+    return vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
 
 
 @router.post(

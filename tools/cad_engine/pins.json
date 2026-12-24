@@ -6,7 +6,7 @@
     "version": "2026.12.02+5012f26fcbf0",
     "archive_name": "Quantor_CAD_source_2026.12.02_5012f26fcbf0.zip",
     "repo": "baldmaxim/CAD_engine",
-    "repo_ref": "5e2e0a0b6de0489de5330f1e7e4b8eed3c32c288",
+    "repo_ref": "9c13693e6da8f9b137c1822c3afc8a8ce96055f8",
     "archive_path": "engine/dist/Quantor_CAD_source_2026.12.02_5012f26fcbf0.zip",
     "archive_sha256": "9dc27ff1868caa7304ecb978c58702e2f97a5b4aa1c32f0360a2c6853654383a",
     "manifest_sha256": "05201827aa2efdbe9635e4225b165c4ea6cf132a2d126d6eed892b30734ad2b6",
@@ -36,10 +36,10 @@
       "params_canonical_sha256": "d7706149e9b536f813280cec8919a7a20ae8ab4241f81a510262b24c167fc0fb"
     },
     "cad_walls": {
-      "generator_version": "cad_walls.v1.31",
+      "generator_version": "cad_walls.v1.32",
       "params_path": "generators/cad_walls/params/v1.json",
-      "params_sha256": "d97104785f6d2b54c672b53d65d12e4ec3edb4dbea697586179a0170c61da5e0",
-      "params_canonical_sha256": "6f4ec45b995c12507bb729095eb8921768a94444d8aa9b79f90e702f6c37a540",
+      "params_sha256": "4104de059352510449a8bd1b9aed1e4af4777663f1333500e217d4d8a388ce9b",
+      "params_canonical_sha256": "120c050e81549090603a914f57056c6fc14d316e8bbf508bbe86ed84897de768",
       "floor3d_dxf_version": "cad_floor3d_dxf.v2"
     },
     "cad_eom": {

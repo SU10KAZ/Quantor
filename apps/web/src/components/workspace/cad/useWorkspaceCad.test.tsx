@@ -136,6 +136,11 @@ vi.mock('@/lib/cad/style-profile-queries', () => ({
     error: null,
   }),
 }));
+// Кровля читает сервер; её состояние проверяет useWorkspaceCadRoof.test.tsx.
+vi.mock('@/lib/cad/roof-queries', () => ({
+  useCadRoofSheet: () => ({ data: undefined }),
+  useCadRoofRefresh: () => undefined,
+}));
 vi.mock('@/lib/cad/finishes-queries', () => ({
   useCadFinishTemplates: () => ({ data: undefined }),
   useAssignCadFinishTemplate: () => ({ mutateAsync: vi.fn(), isPending: false }),

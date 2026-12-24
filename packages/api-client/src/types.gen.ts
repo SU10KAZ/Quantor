@@ -1138,7 +1138,7 @@ export type AiVorMapObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish';
+    kind: 'construction' | 'door' | 'finish' | 'roof';
     /**
      * Linked
      */
@@ -1162,7 +1162,7 @@ export type AiVorMapObjectRef = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish';
+    kind: 'construction' | 'door' | 'finish' | 'roof';
     /**
      * Title
      */
@@ -7955,6 +7955,322 @@ export type CadRisersSheetsOut = {
      * Sheets
      */
     sheets: Array<CadRisersSheetOut>;
+};
+
+/**
+ * CadRoofAreaRead
+ */
+export type CadRoofAreaRead = {
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * Conflict
+     */
+    conflict: boolean;
+    /**
+     * Decision
+     */
+    decision: 'accepted' | 'excluded' | null;
+    /**
+     * Evidence
+     */
+    evidence: string | null;
+    /**
+     * High Mm
+     */
+    high_mm: number | null;
+    /**
+     * Holes
+     */
+    holes: Array<Array<[
+        number,
+        number
+    ]>>;
+    /**
+     * Holes Perimeter M
+     */
+    holes_perimeter_m: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Layers
+     */
+    layers: Array<CadRoofLayerRead>;
+    /**
+     * Low Mm
+     */
+    low_mm: number | null;
+    /**
+     * Other Marks Mm
+     */
+    other_marks_mm: Array<number>;
+    /**
+     * Outdated M2
+     */
+    outdated_m2: number | null;
+    /**
+     * Perimeter M
+     */
+    perimeter_m: number;
+    /**
+     * Previous Template Id
+     */
+    previous_template_id: string | null;
+    /**
+     * Shell
+     */
+    shell: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Slopes Permille
+     */
+    slopes_permille: Array<number>;
+    /**
+     * Source
+     */
+    source: 'facets' | 'lines';
+    /**
+     * Template Id
+     */
+    template_id: string | null;
+    /**
+     * Template Name
+     */
+    template_name: string | null;
+};
+
+/**
+ * CadRoofDecisionWrite
+ *
+ * Решение человека по участку: принять (с составом или без) либо исключить.
+ */
+export type CadRoofDecisionWrite = {
+    /**
+     * Decision
+     */
+    decision: 'accepted' | 'excluded';
+    /**
+     * Template Id
+     */
+    template_id?: string | null;
+    /**
+     * Walls Sha256
+     *
+     * Отпечаток расчёта, который видел человек
+     */
+    walls_sha256: string;
+};
+
+/**
+ * CadRoofLayer
+ *
+ * Слой состава кровли: работа, материал, толщина, число слоёв, признак «по уклону».
+ */
+export type CadRoofLayer = {
+    /**
+     * By Slope
+     *
+     * Слой по уклону: объём не определён (до этапа Э3)
+     */
+    by_slope?: boolean;
+    /**
+     * Coats
+     *
+     * Число слоёв (раз)
+     */
+    coats?: number;
+    /**
+     * Material
+     */
+    material?: string | null;
+    /**
+     * Thickness Mm
+     *
+     * Толщина одного слоя
+     */
+    thickness_mm?: number | null;
+    /**
+     * Work
+     */
+    work: string;
+};
+
+/**
+ * CadRoofLayerRead
+ */
+export type CadRoofLayerRead = {
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * By Slope
+     */
+    by_slope: boolean;
+    /**
+     * Coats
+     */
+    coats: number;
+    /**
+     * Material
+     */
+    material: string | null;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm: number | null;
+    /**
+     * Volume M3
+     */
+    volume_m3: number | null;
+    /**
+     * Work
+     */
+    work: string;
+};
+
+/**
+ * CadRoofSheetRead
+ *
+ * Кровля вида листа. Суммы `null` - кровля не посчитана или лист не кровля.
+ */
+export type CadRoofSheetRead = {
+    /**
+     * Accepted M2
+     */
+    accepted_m2: number | null;
+    /**
+     * Areas
+     */
+    areas: Array<CadRoofAreaRead>;
+    /**
+     * Excluded M2
+     */
+    excluded_m2: number | null;
+    /**
+     * Is Roof Sheet
+     */
+    is_roof_sheet: boolean;
+    /**
+     * Lost Decisions
+     */
+    lost_decisions: number;
+    /**
+     * Message
+     */
+    message: string | null;
+    /**
+     * No Template M2
+     */
+    no_template_m2: number | null;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Status
+     */
+    status: 'ok' | 'partial' | 'missing' | 'not_roof' | null;
+    /**
+     * Unreviewed M2
+     */
+    unreviewed_m2: number | null;
+    /**
+     * View
+     */
+    view: number;
+    /**
+     * Walls Sha256
+     */
+    walls_sha256: string;
+    /**
+     * Warnings
+     */
+    warnings: Array<CadRoofWarningRead>;
+};
+
+/**
+ * CadRoofTemplatePatch
+ *
+ * Частичная правка: переданное заменяет хранимое, null не очищает.
+ */
+export type CadRoofTemplatePatch = {
+    /**
+     * Layers
+     */
+    layers?: Array<CadRoofLayer> | null;
+    /**
+     * Name
+     */
+    name?: string | null;
+};
+
+/**
+ * CadRoofTemplateRead
+ */
+export type CadRoofTemplateRead = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Layers
+     */
+    layers: Array<CadRoofLayer>;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * CadRoofTemplateWrite
+ */
+export type CadRoofTemplateWrite = {
+    /**
+     * Layers
+     */
+    layers: Array<CadRoofLayer>;
+    /**
+     * Name
+     */
+    name: string;
+};
+
+/**
+ * CadRoofWarningRead
+ */
+export type CadRoofWarningRead = {
+    /**
+     * Area Ids
+     */
+    area_ids: Array<string>;
+    /**
+     * Code
+     */
+    code: 'roof_not_computed' | 'roof_partial' | 'decision_lost' | 'decision_conflict' | 'no_template' | 'lines_unreviewed' | 'decision_outdated' | 'roof_exit_sheet' | 'parapets_not_included';
 };
 
 /**
@@ -24895,6 +25211,10 @@ export type VorFillItemRead = {
      * Group Keys
      */
     group_keys: Array<string>;
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
     item: CadVorItemRead;
     /**
      * Missing Group Keys
@@ -24965,7 +25285,7 @@ export type VorKindUnavailableRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish';
+    kind: 'construction' | 'door' | 'finish' | 'roof';
     /**
      * Reason
      */
@@ -24975,7 +25295,7 @@ export type VorKindUnavailableRead = {
 /**
  * VorObjectRead
  *
- * Объект сверки Quantor: группа конструкций, тип двери или слой отделки МОП.
+ * Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП или слой кровли.
  */
 export type VorObjectRead = {
     /**
@@ -24989,7 +25309,7 @@ export type VorObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish';
+    kind: 'construction' | 'door' | 'finish' | 'roof';
     /**
      * Quantities
      */
@@ -30341,6 +30661,136 @@ export type ListCadRisersSheetsResponses = {
 
 export type ListCadRisersSheetsResponse = ListCadRisersSheetsResponses[keyof ListCadRisersSheetsResponses];
 
+export type ListCadRoofTemplatesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/roof-templates';
+};
+
+export type ListCadRoofTemplatesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadRoofTemplatesError = ListCadRoofTemplatesErrors[keyof ListCadRoofTemplatesErrors];
+
+export type ListCadRoofTemplatesResponses = {
+    /**
+     * Response List Cad Roof Templates
+     *
+     * Successful Response
+     */
+    200: Array<CadRoofTemplateRead>;
+};
+
+export type ListCadRoofTemplatesResponse = ListCadRoofTemplatesResponses[keyof ListCadRoofTemplatesResponses];
+
+export type CreateCadRoofTemplateData = {
+    body: CadRoofTemplateWrite;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/roof-templates';
+};
+
+export type CreateCadRoofTemplateErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateCadRoofTemplateError = CreateCadRoofTemplateErrors[keyof CreateCadRoofTemplateErrors];
+
+export type CreateCadRoofTemplateResponses = {
+    /**
+     * Successful Response
+     */
+    201: CadRoofTemplateRead;
+};
+
+export type CreateCadRoofTemplateResponse = CreateCadRoofTemplateResponses[keyof CreateCadRoofTemplateResponses];
+
+export type DeleteCadRoofTemplateData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/roof-templates/{template_id}';
+};
+
+export type DeleteCadRoofTemplateErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteCadRoofTemplateError = DeleteCadRoofTemplateErrors[keyof DeleteCadRoofTemplateErrors];
+
+export type DeleteCadRoofTemplateResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteCadRoofTemplateResponse = DeleteCadRoofTemplateResponses[keyof DeleteCadRoofTemplateResponses];
+
+export type UpdateCadRoofTemplateData = {
+    body: CadRoofTemplatePatch;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Template Id
+         */
+        template_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/roof-templates/{template_id}';
+};
+
+export type UpdateCadRoofTemplateErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateCadRoofTemplateError = UpdateCadRoofTemplateErrors[keyof UpdateCadRoofTemplateErrors];
+
+export type UpdateCadRoofTemplateResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRoofTemplateRead;
+};
+
+export type UpdateCadRoofTemplateResponse = UpdateCadRoofTemplateResponses[keyof UpdateCadRoofTemplateResponses];
+
 export type ReadCadScaleNeededData = {
     body?: never;
     path: {
@@ -31276,6 +31726,196 @@ export type PutCadSheetLevelsResponses = {
 };
 
 export type PutCadSheetLevelsResponse = PutCadSheetLevelsResponses[keyof PutCadSheetLevelsResponses];
+
+export type ReadCadRoofData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+        /**
+         * View
+         */
+        view: number;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof';
+};
+
+export type ReadCadRoofErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadRoofError = ReadCadRoofErrors[keyof ReadCadRoofErrors];
+
+export type ReadCadRoofResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRoofSheetRead;
+};
+
+export type ReadCadRoofResponse = ReadCadRoofResponses[keyof ReadCadRoofResponses];
+
+export type DeleteCadRoofDecisionData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+        /**
+         * View
+         */
+        view: number;
+        /**
+         * Area Id
+         */
+        area_id: string;
+    };
+    query: {
+        /**
+         * Walls Sha256
+         *
+         * Отпечаток расчёта, который видел человек
+         */
+        walls_sha256: string;
+    };
+    url: '/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof/areas/{area_id}';
+};
+
+export type DeleteCadRoofDecisionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteCadRoofDecisionError = DeleteCadRoofDecisionErrors[keyof DeleteCadRoofDecisionErrors];
+
+export type DeleteCadRoofDecisionResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRoofSheetRead;
+};
+
+export type DeleteCadRoofDecisionResponse = DeleteCadRoofDecisionResponses[keyof DeleteCadRoofDecisionResponses];
+
+export type PutCadRoofDecisionData = {
+    body: CadRoofDecisionWrite;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+        /**
+         * View
+         */
+        view: number;
+        /**
+         * Area Id
+         */
+        area_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof/areas/{area_id}';
+};
+
+export type PutCadRoofDecisionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PutCadRoofDecisionError = PutCadRoofDecisionErrors[keyof PutCadRoofDecisionErrors];
+
+export type PutCadRoofDecisionResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRoofSheetRead;
+};
+
+export type PutCadRoofDecisionResponse = PutCadRoofDecisionResponses[keyof PutCadRoofDecisionResponses];
+
+export type DeleteCadRoofLostDecisionsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+        /**
+         * View
+         */
+        view: number;
+    };
+    query: {
+        /**
+         * Walls Sha256
+         *
+         * Отпечаток расчёта, который видел человек
+         */
+        walls_sha256: string;
+    };
+    url: '/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof/lost-decisions';
+};
+
+export type DeleteCadRoofLostDecisionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteCadRoofLostDecisionsError = DeleteCadRoofLostDecisionsErrors[keyof DeleteCadRoofLostDecisionsErrors];
+
+export type DeleteCadRoofLostDecisionsResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRoofSheetRead;
+};
+
+export type DeleteCadRoofLostDecisionsResponse = DeleteCadRoofLostDecisionsResponses[keyof DeleteCadRoofLostDecisionsResponses];
 
 export type ReadCadVorCoverageData = {
     body?: never;

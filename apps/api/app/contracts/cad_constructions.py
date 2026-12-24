@@ -17,8 +17,17 @@ from datetime import datetime
 from typing import Final, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
+from app.contracts.cad_roof import WallsRoof
 from app.domain import JobStatus
 
 WALLS_SCHEMA: Final = "quantor.cad_walls.v1"
@@ -285,6 +294,20 @@ class WallsDocument(BaseModel):
     slab: WallsSlabBasis | None = None
     # Итоги подсказок по замечаниям (cad_walls v1.26); нет, если скрипт запускали без `--hints`.
     hints_applied: list[CadHintResultRead] | None = None
+    # Кровля (cad_walls v1.32, ADR-0064); в старых файлах блока нет - «не посчитана».
+    roof: WallsRoof | None = None
+
+    @field_validator("roof", mode="wrap")
+    @classmethod
+    def _tolerant_roof(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        """Битый блок кровли не роняет чтение конструкций листа."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return WallsRoof(
+                status="missing",
+                message="Блок кровли в walls.json не читается: пересчитайте конструкции листа",
+            )
 
 
 # --------------------------------------------------------------------------- данные человека
