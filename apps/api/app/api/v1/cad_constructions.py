@@ -501,8 +501,14 @@ async def _totals(
     sheet: _Sheet,
     walls: _Walls,
     loaded: store.PropsLoad | None = None,
+    excluded: frozenset[str] = frozenset(),
 ) -> tuple[cad_constructions.SheetResult, CadSheetLevelsRead]:
-    """Расчёт листа; `loaded` — сверенные параметры вызывающего (после записи читаются заново)."""
+    """Расчёт листа; `loaded` — сверенные параметры вызывающего (после записи читаются заново).
+
+    `excluded` — конструкции, части плиты и проёмы общего плана этажа, посчитанные на планах его
+    частей (ADR-0065). Параметры сверяются по полному файлу: иначе они выглядели бы
+    осиротевшими.
+    """
     levels = await store.load_levels(
         session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
     )
@@ -535,8 +541,12 @@ async def _totals(
     facades = await facade_window_heights(session, storage, sheet, walls, levels, project_slab)
     # Высота двери из зоны человека сильнее высоты листа и ответа проекта (ADR-0038 п. 3).
     door_zones, zone_issues = await door_zones_mm(session, storage, sheet)
+    document = cad_floor3d.apply_door_zones(lift.document, door_zones)
+    if excluded:
+        document = cad_constructions.without_items(document, excluded)
+        slabs = [slab for slab in slabs if slab.id not in excluded]
     result = await _compute(
-        cad_floor3d.apply_door_zones(lift.document, door_zones),
+        document,
         loaded,
         levels,
         project_slab,

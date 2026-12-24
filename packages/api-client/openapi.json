@@ -4016,6 +4016,14 @@
             "title": "Groups",
             "type": "array"
           },
+          "reduced_sheets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dReducedSheetRead"
+            },
+            "title": "Reduced Sheets",
+            "type": "array"
+          },
           "service_sheets": {
             "default": [],
             "items": {
@@ -4044,6 +4052,55 @@
           "warnings"
         ],
         "title": "CadBuilding3dRead",
+        "type": "object"
+      },
+      "CadBuilding3dReducedSheetRead": {
+        "description": "Общий план этажа, часть которого показана и посчитана на листах его частей «в осях».",
+        "properties": {
+          "excluded_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Ids",
+            "type": "array"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "revision_id",
+          "page_index",
+          "view",
+          "label",
+          "excluded_ids",
+          "message"
+        ],
+        "title": "CadBuilding3dReducedSheetRead",
         "type": "object"
       },
       "CadBuilding3dServiceSheetRead": {
@@ -4084,7 +4141,8 @@
               "superseded",
               "summary_unplaced",
               "not_in_calc",
-              "other_section"
+              "other_section",
+              "covered_by_parts"
             ],
             "title": "Reason",
             "type": "string"

@@ -2067,6 +2067,10 @@ export type CadBuilding3dRead = {
      */
     groups: Array<CadBuilding3dGroupRead>;
     /**
+     * Reduced Sheets
+     */
+    reduced_sheets?: Array<CadBuilding3dReducedSheetRead>;
+    /**
      * Service Sheets
      */
     service_sheets?: Array<CadBuilding3dServiceSheetRead>;
@@ -2078,6 +2082,42 @@ export type CadBuilding3dRead = {
      * Warnings
      */
     warnings: Array<CadBuilding3dWarningRead>;
+};
+
+/**
+ * CadBuilding3dReducedSheetRead
+ *
+ * Общий план этажа, часть которого показана и посчитана на листах его частей «в осях».
+ */
+export type CadBuilding3dReducedSheetRead = {
+    /**
+     * Excluded Ids
+     */
+    excluded_ids: Array<string>;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * View
+     */
+    view: number;
 };
 
 /**
@@ -2109,7 +2149,7 @@ export type CadBuilding3dServiceSheetRead = {
     /**
      * Reason
      */
-    reason: 'not_plan' | 'superseded' | 'summary_unplaced' | 'not_in_calc' | 'other_section';
+    reason: 'not_plan' | 'superseded' | 'summary_unplaced' | 'not_in_calc' | 'other_section' | 'covered_by_parts';
     /**
      * Revision Id
      */

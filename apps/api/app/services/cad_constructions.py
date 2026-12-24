@@ -1611,6 +1611,17 @@ def masonry_above_door_host(
     return opening.host_id
 
 
+def without_items(document: WallsDocument, excluded: Collection[str]) -> WallsDocument:
+    """Лист без конструкций и проёмов с этими адресами (посчитаны на других листах)."""
+    return document.model_copy(
+        update={
+            "constructions": [c for c in document.constructions if c.id not in excluded],
+            "frame_partitions": [c for c in document.frame_partitions if c.id not in excluded],
+            "openings": [o for o in document.openings if o.id not in excluded],
+        }
+    )
+
+
 def compute_sheet(
     document: WallsDocument,
     props_by_key: PropsByKey,

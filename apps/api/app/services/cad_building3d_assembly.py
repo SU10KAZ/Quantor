@@ -7,7 +7,8 @@
    туда же - сводный лист планов нескольких секций, не вставший на площадку: планы на нём
    разложены по листу, а не по объекту, и отдельным блоком в 3D он только мешает;
 2. дубль плана в группе на одной отметке (монолит меньшего листа лежит на монолите большего) -
-   остаётся лист большей площади;
+   остаётся лист большей площади; общий план этажа уступает планам его частей «в осях»
+   (`cad_building3d_overviews`);
 3. группы одного корпуса, разведённые текстом заголовка («Корп. 8 · сек. 1-2» и «сек. 1-2»),
    сводятся по общей сетке осей;
 4. типовой лист на несколько этажей показывается на отметке каждого своего этажа;
@@ -23,11 +24,12 @@ import asyncio
 import bisect
 import contextlib
 import dataclasses
+import functools
 import math
 import re
 import statistics
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -39,6 +41,7 @@ from app.contracts.cad_building3d import (
     CadBuilding3dFloorRead,
     CadBuilding3dGroupRead,
     CadBuilding3dRead,
+    CadBuilding3dReducedSheetRead,
     CadBuilding3dServiceReason,
     CadBuilding3dServiceSheetRead,
     CadBuilding3dWallRead,
@@ -52,6 +55,7 @@ from app.services import cad as cad_service
 from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_grid,
+    cad_building3d_overviews,
     cad_facade_windows,
     cad_project_levels,
     cad_site_cores,
@@ -556,6 +560,10 @@ class Stack:
     summaries: tuple[int, ...] = ()
     # Этажи, у которых отброшен фрагмент плана вне пятна корпуса: подпись этажа и число стен.
     fragments: tuple[tuple[str, int], ...] = ()
+    # Общие планы этажей с листами-частями «в осях»: индекс листа -> что решено.
+    overviews: Mapping[int, cad_building3d_overviews.Overview] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 def _box_of(shell: Sequence[Sequence[int]]) -> tuple[float, float, float, float]:
@@ -611,6 +619,39 @@ def drop_fragments(
     return out, notes
 
 
+def _resolve_overviews(
+    items: Sequence[b3d.BuiltFloor],
+    aligned: Sequence[CadBuilding3dFloorRead],
+    superseded: dict[int, int],
+    pins: Sequence[SitePin],
+    grid_version: int | None,
+) -> tuple[dict[int, int], dict[int, cad_building3d_overviews.Overview]]:
+    """Общие планы этажей и дубли после них: часть, вернувшаяся вместо общего плана, - не дубль."""
+
+    @functools.cache
+    def placed() -> tuple[list[CadBuilding3dFloorRead], frozenset[str]]:
+        # Место на объекте нужно, только когда часть и общий план - в разных группах без общих осей.
+        placements = b3d.place_site_report(items, aligned, pins).placements
+        floors = list(aligned)
+        if grid_version is not None:
+            placements, floors = cad_building3d_grid.place_and_align_by_grid(
+                items, aligned, placements, grid_version
+            )
+        groups = frozenset(k for k, p in placements.items() if p.placement != "none")
+        return b3d.apply_placements(floors, placements), groups
+
+    overviews = cad_building3d_overviews.find_overviews(items, aligned, superseded, placed)
+    returned = {i for o in overviews.values() if not o.forced for i in o.parts if i in superseded}
+    if not returned:
+        return superseded, overviews
+    result = {i: keeper for i, keeper in superseded.items() if i not in returned}
+    # Вернувшиеся листы сравниваются между собой и с остальными, но уже без общих планов.
+    rest = [i for i in range(len(items)) if i not in result and i not in overviews]
+    again = find_superseded([items[i] for i in rest], [aligned[i] for i in rest])
+    result.update({rest[i]: rest[keeper] for i, keeper in again.items()})
+    return result, overviews
+
+
 def build_stack(
     built: Sequence[b3d.BuiltFloor],
     pins: Sequence[SitePin] = (),
@@ -625,6 +666,13 @@ def build_stack(
     kept = list(range(len(items)))
     aligned = b3d.align_floors(items)
     superseded = find_superseded(items, aligned)
+    overviews: dict[int, cad_building3d_overviews.Overview] = {}
+    if any(cad_building3d_overviews.is_part(item) for item in items):
+        superseded, overviews = _resolve_overviews(items, aligned, superseded, pins, grid_version)
+        for i, overview in overviews.items():
+            items[i] = cad_building3d_overviews.reduced(items[i], overview.excluded)
+    covered = {i for i, overview in overviews.items() if overview.covered}
+    changed = bool(superseded) or any(o.excluded for o in overviews.values())
     if superseded:
         # Этажи остаются в системе прежнего эталона группы: для сведения групп этого достаточно.
         kept = [i for i in kept if i not in superseded]
@@ -648,7 +696,7 @@ def build_stack(
                 )
             )
         items = renamed
-    if superseded or merged:
+    if changed or merged:
         aligned = b3d.align_floors(items)
     aligned, fragments = drop_fragments(aligned)
     if grid_version is not None:
@@ -660,15 +708,18 @@ def build_stack(
             items, aligned, placements, grid_version
         )
     lost = unplaced_summaries(placements)
-    summaries: tuple[int, ...] = ()
-    if lost:
-        drop = {i for i, floor in enumerate(aligned) if floor.group_key in lost}
-        summaries = tuple(kept[i] for i in sorted(drop))
+    unplaced = {i for i, floor in enumerate(aligned) if floor.group_key in lost}
+    summaries = tuple(kept[i] for i in sorted(unplaced) if kept[i] not in covered)
+    # Общий план, целиком посчитанный на планах частей, снимается только после постановки: части
+    # не перекрывают друг друга и без него не совместились бы между собой.
+    drop = unplaced | {i for i, index in enumerate(kept) if index in covered}
+    if drop:
         keep = [i for i in range(len(items)) if i not in drop]
         kept = [kept[i] for i in keep]
         items = [items[i] for i in keep]
         aligned = [aligned[i] for i in keep]
-        placements = {k: p for k, p in placements.items() if k not in lost}
+        present = {floor.group_key for floor in aligned}
+        placements = {k: p for k, p in placements.items() if k in present}
     placed = b3d.apply_placements(aligned, placements)
     real, copies = expand_typical(items, placed)
     # Верх стены этажа известен только после высот по стопке: окна обрезаются по нему здесь.
@@ -695,6 +746,7 @@ def build_stack(
         site.ignored,
         summaries,
         tuple(fragments),
+        overviews,
     )
 
 
@@ -1006,6 +1058,8 @@ async def build_building3d(
         else calc_sheets.select_calc_sheets(sheets)
     )
     sheets = selection.sheets
+    if not all_sections:
+        sheets = cad_building3d_overviews.mark_plan_sheets(sheets)
     if include_walls:
         inputs = await wall_heights.load_inputs(
             session,
@@ -1070,6 +1124,9 @@ async def build_building3d(
                 if reference is None
                 else cad_building3d_grid.floor_fit(item.axes, reference.axes),
                 item.coord_axes,
+                plan=cad_building3d_overviews.plan_sheet(
+                    sheet, _sheet_floors(sheet, item), item.footprints
+                ),
             )
         )
         sources.append((sheet, item.warnings))
@@ -1104,6 +1161,35 @@ async def build_building3d(
                 f"площади «{sources[keeper][0].label}».",
             )
         )
+    refs = [sheet for sheet, _warnings in sources]
+    # Расчёт был, но конструкций на листе нет: такая часть этажа тоже не построена.
+    empty = {
+        (sheet.revision_id, sheet.page_index, sheet.view)
+        for sheet, item in zip(sheets, loaded, strict=True)
+        if sheet.plan_parts and not item.footprints
+    }
+    reduced_sheets: list[CadBuilding3dReducedSheetRead] = []
+    for index, overview in sorted(stack.overviews.items()):
+        sheet = refs[index]
+        for code, message in cad_building3d_overviews.messages(
+            overview, sheet, refs, sheets, empty
+        ):
+            if code == cad_building3d_overviews.CODE_COVERED:
+                service.append(_service_sheet(sheet, "covered_by_parts", message))
+                continue
+            warnings.append(CadBuilding3dWarningRead(code=code, message=message))
+            if code == cad_building3d_overviews.CODE_REDUCED:
+                reduced_sheets.append(
+                    CadBuilding3dReducedSheetRead(
+                        job_id=sheet.job_id,
+                        revision_id=sheet.revision_id,
+                        page_index=sheet.page_index,
+                        view=sheet.view,
+                        label=sheet.label,
+                        excluded_ids=sorted(overview.excluded),
+                        message=message,
+                    )
+                )
     for index in stack.summaries:
         sheet = sources[index][0]
         service.append(
@@ -1166,4 +1252,5 @@ async def build_building3d(
         groups=stack.groups,
         warnings=warnings,
         service_sheets=service,
+        reduced_sheets=reduced_sheets,
     )
