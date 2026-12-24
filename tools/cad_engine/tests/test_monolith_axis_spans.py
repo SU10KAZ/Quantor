@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pymupdf
 import pytest
-from monolith_axis_spans import axis_spans
+from monolith_axis_spans import axis_spans, shared_axis_lines
 from monolith_view_masks import Grid, _check_protected_scales
 
 
@@ -59,9 +59,16 @@ def test_common_grid_spans(rotation: int, defect: str) -> None:
         plain = {line["label"]: line for line in lines if "/" not in str(line["label"])}
         if defect:
             assert not plain
+            assert shared_axis_lines(page, lines) is None
         else:
             assert set(plain) == {"1", "2"}
             assert all(line["paired"] and line["roi"] == 3 for line in lines)
+            shared = shared_axis_lines(page, lines)
+            assert shared is not None
+            # Координаты листа до поворота; оси корпусов сюда не входят.
+            assert shared[0] == pytest.approx([100, 170], abs=0.01)
+            assert shared[1] == []
+            assert shared_axis_lines(page, [plain["1"]]) is None
             start = pymupdf.Point(100, 20) * page.rotation_matrix
             assert plain["1"]["start"] == pytest.approx(
                 (start.x / page.rect.width, start.y / page.rect.height)

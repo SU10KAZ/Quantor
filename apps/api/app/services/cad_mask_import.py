@@ -93,6 +93,7 @@ def _verticals(
                 )
             if (
                 el.element_class not in VERTICAL_CLASSES
+                or el.outside_grid
                 or not isinstance(key, str)
                 or key not in preview.shapes_m
             ):

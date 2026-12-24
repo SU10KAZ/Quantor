@@ -11,10 +11,12 @@ import {
   createMonolithPainter,
   createPlanPainter,
   DEFAULT_MONOLITH_VISIBLE_LAYERS,
+  MONOLITH_LAYERS,
   maskLayer,
   monolithAxisLines,
   normalizeMonolithPoint,
 } from './monolith-painter';
+import { stairHoleIds } from './stair-captions';
 
 interface IMockContext {
   readonly context: CanvasRenderingContext2D;
@@ -31,6 +33,7 @@ interface IMockContext {
   readonly setLineDash: ReturnType<typeof vi.fn>;
   readonly arc: ReturnType<typeof vi.fn>;
   readonly fillText: ReturnType<typeof vi.fn>;
+  readonly strokeText: ReturnType<typeof vi.fn>;
   readonly fillStyles: string[];
 }
 
@@ -48,6 +51,7 @@ const mockContext = (): IMockContext => {
   const setLineDash = vi.fn();
   const arc = vi.fn();
   const fillText = vi.fn();
+  const strokeText = vi.fn();
   const fill = vi.fn((rule?: CanvasFillRule) => {
     fillCalls.push(rule ?? 'nonzero');
     fillStyles.push(currentFillStyle);
@@ -70,6 +74,7 @@ const mockContext = (): IMockContext => {
     setLineDash,
     arc,
     fillText,
+    strokeText,
     fill,
     stroke,
     lineWidth: 1,
@@ -104,6 +109,7 @@ const mockContext = (): IMockContext => {
     setLineDash,
     arc,
     fillText,
+    strokeText,
     fillStyles,
   };
 };
@@ -380,6 +386,183 @@ describe('createMonolithPainter', () => {
     painter.paint(mock.context, PLACEMENT, 1, null);
     expect(mock.stroke).toHaveBeenCalledOnce();
     expect(mock.setLineDash).toHaveBeenCalledWith([6, 3]);
+  });
+
+  it('подписывает зону лестницы и лежащий в ней проём, не меняя класс проёма', () => {
+    const data = sampleMasks(0);
+    const box = (x: number, y: number, u: number, v: number) => [
+      [
+        [
+          [x, y],
+          [u, y],
+          [u, v],
+          [x, v],
+          [x, y],
+        ],
+      ],
+    ];
+    const element = (id: string, element_class: string, roi: number, xy: number[][][][]) => ({
+      id,
+      element_class,
+      polygons_pt: xy,
+      details: { roi },
+    });
+    const zone = element('zone', 'stair_review', 1, box(400, 100, 600, 300));
+    // Внутри зоны, наполовину вне её, большей частью вне и в другом виде.
+    const inside = element('inside', 'slab_hole', 1, box(450, 150, 550, 200));
+    const half = element('half', 'slab_hole', 1, box(550, 200, 650, 250));
+    const mostlyOut = element('out', 'slab_hole', 1, box(580, 100, 680, 150));
+    const otherView = element('other', 'slab_hole', 2, box(450, 220, 550, 260));
+    const elements = [zone, inside, half, mostlyOut, otherView];
+    expect([...stairHoleIds(elements, (el) => el.element_class === 'slab_hole')]).toEqual([
+      'inside',
+      'half',
+    ]);
+    expect(maskLayer(inside)).toBe('slab_hole');
+
+    const labels = (hidden: Partial<typeof DEFAULT_MONOLITH_VISIBLE_LAYERS> = {}) => {
+      const mock = mockContext();
+      createMonolithPainter(
+        {
+          masks: { ...data, elements },
+          visibleLayers: { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, ...hidden },
+        },
+        { clear: true },
+      ).paint(mock.context, PLACEMENT, 1, null);
+      return mock.fillText.mock.calls.map(([label]) => label);
+    };
+    expect(labels()).toEqual([
+      'Лестница · на проверку',
+      'Вероятно, лестница',
+      'Вероятно, лестница',
+    ]);
+    expect(labels({ stair_review: false })).toEqual(['Вероятно, лестница', 'Вероятно, лестница']);
+    expect(labels({ slab_hole: false })).toEqual(['Лестница · на проверку']);
+  });
+
+  it('пишет подписи лестниц тёмным с белой обводкой, контраст не ниже 4,5:1', () => {
+    const data = sampleMasks(0);
+    const ring = (x: number, y: number, u: number, v: number) => [
+      [
+        [
+          [x, y],
+          [u, y],
+          [u, v],
+          [x, v],
+          [x, y],
+        ],
+      ],
+    ];
+    const elements = [
+      {
+        id: 'zone',
+        element_class: 'stair_review',
+        polygons_pt: ring(400, 100, 600, 300),
+        details: { roi: 1 },
+      },
+      {
+        id: 'hole',
+        element_class: 'slab_hole',
+        polygons_pt: ring(450, 150, 550, 200),
+        details: { roi: 1 },
+      },
+    ];
+    const mock = mockContext();
+    const calls: { kind: string; text: unknown; color: string; width: number }[] = [];
+    mock.strokeText.mockImplementation((text: unknown) => {
+      const { strokeStyle, lineWidth } = mock.context;
+      calls.push({ kind: 'halo', text, color: String(strokeStyle), width: lineWidth });
+    });
+    mock.fillText.mockImplementation((text: unknown) => {
+      calls.push({ kind: 'text', text, color: String(mock.context.fillStyle), width: 0 });
+    });
+    createMonolithPainter(
+      { masks: { ...data, elements }, visibleLayers: DEFAULT_MONOLITH_VISIBLE_LAYERS },
+      { clear: true },
+    ).paint(mock.context, PLACEMENT, 1, null);
+
+    expect(calls.map(({ kind, text }) => [kind, text])).toEqual([
+      ['halo', 'Лестница · на проверку'],
+      ['text', 'Лестница · на проверку'],
+      ['halo', 'Вероятно, лестница'],
+      ['text', 'Вероятно, лестница'],
+    ]);
+    expect(mock.context.font).toBe('600 10px sans-serif');
+
+    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const luminance = (rgb: number[]) => {
+      const [r = 0, g = 0, b = 0] = rgb.map((v) =>
+        v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (a: number[], b: number[]) => {
+      const [low = 0, high = 0] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+      return (high + 0.05) / (low + 0.05);
+    };
+    const onWhite = (rgba: string) => {
+      const [r = 0, g = 0, b = 0, alpha = 1] = (rgba.match(/[\d.]+/g) ?? []).map(Number);
+      return [r, g, b].map((v) => v * alpha + 255 * (1 - alpha));
+    };
+    const fills = MONOLITH_LAYERS.filter(
+      (layer) => layer.key === 'stair_review' || layer.key === 'slab_hole',
+    ).map((layer) => onWhite(layer.fill));
+    expect(fills).toHaveLength(2);
+    for (const call of calls) {
+      if (call.kind === 'halo') {
+        expect(call.color).toBe('#ffffff');
+        expect(call.width).toBeGreaterThanOrEqual(3);
+        continue;
+      }
+      for (const background of [[255, 255, 255], ...fills]) {
+        expect(contrast(channels(call.color), background)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('учитывает кольца проёма и косой контур при доле внутри зоны', () => {
+    const element = (id: string, element_class: string, rings: number[][][]) => ({
+      id,
+      element_class,
+      polygons_pt: [rings],
+    });
+    const zone = element('zone', 'stair_review', [
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    ]);
+    // Треугольник: в зоне ровно половина площади и чуть меньше половины.
+    const triangle = (id: string, shift: number) =>
+      element(id, 'slab_hole', [
+        [
+          [shift, 0],
+          [shift + 10, 0],
+          [shift, 10],
+        ],
+      ]);
+    // Кольцо вокруг зоны: охват пересекается, самой площади внутри нет.
+    const ring = element('ring', 'slab_hole', [
+      [
+        [-5, -5],
+        [15, -5],
+        [15, 15],
+        [-5, 15],
+      ],
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    ]);
+    const ids = stairHoleIds(
+      [zone, triangle('half', 7), triangle('less', 7.2), ring],
+      (el) => el.element_class === 'slab_hole',
+    );
+    expect([...ids]).toEqual(['half']);
   });
 
   it('показывает за сеткой только кандидатов вертикалей, без добавления вида в 3D', () => {

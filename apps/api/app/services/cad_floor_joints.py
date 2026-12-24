@@ -66,6 +66,8 @@ def _geometry(bundle: MaskSet, preview: CadSlabPreviewRead) -> str:
         for el in page.elements:
             if el.element_class not in VERTICAL_CLASSES and el.element_class != "capital":
                 continue
+            if el.element_class in VERTICAL_CLASSES and el.outside_grid:
+                continue
             key = el.details.get("view")
             if not isinstance(key, str) or key not in slabs.views:
                 raise ValueError("Нет связи с видом")
@@ -130,7 +132,7 @@ async def calculate(
             if el.element_class == "capital":
                 counts[key][0] += 1
                 counts[key][1] += int(bool(el.details.get("recovered")))
-            elif el.element_class in VERTICAL_CLASSES:
+            elif el.element_class in VERTICAL_CLASSES and not el.outside_grid:
                 counts[key][2] += 1
     if not any(c or v for c, _, v in counts.values()):
         return None

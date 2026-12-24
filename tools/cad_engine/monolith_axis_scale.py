@@ -16,6 +16,7 @@ import math
 import re
 import statistics
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import Path
@@ -44,6 +45,11 @@ MISSING_EVIDENCE: Final = frozenset({"no_span_candidates", "insufficient_control
 _LABEL_RE: Final = re.compile(r"^\d{3,6}$")
 _LABEL_MIN_MM: Final = 500
 _LABEL_MAX_MM: Final = 200000
+_SECTION_ONLY_RE: Final = re.compile(
+    r"\s*(?:сечение|разрез)[^\S\r\n]+\d+(?:\.\d+)*"
+    r"(?:[^\S\r\n]*[-–—][^\S\r\n]*\d+(?:\.\d+)*)?\s*",
+    re.IGNORECASE,
+)
 
 
 def _dedup_coords(
@@ -295,13 +301,36 @@ def _extract_numeric_labels(
     return unique_labels(labels)
 
 
+def _printed_from_blocks(blocks: Sequence[dict[str, Any]], rx: str) -> list[int]:
+    """Номиналы `М 1:NN` окна без подписей отдельных сечений и разрезов.
+
+    Свой масштаб сечения не относится к плану и не должен накладывать на него вето.
+    Вычитается только блок из одной подписи сечения с её масштабом: остальной текст
+    читается целиком, поэтому «М» и «1:100» в соседних блоках не теряются. Если других
+    номиналов в окне нет, сечение и есть вид: его масштаб остаётся проверкой.
+    """
+    texts = [
+        "\n".join(
+            "".join(span["text"] for span in line.get("spans", ()))
+            for line in block.get("lines", ())
+        )
+        for block in blocks
+        if block.get("type") == 0
+    ]
+    printed = Counter(int(m[1]) for m in re.finditer(rx, "\n".join(texts)))
+    sections: Counter[int] = Counter()
+    for text in texts:
+        found = [int(m[1]) for m in re.finditer(rx, text)]
+        if len(found) == 1 and _SECTION_ONLY_RE.fullmatch(re.sub(rx, " ", text)):
+            sections.update(found)
+    return sorted((printed - sections) or printed)
+
+
 def local_printed(page: pymupdf.Page, win: Window, params: Params) -> list[int]:
     import pymupdf
 
-    text = page.get_text("text", clip=pymupdf.Rect(win))
-    return sorted(
-        {int(m[1]) for m in re.finditer(params.text("printed_scale_regex"), text)}
-    )
+    blocks = page.get_text("dict", flags=0, clip=pymupdf.Rect(win))["blocks"]
+    return _printed_from_blocks(blocks, params.text("printed_scale_regex"))
 
 
 def local_control(

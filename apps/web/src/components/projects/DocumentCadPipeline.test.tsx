@@ -400,6 +400,7 @@ describe('конвейер CAD документа: массовый запуск
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
+      setLineDash: vi.fn(),
       closePath: vi.fn(),
       fill: fillSpy,
       stroke: vi.fn(),

@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from itertools import pairwise
 from statistics import median
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pymupdf
 from cad_monolith import axis_markers, page_cache
@@ -236,3 +236,30 @@ def axis_spans(
         ):
             result.extend(span for _, _, span in plain)
     return result
+
+
+def shared_axis_lines(
+    page: pymupdf.Page, spans: list[dict[str, object]]
+) -> tuple[list[float], list[float]] | None:
+    """Позиции осей без суффикса корпуса на листе: постоянный x и постоянный y, pt.
+
+    Берутся только оси, прочерченные между двумя марками. Без пары соседних осей
+    хотя бы одного направления шага сетки нет, и опорой они не служат.
+    """
+    found: tuple[list[float], list[float]] = ([], [])
+    for span in spans:
+        if "/" in str(span["label"]) or not span["paired"]:
+            continue
+        ends = []
+        for key in ("start", "end"):
+            x, y = cast(tuple[float, float], span[key])
+            point = pymupdf.Point(x * page.rect.width, y * page.rect.height)
+            ends.append(point * page.derotation_matrix)
+        a, b = ends
+        if abs(a.x - b.x) <= _TOL:
+            found[0].append(a.x)
+        elif abs(a.y - b.y) <= _TOL:
+            found[1].append(a.y)
+    if max(map(len, found)) < 2:
+        return None
+    return sorted(found[0]), sorted(found[1])

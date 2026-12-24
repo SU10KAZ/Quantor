@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from itertools import combinations
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     import pymupdf
@@ -26,6 +26,11 @@ if TYPE_CHECKING:
     from monolith_layers import Dimension
     from monolith_levels import SectionCandidate
     from shapely.geometry import Polygon
+
+
+# Ступени и знак разрыва читаются только из тайлов. На смешанном листе подложка
+# такая же, поэтому зоны проверки ищутся и там; на векторе и одном растре — нет.
+STAIR_SOURCES: Final = frozenset({"tiles", "mixed"})
 
 
 class Grid(TypedDict):
@@ -418,7 +423,7 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
-    from monolith_axis_spans import axis_spans
+    from monolith_axis_spans import axis_spans, shared_axis_lines
     from monolith_layers import coverage_outline, dimension_edges, dimensions
     from monolith_levels import section_candidate
     from monolith_raster_stairs import tile_stairs
@@ -496,6 +501,7 @@ def process(
             claimed: set[str] = set()
             scales = []
             boxes = []
+            axis_lines: list[tuple[list[float], list[float]]] = []
             grid_order = sorted(
                 grids, key=lambda key: key != view.get("primary_building")
             )
@@ -530,13 +536,30 @@ def process(
                 if grid["rotation_deg"] == 90:
                     x, y = y, x
                 boxes.append((min(x), min(y), max(x), max(y)))
+                axis_lines.append((x, y))
+            if len(grids) > 1:
+                shared = axis_spans(page, view["roi"], win, grids, tuple(exclude))
+                spans.extend(shared)
+                # Общие оси между корпусами — только опора для колонн вне рамок:
+                # в границы сеток и в масштаб они не входят.
+                if (lines := shared_axis_lines(page, shared)) is not None:
+                    axis_lines.append(lines)
             # Общую плиту над несколькими сетками обрабатываем ровно один раз.
             if ticks and scales[0].mm_per_pt is not None:
                 bars = dimensions(ticks, scales[0].mm_per_pt)
             if protected_mode is None:
                 try:
                     layers = extract(
-                        pdf, page, win, exclude, boxes, scales, kind, params, profile
+                        pdf,
+                        page,
+                        win,
+                        exclude,
+                        boxes,
+                        scales,
+                        kind,
+                        params,
+                        profile,
+                        axis_lines=axis_lines,
                     )
                 except ValueError as exc:
                     if str(exc) not in {
@@ -552,11 +575,9 @@ def process(
                         view["roi"],
                         dict(zip(grid_order, scales, strict=True)),
                     ) from exc
-                tiled = layers.source == "tiles"
+                tiled = layers.source in STAIR_SOURCES
             else:
                 tiled = protected_mode == "revit_raster_tiles"
-            if len(grids) > 1:
-                spans.extend(axis_spans(page, view["roi"], win, grids, tuple(exclude)))
             if tiled and kind in (
                 "horizontal",
                 "vertical",
@@ -595,6 +616,7 @@ def process(
             "dimension_segments": len(bars),
             "profile": asdict(profile),
             "raster": getattr(layers, "raster_stats", {}),
+            "review_truncated": getattr(layers, "review_truncated", False),
         }
         profiles[str(view["roi"])] = view_profile
         if (
@@ -772,6 +794,8 @@ def process(
                 if key == "review":
                     f = layers.review[index]
                     details.update(reason=f.reason, origin=f.origin)
+                    if getattr(f, "applied", None) is not None:
+                        details["applied"] = f.applied
                 items.append(
                     {
                         "id": f"{view['roi']}-{key}-{index}",
@@ -793,6 +817,8 @@ def process(
             details = {"index": position, "roi": view["roi"]}
             if ev is not None:
                 details["classification"] = asdict(ev)
+            if any(shape is item for item in getattr(layers, "off_grid", ())):
+                details["outside_grid"] = True
             if layers.hatch_match:
                 details["verified_hatch"] = True
                 details["legend_conflict"] = (
@@ -808,7 +834,7 @@ def process(
                 }
             )
             counts[cls_name] += 1
-    if raster_stairs and protected_mode is None and sources != {"tiles"}:
+    if raster_stairs and protected_mode is None and not sources <= STAIR_SOURCES:
         stair_holds.extend(stair_views)
         raster_stairs.clear()
     overlay = {
@@ -992,8 +1018,13 @@ def main() -> None:
             old = protected.get(n)
             if old:
                 # Для защищённой маски обновляем только подсказки. Оси и масштаб
-                # проверяем заново; отказ не заменяется прежним результатом.
+                # проверяем заново. При отказе масштаба лист остаётся с прежней
+                # маской и пометкой на проверку: решение владельца, чтобы один лист
+                # не ронял весь том. Расхождение сетки и проверенных масштабов
+                # по-прежнему останавливает задание.
                 before = old["diagnostics"]
+                if before.pop("protected_scale_rejection", None) is not None:
+                    before.pop("scale_rejection", None)
                 if (
                     old["sheet"] != {**sheet, "mode": old["sheet"]["mode"]}
                     or any(
@@ -1003,26 +1034,33 @@ def main() -> None:
                     or not any(v["axes"] for v in diag["region_candidates"])
                 ):
                     raise ValueError("different_protected_grid")
-                supplement, _, _ = process(
-                    pdf,
-                    page,
-                    params,
-                    diag["region_candidates"],
-                    exclusions[str(n)],
-                    sheet["kind"],
-                    empty_sheet=False,
-                    protected_mode=old["sheet"]["mode"],
-                )
-                verified = supplement["scales"]
-                if not isinstance(verified, dict):
-                    raise ValueError("different_protected_scale")
-                _check_protected_scales(verified, before["view_scales"])
-                for field in ("axis_spans", "raster_stairs", "raster_stair_holds"):
-                    before.pop(field, None)
-                review = supplement["review"]
-                if not isinstance(review, dict):
-                    raise ValueError("invalid_review")
-                before.update(review)
+                supplement: dict[str, object] | None = None
+                try:
+                    supplement, _, _ = process(
+                        pdf,
+                        page,
+                        params,
+                        diag["region_candidates"],
+                        exclusions[str(n)],
+                        sheet["kind"],
+                        empty_sheet=False,
+                        protected_mode=old["sheet"]["mode"],
+                    )
+                except ScaleError as error:
+                    # Подсказки прежней проверки тоже остаются без изменений.
+                    before["protected_scale_rejection"] = str(error)[:100]
+                    before["scale_rejection"] = error.evidence
+                if supplement is not None:
+                    verified = supplement["scales"]
+                    if not isinstance(verified, dict):
+                        raise ValueError("different_protected_scale")
+                    _check_protected_scales(verified, before["view_scales"])
+                    for field in ("axis_spans", "raster_stairs", "raster_stair_holds"):
+                        before.pop(field, None)
+                    review = supplement["review"]
+                    if not isinstance(review, dict):
+                        raise ValueError("invalid_review")
+                    before.update(review)
                 before.setdefault(
                     "protected_source",
                     {

@@ -124,3 +124,26 @@ it('отдельный этаж сохраняет высоту из сборк�
   expect(slabPlan(data, [{ ...row, contact_hold: 'Нет опоры' }]).floors[0]?.stairs).toHaveLength(0);
   expect(slabPlan(data, [{ ...row, floor: 4 }]).floors[0]?.stairs).toHaveLength(0);
 });
+
+it('не берёт в 3D листа вертикаль вне сетки осей', () => {
+  const column = (id: string, x: number, details: Record<string, unknown> = {}) => ({
+    id,
+    element_class: 'column',
+    details: { view: '1.1', ...details },
+    polygons_pt: [[rect(4, 4).map(([a, b]): [number, number] => [a + x, b])]],
+  });
+  const masks: CadMonolithSheetMasksRead = {
+    revision_id: 'r',
+    page_index: 1,
+    sheet_kind: 'vertical',
+    mask_status: 'needs_review',
+    rotation: 0,
+    page_size_pt: [100, 50],
+    window_pt: null,
+    elements: [column('a', 0), column('b', 40, { outside_grid: true })],
+  };
+  const floor = schematicPlan(masks, '1.1', layers)!.floors[0]!;
+  expect(floor.maskVerticals).toHaveLength(1);
+  const onlyOutside = { ...masks, elements: [column('b', 40, { outside_grid: true })] };
+  expect(schematicPlan(onlyOutside, '1.1', layers)).toBeNull();
+});

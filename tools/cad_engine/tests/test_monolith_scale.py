@@ -228,3 +228,40 @@ def test_non_axis_ticks_do_not_corrupt_axis_fit_and_still_check_conflicts(
     ]
     with pytest.raises(ScaleError, match="ambiguous_scale"):
         fit(AXES, AXES, rotation, ambiguous_labels, [100], [local_tick])
+
+
+def test_local_printed_ignores_section_captions_but_keeps_mixed_plan_scales() -> None:
+    rx = load_params(None).text("printed_scale_regex")
+
+    def blk(text: str) -> dict[str, object]:
+        return {
+            "type": 0,
+            "lines": [{"spans": [{"text": line}]} for line in text.splitlines()],
+        }
+
+    blocks_plan_and_section = [
+        blk("М 1 : 100\nПлан плиты"),
+        blk("М 1 : 50\nСечение 3.10-3.10"),
+    ]
+    assert engine._printed_from_blocks(blocks_plan_and_section, rx) == [100]
+
+    blocks_mixed_plans = [
+        blk("М 1 : 100"),
+        blk("М 1 : 50\nПлан узла"),
+    ]
+    assert engine._printed_from_blocks(blocks_mixed_plans, rx) == [50, 100]
+
+    # Фрагмент и ссылки внутри описания плиты не подавляются; «плана» и «схемы» тоже сохраняются.
+    assert engine._printed_from_blocks(
+        [blk("М 1 : 100\nПлан"), blk("М 1 : 50\nФрагмент 1")], rx
+    ) == [50, 100]
+    assert engine._printed_from_blocks(
+        [blk("М 1 : 100\nПлан"), blk("М 1 : 50\nФундаментная плита (см. сечение 1-1)")],
+        rx,
+    ) == [50, 100]
+    assert engine._printed_from_blocks(
+        [blk("М 1 : 100\nПлан"), blk("М 1 : 50\nСечение 1-1\nФрагмент плана")], rx
+    ) == [50, 100]
+    # Подпись, разбитая на соседние блоки, и сечение как единственный вид окна.
+    assert engine._printed_from_blocks([blk("М"), blk("1 : 100")], rx) == [100]
+    assert engine._printed_from_blocks([blk("Сечение 1-1\nМ 1 : 100")], rx) == [100]

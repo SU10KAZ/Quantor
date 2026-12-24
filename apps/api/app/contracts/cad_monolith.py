@@ -193,6 +193,11 @@ class MonolithElementFile(BaseModel):
     polygons_pt: list[list[list[list[float]]]] = Field(default_factory=list)
     details: dict[str, object] = Field(default_factory=dict)
 
+    @property
+    def outside_grid(self) -> bool:
+        """Вертикаль вне сетки осей: корпус и этаж вида ей не назначаются."""
+        return self.details.get("outside_grid") is True
+
 
 class MonolithTotalFile(BaseModel):
     """Агрегированные счётчики по классу элементов на странице."""
@@ -466,6 +471,14 @@ class MonolithRasterStair(BaseModel):
         return self
 
 
+class MonolithViewProfile(BaseModel):
+    """Из профиля вида читается только признак неполного списка спорных участков."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    review_truncated: bool = False
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -475,6 +488,10 @@ class MonolithDiagnosticsFile(BaseModel):
     rotation: int = 0
     line_warning: str | None = None
     view_fallback: str | None = None
+    # Повторная проверка защищённого листа отклонила масштаб: маска оставлена прежней.
+    protected_scale_rejection: str | None = Field(
+        default=None, max_length=100, exclude_if=lambda v: v is None
+    )
     raster_limit_roi: int | None = Field(
         default=None, strict=True, ge=1, le=64, exclude_if=lambda v: v is None
     )
@@ -503,6 +520,8 @@ class MonolithDiagnosticsFile(BaseModel):
     )
     vertical_classes: dict[str, dict[str, object]] = Field(default_factory=dict)
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
+    # Только чтение: дамп страницы и его SHA у старых листов не меняются.
+    view_profiles: dict[str, MonolithViewProfile] = Field(default_factory=dict, exclude=True)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(
         default_factory=list, max_length=64

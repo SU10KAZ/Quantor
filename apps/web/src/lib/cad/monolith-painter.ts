@@ -21,6 +21,12 @@ import { GridIndex } from '@/lib/viewer/spatial-index';
 import type { LayerPainter } from '@/lib/viewer/viewport-layer';
 
 import { beginOverPaint } from './remarks-painter';
+import {
+  drawStairCaption,
+  STAIR_HOLE_CAPTION,
+  STAIR_ZONE_CAPTION,
+  stairHoleIds,
+} from './stair-captions';
 
 export type MonolithLayerKey =
   | 'axes'
@@ -712,6 +718,66 @@ const prepareDepthGroups = (masks: CadMonolithSheetMasksRead): readonly IPrepare
   return prepared;
 };
 
+interface IPreparedCaption {
+  readonly text: string;
+  /** Точка привязки в нормализованных координатах повёрнутой страницы. */
+  readonly u: number;
+  readonly v: number;
+  /** Над фигурой, а не в её середине. */
+  readonly above: boolean;
+  /** Остаётся в режиме «только расхождения». */
+  readonly difference: boolean;
+}
+
+/** Подписи зон лестниц и проёмов, лежащих в них. Геометрию и слои не меняют. */
+const prepareCaptions = ({
+  masks,
+  visibleLayers,
+}: IMonolithPaintData): readonly IPreparedCaption[] => {
+  const pageWidth = masks.page_size_pt[0] ?? 0;
+  const pageHeight = masks.page_size_pt[1] ?? 0;
+  if (pageWidth <= 0 || pageHeight <= 0) return [];
+  const holes = stairHoleIds(masks.elements, (el) => maskLayer(el) === 'slab_hole');
+  return masks.elements.flatMap((element) => {
+    const key = maskLayer(element);
+    const zone = key === 'stair_review';
+    if (!visibleLayers[key] || (!zone && !holes.has(element.id))) return [];
+    const points = element.polygons_pt.flatMap((polygon) =>
+      (polygon[0] ?? []).map(([x = 0, y = 0]) =>
+        normalizeMonolithPoint(x, y, pageWidth, pageHeight, masks.rotation),
+      ),
+    );
+    if (points.length === 0) return [];
+    const us = points.map(([u]) => u);
+    const vs = points.map(([, v]) => v);
+    return [
+      {
+        text: zone ? STAIR_ZONE_CAPTION : STAIR_HOLE_CAPTION,
+        u: (Math.min(...us) + Math.max(...us)) / 2,
+        v: zone ? Math.min(...vs) : (Math.min(...vs) + Math.max(...vs)) / 2,
+        above: zone,
+        difference: zone,
+      },
+    ];
+  });
+};
+
+const captionPos = (caption: IPreparedCaption, placement: SheetPlacement) => ({
+  x: placement.x + caption.u * placement.width,
+  y: placement.y + caption.v * placement.height - (caption.above ? 3 : 0),
+});
+
+const captionHits = (
+  caption: IPreparedCaption,
+  placement: SheetPlacement,
+  rects: ScreenRects,
+): boolean => {
+  if (placement.width < AXIS_LABEL_MIN_WIDTH) return false;
+  const { x, y } = captionPos(caption, placement);
+  const half = caption.text.length * 3.5;
+  return boundsIntersectAny(x - half, y - 12, x + half, y + 6, rects);
+};
+
 /** Весь столбец марки уже задан в видимых координатах PDF, включая номера этажей. */
 export function depthGroupBounds(
   masks: CadMonolithSheetMasksRead,
@@ -767,6 +833,7 @@ export const createMonolithPainter = (
     preparePlanRois(data),
     prepareAxesLines(data),
     data.visibleLayers.depth_label ? prepareDepthGroups(data.masks) : [],
+    prepareCaptions(data),
   );
 
 const differenceKinds = new Set([
@@ -840,6 +907,7 @@ export const createPlanPainter = (
   planRois: readonly IPreparedPlanRoi[] = [],
   axesLines: readonly IPreparedAxisLine[] = [],
   depthGroups: readonly IPreparedDepthGroup[] = [],
+  captions: readonly IPreparedCaption[] = [],
 ): LayerPainter => {
   const indexed = layers.map(indexLayer);
   // Координаты в CSS-пикселях листа. Панорама меняет только перенос, зум сбрасывает кеш.
@@ -1014,6 +1082,14 @@ export const createPlanPainter = (
             }
           }
         }
+
+        for (const caption of captions) {
+          if (review?.mode === 'differences' && hasDifferences && !caption.difference) continue;
+          if (!captionHits(caption, placement, rects)) continue;
+          const { x, y } = captionPos(caption, placement);
+          context.textBaseline = caption.above ? 'bottom' : 'middle';
+          drawStairCaption(context, caption.text, x, y);
+        }
       }
 
       context.restore();
@@ -1025,6 +1101,7 @@ export const createPlanPainter = (
       if (
         planRois.some((roi) => polygonHits(roi.bounds, placement, rects)) ||
         axesLines.some((axis) => polygonHits(axis.bounds, placement, rects)) ||
+        captions.some((caption) => captionHits(caption, placement, rects)) ||
         depthGroups.some(
           (group) =>
             group.boxes.some((box) => polygonHits(box.bounds, placement, rects)) ||

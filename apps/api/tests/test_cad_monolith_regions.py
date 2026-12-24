@@ -631,3 +631,58 @@ async def test_load_revision_region_contexts_classifies_regions_read_only(
     # Таблица regions не изменялась.
     after_count = await db_session.scalar(select(func.count()).select_from(Region))
     assert after_count == before_count
+
+
+def test_check_plan_masks_reports_off_grid_verticals_and_kept_mask() -> None:
+    def column(ident: str, **details: object) -> MonolithElementFile:
+        return MonolithElementFile(id=ident, element_class="column", details=dict(details))
+
+    page = MonolithPageFile(
+        page=1,
+        status="ok",
+        sheet=MonolithSheetMeta(kind="vertical"),
+        elements=[column("a"), column("b", outside_grid=True), column("c", outside_grid=True)],
+    )
+    _, notes = check_plan_masks(page, None)
+    assert "Вне сетки корпуса: 2, в сборку не включены" in notes
+    assert not any("повторной проверке" in note for note in notes)
+
+    page.elements = [column("a")]
+    page.diagnostics.protected_scale_rejection = "ambiguous_scale"
+    _, notes = check_plan_masks(page, None)
+    assert not any("Вне сетки" in note for note in notes)
+    assert (
+        "Масштаб не подтверждён при повторной проверке: "
+        "есть несколько несовместимых масштабов. Оставлена прежняя маска"
+    ) in notes
+
+
+def test_check_plan_masks_reports_truncated_review_list() -> None:
+    data: dict[str, object] = {
+        "page": 7,
+        "status": "ok",
+        "sheet": {"kind": "vertical"},
+        "diagnostics": {
+            "view_profiles": {
+                "1": {"review_truncated": False},
+                "2": {"review_truncated": True, "source": "single_raster"},
+            }
+        },
+    }
+    page = MonolithPageFile.model_validate(data)
+    _, notes = check_plan_masks(page, None)
+    assert [note for note in notes if "спорных участков" in note] == [
+        "Список спорных участков неполный: вид 7.2. Сверьте контур плиты с исходным PDF"
+    ]
+    # Признак только читается: дамп страницы (он идёт в SHA и файлы) не меняется.
+    plain = MonolithPageFile.model_validate({**data, "diagnostics": {}})
+    assert MonolithPageFile.model_validate(data).model_dump_json() == plain.model_dump_json()
+
+
+@pytest.mark.parametrize("diagnostics", [{}, {"view_profiles": {}}, {"view_profiles": {"1": {}}}])
+def test_check_plan_masks_reads_old_view_profiles(diagnostics: dict[str, object]) -> None:
+    page = MonolithPageFile.model_validate(
+        {"page": 1, "status": "ok", "sheet": {}, "diagnostics": diagnostics}
+    )
+    _, notes = check_plan_masks(page, None)
+    assert not any("спорных участков" in note for note in notes)

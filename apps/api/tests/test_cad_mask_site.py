@@ -343,3 +343,65 @@ def test_automatic_floor_alignment_and_missing_storey() -> None:
     conflict = automatic_floors(raw, rev, source)
     assert conflict and [r.floor for r in conflict.floors] == [7]
     assert set(conflict.excluded) == {"2", "3"}
+
+
+def test_outside_grid_vertical_is_not_assembled_into_building() -> None:
+    """Колонна вне сетки осей не получает корпус и этаж вида: ни в 3D, ни в объёмах."""
+    rev = DocumentRevision(
+        id=uuid.uuid4(), document_id=uuid.uuid4(), source_filename="p.pdf", source_sha256="b" * 64
+    )
+    page = json.loads(json.dumps(_page(2, 0, 20)))
+    page["sheet"] = {"kind": "combined"}
+    diag = page["diagnostics"]
+    diag["region_candidates"][0]["axes"] = diag["region_candidates"][0]["building_axes"]["2"]
+    diag["plan_evidence"] = {
+        "roi": 1,
+        "floors": [3, 4],
+        "tops_mm": {"3": 9900, "4": 13200},
+        "thickness_mm": [200],
+        "source": "table",
+    }
+    slab = page["elements"][0]
+    slab["details"]["view"] = "2.1"
+    off = {**slab, "id": "off", "class": "column"}
+    off["details"] = {**slab["details"], "outside_grid": True}
+    sheet = CadMonolithSheetRead(
+        id=uuid.uuid4(),
+        revision_id=rev.id,
+        page_index=2,
+        sheet_kind="combined",
+        extraction_mode="vector_fill",
+        mask_status="needs_review",
+        building_keys=["2"],
+        title=None,
+        elevation_m=None,
+        counts={"slab": 1, "column": 2},
+        areas_m2={},
+        has_masks=True,
+        has_mask_3d=True,
+        qa_notes=[],
+        updated_at=datetime.now(UTC),
+    )
+
+    def run(*verticals: dict[str, object]) -> tuple[list[str], list[int | None]]:
+        page["elements"] = [slab, *verticals]
+        raw = json.dumps({"generator_version": "test", "pages": [page]}).encode()
+        source = CadMaskSourceRead(
+            revision_id=rev.id,
+            job_id=uuid.uuid4(),
+            filename=rev.source_filename,
+            sheets=[sheet],
+            sha256=hashlib.sha256(raw).hexdigest(),
+        )
+        result = automatic_floors(raw, rev, source)
+        assert result
+        return (
+            [v.id for v in result.verticals_m["2.1"]],
+            [f.vertical_top_mm for f in result.floors],
+        )
+
+    # Без признака (прежние данные) обе колонны в сборке.
+    assert run({**off, "id": "v", "details": slab["details"]})[0] == ["v"]
+    assert run({**off, "details": slab["details"]})[0] == ["off"]
+    assert run({**off, "id": "v", "details": slab["details"]}, off) == (["v"], [13000, None])
+    assert run(off) == ([], [None, None])

@@ -52,6 +52,7 @@ from app.services import cad as cad_service
 from app.services import cad_pins
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
+    RECOMPUTED_NOTE_PREFIXES,
     SheetRegionContext,
     load_revision_region_contexts,
     normalize_point_from_mediabox,
@@ -655,7 +656,8 @@ async def check_auto_publication(
     for row in rows:
         n = row.page_index
         if n in protected or n in edited:
-            notes[n] = list(dict.fromkeys([*row.qa_notes, *notes.get(n, [])]))
+            kept = [v for v in row.qa_notes if not v.startswith(RECOMPUTED_NOTE_PREFIXES)]
+            notes[n] = list(dict.fromkeys([*kept, *notes.get(n, [])]))
         elif n not in notes:
             notes[n] = []
     return MaskProtection(
@@ -973,7 +975,8 @@ async def publish_pages(
         if (spans or stairs) and protected_masks and mask_bytes:
             _check_axis_spans(spans, grids, plan_regions_norm, page_size_pt, rotation)
             if stairs:
-                if extraction_mode != "revit_raster_tiles" or len(
+                # Ступени читаются из тайлов: они есть и на смешанном листе.
+                if extraction_mode not in ("revit_raster_tiles", "mixed") or len(
                     {(s.roi, s.bounds_pt) for s in stairs}
                 ) != len(stairs):
                     raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Проверьте источник лестниц")

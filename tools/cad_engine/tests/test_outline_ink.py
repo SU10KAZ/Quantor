@@ -4,11 +4,13 @@ import gc
 import hashlib
 import weakref
 from pathlib import Path
+from typing import NoReturn
 
 import numpy as np
 import outline_ink
 import pymupdf
 import pytest
+from cad_monolith import plan_masks
 from cad_monolith.params import load_params
 from cad_monolith.plan_masks import MaskProfile
 from monolith_view_masks import View
@@ -366,6 +368,18 @@ def dense_plan() -> tuple[bytes, View]:
         return doc.tobytes(deflate=True), view
 
 
+@pytest.fixture
+def refused_outline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Отказ движка задан явно: v0.17 очищает контур, заготовка в предел не упирается."""
+
+    # Только ссылка plan_masks: у запасного разбора своя, он идёт настоящим кодом.
+    def refuse(*args: object, **kwargs: object) -> NoReturn:
+        raise ValueError("raster_component_budget")
+
+    monkeypatch.setattr(plan_masks, "_mask_to_polygons", refuse)
+
+
+@pytest.mark.usefixtures("refused_outline")
 def test_dense_replay_preserves_hold_and_one_pixel_opening(tmp_path: Path) -> None:
     raw, view = dense_plan()
     with pymupdf.open(stream=raw, filetype="pdf") as doc:
@@ -399,6 +413,7 @@ def test_unconfirmed_axes_produce_no_preview(tmp_path: Path) -> None:
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("refused_outline")
 @pytest.mark.parametrize(
     ("limit", "reason"),
     [("MAX_RINGS", "ink_ring_budget"), ("MAX_VERTICES", "ink_vertex_budget")],
@@ -432,6 +447,7 @@ def test_map_without_geometry_keeps_both_limits(
     assert sources["color_over_fill_px"] == sources["other_over_fill_px"] == 0
 
 
+@pytest.mark.usefixtures("refused_outline")
 @pytest.mark.parametrize("size", [8, 20])
 def test_text_alternative_keeps_map_only_and_source_pdf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
@@ -646,6 +662,7 @@ def test_color_budget_across_strips_excludes_forbidden_pixels(
         )
 
 
+@pytest.mark.usefixtures("refused_outline")
 def test_color_outside_text_cannot_supply_an_alternative(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
