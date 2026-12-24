@@ -30,8 +30,11 @@ CadBuilding3dPlacement = Literal["reference", "axes", "cores", "manual", "none"]
 CadBuilding3dHeightSource = Literal["derived_stack", "default"]
 # Почему лист с конструкциями не вошёл в стопку этажей: `not_plan` - не план этажа или уровня
 # (разрез, таблица); `superseded` - дубль плана на той же отметке, оставлен лист большей площади;
-# `summary_unplaced` - сводный лист планов нескольких секций, не вставший на площадку.
-CadBuilding3dServiceReason = Literal["not_plan", "superseded", "summary_unplaced"]
+# `summary_unplaced` - сводный лист планов нескольких секций, не вставший на площадку;
+# `not_in_calc` - документ убран из расчёта; `other_section` - этажи считаются по другому разделу.
+CadBuilding3dServiceReason = Literal[
+    "not_plan", "superseded", "summary_unplaced", "not_in_calc", "other_section"
+]
 
 
 class CadBuilding3dWarningRead(BaseModel):

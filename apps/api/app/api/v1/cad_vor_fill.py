@@ -9,6 +9,7 @@ DOCUMENT_READ, выгрузка - DOCUMENT_UPLOAD. Цен в выгрузке н
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -41,11 +42,13 @@ from app.errors import DomainError, ErrorCode, not_found
 from app.models import CadVorDocument, CadVorItem, Job, Project
 from app.services import (
     cad_building3d,
+    cad_building3d_assembly,
     cad_finish_templates,
     cad_finishes,
     cad_partitions,
     cad_zones,
     cad_zones_review,
+    calc_sheets,
     vor_fill,
     vor_fill_export,
 )
@@ -116,6 +119,19 @@ def _sheet_floors(title: Sequence[int], floor_from: int | None, floor_to: int | 
     return _Floors(count, note, f"в заголовке плана - {text}, в паспорте листа - {passport}")
 
 
+def _without_repeated_floor(document: WallsDocument, floors: _Floors) -> _Floors:
+    """Этажи повторного плана, которые остаётся сложить.
+
+    Отметки всех этажей листа известны - «Здание» проверило, что они есть на большем листе:
+    остаётся ноль. Не известны - повторяется только этаж самого листа, остальные не теряются.
+    """
+    if floors.count <= 1 or cad_building3d.typical_plan(document, "") is not None:
+        return dataclasses.replace(floors, count=0)
+    count = floors.count - 1
+    note = f"{floors.note}; один этаж есть на другом листе, сложено ×{count}"
+    return dataclasses.replace(floors, count=count, note=note)
+
+
 def _reason(error: DomainError | HTTPException) -> str:
     if isinstance(error, HTTPException):
         detail: object = error.detail
@@ -133,6 +149,39 @@ class _Collected:
         self.mop_zones = 0
         self.typical_sheets = 0
         self.floor_conflicts: list[str] = []
+        self.other_sections = 0
+        self.not_in_calc = 0
+        self.duplicates = 0
+
+
+async def _duplicate_plans(
+    session: SessionDep, storage: StorageDep, context: AuthDep, project: Project
+) -> dict[tuple[uuid.UUID, int, int], str]:
+    """Повторные планы одного этажа по сборке «Здания»: ВОР складывает те же листы, что в 3D."""
+    building = await cad_building3d_assembly.build_building3d(
+        session, storage, workspace_id=context.tenant, project_id=project.id
+    )
+    return {
+        (sheet.revision_id, sheet.page_index, sheet.view): sheet.message
+        for sheet in building.service_sheets
+        if sheet.reason == "superseded"
+    }
+
+
+def _exclusions_warning(collected: _Collected) -> str | None:
+    """Сколько посчитанных листов не сложено и почему; всё сложено - `None`."""
+    parts = [
+        f"{label} - {count}"
+        for label, count in (
+            ("листов других разделов", collected.other_sections),
+            ("листов документов вне расчёта", collected.not_in_calc),
+            ("повторных планов этажа", collected.duplicates),
+        )
+        if count
+    ]
+    if not parts:
+        return None
+    return f"Не вошли в объёмы: {', '.join(parts)}. Перечень - в пропущенных листах."
 
 
 async def _collect(
@@ -147,6 +196,14 @@ async def _collect(
     refs, _warnings, _slab = await cad_building3d.collect_sheets(
         session, workspace_id=context.tenant, project_id=project.id
     )
+    selection = calc_sheets.select_calc_sheets(refs)
+    for item in selection.excluded:
+        collected.skipped.append(item.message)
+        if item.reason == "other_section":
+            collected.other_sections += 1
+        else:
+            collected.not_in_calc += 1
+    duplicates = await _duplicate_plans(session, storage, context, project)
     generator = current_walls_generator(settings)
     without_finish = await cad_partitions.apartment_without_finish(session, project_id=project.id)
     templates = [
@@ -154,7 +211,7 @@ async def _collect(
         for row in await cad_finish_templates.list_templates(session, project_id=project.id)
     ]
     pages_done: set[tuple[uuid.UUID, int]] = set()
-    for ref in refs:
+    for ref in selection.sheets:
         if ref.walls_key is None:
             collected.skipped.append(f"{ref.label}: конструкций нет")
             continue
@@ -165,10 +222,17 @@ async def _collect(
             if problem is not None:
                 collected.skipped.append(f"{ref.label}: {problem}")
                 continue
-            result, _levels = await _totals(session, storage, sheet, walls)
             floors = _sheet_floors(
                 _title_floors(walls.document), ref.passport_floor_from, ref.passport_floor_to
             )
+            duplicate = duplicates.get((ref.revision_id, ref.page_index, ref.view))
+            if duplicate is not None:
+                collected.duplicates += 1
+                floors = _without_repeated_floor(walls.document, floors)
+                if floors.count == 0:
+                    collected.skipped.append(duplicate)
+                    continue
+            result, _levels = await _totals(session, storage, sheet, walls)
             collected.typical_sheets += 1 if floors.count > 1 else 0
             if floors.conflict is not None:
                 collected.floor_conflicts.append(f"{ref.label}: {floors.conflict}")
@@ -242,6 +306,9 @@ async def _build(
             + "; ".join(collected.floor_conflicts)
             + "."
         )
+    excluded = _exclusions_warning(collected)
+    if excluded is not None:
+        warnings.append(excluded)
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:
         warnings.append(missing)

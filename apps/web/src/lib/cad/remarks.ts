@@ -90,6 +90,8 @@ export interface IRemark {
   readonly bbox_pt: BboxPt;
   readonly created_at: string;
   readonly updated_at: string;
+  /** Перенесено с прежнего прогона листа: участок надо сверить с новым чертежом. */
+  readonly carried?: boolean;
 }
 
 // ---------------------------------------------------------------- ключи и имена

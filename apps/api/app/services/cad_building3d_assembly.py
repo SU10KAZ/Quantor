@@ -57,6 +57,7 @@ from app.services import (
     cad_site_cores,
     cad_site_pins,
     cad_views,
+    calc_sheets,
     sheet_passports,
 )
 from app.services import cad_building3d as b3d
@@ -108,6 +109,23 @@ def monolith_share(base: Sequence[b3d.CoreRing], other: Sequence[b3d.CoreRing]) 
     return hits / len(samples)
 
 
+def _covers_floors(
+    keeper: b3d.BuiltFloor,
+    keeper_floor: CadBuilding3dFloorRead,
+    item: b3d.BuiltFloor,
+    floor: CadBuilding3dFloorRead,
+) -> bool:
+    """Все этажи типового листа `item` есть на листе `keeper`; обычный лист покрыт отметкой."""
+    if item.typical is None:
+        return True
+    steps = (0, *(dz for _, dz in keeper.typical.others)) if keeper.typical is not None else (0,)
+    levels = [keeper_floor.base_z_mm + step for step in steps]
+    return all(
+        any(abs(level - (floor.base_z_mm + dz)) <= b3d.SITE_SAME_LEVEL_MM for level in levels)
+        for _, dz in item.typical.others
+    )
+
+
 def find_superseded(
     items: Sequence[b3d.BuiltFloor], aligned: Sequence[CadBuilding3dFloorRead]
 ) -> dict[int, int]:
@@ -115,7 +133,8 @@ def find_superseded(
 
     Дубль - лист той же группы на той же отметке, совмещённый по осям, чей монолит лежит на
     монолите большего листа не меньше чем на `DUPLICATE_SHARE` (подземная автостоянка «Этап 1» -
-    часть листа «Этапы 1 и 2»). Без осей и без монолита сравнить нечем - лист остаётся.
+    часть листа «Этапы 1 и 2»). Без осей и без монолита сравнить нечем - лист остаётся. Остаётся и
+    типовой лист, этажей которого на большем листе нет: вместе с дублем пропали бы и они.
     """
     by_group: dict[str, list[int]] = {}
     for index, floor in enumerate(aligned):
@@ -136,6 +155,7 @@ def find_superseded(
                     k
                     for k in kept
                     if abs(aligned[k].base_z_mm - floor.base_z_mm) <= b3d.SITE_SAME_LEVEL_MM
+                    and _covers_floors(items[k], aligned[k], items[index], floor)
                     and box is not None
                     and (base_box := aligned[k].bbox) is not None
                     and b3d._overlap_share(base_box, box) > 0
@@ -969,13 +989,23 @@ async def build_building3d(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     include_walls: bool = False,
+    all_sections: bool = False,
 ) -> CadBuilding3dRead:
+    """Здание проекта. `all_sections` - вместе с листами других разделов: кадры и привязки видов ВК
+    и ОВ нужны контексту объекта, а в объёмы и показ идёт один раздел (`calc_sheets`)."""
     sheets, warnings, project_slab = await b3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
     missing = await collect_missing_plans(
         session, workspace_id=workspace_id, project_id=project_id, sheets=sheets
     )
+    # Этаж в здании один раз: листы других разделов и убранных из расчёта документов - служебные.
+    selection = (
+        calc_sheets.CalcSelection(list(sheets), [])
+        if all_sections
+        else calc_sheets.select_calc_sheets(sheets)
+    )
+    sheets = selection.sheets
     if include_walls:
         inputs = await wall_heights.load_inputs(
             session,
@@ -1017,7 +1047,11 @@ async def build_building3d(
     built: list[b3d.BuiltFloor] = []
     sources: list[tuple[b3d.SheetRef, tuple[CadBuilding3dWarningRead, ...]]] = []
     built_windows: list[b3d_windows.FloorWindows | None] = []
-    service: list[CadBuilding3dServiceSheetRead] = []
+    service: list[CadBuilding3dServiceSheetRead] = [
+        _service_sheet(item.sheet, item.reason, f"{item.message}.")
+        for item in selection.excluded
+        if item.sheet.walls_key is not None
+    ]
     for position, (sheet, item) in enumerate(zip(sheets, loaded, strict=True)):
         if item.floor is None:
             warnings.extend(item.warnings)

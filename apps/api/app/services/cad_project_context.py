@@ -462,6 +462,7 @@ async def build_project_context(
         workspace_id=project.workspace_id,
         project_id=project.id,
         include_walls=False,
+        all_sections=True,
     )
 
     release_coord = await _active_release_coordination(

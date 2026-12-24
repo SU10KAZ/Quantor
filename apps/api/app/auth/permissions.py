@@ -38,6 +38,10 @@ class Permission(StrEnum):
     DOCUMENT_READ = "document.read"
     DOCUMENT_UPLOAD = "document.upload"
 
+    # Замечание к результату CAD: поставить, поправить, закрыть. Отдельно от `document.upload`:
+    # проверяющий пишет замечания, но документы не загружает и прогоны не запускает.
+    CAD_REMARK = "cad.remark"
+
     INTEGRATION_READ = "integration.read"
     INTEGRATION_MANAGE = "integration.manage"
 
@@ -113,6 +117,7 @@ _REVIEWER: Final[frozenset[Permission]] = _VIEWER | {
     # смысл роли, а не формальность.
     Permission.TAKEOFF_VERIFY,
     Permission.CALC_VERIFY,
+    Permission.CAD_REMARK,
 }
 
 # Инженер: рабочие действия с проектами. Удаления здесь намеренно нет — удалённый проект
@@ -201,7 +206,7 @@ READ_TOKEN_PERMISSIONS: Final[frozenset[Permission]] = frozenset(
 # этой ролью, но без создания проектов, расчёта, выпуска базы и токенов. Калибровка масштаба листа -
 # тоже вход разбора чертежа (лист без подтверждённого масштаба иначе не проходит CAD); обмер - нет.
 UPLOAD_TOKEN_PERMISSIONS: Final[frozenset[Permission]] = READ_TOKEN_PERMISSIONS | frozenset(
-    {Permission.DOCUMENT_UPLOAD, Permission.SCALE_CALIBRATE}
+    {Permission.DOCUMENT_UPLOAD, Permission.CAD_REMARK, Permission.SCALE_CALIBRATE}
 )
 
 # Область `tender_import`: объект по тендеру TenderHUB может быть создан при пакетном импорте.

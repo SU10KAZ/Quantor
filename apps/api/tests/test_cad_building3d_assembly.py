@@ -175,6 +175,26 @@ def test_smaller_sheet_with_the_same_monolith_on_the_same_level_is_superseded() 
     assert len(stack.floors) == 2
 
 
+def test_typical_sheet_is_a_duplicate_only_when_all_its_floors_are_covered() -> None:
+    """Повторный типовой лист «2–4 эт.» под планом одного этажа не уносит с собой этажи 3 и 4."""
+    whole = with_cores(
+        built(corps=None, section=None, axes=axes_block(GRID_X, GRID_Y)),
+        CORE,
+        bbox=[-8000.0, -5000.0, 17000.0, 14000.0],
+    )
+    part = with_cores(
+        built(corps=None, section=None, order=1, axes=axes_block(GRID_X, GRID_Y)),
+        stage_part(),
+        bbox=[0.0, 0.0, 7200.0, 6000.0],
+    )
+    typical = b3d.TypicalPlan("2 эт.", (("3 эт.", 3300), ("4 эт.", 6600)))
+    part = dataclasses.replace(part, typical=typical)
+    items = [part, whole]
+    assert assembly.find_superseded(items, b3d.align_floors(items)) == {}
+    items = [part, dataclasses.replace(whole, typical=typical)]
+    assert assembly.find_superseded(items, b3d.align_floors(items)) == {0: 1}
+
+
 def test_different_monolith_on_the_same_level_is_not_a_duplicate() -> None:
     whole = with_cores(
         built(corps=None, section=None, axes=axes_block(GRID_X, GRID_Y)),

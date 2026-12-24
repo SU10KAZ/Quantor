@@ -2109,7 +2109,7 @@ export type CadBuilding3dServiceSheetRead = {
     /**
      * Reason
      */
-    reason: 'not_plan' | 'superseded' | 'summary_unplaced';
+    reason: 'not_plan' | 'superseded' | 'summary_unplaced' | 'not_in_calc' | 'other_section';
     /**
      * Revision Id
      */
@@ -7621,6 +7621,10 @@ export type CadRemarkRead = {
         number,
         number
     ];
+    /**
+     * Carried
+     */
+    carried?: boolean;
     /**
      * Comment
      */

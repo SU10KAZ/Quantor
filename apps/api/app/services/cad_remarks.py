@@ -32,6 +32,11 @@ from app.services import cad as cad_service
 UNIQUE_CONSTRAINT: Final = "uq_cad_remarks_job_attempt_page_view_key"
 
 
+def is_carried(remark: CadRemark, job: Job) -> bool:
+    """Замечание старше своего прогона: перенесено с прежнего, участок надо сверить заново."""
+    return remark.created_at < job.created_at
+
+
 def attempt_in_range(job: Job, attempt: int) -> bool:
     """Замечания возможны только у попыток, которые у задания были: 1..job.attempt."""
     return 1 <= attempt <= job.attempt
@@ -166,6 +171,73 @@ async def delete_remark(
         .returning(CadRemark.id)
     )
     return result.first() is not None
+
+
+async def carry_open_remarks(
+    session: AsyncSession,
+    *,
+    source: Job,
+    source_attempt: int,
+    target: Job,
+    target_attempt: int,
+    page_index: int,
+    view: int,
+    dxf_sha256: str | None,
+    skip_author: uuid.UUID,
+) -> int:
+    """Открытые замечания людей с прежнего прогона вида - на новый; прежние строки не меняются.
+
+    Ключ, автор, проверяющий и время создания сохраняются: по ключу подсказки движку узнают ту же
+    рамку и не множат её, по времени видно, что замечание с прежнего прогона.
+    Замечания `skip_author` (система) переносит петля ИИ сама. Повторный перенос
+    строк не добавляет и правку человека не затирает.
+    """
+    rows = await session.scalars(
+        select(CadRemark)
+        .where(
+            CadRemark.job_id == source.id,
+            CadRemark.attempt == source_attempt,
+            CadRemark.page_index == page_index,
+            CadRemark.view == view,
+            CadRemark.status == "open",
+            CadRemark.created_by.is_distinct_from(skip_author),
+        )
+        .order_by(CadRemark.created_at, CadRemark.remark_key)
+    )
+    values = [
+        {
+            "workspace_id": target.workspace_id,
+            "project_id": target.project_id,
+            "revision_id": row.revision_id,
+            "job_id": target.id,
+            "attempt": target_attempt,
+            "page_index": page_index,
+            "view": view,
+            "dxf_sha256": dxf_sha256,
+            "remark_key": row.remark_key,
+            "type": row.type,
+            "comment": row.comment,
+            "reviewer": row.reviewer,
+            "status": "open",
+            "bbox_x0": row.bbox_x0,
+            "bbox_y0": row.bbox_y0,
+            "bbox_x1": row.bbox_x1,
+            "bbox_y1": row.bbox_y1,
+            "created_by": row.created_by,
+            "updated_by": row.updated_by,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+    if not values:
+        return 0
+    inserted = await session.scalars(
+        insert(CadRemark)
+        .values(values)
+        .on_conflict_do_nothing(constraint=UNIQUE_CONSTRAINT)
+        .returning(CadRemark.id)
+    )
+    return len(list(inserted))
 
 
 async def _merge_one(
