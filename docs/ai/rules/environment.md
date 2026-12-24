@@ -14,6 +14,14 @@ node scripts/ai.mjs check                                           # прове
 ./node_modules/.bin/prettier --check <файлы>                        # проверен только --version
 ```
 
+Один тест web или admin, пути — от каталога приложения (проверено 2026-12-24):
+
+```bash
+npx --yes pnpm@11.10.0 --filter @quantor/web exec vitest run src/store/workspace.test.ts
+npx --yes pnpm@11.10.0 --filter @quantor/web exec vitest run src/store/workspace.test.ts -t "<часть имени>"
+npx --yes pnpm@11.10.0 --filter @quantor/admin exec vitest run src/lib/password.test.ts
+```
+
 Вложенный `pnpm` внутри скриптов `package.json` при таком запуске виден (проверено).
 
 ## Python и .venv-linux
@@ -23,6 +31,7 @@ API: `apps/api/.venv-linux` (Python 3.12). `scripts/py.mjs` находит ег�
 
 ```bash
 node scripts/py.mjs -m pytest tests/<файл>.py -o addopts="" -q   # проверено через --collect-only
+node scripts/py.mjs -m pytest "tests/<файл>.py::<тест>" -o addopts="" -q   # то же; берёт все параметры теста
 node scripts/py.mjs -m ruff check .                              # ruff 0.16.6, проверена версия
 node scripts/py.mjs -m ruff format --check .
 node scripts/py.mjs -m mypy app benchmarks                       # mypy 2.3.1, проверена версия
