@@ -876,3 +876,27 @@ describe('вкладка «Трассы»: пересчёт и история', 
     expect(screen.getByText('elevation_mismatch').closest('li')).toHaveClass('border-danger');
   });
 });
+
+describe('вкладка «Трассы»: одобрение и роль', () => {
+  it('без права на правку «Одобрить вид» нет, состояние вида сказано', () => {
+    mount({ ...mep(), canEdit: false } as IWorkspaceCadMep);
+    expect(screen.queryByRole('button', { name: 'Одобрить вид' })).toBeNull();
+    expect(screen.getByText('Вид не одобрен.')).toBeInTheDocument();
+  });
+
+  it('одобренный вид роль без права видит', () => {
+    mount({ ...mep({ approval: decision('view_approval') }), canEdit: false } as IWorkspaceCadMep);
+    expect(screen.getByTestId('mep-decision')).toHaveTextContent('Вид одобрен');
+  });
+
+  it('после одобрения фокус остаётся на блоке одобрения', async () => {
+    api.approveCadView.mockResolvedValue({ data: decision('view_approval') });
+    mount(mep());
+    const approve = screen.getByRole('button', { name: 'Одобрить вид' });
+    const block = approve.parentElement;
+    approve.focus();
+    fireEvent.click(approve);
+    expect(block).toHaveFocus();
+    await waitFor(() => expect(api.approveCadView).toHaveBeenCalledTimes(1));
+  });
+});

@@ -14,6 +14,8 @@ import { CadMepSpec } from './CadMepSpec';
 interface ICadMepPanelProps {
   /** Реестр стояков по ИОС - вход построения трасс; показан свёрнутым перед построением. */
   readonly risers?: ReactNode;
+  /** Роль может одобрять вид. */
+  readonly canEdit?: boolean;
 }
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
@@ -35,6 +37,7 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
   sections = null,
   engineRoutes = true,
   risers,
+  canEdit = true,
 }) => (
   <div className="flex min-w-0 flex-col gap-[var(--s-6)]" data-testid="cad-mep">
     <InspectorSection title="1. Одобрение вида">
@@ -45,6 +48,7 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
         openRemarks={route ? null : openRemarks}
         revoked={revokedDecisions}
         routeJobs={routeJobs}
+        canEdit={canEdit}
       />
     </InspectorSection>
 

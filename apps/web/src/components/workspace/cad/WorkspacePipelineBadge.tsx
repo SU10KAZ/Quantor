@@ -23,6 +23,8 @@ export interface IWorkspacePipelineBadgeProps {
   readonly onOpenPanel: (id: string) => void;
   /** Разметка монолита КР открытого листа; показывается, когда CAD-преобразование не запускалось. */
   readonly monolith?: CadMonolithSheetRead | null;
+  /** Роль может запускать обработку листа. */
+  readonly canEdit?: boolean;
 }
 
 export const NOT_PROCESSED_LABEL = 'Лист не обрабатывался';
@@ -59,6 +61,7 @@ interface IPipelinePopoverProps {
   /** `restoreFocus` - вернуть фокус на бейдж (закрытие с клавиатуры, крестиком, по действию). */
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onOpenPanel: (id: string) => void;
+  readonly canEdit: boolean;
 }
 
 /**
@@ -74,6 +77,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
   titleId,
   onClose,
   onOpenPanel,
+  canEdit,
 }) => {
   const element = useRef<HTMLDivElement>(null);
 
@@ -155,6 +159,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
         convert={convert}
         openablePanels={openablePanels}
         onOpenPanel={onOpenPanel}
+        canEdit={canEdit}
       />
     </div>,
     document.body,
@@ -173,6 +178,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   openablePanels,
   onOpenPanel,
   monolith = null,
+  canEdit = true,
 }) => {
   const scaleTool = useWorkspaceStore((state) => state.tool === 'scale');
   const [open, setOpen] = useState(false);
@@ -219,6 +225,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
           openablePanels={openablePanels}
           trigger={trigger}
           titleId={titleId}
+          canEdit={canEdit}
           onClose={close}
           onOpenPanel={(id) => {
             useWorkspaceStore.setState({ mode: 'cad', rightCollapsed: false });

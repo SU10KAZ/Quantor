@@ -1,6 +1,6 @@
 import * as client from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { construction, constructionsRead } from '@/lib/cad/constructions-fixtures';
@@ -361,5 +361,31 @@ describe('3D-вид: общий выбор конструкций', () => {
     const canvas = await screen.findByTestId('canvas', {}, { timeout: 5000 });
     expect(canvas).toHaveAttribute('data-ids', 'w1,slab');
     expect(canvas).toHaveAttribute('data-hidden', 'masonry');
+  });
+});
+
+describe('3D-вид: страж несохранённых параметров', () => {
+  it('отложенный выбор не меняет в 3D ничего; Esc не доходит до открытого вопроса', async () => {
+    const onSelect = vi.fn();
+    const deferred: (() => void)[] = [];
+    const guard = vi.fn((_next: string | null, action: () => void) => {
+      deferred.push(action);
+      return false;
+    });
+    const later = vi.fn();
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']), guardSelection: guard });
+    fireEvent.click(await button('плита'));
+    expect(guard).toHaveBeenLastCalledWith('slab', expect.any(Function));
+    fireEvent.click(await button('пустота'));
+    expect(guard).toHaveBeenLastCalledWith(null, expect.any(Function));
+    document.addEventListener('keydown', later);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    document.removeEventListener('keydown', later);
+    expect(later).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Ответ «Не сохранять»: отложенное действие выполняется целиком.
+    act(() => deferred[0]?.());
+    expect(onSelect).toHaveBeenCalledWith('slab');
   });
 });

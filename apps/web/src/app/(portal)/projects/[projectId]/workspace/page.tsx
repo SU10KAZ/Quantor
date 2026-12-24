@@ -33,7 +33,7 @@ import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
 import { EditModeToggle } from '@/components/workspace/cad/EditModeToggle';
-import { openTab } from '@/components/workspace/cad/cad-edit-mode';
+import { leavesSheet, openTab } from '@/components/workspace/cad/cad-edit-mode';
 import { useCadEditControls, useCadSideMode } from '@/components/workspace/cad/useCadEditMode';
 import { useSheetApproval } from '@/components/workspace/cad/useSheetApproval';
 import { useWorkspaceCadPipeline } from '@/components/workspace/cad/useWorkspaceCadPipeline';
@@ -193,6 +193,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
   // раздел в `?side=` (например, «Проверить вид» - «Трассы», они в «Правке»).
   const sideParam = searchParams.get('side');
   const cadMode = useCadSideMode(sideParam);
+  // Всё, что губит несохранённые параметры и высоты листа CAD, идёт через этот страж.
+  const guardDrafts = cadMode.draftGuard.guard;
 
   const pages = sheets.data?.items ?? [];
   const pageIndex = Math.min(Math.max(pageParam - 1, 0), Math.max(pages.length - 1, 0));
@@ -488,7 +490,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     tools.resetForSheetChange();
   }, [sheetId, tools]);
 
-  const setQuery = useCallback(
+  const applyQuery = useCallback(
     (changes: Record<string, string | null>) => {
       const next = new URLSearchParams(searchParams.toString());
       for (const [key, value] of Object.entries(changes)) {
@@ -498,6 +500,15 @@ const WorkspacePage = ({ params }: IPageProps) => {
       router.replace(`/projects/${projectId}/workspace?${next.toString()}`, { scroll: false });
     },
     [searchParams, router, projectId],
+  );
+
+  // Уход с листа (другая страница или ревизия) при несохранённом сначала спрашивает.
+  const setQuery = useCallback(
+    (changes: Record<string, string | null>) => {
+      if (!leavesSheet(searchParams, changes)) applyQuery(changes);
+      else guardDrafts(() => applyQuery(changes));
+    },
+    [searchParams, applyQuery, guardDrafts],
   );
 
   // Режим - в адресе: обновление страницы и ссылка открывают тот же экран. `mode` в адресе занят
@@ -649,6 +660,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     sideTab: cadMode.sideTab,
     editing: cadMode.editing,
     measureDraft: !control && activeTab === 'takeoff' ? measureDraft : undefined,
+    guardDrafts,
     tabParam: searchParams.get('tab'),
     jobParam: cadSelection.job,
     viewParam: cadSelection.view,
@@ -812,7 +824,10 @@ const WorkspacePage = ({ params }: IPageProps) => {
               {/* CAD без флага `cad.export` не показывается вовсе (ADR-0036). */}
               {cadOn && (
                 <div className="flex shrink-0 items-center px-[var(--s-4)]">
-                  <WorkspaceModeSwitch mode={mode} onChange={setMode} />
+                  <WorkspaceModeSwitch
+                    mode={mode}
+                    onChange={(next) => guardDrafts(() => setMode(next))}
+                  />
                 </div>
               )}
 
@@ -823,6 +838,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   convert={cad.side.convert}
                   openablePanels={openablePanels(cad)}
                   onOpenPanel={editControls.openPanel}
+                  canEdit={cadMode.allowed}
                   monolith={cad.side.monolith?.sheet ?? null}
                 />
               </div>
@@ -1124,7 +1140,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 (mode === 'cad' && cad.bar ? (
                   <WorkspaceCadBar
                     {...cad.bar}
-                    approval={approval}
+                    approval={approval && { ...approval, canApprove: cadMode.allowed }}
                     editMode={editControls.toggle}
                     approved={isViewApproved(
                       pipeline.sheet,
@@ -1134,7 +1150,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   />
                 ) : // У листа без вида CAD строки над чертежом нет, а зоны на нём править можно.
                 editControls.toggle ? (
-                  <div className="flex-none border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-3)]">
+                  <div className="relative flex-none border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-3)]">
                     <EditModeToggle {...editControls.toggle} />
                   </div>
                 ) : null)
@@ -1215,6 +1231,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   <CadConstructionPicker
                     {...cad.constructionPicker}
                     disabled={activeTool === 'scale'}
+                    // Панорама точек не ставит: щелчок с ней выбирает, как и без обмера.
+                    tools={activeTool === 'pointer' && activeTab === 'takeoff' ? tools : null}
                   />
                 )}
                 {!control && cad.tenderPicker && (

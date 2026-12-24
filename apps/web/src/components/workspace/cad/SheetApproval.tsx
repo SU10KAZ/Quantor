@@ -15,9 +15,9 @@ interface ISheetApprovalProps extends IWorkspaceSheetApproval {
 
 /** Второй щелчок двойного нажатия пришёлся бы уже на следующий лист, которого человек не видел. */
 const single =
-  (action: () => void) =>
+  (action: (event: MouseEvent) => void) =>
   (event: MouseEvent): void => {
-    if (event.detail <= 1) action();
+    if (event.detail <= 1) action(event);
   };
 
 /**
@@ -38,11 +38,13 @@ export const SheetApproval: FC<ISheetApprovalProps> = ({
   onOpenRemarks,
   loading,
   geometryShown,
+  canApprove = true,
 }) => {
   const reason =
     block ?? (loading || geometryShown ? null : 'Построенный чертёж не показан: одобрять нечего.');
   return (
     <div
+      tabIndex={-1}
       role="group"
       aria-label="Решение по виду"
       className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-[var(--s-4)] gap-y-[var(--s-2)]"
@@ -60,7 +62,7 @@ export const SheetApproval: FC<ISheetApprovalProps> = ({
           {error}
         </span>
       )}
-      {!reviewed && reason !== null && (
+      {!reviewed && canApprove && reason !== null && (
         <span role="note" className="text-xs text-muted">
           {reason}
         </span>
@@ -79,15 +81,21 @@ export const SheetApproval: FC<ISheetApprovalProps> = ({
           </Button>
         )
       ) : (
-        <Button
-          variant="primary"
-          loading={pending}
-          disabled={reason !== null || loading}
-          className="max-md:h-[44px]"
-          onClick={single(onApprove)}
-        >
-          {nextLabel === null ? 'Одобрить вид' : `Одобрить вид → ${nextLabel}`}
-        </Button>
+        canApprove && (
+          <Button
+            variant="primary"
+            loading={pending}
+            disabled={reason !== null || loading}
+            className="max-md:h-[44px]"
+            onClick={single((event) => {
+              // Кнопка на время запроса недоступна и теряет фокус: он остаётся на блоке решения.
+              event.currentTarget.closest<HTMLElement>('[role="group"]')?.focus();
+              onApprove();
+            })}
+          >
+            {nextLabel === null ? 'Одобрить вид' : `Одобрить вид → ${nextLabel}`}
+          </Button>
+        )
       )}
     </div>
   );

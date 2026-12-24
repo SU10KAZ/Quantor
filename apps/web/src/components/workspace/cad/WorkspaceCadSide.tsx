@@ -216,6 +216,8 @@ export const WorkspaceCadSide: FC<
         ? (shownIds[0] ?? null)
         : reviewDefault;
 
+  // Авторазметка - запись: роли без права на правку её не предлагаем.
+  const autoZones = edit.reader ? null : (zones?.autoZones ?? null);
   const zonesTab: ICadSideTab | null = zones
     ? {
         id: 'zones',
@@ -231,11 +233,11 @@ export const WorkspaceCadSide: FC<
                 zones={zones.zones}
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
-                recreate={zones.autoZones ?? null}
+                recreate={autoZones}
               />
             )}
             <ZoneContourTools zones={zones} />
-            <CadZonesPanel key={session} {...zones} />
+            <CadZonesPanel key={session} {...zones} autoZones={autoZones} />
           </div>
         ),
       }
@@ -322,6 +324,7 @@ export const WorkspaceCadSide: FC<
       content: (
         <CadMepPanel
           {...shownView.mep}
+          canEdit={!edit.reader}
           // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
           risers={<CadRisersPanel key={session} parent={shownView.mep.parent} />}
         />
@@ -352,6 +355,7 @@ export const WorkspaceCadSide: FC<
           key={`${constructionCard.construction.id}:${session}`}
           {...constructionCard}
           editing={editing}
+          canEdit={!edit.reader}
           formOpen={edit.formFor === constructionCard.construction.id}
           onEdit={
             edit.available && !editing

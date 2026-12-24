@@ -43,6 +43,7 @@ import { revealBox } from '@/lib/viewer/reframe';
 import type { LayerPainter } from '@/lib/viewer/viewport-layer';
 import { useWorkspaceStore } from '@/store/workspace';
 
+import { runUnguarded, type GuardDrafts } from './cad-drafts';
 import type { ICadFloor3dLink } from './floor3d/CadFloor3dView';
 import { tabFromQuery } from './left-tab';
 import { createReviewPainter } from './mask-comparison';
@@ -101,6 +102,8 @@ interface IUseWorkspaceCadInput {
   editing: boolean;
   /** Начат обмер, не законченный на плане: Esc отменяет его, а не выбор конструкции. */
   measureDraft?: () => boolean;
+  /** Страж несохранённого листа: смена выбора и вида. */
+  guardDrafts?: GuardDrafts;
   /** Значения из адреса рабочей области. */
   tabParam: string | null;
   jobParam: string | null;
@@ -184,6 +187,7 @@ export const useWorkspaceCad = ({
   sideTab = null,
   editing,
   measureDraft,
+  guardDrafts = runUnguarded,
   tabParam,
   jobParam,
   viewParam,
@@ -496,6 +500,7 @@ export const useWorkspaceCad = ({
     hiddenCategories: visibility.hiddenCategories,
     hiddenLayerNames: visibility.hiddenLayerNames,
     remarkBinding: wallsBinding,
+    guardDrafts,
   });
   // Выбрана конструкция - подложка DXF приглушается, чтобы чужие линии не читались как выделение.
   const dimmed = constructionsState.selection.selectedIds.size > 0;
@@ -819,7 +824,9 @@ export const useWorkspaceCad = ({
           diagnostics,
           views: data.views,
           view: data.view,
-          onViewChange: (next) => navigate({ job: data.jobId, view: String(next) }),
+          // Другой вид - другой чертёж: черновики листа он губит все.
+          onViewChange: (next) =>
+            guardDrafts(() => navigate({ job: data.jobId, view: String(next) })),
           onFit: () => page && camera.fitPage(page, viewportSize()),
           notices,
           geometryShown: geometryReady && pageSize !== null,
@@ -977,10 +984,12 @@ export const useWorkspaceCad = ({
   const link: ICadFloor3dLink = {
     ...constructionsState.selection,
     onSelectConstruction: (id) => {
-      constructionsState.selection.onSelectConstruction(id);
-      // Стену выбрали в 3D, а на плане она за краем: план подъезжает к ней, масштаб прежний.
-      const bounds = id !== null && canvasMode === 'split' ? constructionsState.boundsOf(id) : null;
-      if (bounds && page) revealBox(camera, bounds, page, viewportSize());
+      constructionsState.selection.onSelectConstruction(id, () => {
+        // Стену выбрали в 3D, а на плане она за краем: план подъезжает к ней, масштаб прежний.
+        const bounds =
+          id !== null && canvasMode === 'split' ? constructionsState.boundsOf(id) : null;
+        if (bounds && page) revealBox(camera, bounds, page, viewportSize());
+      });
     },
     // Рядом с планом Esc делится: пока на плане рисуют, он относится к рисованию.
     planBusy: canvasMode === 'split' && (planBusy || calibrating),

@@ -238,3 +238,24 @@ describe('WorkspaceCadConvert', () => {
     });
   });
 });
+
+describe('WorkspaceCadConvert: роль без права на правку', () => {
+  const show = (again: boolean) =>
+    render(
+      <WorkspaceCadConvert
+        projectId="p"
+        revisionId="r"
+        sheetId="s3"
+        pageIndex={3}
+        onCalibrate={onCalibrate}
+        onJobCreated={vi.fn()}
+        again={again}
+        canEdit={false}
+      />,
+    );
+
+  it.each([false, true])('кнопки преобразования нет (повторный запуск: %s)', (again) => {
+    show(again);
+    expect(screen.queryByRole('button', { name: /Преобразовать/ })).toBeNull();
+  });
+});

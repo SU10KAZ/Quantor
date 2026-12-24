@@ -4,12 +4,16 @@ import { useEffect, useRef, type FC } from 'react';
 
 import { HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
 import { placeViewportPage, toNormalizedPoint } from '@/lib/viewer/coordinates';
+import type { ToolController } from '@/lib/viewer/tool-controller';
+import { DRAWING_MODES } from '@/lib/viewer/tool-machine';
 
 import type { IWorkspaceCadConstructionPicker } from './types';
 
 interface ICadConstructionPickerProps extends IWorkspaceCadConstructionPicker {
   /** Выбор приостановлен: идёт калибровка масштаба или другой режим, которому нужен щелчок. */
   disabled?: boolean;
+  /** Инструменты обмера на плане: в режиме рисования щелчок ставит точку, а не выбирает. */
+  tools?: ToolController | null;
 }
 
 /** Холст просмотрщика: щелчки считаются только на нём, а не на плавающих окнах поверх. */
@@ -36,13 +40,14 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
   index,
   onPick,
   disabled = false,
+  tools = null,
 }) => {
   const marker = useRef<HTMLDivElement>(null);
 
   // Свежие значения без переподписки на каждый рендер.
-  const latest = useRef({ page, index, onPick, disabled });
+  const latest = useRef({ page, index, onPick, disabled, tools });
   useEffect(() => {
-    latest.current = { page, index, onPick, disabled };
+    latest.current = { page, index, onPick, disabled, tools };
   });
 
   useEffect(() => {
@@ -55,6 +60,9 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || viewportOf(event) === null) return;
+      // Щелчок отдан обмеру: выбор и карточка конструкции остаются как были.
+      const measure = latest.current.tools;
+      if (measure && DRAWING_MODES.includes(measure.getState().mode)) return;
       down = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     };
 

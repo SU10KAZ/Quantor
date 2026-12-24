@@ -1,7 +1,7 @@
 'use client';
 
 import type { CadDecisionRead, CadRouteJobRead } from '@quantor/api-client';
-import { useState, type FC } from 'react';
+import { useRef, useState, type FC } from 'react';
 
 import { Button } from '@/components/ui';
 import { approveBlock, mepErrorText } from '@/lib/cad/mep-gates';
@@ -21,6 +21,8 @@ interface ICadMepApprovalProps {
   revoked?: readonly CadDecisionRead[];
   /** Route-задания вида: по ним видно, приняты ли трассы по этому одобрению. */
   routeJobs?: readonly CadRouteJobRead[];
+  /** Роль может одобрять; `false` - кнопки «Одобрить вид» нет. */
+  canEdit?: boolean;
 }
 
 /** Шаг 1: «Одобрить вид». Одобрение - решение человека, без него трассы не строятся. */
@@ -30,14 +32,17 @@ export const CadMepApproval: FC<ICadMepApprovalProps> = ({
   openRemarks,
   revoked = [],
   routeJobs = [],
+  canEdit = true,
 }) => {
+  // Кнопка одобрения исчезает вместе с решением: фокус остаётся на этом же блоке.
+  const root = useRef<HTMLDivElement>(null);
   const approve = useApproveCadView(parent);
   const [problem, setProblem] = useState<string | null>(null);
 
   if (approval) {
     const accepted = routeJobs.some((route) => route.accepted && route.approval_id === approval.id);
     return (
-      <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
+      <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-[var(--s-3)]">
         <CadMepDecision title="Вид одобрен" decision={approval}>
           <CadMepRevoke
             params={parent}
@@ -57,21 +62,26 @@ export const CadMepApproval: FC<ICadMepApprovalProps> = ({
   const block = approveBlock(approval, openRemarks);
 
   return (
-    <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
+    <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
       <CadMepRevoked decisions={revoked} />
-      <Button
-        variant="primary"
-        loading={approve.isPending}
-        disabled={block !== null}
-        onClick={() => {
-          setProblem(null);
-          approve.mutate({}, { onError: (error) => setProblem(mepErrorText(error)) });
-        }}
-        className="max-md:h-[44px] max-md:w-full"
-      >
-        Одобрить вид
-      </Button>
-      {block && (
+      {canEdit ? (
+        <Button
+          variant="primary"
+          loading={approve.isPending}
+          disabled={block !== null}
+          onClick={() => {
+            root.current?.focus();
+            setProblem(null);
+            approve.mutate({}, { onError: (error) => setProblem(mepErrorText(error)) });
+          }}
+          className="max-md:h-[44px] max-md:w-full"
+        >
+          Одобрить вид
+        </Button>
+      ) : (
+        <p className="text-xs text-muted">Вид не одобрен.</p>
+      )}
+      {canEdit && block && (
         <p className="text-xs text-muted" role="note">
           {block}
         </p>

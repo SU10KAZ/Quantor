@@ -463,6 +463,21 @@ describe('useWorkspaceCad: задание и вид в адресе', () => {
     act(() => result.current.bar?.onViewChange(2));
     expect(navigate).toHaveBeenCalledWith({ job: JOB_ID, view: '2' });
   });
+
+  it('переключение вида идёт через стража несохранённого: до ответа адрес не меняется', () => {
+    recognized();
+    const deferred: (() => void)[] = [];
+    const { result } = mount({
+      guardDrafts: (action) => {
+        deferred.push(action);
+        return false;
+      },
+    });
+    act(() => result.current.bar?.onViewChange(2));
+    expect(navigate).not.toHaveBeenCalled();
+    act(() => deferred[0]?.());
+    expect(navigate).toHaveBeenCalledWith({ job: JOB_ID, view: '2' });
+  });
 });
 
 describe('useWorkspaceCad: переходы', () => {

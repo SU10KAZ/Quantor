@@ -258,7 +258,8 @@ export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
             disabled={
               saving || patch.error !== null || isEmptyPatch(patch.props) || groupCount === 0
             }
-            className="h-auto min-h-[var(--h-ctl)] self-start py-[var(--s-2)] text-left whitespace-normal max-md:min-h-[44px]"
+            // `!` - у базового вида кнопки свои высота и запрет переноса.
+            className="h-auto! min-h-[var(--h-ctl)] max-w-full self-start py-[var(--s-2)] text-left whitespace-normal! [overflow-wrap:anywhere] max-md:min-h-[44px]"
             onClick={() => onBulk(patch.props)}
           >
             {bulkLabel}
