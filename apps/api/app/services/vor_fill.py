@@ -334,8 +334,11 @@ def build_objects(
             # Проём без двери (gap, окно) и разрыв маячного ряда - не дверь.
             if opening.kind != "door" or opening.marker_row_gap or opening.status == "no_data":
                 continue
-            key = door_key(opening, sheet.door_height_mm)
-            entry = acc.setdefault(key, _Acc("door", door_title(opening, sheet.door_height_mm)))
+            height = (
+                sheet.door_height_mm if opening.door_height_mm is None else opening.door_height_mm
+            )
+            key = door_key(opening, height)
+            entry = acc.setdefault(key, _Acc("door", door_title(opening, height)))
             entry.touch(sheet.source)
             entry.add("pcs", 1.0, sheet.source.floors)
     for finish in finishes:

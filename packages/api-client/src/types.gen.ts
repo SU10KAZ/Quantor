@@ -3867,7 +3867,7 @@ export type CadFinishTotalRead = {
  *
  * `linked=false` - привязки нет (нет конструкций, кадра листа или контур зоны непригоден), все
  * остальные поля null. Длины (м) известны при `linked`; площади - ещё и при известной высоте
- * стен. Окон в результате конструкций нет: наружные стены без вычета окон.
+ * стен.
  */
 export type CadFinishWallsBreakdownRead = {
     area_by_base: CadFinishAreaByBaseRead;
@@ -3883,6 +3883,10 @@ export type CadFinishWallsBreakdownRead = {
      * Gap M
      */
     gap_m: number | null;
+    /**
+     * Gap Over Area M2
+     */
+    gap_over_area_m2?: number | null;
     /**
      * Gkl M
      */
@@ -3920,7 +3924,7 @@ export type CadFinishWarningRead = {
     /**
      * Code
      */
-    code: 'calibration_missing' | 'geometry_issue' | 'wall_height_missing' | 'no_template' | 'gap_unknown_height' | 'door_height_missing' | 'windows_not_detected' | 'edges_unlinked' | 'apartment_without_finish';
+    code: 'calibration_missing' | 'geometry_issue' | 'wall_height_missing' | 'no_template' | 'gap_unknown_height' | 'door_height_missing' | 'windows_not_detected' | 'window_height_unknown' | 'window_base_unknown' | 'edges_unlinked' | 'apartment_without_finish';
     /**
      * Zone Ids
      */
@@ -6452,6 +6456,10 @@ export type CadOpeningRead = {
      * Center
      */
     center: Array<number>;
+    /**
+     * Door Height Mm
+     */
+    door_height_mm?: number | null;
     /**
      * Handle
      */

@@ -64,6 +64,7 @@ from app.services import (
     cad_views,
     cad_walls,
     cad_window_levels,
+    cad_zones,
 )
 from app.services import cad_construction_store as store
 from app.services import cad_floor3d_store as floor3d_store
@@ -283,6 +284,51 @@ async def _sheet_frame(storage: StorageDep, sheet: _Sheet) -> CadFrameRead | Non
     return cad_views.frame_from(scale, cad_checks)
 
 
+async def door_zones_mm(
+    session: SessionDep, storage: StorageDep, sheet: _Sheet
+) -> tuple[list[cad_floor3d.DoorZoneMm], list[tuple[str, str]]]:
+    """Зоны двери страницы в мм DXF по кадру вида; не удалось перевести — предупреждение."""
+    zones = [
+        zone
+        for zone in await cad_zones.list_zones(
+            session, revision_id=sheet.revision_id, page_index=sheet.page_index
+        )
+        if zone.kind == "door" and zone.door_height_mm is not None
+    ]
+    if not zones:
+        return [], []
+    frame = await _sheet_frame(storage, sheet)
+    page = (
+        await cad_zones.page_scales(
+            session, revision_id=sheet.revision_id, page_indexes={sheet.page_index}
+        )
+    ).get(sheet.page_index)
+    geometry = None if page is None else page.geometry
+    origin = None if frame is None else frame.origin_pt
+    factor = None if frame is None else frame.mm_per_pdf_point
+    reason: str | None = None
+    if frame is None or not frame.confirmed:
+        reason = frame.reason if frame is not None and frame.reason else "кадр вида не установлен"
+    elif geometry is None:
+        reason = "нет геометрии страницы"
+    if reason is not None or geometry is None or origin is None or factor is None:
+        message = f"Зоны двери не сопоставлены с проёмами: {reason or 'кадр неполон'}."
+        return [], [("door_zones_unmapped", message)]
+    mapped = cad_floor3d.door_zones_to_mm(
+        [
+            cad_floor3d.DoorZoneNormalized(
+                [list(point) for point in zone.points], int(zone.door_height_mm or 0)
+            )
+            for zone in zones
+        ],
+        page_width_pt=float(geometry.display_width_pt),
+        page_height_pt=float(geometry.display_height_pt),
+        origin_pt=origin,
+        mm_per_pdf_point=factor,
+    )
+    return mapped, []
+
+
 async def facade_window_heights(
     session: SessionDep,
     storage: StorageDep,
@@ -401,10 +447,18 @@ async def _totals(
     lift = cad_lift_openings.apply_lift_door_heights(walls.document, walls.extras, partition)
     # Высоты окон по видам фасадов: в объём - только с принятым видом (считает compute_sheet).
     facades = await facade_window_heights(session, storage, sheet, walls, levels, project_slab)
+    # Высота двери из зоны человека сильнее высоты листа и ответа проекта (ADR-0038 п. 3).
+    door_zones, zone_issues = await door_zones_mm(session, storage, sheet)
     result = await _compute(
-        lift.document, loaded, levels, project_slab, slabs, partition, facades.heights
+        cad_floor3d.apply_door_zones(lift.document, door_zones),
+        loaded,
+        levels,
+        project_slab,
+        slabs,
+        partition,
+        facades.heights,
     )
-    extra = [*lift.warnings, *cad_facade_windows.grouped_warnings(facades.issues)]
+    extra = [*lift.warnings, *zone_issues, *cad_facade_windows.grouped_warnings(facades.issues)]
     if extra:
         result = dataclasses.replace(
             result, partition_warnings=[*result.partition_warnings, *extra]

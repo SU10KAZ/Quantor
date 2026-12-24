@@ -75,7 +75,7 @@ export const CadFinishWallsBreakdown: FC<ICadFinishWallsBreakdownProps> = ({ zon
           <tr className="border-t border-border">
             <td className={TD}>{GAP_LABEL}</td>
             <td className={NUM}>{formatFinishMeters(breakdown.gap_m)}</td>
-            <td className={NUM}>{DASH}</td>
+            <td className={NUM}>{formatFinishArea(breakdown.gap_over_area_m2 ?? null)}</td>
           </tr>
           <tr className="border-t border-border">
             <td className={TD}>Без стены</td>

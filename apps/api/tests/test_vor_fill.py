@@ -382,6 +382,15 @@ def test_shell_core_excludes_only_interior_leaves_before_floor_multiplier() -> N
     assert quantity(door, "pcs") == 5  # четыре входных и одна внутренняя с отделкой
 
 
+def test_door_height_from_its_zone_wins_over_the_sheet() -> None:
+    doors = [opening(), opening(door_height_mm=2100), opening(door_height_mm=2400)]
+    objects = objects_by_key(
+        vor_fill.build_objects([vor_fill.SheetObjects(SOURCE, [], doors, 2100)], [])
+    )
+    assert quantity(objects["door||900x2100"], "pcs") == 2.0
+    assert quantity(objects["door||900x2400"], "pcs") == 1.0
+
+
 def test_door_without_known_height_gets_n_key() -> None:
     sheets = [vor_fill.SheetObjects(SOURCE, [], [opening()], None)]
     (door,) = vor_fill.build_objects(sheets, [])

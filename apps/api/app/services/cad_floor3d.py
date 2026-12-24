@@ -34,6 +34,7 @@ from app.contracts.cad_constructions import (
     CadSheetLevelsRead,
     CadValueSource,
     WallsDocument,
+    WallsOpening,
 )
 from app.contracts.cad_floor3d import (
     CadFloor3dDoorRead,
@@ -247,6 +248,28 @@ def _zone_height_at(point: Point, zones: Sequence[DoorZoneMm]) -> int | None:
         if distance <= DOOR_ZONE_TOLERANCE_MM and (best is None or distance < best[0]):
             best = (distance, zone.height_mm)
     return None if best is None else best[1]
+
+
+def apply_door_zones(document: WallsDocument, zones: Sequence[DoorZoneMm]) -> WallsDocument:
+    """Двери и разрывы у зоны двери человека получают её высоту (ADR-0038 п. 3), как в 3D этажа."""
+    if not zones:
+        return document
+    openings: list[WallsOpening] = []
+    for opening in document.openings:
+        point = (
+            ring_centroid(opening.lintel)
+            if opening.lintel is not None and len(opening.lintel) >= 3
+            else (opening.center[0], opening.center[1])
+        )
+        height = None if opening.kind == "window" else _zone_height_at(point, zones)
+        openings.append(
+            opening
+            if height is None
+            else opening.model_copy(
+                update={"opening_height_mm": height, "opening_height_status": "manual"}
+            )
+        )
+    return document.model_copy(update={"openings": openings})
 
 
 # --------------------------------------------------------------------------- сборка

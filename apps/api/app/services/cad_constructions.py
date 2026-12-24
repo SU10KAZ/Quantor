@@ -302,6 +302,25 @@ def _ring_area_mm2(shell: list[list[float]]) -> float:
     return abs(twice) / 2.0
 
 
+def door_height_mm(opening: WallsOpening, levels: EffectiveLevels) -> int | None:
+    """Высота двери: из зоны двери человека (`cad_floor3d.apply_door_zones`), иначе высота листа."""
+    if opening.opening_height_status == "manual" and opening.opening_height_mm:
+        return opening.opening_height_mm
+    return levels.door_height.value_mm
+
+
+def _door_height_source(
+    doors: Sequence[WallsOpening], levels: EffectiveLevels
+) -> CadValueSource | None:
+    """Источник высоты дверей хозяина; у разных - наименее надёжный."""
+    sources = {
+        "manual" if o.opening_height_status == "manual" else levels.door_height.source
+        for o in doors
+    }
+    known: list[CadValueSource] = [source for source in sources if source is not None]
+    return min(known, key=_SOURCE_RANK.index) if known and len(known) == len(sources) else None
+
+
 def is_monolith_lintel(opening: WallsOpening) -> bool:
     """Над проёмом монолитная перемычка с контуром в плане."""
     return (
@@ -1181,11 +1200,10 @@ def compute_construction(
         else []
     )
     volume_gaps = [o for o in gaps if host_is_monolith or not is_monolith_lintel(o)]
-    door_height = levels.door_height.value_mm
     warnings: list[CadConstructionWarning] = []
     if thickness is None:
         warnings.append("thickness_check")
-    door_height_missing = bool(doors) and door_height is None
+    door_height_missing = any(door_height_mm(o, levels) is None for o in doors)
     if height is None or door_height_missing:
         warnings.append("height_missing")
     if any(
@@ -1214,9 +1232,13 @@ def compute_construction(
         base_mm3_per_h = length_mm * thickness
         length_m = length_mm / 1000
         if height is not None and not door_height_missing:
-            above_h = levels.above_opening_mm(height, door_height) if door_height is not None else 0
-            volume_above = math.fsum(o.width_mm * thickness * above_h for o in volume_doors)
-            area_above = math.fsum(o.width_mm * above_h for o in doors)
+
+            def above_door(o: WallsOpening) -> int:
+                own = door_height_mm(o, levels)
+                return 0 if own is None else levels.above_opening_mm(height, own)
+
+            volume_above = math.fsum(o.width_mm * thickness * above_door(o) for o in volume_doors)
+            area_above = math.fsum(o.width_mm * above_door(o) for o in doors)
             volume_above += math.fsum(
                 o.width_mm * thickness * _gap_above_mm(o, height, window_spans, levels)
                 for o in volume_gaps
@@ -1245,7 +1267,7 @@ def compute_construction(
         sources=CadComputedSourcesRead(
             thickness=thickness_source,
             height=height_source,
-            door_height=levels.door_height.source if doors else None,
+            door_height=_door_height_source(doors, levels),
             gap_opening_height=_gap_height_source(gaps, window_spans) if gaps else None,
         ),
         warnings=warnings,
@@ -1422,7 +1444,6 @@ def compute_lintels(
         review = review_openings(document, partition_heights or {}, props_by_key, levels)
     groups: dict[float, LintelGroup] = defaultdict(LintelGroup)
     without_volume = 0
-    door_height = levels.door_height.value_mm
     for opening in document.openings:
         if opening.id in review.marker_gaps or (
             opening.kind == "door" and opening.status == "no_data"
@@ -1465,7 +1486,9 @@ def compute_lintels(
         height = construction_height(
             props, levels, None if partition_heights is None else partition_heights.get(host.id)
         ).height_mm
-        opening_height = door_height if opening.kind == "door" else opening.opening_height_mm
+        opening_height = (
+            door_height_mm(opening, levels) if opening.kind == "door" else opening.opening_height_mm
+        )
         if opening_height is None and span is not None:
             opening_height = span.head_mm
         if thickness is None or height is None or opening_height is None:
@@ -1740,7 +1763,7 @@ def compute_sheet(
             kind=o.kind,
             status=(
                 "no_data"
-                if o.id in pending or (o.kind == "door" and levels.door_height.value_mm is None)
+                if o.id in pending or (o.kind == "door" and door_height_mm(o, levels) is None)
                 else o.status
             ),
             host_id=o.host_id,
@@ -1752,6 +1775,7 @@ def compute_sheet(
             handle=o.handle,
             center=o.center,
             marker_row_gap=o.id in marker_gaps,
+            door_height_mm=door_height_mm(o, levels) if o.kind == "door" else None,
         )
         for o in document.openings
     ]
@@ -1874,6 +1898,11 @@ def _in_polygon(point: list[float], polygon: WallsPolygon) -> bool:
     if not _in_ring(pt, polygon.shell):
         return False
     return not any(len(hole) >= 3 and _in_ring(pt, hole) for hole in polygon.holes)
+
+
+def point_in_constructions(point: list[float], constructions: Sequence[WallsConstruction]) -> bool:
+    """Точка плана внутри контура хотя бы одной конструкции."""
+    return any(_in_polygon(point, item.polygon) for item in constructions)
 
 
 def _polygon_area_mm2(polygon: WallsPolygon) -> float:

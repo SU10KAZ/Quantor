@@ -7749,7 +7749,7 @@
         "type": "object"
       },
       "CadFinishWallsBreakdownRead": {
-        "description": "Привязка рёбер зоны к конструкциям листа (ADR-0042, п. 6).\n\n`linked=false` - привязки нет (нет конструкций, кадра листа или контур зоны непригоден), все\nостальные поля null. Длины (м) известны при `linked`; площади - ещё и при известной высоте\nстен. Окон в результате конструкций нет: наружные стены без вычета окон.",
+        "description": "Привязка рёбер зоны к конструкциям листа (ADR-0042, п. 6).\n\n`linked=false` - привязки нет (нет конструкций, кадра листа или контур зоны непригоден), все\nостальные поля null. Длины (м) известны при `linked`; площади - ещё и при известной высоте\nстен.",
         "properties": {
           "area_by_base": {
             "$ref": "#/components/schemas/CadFinishAreaByBaseRead"
@@ -7786,6 +7786,17 @@
               }
             ],
             "title": "Gap M"
+          },
+          "gap_over_area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Over Area M2"
           },
           "gkl_m": {
             "anyOf": [
@@ -7885,6 +7896,8 @@
               "gap_unknown_height",
               "door_height_missing",
               "windows_not_detected",
+              "window_height_unknown",
+              "window_base_unknown",
               "edges_unlinked",
               "apartment_without_finish"
             ],
@@ -13186,6 +13199,17 @@
             },
             "title": "Center",
             "type": "array"
+          },
+          "door_height_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Door Height Mm"
           },
           "handle": {
             "anyOf": [

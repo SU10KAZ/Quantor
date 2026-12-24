@@ -601,6 +601,9 @@ async def test_read_constructions_computes_values_and_sources(
             "apartment_partition_count": 0,
             "door_count": 1,
             "doors_excluded_without_finish": 0,
+            "window_infill_count": 0,
+            "window_infill_length_m": 0.0,
+            "window_infill_area_m2": 0.0,
         }
         assert [(g["kind"], g["thickness_mm"], g["count"]) for g in body["totals"]] == [
             ("masonry", 100.0, 1),

@@ -18,6 +18,7 @@ from app.contracts.cad_constructions import (
 )
 from app.services import cad_construction_store as store
 from app.services import cad_constructions as calc
+from app.services import cad_floor3d
 from app.services.cad_facade_windows import FacadeMatch, merge_manual_heights
 
 NO_LEVELS = CadSheetLevelsRead(floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None)
@@ -348,6 +349,19 @@ def test_monolith_lintel_over_monolith_host_is_not_duplicated() -> None:
     assert result.constructions[0].computed.volume_m3 == pytest.approx(
         (1_000_000 * 2800 + 1000 * 200 * 700) / 1e9
     )
+
+
+def test_door_zone_height_is_used_for_the_part_above_the_door() -> None:
+    first = {**with_lintel(opening("d1", "c1"), None), "center": [1500.0, 100.0]}
+    second = {**opening("d2", "c1"), "center": [4000.0, 100.0]}
+    first["lintel"] = [[1000.0, 0.0], [2000.0, 0.0], [2000.0, 200.0], [1000.0, 200.0]]
+    doc = document([construction()], [first, second])
+    zones = [cad_floor3d.DoorZoneMm((1000.0, 100.0), (2000.0, 100.0), 2400)]
+    result = calc.compute_sheet(cad_floor3d.apply_door_zones(doc, zones), {}, NO_LEVELS)
+    # Над первой дверью 2800 - 2400, над второй - высота листа 2100.
+    assert result.constructions[0].computed.volume_m3 == pytest.approx(2.8 + 0.2 * (0.4 + 0.7))
+    assert [o.door_height_mm for o in result.openings] == [2400, 2100]
+    assert cad_floor3d.apply_door_zones(doc, []) is doc
 
 
 def test_masonry_above_a_door_goes_to_the_neighbour_not_to_the_monolith_host() -> None:
@@ -773,3 +787,23 @@ def test_every_slab_part_is_a_construction_with_its_own_area() -> None:
     assert (group.count, group.area_m2) == (2, 15.0)
     assert group.volume_m3 == pytest.approx(3.0)
     assert calc.compute_sheet(doc, {}, NO_LEVELS).summary.total_count == 1
+
+
+def test_finish_takes_a_window_bay_between_columns_as_an_opening() -> None:
+    from app.contracts.cad_floor3d import WallsFloorExtras
+    from app.services import cad_finishes
+
+    bay = with_lintel(opening("w1", "m", kind="window", status="no_data"), "monolith")
+    bay["center"] = [9000.0, 100.0]  # стены в пролёте нет
+    solid = {**bay, "id": "w2", "center": [2500.0, 100.0]}  # внутри контура конструкции
+    doc = document([construction("m", kind="monolith_column")], [bay, solid])
+    extras = WallsFloorExtras.model_validate({"slab": None})
+    spans = merge_manual_heights(FacadeMatch(), doc.openings, 900, 2400).heights
+    linked = cad_finishes._edge_input(
+        cad_finishes._SheetWalls(doc, extras), {}, None, window_spans=spans
+    )
+    assert linked is not None
+    (edge,) = linked[1]
+    assert (edge.id, edge.kind, edge.gap_source) == ("w1", "gap", "window")
+    assert edge.window_span == (900.0, 2400.0)
+    assert (edge.host_base, edge.below_base) == ("monolith", None)

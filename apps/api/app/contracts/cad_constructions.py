@@ -560,6 +560,8 @@ class CadOpeningRead(BaseModel):
     # Проём между перегородками с маячным рядом: разрыв выкладки, не проём кладки - без полотна,
     # перемычки и надпроёмной части, из объёма не вычитается.
     marker_row_gap: bool = False
+    # Действующая высота двери: зона двери человека, иначе высота листа; у окон и разрывов - `None`.
+    door_height_mm: int | None = None
 
 
 class CadConstructionGroupRead(BaseModel):

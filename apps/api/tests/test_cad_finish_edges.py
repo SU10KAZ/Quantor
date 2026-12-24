@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -358,6 +359,79 @@ def test_sheet_gap_has_no_height_and_is_not_finished() -> None:
     codes = {warning.code: warning.zone_ids for warning in result.warnings}
     assert codes["gap_unknown_height"] == [zone.zone_id]
     assert "door_height_missing" not in codes
+
+
+def test_sheet_gap_with_known_height_is_finished_above() -> None:
+    gap = EdgeOpening(
+        "g1",
+        "gap",
+        rect(4000, 3500, 4200, 4300),
+        800,
+        200,
+        "gkl",
+        gap_height_known=True,
+        opening_height_mm=2100,
+    )
+    template = _template(room_types=["living"], walls=[PRIMER])
+    base = sheet([room_zone()], [template], walls_input(openings=[door(), gap])).zones[0]
+    assert base.walls_breakdown.gap_over_area_m2 == pytest.approx(1.0 * 0.7)
+    assert base.walls_breakdown.door_over_area_m2 == pytest.approx(0.63)
+    pending = replace(gap, pending=True)
+    held = sheet([room_zone()], [template], walls_input(openings=[door(), pending])).zones[0]
+    assert held.walls_breakdown.gap_over_area_m2 == 0.0
+    marker = replace(gap, gap_source="marker")
+    row = sheet([room_zone()], [template], walls_input(openings=[door(), marker])).zones[0]
+    assert row.walls_breakdown.gap_over_area_m2 == 0.0
+
+
+def window(**extra: Any) -> EdgeOpening:
+    base = EdgeOpening(
+        "w1",
+        "gap",
+        rect(4000, 3500, 4200, 4300),
+        800,
+        200,
+        "monolith",
+        gap_source="window",
+        window_span=(900.0, 2400.0),
+    )
+    return replace(base, **extra)
+
+
+def test_sheet_window_with_height_keeps_the_wall_below_and_above() -> None:
+    template = _template(room_types=["living"], walls=STAGED)
+    walls = replace(walls_input(openings=[door(), window(below_base="masonry")]), has_windows=True)
+    result = sheet([room_zone()], [template], walls)
+    # 1,0 м контакта: под окном 0,9 м кладки, над окном 2,8 - 2,4 = 0,4 м монолита.
+    assert result.zones[0].walls_breakdown.gap_over_area_m2 == pytest.approx(1.3)
+    without = sheet([room_zone()], [template], walls_input(openings=[door(), window()]))
+    plain, monolith, plaster = wall_areas(result)
+    assert plain == result.zones[0].wall_area_m2
+    assert monolith is not None and plaster is not None
+    assert result.warnings == []
+    # Материал под окном между колоннами не задан: слои по основаниям не определены.
+    plain, monolith, plaster = wall_areas(without)
+    assert plain is not None and monolith is None and plaster is None
+    assert "window_base_unknown" in {w.code for w in without.warnings}
+
+
+def test_sheet_window_without_height_is_named_and_not_finished() -> None:
+    template = _template(room_types=["living"], walls=[PRIMER])
+    walls = replace(walls_input(openings=[door(), window(window_span=None)]), has_windows=True)
+    result = sheet([room_zone()], [template], walls)
+    assert result.zones[0].walls_breakdown.gap_over_area_m2 == 0.0
+    assert [w.code for w in result.warnings] == ["window_height_unknown"]
+
+
+def test_total_without_consumption_is_complete_and_coats_lower_the_wall() -> None:
+    floor = {"work": "Стяжка", "thickness_mm": 30, "coats": 2}
+    template = _template(room_types=["living"], floor=[floor], walls=[PRIMER])
+    result = sheet([room_zone()], [template], walls_input())
+    total = next(t for t in result.totals if t.surface == "floor")
+    assert total.area_m2 is not None and total.material_qty is None
+    assert not total.incomplete and total.unknown_zone_count == 0
+    # Два прохода по 30 мм снимают со стен 60 мм.
+    assert result.zones[0].wall_height_mm == pytest.approx(2740.0)
 
 
 def test_sheet_reveal_without_wall_thickness_is_undefined() -> None:

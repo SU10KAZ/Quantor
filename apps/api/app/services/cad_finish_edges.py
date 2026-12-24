@@ -85,6 +85,10 @@ class EdgeOpening:
     host_id: str | None = None
     adjacent_ids: frozenset[str] = frozenset()
     opening_height_mm: int | None = None
+    # Окно с известной высотой: подоконник и верх окна от чистого пола (мм).
+    window_span: tuple[float, float] | None = None
+    # Основание части под окном; у окна между колоннами материал не задан - `None`.
+    below_base: Base | None = None
     ambiguous_bases: frozenset[Base | None] = frozenset()
     mixed_kind: bool = False
     aliases: frozenset[str] = frozenset()
