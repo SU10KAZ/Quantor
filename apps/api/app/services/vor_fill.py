@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Final
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_constructions import CadConstructionGroupRead, CadOpeningRead
+from app.contracts.cad_constructions import (
+    CadConstructionGroupRead,
+    CadConstructionKind,
+    CadGroupElement,
+    CadMaterial,
+    CadOpeningRead,
+)
 from app.contracts.cad_finishes import CadFinishZoneRead, FinishSurface
 from app.contracts.cad_vor import MAX_SUGGESTIONS, CadVorLinkRead, CadVorSuggestionRead
 from app.contracts.vor_fill import (
@@ -123,6 +129,59 @@ class SheetSource:
 
 
 @dataclass(frozen=True, slots=True)
+class Missing:
+    """Что с листа в количества не вошло: у конструкции нет высоты или толщины.
+
+    Без высоты группа известна (`groups`: вид, толщина, материал), без толщины - только вид.
+    """
+
+    groups: tuple[tuple[CadConstructionKind, float, CadMaterial | None], ...] = ()
+    kinds: frozenset[CadConstructionKind] = frozenset()
+    height_count: int = 0
+    thickness_count: int = 0
+    lintel_count: int = 0
+    infill_count: int = 0
+    infill_area_m2: float = 0.0
+
+    @classmethod
+    def from_result(cls, result: SheetResult) -> Missing:
+        groups: dict[tuple[CadConstructionKind, float, CadMaterial | None], None] = {}
+        kinds: set[CadConstructionKind] = set()
+        for item in result.constructions:
+            thickness = item.computed.thickness_mm
+            if item.computed.status == "thickness_check" or thickness is None:
+                kinds.add(item.kind)
+            elif item.computed.status == "height_missing":
+                groups[(item.kind, thickness, item.material.value)] = None
+        summary = result.summary
+        return cls(
+            tuple(groups),
+            frozenset(kinds),
+            summary.height_missing_count,
+            summary.thickness_check_count,
+            summary.lintels_without_volume,
+            summary.window_infill_count,
+            summary.window_infill_area_m2,
+        )
+
+    def text(self, floors: int = 1) -> str | None:
+        """«без высоты - 2, без толщины - 1»; всё вошло - `None`."""
+        parts = [
+            f"{label} - {count}"
+            for label, count in (
+                ("без высоты", self.height_count),
+                ("без толщины", self.thickness_count),
+                ("перемычек без объёма", self.lintel_count),
+            )
+            if count
+        ]
+        if self.infill_count:
+            area = f"{self.infill_area_m2 * floors:.2f}".replace(".", ",")
+            parts.append(f"под окнами без материала - {area} м²")
+        return ", ".join(parts) or None
+
+
+@dataclass(frozen=True, slots=True)
 class SheetObjects:
     """Результат конструкций листа: итоги групп, проёмы и высота двери листа (мм)."""
 
@@ -130,11 +189,30 @@ class SheetObjects:
     totals: Sequence[CadConstructionGroupRead]
     openings: Sequence[CadOpeningRead]
     door_height_mm: int | None
+    missing: Missing = Missing()
 
     @classmethod
     def from_result(cls, source: SheetSource, result: SheetResult) -> SheetObjects:
         """Берём двери из сводки: в полных проёмах остаются и исключённые по отделке."""
-        return cls(source, result.totals, result.counted_doors, result.heights.door_height.value_mm)
+        return cls(
+            source,
+            result.totals,
+            result.counted_doors,
+            result.heights.door_height.value_mm,
+            Missing.from_result(result),
+        )
+
+
+def missing_warning(sheets: Sequence[SheetObjects]) -> str | None:
+    """Одна строка о листах, часть конструкций которых не вошла в количества."""
+    rows = [
+        f"{sheet.source.label}: {text}"
+        for sheet in sheets
+        if (text := sheet.missing.text(sheet.source.floors)) is not None
+    ]
+    if not rows:
+        return None
+    return f"Не вошло в количества, листов: {len(rows)}. " + "; ".join(rows) + "."
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,12 +250,15 @@ def _digest(text: str, size: int) -> str:
 
 
 def construction_title(total: CadConstructionGroupRead) -> str:
-    kind = KIND_LABELS.get(total.kind, total.kind)
-    material = MATERIAL_LABELS.get(total.material, total.material) if total.material else None
-    head = f"{kind}: перемычки над проёмами" if total.element == "lintel" else kind
-    parts = [head, f"{vor_service.format_thickness(total.thickness_mm)} мм"]
+    return _title(total.kind, total.thickness_mm, total.material, total.element)
+
+
+def _title(kind: str, thickness_mm: float, material: str | None, element: CadGroupElement) -> str:
+    label = KIND_LABELS.get(kind, kind)
+    head = f"{label}: перемычки над проёмами" if element == "lintel" else label
+    parts = [head, f"{vor_service.format_thickness(thickness_mm)} мм"]
     if material:
-        parts.append(material)
+        parts.append(MATERIAL_LABELS.get(material, material))
     return ", ".join(parts)
 
 
@@ -187,6 +268,8 @@ def _construction_quantities(
     """Величины группы в единицах ВОР; неприменимые (нет у вида) не выдаются."""
     rows: list[tuple[VorQuantityUnit, float | None]] = []
     if total.element == "lintel":
+        if total.volume_m3 is not None:
+            rows.append(("m3", total.volume_m3))
         rows.append(("pcs", float(total.count)))
         rows.append(("m", total.length_m))
         return rows
@@ -238,6 +321,15 @@ def build_objects(
             entry.touch(sheet.source)
             for unit, value in _construction_quantities(total):
                 entry.add(unit, value, sheet.source.floors)
+            if total.element == "construction" and total.kind in sheet.missing.kinds:
+                entry.incomplete = True  # толщина части конструкций вида неизвестна
+        for kind, thickness, material in sheet.missing.groups:
+            key = vor_service.group_key(kind, thickness, material)
+            entry = acc.setdefault(
+                key, _Acc("construction", _title(kind, thickness, material, "construction"))
+            )
+            entry.touch(sheet.source)
+            entry.incomplete = True
         for opening in sheet.openings:
             # Проём без двери (gap, окно) и разрыв маячного ряда - не дверь.
             if opening.kind != "door" or opening.marker_row_gap or opening.status == "no_data":

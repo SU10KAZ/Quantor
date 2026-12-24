@@ -1071,6 +1071,18 @@ def _void_height_mm(
     return float(opening.opening_height_mm or 0)
 
 
+def is_detached_window(opening: WallsOpening, host: WallsConstruction) -> bool:
+    """Окно у монолитного хозяина, чей пролёт хозяин не занимает: стены-монолита под окном нет.
+
+    Колонна и пилон кончаются гранью у проёма; у монолитной стены пролёта нет при `no_data`. Окно,
+    вырезанное в монолитной стене, остаётся её частью.
+    """
+    return opening.kind == "window" and (
+        host.kind in ("monolith_column", "monolith_pylon")
+        or (host.kind == "monolith_wall" and opening.status == "no_data")
+    )
+
+
 def _gap_above_mm(
     opening: WallsOpening, wall_height_mm: int, spans: WindowSpans | None, levels: EffectiveLevels
 ) -> float:
@@ -1160,7 +1172,11 @@ def compute_construction(
     # Разрыв или окно с заданной высотой (v1.9, v1.12): надпроёмная часть считается как у двери;
     # без высоты — нет.
     gaps = (
-        [o for o in host_openings if has_opening_height(o, window_spans)]
+        [
+            o
+            for o in host_openings
+            if has_opening_height(o, window_spans) and not is_detached_window(o, construction)
+        ]
         if props.count_openings
         else []
     )
@@ -1422,7 +1438,8 @@ def compute_lintels(
         if not is_monolith_lintel(opening) or opening.lintel is None:
             continue
         host = hosts.get(opening.host_id) if opening.host_id is not None else None
-        if host is not None and _is_monolith_kind(host.kind):
+        detached = host is not None and is_detached_window(opening, host)
+        if host is not None and _is_monolith_kind(host.kind) and not detached:
             continue  # перемычка уже в объёме монолитного хозяина
         if host is None:
             without_volume += 1
@@ -1442,6 +1459,9 @@ def compute_lintels(
             if props.thickness_override_mm is not None
             else host.thickness_nominal_mm
         )
+        if detached and opening.thickness_mm is not None:
+            # толщина колонны к перемычке отношения не имеет: берётся толщина самого проёма
+            thickness = float(round(opening.thickness_mm))
         height = construction_height(
             props, levels, None if partition_heights is None else partition_heights.get(host.id)
         ).height_mm
@@ -1462,6 +1482,79 @@ def compute_lintels(
         group.widths_mm.append(opening.width_mm)
         group.volumes_m3.append(_ring_area_mm2(opening.lintel) * above / _MM3_IN_M3)
     return groups, without_volume
+
+
+@dataclass(slots=True)
+class WindowInfill:
+    """Заполнение у окон в пролёте между колоннами: материал и толщина по плану неизвестны."""
+
+    count: int = 0
+    length_mm: float = 0.0
+    area_mm2: float = 0.0
+
+
+def compute_window_infill(
+    openings: Sequence[WallsOpening],
+    items: Sequence[WallsConstruction],
+    props_by_key: PropsByKey,
+    levels: EffectiveLevels,
+    partition_heights: Mapping[str, PartitionHeight | PartitionRule] | None = None,
+    window_spans: WindowSpans | None = None,
+) -> WindowInfill:
+    """Часть стены под окном (и над ним, если перемычка не монолитная) у колонн и пилонов.
+
+    Ни в бетон, ни в кладку не входит: отдельная строка сводки, пока человек не задал материал.
+    Окно без высоты не считается - оно уже в `unaccounted_gap_openings`.
+    """
+    hosts = {c.id: c for c in items}
+    result = WindowInfill()
+    for opening in openings:
+        host = hosts.get(opening.host_id) if opening.host_id is not None else None
+        if (
+            host is None
+            or not is_detached_window(opening, host)
+            or not has_opening_height(opening, window_spans)
+        ):
+            continue
+        props = props_by_key.get(host.id, (CadConstructionProps(), False))[0]
+        height = construction_height(
+            props, levels, None if partition_heights is None else partition_heights.get(host.id)
+        ).height_mm
+        if height is None or not props.count_openings:
+            continue
+        span = None if window_spans is None else window_spans.get(opening.id)
+        if is_monolith_lintel(opening):
+            from_plan = span is None or opening.opening_height_mm is not None
+            infill = 0.0 if from_plan or span is None else min(float(span.sill_mm), float(height))
+        else:
+            infill = _gap_above_mm(opening, height, window_spans, levels)
+        if infill <= 0:
+            continue
+        result.count += 1
+        result.length_mm += opening.width_mm
+        result.area_mm2 += opening.width_mm * infill
+    return result
+
+
+def masonry_above_door_host(
+    opening: WallsOpening, hosts: Mapping[str, WallsConstruction]
+) -> str | None:
+    """Конструкция, в которую входит часть стены над проёмом; хозяина нет - `None`.
+
+    Кладка над дверью у монолитного хозяина относится к соседней кладке из `adjacent_ids`, а не к
+    бетону; соседней кладки нет - остаётся у хозяина.
+    """
+    if opening.host_id is None or opening.host_id not in hosts:
+        return None
+    if (
+        opening.kind == "door"
+        and opening.lintel_material == "masonry"
+        and _is_monolith_kind(hosts[opening.host_id].kind)
+    ):
+        for key in opening.adjacent_ids:
+            if key in hosts and hosts[key].kind == "masonry":
+                return key
+    return opening.host_id
 
 
 def compute_sheet(
@@ -1501,7 +1594,7 @@ def compute_sheet(
         if skipped
         else document
     )
-    known = {c.id for c in items_all}
+    known = {c.id: c for c in items_all}
     accepted_spans: dict[str, FacadeWindowHeight] = {}
     candidate_windows = 0
     for opening in counted.openings:
@@ -1514,8 +1607,9 @@ def compute_sheet(
             candidate_windows += 1
     by_host: dict[str, list[WallsOpening]] = defaultdict(list)
     for opening in counted.openings:
-        if opening.host_id is not None and opening.host_id in known:
-            by_host[opening.host_id].append(opening)
+        owner = masonry_above_door_host(opening, known)
+        if owner is not None:
+            by_host[owner].append(opening)
 
     constructions: list[CadConstructionRead] = []
     groups: dict[tuple[CadConstructionKind, float, CadMaterial | None], list[Computed]] = (
@@ -1589,6 +1683,9 @@ def compute_sheet(
         partition_heights,
         accepted_spans,
         review,
+    )
+    infill = compute_window_infill(
+        counted.openings, items_all, props_by_key, levels, partition_heights, accepted_spans
     )
     lintel_element: CadGroupElement = "lintel"
     lintel_totals = [
@@ -1690,6 +1787,9 @@ def compute_sheet(
         ),
         door_count=len(counted_doors),
         doors_excluded_without_finish=len(excluded_doors),
+        window_infill_count=infill.count,
+        window_infill_length_m=round(infill.length_mm / 1000, 3),
+        window_infill_area_m2=round(infill.area_mm2 / _MM2_IN_M2, 3),
     )
     opening_warnings = list(review.warnings)
     offset = levels.opening_floor_z_mm - levels.base_z_mm

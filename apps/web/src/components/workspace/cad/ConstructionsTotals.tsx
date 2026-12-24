@@ -192,6 +192,8 @@ export const ConstructionsTotals: FC<IConstructionsTotalsProps> = ({
     },
   ];
 
+  const infillCount = summary.window_infill_count ?? 0;
+
   return (
     <section aria-label="Свод конструкций" className="flex min-w-0 flex-col gap-[var(--s-3)]">
       <h4 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">Свод</h4>
@@ -344,6 +346,15 @@ export const ConstructionsTotals: FC<IConstructionsTotalsProps> = ({
             </table>
           </div>
         </div>
+      )}
+
+      {infillCount > 0 && (
+        <p className="text-xs">
+          Под окнами, материал не задан — {infillCount} шт.,{' '}
+          {formatNumber(summary.window_infill_length_m ?? 0, 2)} м,{' '}
+          {formatNumber(summary.window_infill_area_m2 ?? 0, 2)} м²
+          <span className="block text-micro text-muted">Не входит ни в монолит, ни в кладку</span>
+        </p>
       )}
 
       <ul className="m-0 flex list-none flex-col p-0 text-xs">

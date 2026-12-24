@@ -222,3 +222,27 @@ describe('ConstructionsTotals: монолитные перемычки', () => {
     expect(screen.getByText('Перемычки без объёма — 3')).toBeInTheDocument();
   });
 });
+
+describe('ConstructionsTotals: заполнение под окнами', () => {
+  const base = constructionsRead({});
+
+  it('отдельная строка с пометкой, что ни в монолит, ни в кладку не входит', () => {
+    const data = {
+      ...base,
+      summary: {
+        ...base.summary,
+        window_infill_count: 3,
+        window_infill_length_m: 6,
+        window_infill_area_m2: 5.4,
+      },
+    };
+    render(<ConstructionsTotals data={data} activeGroup={null} onSelectGroup={vi.fn()} />);
+    expect(screen.getByText(/Под окнами, материал не задан — 3 шт\./)).toBeInTheDocument();
+    expect(screen.getByText('Не входит ни в монолит, ни в кладку')).toBeInTheDocument();
+  });
+
+  it('окон в пролётах нет - строки нет', () => {
+    render(<ConstructionsTotals data={base} activeGroup={null} onSelectGroup={vi.fn()} />);
+    expect(screen.queryByText(/Под окнами/)).not.toBeInTheDocument();
+  });
+});

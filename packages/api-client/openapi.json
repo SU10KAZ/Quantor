@@ -5485,6 +5485,21 @@
           "unaccounted_gap_openings": {
             "title": "Unaccounted Gap Openings",
             "type": "integer"
+          },
+          "window_infill_area_m2": {
+            "default": 0.0,
+            "title": "Window Infill Area M2",
+            "type": "number"
+          },
+          "window_infill_count": {
+            "default": 0,
+            "title": "Window Infill Count",
+            "type": "integer"
+          },
+          "window_infill_length_m": {
+            "default": 0.0,
+            "title": "Window Infill Length M",
+            "type": "number"
           }
         },
         "required": [

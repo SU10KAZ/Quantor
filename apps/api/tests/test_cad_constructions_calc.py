@@ -18,6 +18,7 @@ from app.contracts.cad_constructions import (
 )
 from app.services import cad_construction_store as store
 from app.services import cad_constructions as calc
+from app.services.cad_facade_windows import FacadeMatch, merge_manual_heights
 
 NO_LEVELS = CadSheetLevelsRead(floor_height_mm=None, slab_thickness_mm=None, door_height_mm=None)
 
@@ -347,6 +348,47 @@ def test_monolith_lintel_over_monolith_host_is_not_duplicated() -> None:
     assert result.constructions[0].computed.volume_m3 == pytest.approx(
         (1_000_000 * 2800 + 1000 * 200 * 700) / 1e9
     )
+
+
+def test_masonry_above_a_door_goes_to_the_neighbour_not_to_the_monolith_host() -> None:
+    door = {**with_lintel(opening("d1", "m"), "masonry"), "adjacent_ids": ["m", "b"]}
+    doc = document([construction("m", kind="monolith_wall"), construction("b")], [door])
+    monolith, masonry = calc.compute_sheet(doc, {}, NO_LEVELS).constructions
+    assert monolith.computed.volume_m3 == pytest.approx(2.8)
+    assert masonry.computed.volume_m3 == pytest.approx(2.8 + 0.14)
+    # Соседней кладки нет: часть над дверью остаётся у хозяина.
+    alone = document([construction("m", kind="monolith_wall")], [{**door, "adjacent_ids": ["m"]}])
+    assert calc.compute_sheet(alone, {}, NO_LEVELS).constructions[
+        0
+    ].computed.volume_m3 == pytest.approx(2.94)
+
+
+@pytest.mark.parametrize("kind", ["monolith_column", "monolith_pylon"])
+def test_window_between_columns_is_not_column_concrete(kind: str) -> None:
+    window = with_lintel(opening("w1", "m", kind="window", status="no_data"), "monolith")
+    doc = document([construction("m", kind=kind)], [window])
+    spans = merge_manual_heights(FacadeMatch(), doc.openings, 900, 2400).heights
+    result = calc.compute_sheet(doc, {}, NO_LEVELS, window_heights=spans)
+    host = result.constructions[0].computed
+    assert host.volume_m3 == pytest.approx(2.8)
+    assert host.wall_area_m2 == pytest.approx(5.0 * 2.8)
+    # Над окном 2800 - 2400 = 400 мм монолита, под окном 900 мм без материала.
+    group = lintel_group(result)
+    assert group.volume_m3 == pytest.approx(0.08) and group.thickness_mm == 200.0
+    summary = result.summary
+    assert (summary.window_infill_count, summary.window_infill_length_m) == (1, 1.0)
+    assert summary.window_infill_area_m2 == pytest.approx(0.9)
+    without = calc.compute_sheet(doc, {}, NO_LEVELS)
+    assert without.summary.window_infill_count == 0 and lintel_group(without) is None
+
+
+def test_window_cut_in_a_monolith_wall_stays_in_the_wall() -> None:
+    window = with_lintel(opening("w1", "m", kind="window"), "monolith")
+    doc = document([construction("m", kind="monolith_wall")], [window])
+    spans = merge_manual_heights(FacadeMatch(), doc.openings, 900, 2400).heights
+    result = calc.compute_sheet(doc, {}, NO_LEVELS, window_heights=spans)
+    assert result.constructions[0].computed.volume_m3 == pytest.approx(2.8 + 0.2 * 1.3)
+    assert lintel_group(result) is None and result.summary.window_infill_count == 0
 
 
 def test_non_monolith_lintel_stays_in_the_host() -> None:

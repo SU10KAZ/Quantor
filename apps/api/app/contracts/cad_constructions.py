@@ -606,6 +606,11 @@ class CadConstructionsSummaryRead(BaseModel):
     door_count: int = 0
     # Внутриквартирные двери, не учтённые из-за ответа «Отделка квартир: без отделки».
     doors_excluded_without_finish: int = 0
+    # Заполнение под окнами в пролётах между колоннами и пилонами: материал не задан, ни в бетон,
+    # ни в кладку не входит. Окна без высоты здесь не считаются.
+    window_infill_count: int = 0
+    window_infill_length_m: float = 0.0
+    window_infill_area_m2: float = 0.0
 
 
 class CadWallsWarningRead(BaseModel):

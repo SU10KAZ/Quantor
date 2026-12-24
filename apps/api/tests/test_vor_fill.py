@@ -228,6 +228,7 @@ def test_typical_sheet_multiplies_constructions_doors_and_finish() -> None:
     assert quantity(objects["masonry|200|"], "m3") == 20.0
     assert quantity(objects["masonry|200|"], "m2") == 80.0
     assert quantity(objects["monolith_wall|200||lintel"], "pcs") == 12.0
+    assert quantity(objects["monolith_wall|200||lintel"], "m3") == 40.0
     assert quantity(objects["door||900x2100"], "pcs") == 8.0
     floor = next(o for o in objects.values() if o.group_key.startswith("finish|floor|"))
     assert quantity(floor, "m2") == 40.0
@@ -262,6 +263,58 @@ def test_floors_from_passport_range(
     ]
     wall = objects_by_key(vor_fill.build_objects(sheets, []))["masonry|200|"]
     assert quantity(wall, "m3") == 5.0 * floors
+
+
+@pytest.mark.parametrize(
+    ("title", "passport", "count", "note", "conflict"),
+    [
+        ([5, 7], (5, 7), 2, "типовой лист: этажи 5, 7, ×2", False),
+        ([1, 17], (1, 17), 2, "типовой лист: этажи 1, 17, ×2", False),
+        ([2, 3, 4], (2, 4), 3, "типовой лист: этажи 2–4, ×3", False),
+        ([5], (5, None), 1, None, False),
+        ([5], (2, 17), 1, None, True),
+        ([5, 7], (None, None), 2, "типовой лист: этажи 5, 7, ×2", False),
+        ([], (2, 5), 4, "типовой лист: этажи 2–5, ×4", False),
+    ],
+)
+def test_floors_of_a_list_are_not_a_range(
+    title: list[int],
+    passport: tuple[int | None, int | None],
+    count: int,
+    note: str | None,
+    conflict: bool,
+) -> None:
+    from app.api.v1.cad_vor_fill import _sheet_floors
+
+    floors = _sheet_floors(title, *passport)
+    assert (floors.count, floors.note, floors.conflict is not None) == (count, note, conflict)
+
+
+def test_missing_constructions_mark_objects_and_name_the_sheet() -> None:
+    missing = vor_fill.Missing(
+        groups=(("masonry", 100.0, None),),
+        kinds=frozenset({"monolith_wall"}),
+        height_count=2,
+        thickness_count=1,
+        infill_count=3,
+        infill_area_m2=5.4,
+    )
+    sheets = [
+        vor_fill.SheetObjects(SOURCE, [group()], [], None),
+        vor_fill.SheetObjects(TYPICAL, [group(), group("monolith_wall")], [], None, missing),
+    ]
+    objects = objects_by_key(vor_fill.build_objects(sheets, []))
+    assert not objects["masonry|200|"].incomplete
+    assert objects["monolith_wall|200|"].incomplete
+    lost = objects["masonry|100|"]
+    assert lost.incomplete and lost.quantities == []
+    assert [s.label for s in lost.sources] == [TYPICAL.label]
+    # Площадь под окнами - на все этажи типового листа: 5,4 x 4.
+    assert vor_fill.missing_warning(sheets) == (
+        "Не вошло в количества, листов: 1. План 2 · лист 2: без высоты - 2, без толщины - 1, "
+        "под окнами без материала - 21,60 м²."
+    )
+    assert vor_fill.missing_warning(sheets[:1]) is None
 
 
 def test_partition_has_no_volume_and_slab_uses_area() -> None:

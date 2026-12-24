@@ -2788,6 +2788,18 @@ export type CadConstructionsSummaryRead = {
      * Unaccounted Gap Openings
      */
     unaccounted_gap_openings: number;
+    /**
+     * Window Infill Area M2
+     */
+    window_infill_area_m2?: number;
+    /**
+     * Window Infill Count
+     */
+    window_infill_count?: number;
+    /**
+     * Window Infill Length M
+     */
+    window_infill_length_m?: number;
 };
 
 /**

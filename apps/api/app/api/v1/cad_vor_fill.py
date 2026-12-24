@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Final
@@ -31,6 +33,7 @@ from app.contracts.ai_vor_map import (
     AiVorMapSuggestionRead,
     AiVorMapUnmatchedRead,
 )
+from app.contracts.cad_constructions import WallsDocument
 from app.contracts.cad_vor import CadVorSheetColumnsRead
 from app.contracts.vor_fill import VorFillExportRead, VorFillRead, VorObjectKind, VorObjectRead
 from app.domain import JobStatus
@@ -48,6 +51,7 @@ from app.services import (
 )
 from app.services import cad_vor as vor_service
 from app.services import projects as projects_service
+from app.services.cad_floor_title import floors_text
 from app.services.cad_walls_version import current_walls_generator
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 
@@ -82,6 +86,36 @@ def _floors_note(floor_from: int | None, floor_to: int | None) -> str | None:
     return None
 
 
+def _title_floors(document: WallsDocument) -> list[int]:
+    """Этажи из заголовка плана (`walls.json`, как у 3D): перечисление «5, 7» - ровно два этажа."""
+    title = document.heights.title
+    if title is None:
+        return []
+    numbers = [int(floor) for floor in title.floors if floor.lstrip("-").isdigit()]
+    return sorted(set(numbers)) if len(numbers) == len(title.floors) else []
+
+
+@dataclass(frozen=True, slots=True)
+class _Floors:
+    count: int
+    note: str | None
+    # Заголовок плана и паспорт листа называют разные этажи: взят заголовок.
+    conflict: str | None = None
+
+
+def _sheet_floors(title: Sequence[int], floor_from: int | None, floor_to: int | None) -> _Floors:
+    """Число этажей листа: по заголовку плана, без него - по диапазону паспорта."""
+    if not title:
+        return _Floors(_floors_count(floor_from, floor_to), _floors_note(floor_from, floor_to))
+    text = floors_text([str(floor) for floor in title])
+    count = len(title)
+    note = f"типовой лист: этажи {text}, ×{count}" if count > 1 else None
+    if floor_from is None or (title[0], title[-1]) == (floor_from, floor_to or floor_from):
+        return _Floors(count, note)
+    passport = f"{floor_from}–{floor_to}" if floor_to not in (None, floor_from) else f"{floor_from}"
+    return _Floors(count, note, f"в заголовке плана - {text}, в паспорте листа - {passport}")
+
+
 def _reason(error: DomainError | HTTPException) -> str:
     if isinstance(error, HTTPException):
         detail: object = error.detail
@@ -98,6 +132,7 @@ class _Collected:
         self.skipped: list[str] = []
         self.mop_zones = 0
         self.typical_sheets = 0
+        self.floor_conflicts: list[str] = []
 
 
 async def _collect(
@@ -131,11 +166,14 @@ async def _collect(
                 collected.skipped.append(f"{ref.label}: {problem}")
                 continue
             result, _levels = await _totals(session, storage, sheet, walls)
-            floors = _floors_count(ref.passport_floor_from, ref.passport_floor_to)
-            note = _floors_note(ref.passport_floor_from, ref.passport_floor_to)
-            collected.typical_sheets += 1 if floors > 1 else 0
+            floors = _sheet_floors(
+                _title_floors(walls.document), ref.passport_floor_from, ref.passport_floor_to
+            )
+            collected.typical_sheets += 1 if floors.count > 1 else 0
+            if floors.conflict is not None:
+                collected.floor_conflicts.append(f"{ref.label}: {floors.conflict}")
             source = vor_fill.SheetSource(
-                ref.label, ref.job_id, ref.page_index, ref.view, note, floors
+                ref.label, ref.job_id, ref.page_index, ref.view, floors.note, floors.count
             )
             collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
             page = (ref.revision_id, ref.page_index)
@@ -196,8 +234,17 @@ async def _build(
     if collected.typical_sheets:
         warnings.append(
             f"Типовых листов: {collected.typical_sheets}, "
-            "количества умножены на число этажей по паспорту листа."
+            "количества умножены на число этажей листа."
         )
+    if collected.floor_conflicts:
+        warnings.append(
+            "Этажи листа расходятся, взят заголовок плана: "
+            + "; ".join(collected.floor_conflicts)
+            + "."
+        )
+    missing = vor_fill.missing_warning(collected.sheets)
+    if missing is not None:
+        warnings.append(missing)
     incomplete = sum(1 for obj in objects if obj.incomplete)
     if incomplete:
         warnings.append(
