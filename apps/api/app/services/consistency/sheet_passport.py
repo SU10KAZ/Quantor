@@ -38,7 +38,7 @@ from app.services.consistency.sheet_stamp import (
     stamp_window,
 )
 
-PARSER_VERSION: Final = "consistency.sheet_passport.v5"
+PARSER_VERSION: Final = "consistency.sheet_passport.v6"
 
 SNIPPET_MAX: Final = 120
 
@@ -147,6 +147,8 @@ _STRONG_DRAWING_KINDS: Final = frozenset(
 _TITLE_MAX_LEN: Final = 200
 _TITLE_START_MAX: Final = 20
 _MAX_CONTINUATION: Final = 2
+# «технического пространства на отм. -3,550», «21 этажей на отм. +76,400» — хвост названия.
+_LEVEL_TAIL_RE: Final = re.compile(r"^(?:[а-яё]|\d+\s+этаж).*\bотм\.")
 _FILE_EXT_RE: Final = re.compile(r"\.pdf$", _FLAGS)
 
 _KIND_PRIORITY: Final = {
@@ -309,11 +311,14 @@ def _title_candidates(
 
 
 def _pick_title(lines: list[str], stamp: Stamp) -> tuple[int, SheetKind, bool] | None:
-    """Заголовок в окне штампа: ближайшая к штампу строка. Третье — слабое ли слово."""
+    """Заголовок в окне штампа: ближайшая к штампу строка. Третье — слабое ли слово.
+
+    Подпись легенды часто стоит к штампу ближе названия, поэтому слабое слово идёт последним.
+    """
     candidates = _title_candidates(lines, stamp.window, stamp.anchors)
     if not candidates:
         return None
-    _, index, kind, weak = min(candidates, key=lambda item: (item[0], item[1]))
+    _, index, kind, weak = min(candidates, key=lambda item: (item[3], item[0], item[1]))
     return index, kind, weak
 
 
@@ -345,7 +350,11 @@ def _join_title(lines: list[str], index: int) -> str:
     cursor = index
     while len(parts) <= _MAX_CONTINUATION and cursor + 1 < len(lines):
         nxt = lines[cursor + 1]
-        if not (_CONTINUATION_END_RE.search(parts[-1]) or _CONTINUATION_START_RE.match(nxt)):
+        if not (
+            _CONTINUATION_END_RE.search(parts[-1])
+            or _CONTINUATION_START_RE.match(nxt)
+            or _LEVEL_TAIL_RE.match(nxt)
+        ):
             break
         if STAGE_ANCHOR_RE.search(nxt) or len(nxt) > _TITLE_MAX_LEN:
             break

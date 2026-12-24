@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { diagnostics } from '@/components/cad/viewer/fixtures';
@@ -41,6 +41,14 @@ vi.mock('@/components/cad/mep/CadMepPanel', () => ({
 vi.mock('@/components/cad/risers/CadRisersPanel', () => ({
   CadRisersPanel: (props: { parent: { jobId: string } }) => (
     <p>реестр стояков {props.parent.jobId}</p>
+  ),
+}));
+vi.mock('@/components/cad/MonolithLaunch', () => ({
+  MonolithLaunch: (props: { sheetVersion?: { built?: string | null } | null }) => (
+    <p>
+      запуск КР,{' '}
+      {props.sheetVersion === undefined ? 'версия тома' : `лист ${props.sheetVersion?.built}`}
+    </p>
   ),
 }));
 vi.mock('./CadStylePanel', () => ({ CadStylePanel: () => <p>панель профиля</p> }));
@@ -391,6 +399,36 @@ describe('WorkspaceCadSide', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
     expect(screen.getByText('панель зон')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+  });
+
+  it('версия и построение масок КР видны на листе один раз и без раскрытия блоков', () => {
+    const volume = { projectId: 'p1', revisionId: 'r1' };
+    const base = { state: 'none', job: null, view: null } as const;
+    const monolith = {
+      ...MONOLITH,
+      launch: volume,
+      masks: { generator_version: 'v0.19', elements: [] } as never,
+      sheet: { ...MONOLITH_SHEET, mask_status: 'needs_review' },
+    };
+    const first = mount({ ...base, monolith });
+    // Соседние вкладки остаются смонтированными, но видна только одна.
+    const shown = (tab: string) =>
+      within(screen.getByRole('tabpanel', { name: tab })).getAllByText(/запуск КР/);
+    expect(shown('Проверка').map((item) => item.textContent)).toEqual(['запуск КР, лист v0.19']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
+    expect(shown('Просмотр').map((item) => item.textContent)).toEqual(['запуск КР, лист v0.19']);
+    first.unmount();
+
+    // Оси есть, масок нет: блок слоёв и блок проверки стоят рядом.
+    const empty = { ...monolith.sheet, has_masks: false, has_axes: true };
+    const second = mount({ ...base, monolith: { ...monolith, sheet: empty } });
+    expect(screen.getAllByText('запуск КР, версия тома')).toHaveLength(1);
+    second.unmount();
+
+    // Том КР ещё не обрабатывали: у листа нет записи, но кнопка есть.
+    mount({ ...base, monolith: null, monolithVolume: volume });
+    expect(screen.getByText('запуск КР, версия тома')).toBeVisible();
+    expect(screen.getByText('Лист не преобразовывался')).toBeVisible();
   });
 
   it('принятый лист открывает просмотр, проверка позволяет вернуть его в работу', () => {

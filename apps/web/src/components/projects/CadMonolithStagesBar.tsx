@@ -111,41 +111,6 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
         >
           Приёмка КР · сверить листы с PDF и 3D
         </Link>
-        {automatic && data.published_job_id && (
-          <>
-            <p>
-              {approvedPages > 0
-                ? 'В томе есть принятые листы. Повторный разбор заблокирован.'
-                : 'Quantor проверит том заново. Если изменятся готовые 3D или возникнет ошибка, останется прежний комплект.'}
-            </p>
-            <Button
-              type="button"
-              compact
-              disabled={busy || approvedPages > 0}
-              onClick={() =>
-                createJobMutation.mutate({
-                  stage_mode: 'auto_masks',
-                  previous_job_id: data.published_job_id,
-                })
-              }
-            >
-              {busy ? 'Идёт повторный разбор…' : 'Повторить поиск пропущенных планов'}
-            </Button>
-            {data.latest_job?.status === 'failed' && (
-              <p role="alert" className="text-danger">
-                Сохранён предыдущий результат. {data.latest_job.error_message}
-              </p>
-            )}
-            {createJobMutation.isError && (
-              <p role="alert" className="text-danger">
-                {errorMessage(
-                  extractCode(createJobMutation.error),
-                  extractMessage(createJobMutation.error),
-                )}
-              </p>
-            )}
-          </>
-        )}
       </section>
     );
   }

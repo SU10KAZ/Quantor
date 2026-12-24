@@ -19,12 +19,13 @@ import {
   useCreateCadMonolithJob,
   useUpdateCadMonolithSheet,
 } from '@/lib/cad/monolith-queries';
+import { useMonolithVolumes } from '@/lib/cad/monolith-volumes';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { extractCode } from '@/lib/errors';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
 import type { ReviewPaintData } from './mask-comparison';
-import type { IFrameIssue, IWorkspaceCadMonolith } from './types';
+import type { IFrameIssue, IWorkspaceCadMonolith, IWorkspaceMonolithVolume } from './types';
 import { useFrameTrial } from './useFrameTrial';
 
 const isFrameConflict = (error: unknown) =>
@@ -52,6 +53,8 @@ export interface IWorkspaceCadMonolithState {
   };
   /** Данные компактного блока управления в боковой панели CAD; `null` — у листа нет записи монолита. */
   readonly side: IWorkspaceCadMonolith | null;
+  /** Том КР без масок на открытом листе; `null` — у листа есть `side` или том не КР. */
+  readonly volume: IWorkspaceMonolithVolume | null;
   /** Карта листов монолита ревизии по 0-based индексу страницы (`item.page_index - 1 -> item`). */
   readonly sheetsByPageIndex: ReadonlyMap<number, CadMonolithSheetRead>;
 }
@@ -61,7 +64,7 @@ export interface IWorkspaceCadMonolithState {
  *
  * Сопоставление страниц: в просмотрщике `sheet.page_index` 0-based, в `cad_monolith`
  * `page_index` 1-based (`sheet.page_index + 1`). Если по ревизии или текущему листу нет данных
- * монолита, возвращает `{ paintData: null, side: null }`.
+ * монолита, возвращает `{ paintData: null, side: null }` и том, если его можно построить.
  */
 export const useWorkspaceCadMonolith = ({
   projectId,
@@ -114,6 +117,15 @@ export const useWorkspaceCadMonolith = ({
     () => (pageIndex !== null ? (sheetsByPageIndex.get(pageIndex) ?? null) : null),
     [sheetsByPageIndex, pageIndex],
   );
+
+  // У необработанного тома признак КР есть только в реестре томов проекта.
+  const known = Boolean(latestJob) || sheetsByPageIndex.size > 0;
+  const volumes = useMonolithVolumes(
+    projectId,
+    load && revisionId !== null && pageIndex !== null && sheetsQuery.isSuccess && !known,
+  );
+  const isKr =
+    known || !!volumes.data?.some((item) => item.revision_id === revisionId && item.suggested);
 
   const hasOverlayData =
     currentSheet !== null &&
@@ -357,7 +369,8 @@ export const useWorkspaceCadMonolith = ({
   // Даже если строка временно исчезла из реестра, оставляем открытым поле для копирования.
   const sheet = currentSheet ?? (frame?.rect ? { ...frame.sheet, has_masks: false } : null);
   if (sheet === null) {
-    return { paintData: null, side: null, sheetsByPageIndex };
+    const volume = load && isKr && revisionId !== null ? { projectId, revisionId } : null;
+    return { paintData: null, side: null, volume, sheetsByPageIndex };
   }
   const locateFrame = ([x, y, x1, y1]: NormalizedRect, depthIndex?: number) => {
     onOpenPlan?.();
@@ -476,6 +489,7 @@ export const useWorkspaceCadMonolith = ({
   const showReview = maskMode || !!frame?.rect;
   const side: IWorkspaceCadMonolith = {
     sheet,
+    launch: revisionId === null ? null : { projectId, revisionId },
     visible,
     onVisibleChange: (value) => {
       if (active.current.frame && preview) return;
@@ -666,5 +680,5 @@ export const useWorkspaceCadMonolith = ({
     },
   };
 
-  return { paintData, side, sheetsByPageIndex, sourceSnap };
+  return { paintData, side, volume: null, sheetsByPageIndex, sourceSnap };
 };

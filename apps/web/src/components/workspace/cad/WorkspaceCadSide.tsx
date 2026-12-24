@@ -62,6 +62,7 @@ export const WorkspaceCadSide: FC<
   sections = null,
   style = null,
   monolith = null,
+  monolithVolume = null,
   jobs = null,
   sideTab: sideTabProp = null,
   onSideTabChange,
@@ -179,6 +180,7 @@ export const WorkspaceCadSide: FC<
         viewError={viewError}
         view={shownView}
         monolith={monolith}
+        monolithVolume={monolithVolume}
       />
     ),
   };

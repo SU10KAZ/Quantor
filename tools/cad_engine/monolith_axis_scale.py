@@ -122,9 +122,16 @@ def unique_labels(labels: Sequence[RawLabel]) -> list[Label]:
 
 
 def axis_pairs(
-    xs: Sequence[float], ys: Sequence[float], labels: Sequence[Label]
+    xs: Sequence[float],
+    ys: Sequence[float],
+    labels: Sequence[Label],
+    breaks: Sequence[tuple[float, float]] = (),
 ) -> list[Pair]:
-    """Без засечек принимаем только наружные дорожки соответствующего направления."""
+    """Без засечек принимаем только наружные дорожки соответствующего направления.
+
+    `breaks` — центры марок без своей линии. Между соседними осями сетки, разделёнными
+    такой маркой, есть непрочитанная ось: размер в середине относится не ко всему пролёту.
+    """
     x, y = _dedup_coords(xs), _dedup_coords(ys)
     if not x or not y:
         return []
@@ -137,6 +144,8 @@ def axis_pairs(
             if cross[0] <= track <= cross[-1]:
                 continue
             for a, b in pairwise(along):
+                if any(a < point[vertical] < b for point in breaks):
+                    continue
                 if abs(mid - (a + b) / 2) <= (b - a) * SPAN_CENTER_TOL_SHARE:
                     pair = Pair(label.text_id, vertical, track, a, b, label.value)
                     if MIN_K_MM_PER_PT <= pair.ratio <= MAX_K_MM_PER_PT:
@@ -247,6 +256,7 @@ def fit_axis_grid_scale(
     printed_denominators: Sequence[int] = (),
     view: str = "plan",
     grid: str = "primary",
+    breaks: Sequence[tuple[float, float]] = (),
 ) -> dict[str, Any]:
     """Подобрать и проверить масштаб по пролётам осей и размерным подписям (чистая функция).
 
@@ -256,7 +266,7 @@ def fit_axis_grid_scale(
     xs, ys = digits_coords, letters_coords
     if rotation_deg == 90:
         xs, ys = ys, xs
-    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels))
+    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels), breaks)
     result = validate_pairs(
         pairs, view, grid, "axis_grid", digits_vertical=rotation_deg == 90
     )

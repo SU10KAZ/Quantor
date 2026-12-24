@@ -274,6 +274,7 @@ async def publish(
             "revision_id": str(revision_id),
             "stage_mode": "mask_snapshot",
             "page_indexes": pages,
+            "generator_version": cad_monolith.recorded_version(bundle.document.generator_version),
         },
     )
     await jobs.start(session, job=job, stage="mask_snapshot")

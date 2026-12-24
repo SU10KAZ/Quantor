@@ -878,6 +878,7 @@ export const useWorkspaceCad = ({
     facades: enabled ? facadesState.side : null,
     style: enabled ? styleState.side : null,
     monolith: enabled ? monolithState.side : null,
+    monolithVolume: enabled ? monolithState.volume : null,
     finishes: {
       projectId,
       revisionId,

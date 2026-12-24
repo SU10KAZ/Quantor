@@ -12618,9 +12618,39 @@
             "title": "Approved Count",
             "type": "integer"
           },
+          "current_generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Закреплённая версия движка для нового запуска",
+            "title": "Current Generator Version"
+          },
+          "edited_sheets": {
+            "default": 0,
+            "description": "Листы, где меняли замечания, рамки или статус проверки",
+            "title": "Edited Sheets",
+            "type": "integer"
+          },
           "failed_count": {
             "title": "Failed Count",
             "type": "integer"
+          },
+          "generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Версия движка действующей публикации; null — неизвестна",
+            "title": "Generator Version"
           },
           "latest_job": {
             "anyOf": [
@@ -12631,6 +12661,18 @@
                 "type": "null"
               }
             ]
+          },
+          "masks_built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masks Built At"
           },
           "pipeline_stages": {
             "anyOf": [
@@ -12653,6 +12695,17 @@
               }
             ],
             "title": "Published Job Id"
+          },
+          "published_stage_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Stage Mode"
           },
           "ready_count": {
             "title": "Ready Count",
@@ -12768,6 +12821,18 @@
             "title": "Axis Spans",
             "type": "array"
           },
+          "current_generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Закреплённая версия движка для нового запуска",
+            "title": "Current Generator Version"
+          },
           "depth_conflict": {
             "anyOf": [
               {
@@ -12793,9 +12858,33 @@
             "title": "Elements",
             "type": "array"
           },
+          "generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Версия движка, построившая эти контуры; null — неизвестна",
+            "title": "Generator Version"
+          },
           "mask_status": {
             "title": "Mask Status",
             "type": "string"
+          },
+          "masks_built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masks Built At"
           },
           "mm_per_pt": {
             "anyOf": [

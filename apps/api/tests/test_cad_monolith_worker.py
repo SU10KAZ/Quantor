@@ -315,6 +315,18 @@ async def _run_worker(
     return job
 
 
+async def _queued_before_replacement(
+    session: AsyncSession, job_id: str, legacy: list[int] | None = None
+) -> None:
+    """Повтор из очереди до разрешения заменять контуры: действует побайтовая защита."""
+    job = await session.get(Job, uuid.UUID(job_id))
+    assert job is not None and job.payload["replace_masks"] is True
+    assert job.payload["legacy_view_pages"] == []
+    payload = {k: v for k, v in job.payload.items() if k != "replace_masks"}
+    job.payload = {**payload, "legacy_view_pages": legacy or []}
+    await session.commit()
+
+
 def _base_url(project_id: str, revision_id: str) -> str:
     return f"/api/v1/projects/{project_id}/revisions/{revision_id}/cad/monolith"
 
@@ -1156,6 +1168,7 @@ path('--out').write_text(json.dumps(data))
         queued = await api.post(
             f"{base}/jobs", json={"stage_mode": "auto_masks", "previous_job_id": str(old.id)}
         )
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         job = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert job.status is JobStatus.SUCCEEDED, job.error_message
         result = cad_service.result_of(job)
@@ -1200,6 +1213,7 @@ path('--out').write_text(json.dumps(data))
         install(2, 3, 0.92)
         refresh = {"stage_mode": "auto_masks", "previous_job_id": str(job.id)}
         queued = await api.post(f"{base}/jobs", json=refresh)
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert failed.status is JobStatus.FAILED and "маски или привязка" in (
             failed.error_message or ""
@@ -1211,12 +1225,14 @@ path('--out').write_text(json.dumps(data))
         assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
         install(2, 3)
         queued = await api.post(f"{base}/jobs", json=refresh)
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert failed.status is JobStatus.FAILED
         fake_storage.objects[key] = raw
         assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
         fake_storage.objects[overlay_key] += b" "
         queued = await api.post(f"{base}/jobs", json=refresh)
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert failed.status is JobStatus.FAILED and "знаки проёмов" in (failed.error_message or "")
         fake_storage.objects[overlay_key] = raw_overlay
@@ -1229,6 +1245,7 @@ path('--out').write_text(json.dumps(data))
                 fake_storage.objects[original_key] += b" "
                 assert (await api.get(f"{base}/sheets/1/masks")).status_code == 409
             queued = await api.post(f"{base}/jobs", json=refresh)
+            await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
             failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
             assert failed.status is JobStatus.FAILED
             fake_storage.objects[original_key] = original_raw
@@ -1454,6 +1471,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
                 f"{base}/jobs", json={**request, "previous_job_id": str(job.id)}
             )
             assert refresh.status_code == 202
+            await _queued_before_replacement(db_session, refresh.json()["job_id"])
             blocked = await _run_worker(
                 db_session, fake_storage, settings, refresh.json()["job_id"]
             )
@@ -1502,6 +1520,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409
         assert (await api.get(url)).json()["sources"] == [source]
         assert (await api.get(estimate_url)).json() == estimate.json()
+        await _queued_before_replacement(db_session, queued.json()["job_id"])
         changed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert changed.status is JobStatus.FAILED
         assert "маски или привязка" in (changed.error_message or "")
@@ -1841,6 +1860,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
 
         queued = await api.post(f"{base}/jobs", json=refresh)
         assert queued.status_code == 202, queued.text
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         updated = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert updated.status is JobStatus.SUCCEEDED, updated.error_message
         result = cad_service.result_of(updated)
@@ -1874,6 +1894,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
             f"{base}/jobs", json={"stage_mode": "auto_masks", "previous_job_id": str(updated.id)}
         )
         assert queued.status_code == 202, queued.text
+        await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         passed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert passed.status is JobStatus.SUCCEEDED, passed.error_message
         (final,) = (await api.get(f"{base}/sheets")).json()["sheets"]
