@@ -55,20 +55,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const mount = (camera: Camera) =>
-  render(
-    <DrawingViewport
-      backend={null}
-      sheet={SHEET}
-      regions={[]}
-      hiddenTypes={new Set()}
-      overlayVisible={false}
-      selectedId={null}
-      onSelect={vi.fn()}
-      camera={camera}
-      tool="pan"
-    />,
-  );
+const view = (camera: Camera, shared = false) => (
+  <DrawingViewport
+    backend={null}
+    sheet={SHEET}
+    regions={[]}
+    hiddenTypes={new Set()}
+    overlayVisible={false}
+    selectedId={null}
+    onSelect={vi.fn()}
+    camera={camera}
+    tool="pan"
+    shared={shared}
+  />
+);
+
+const mount = (camera: Camera, shared = false) => render(view(camera, shared));
 
 describe('вписка листа при нулевой области DrawingViewport', () => {
   it('нулевая область не вписывает, первый ненулевой размер вписывает', () => {
@@ -100,6 +102,44 @@ describe('вписка листа при нулевой области DrawingVi
     const camera = new Camera();
     const fit = vi.spyOn(camera, 'fitPage');
     mount(camera);
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('план делит область с 3D («Рядом»)', () => {
+  it('лист, видный целиком, вписывается в половину и обратно', () => {
+    const camera = new Camera();
+    const { rerender } = mount(camera);
+    resize(1000, 600);
+    const full = camera.getState().scale;
+    size = { width: 500, height: 600 };
+    rerender(view(camera, true));
+    expect(camera.getState().scale).toBeLessThan(full);
+    size = { width: 1000, height: 600 };
+    rerender(view(camera, false));
+    expect(camera.getState().scale).toBeCloseTo(full);
+  });
+
+  it('приближенное место остаётся в середине, масштаб прежний', () => {
+    const camera = new Camera();
+    const { rerender } = mount(camera);
+    resize(1000, 600);
+    camera.set({ scale: 4, offsetX: -1500, offsetY: -700 });
+    size = { width: 500, height: 600 };
+    rerender(view(camera, true));
+    expect(camera.getState()).toEqual({ scale: 4, offsetX: -1750, offsetY: -700 });
+  });
+
+  it('строка над чертежом срезала вписанный лист - он вписывается снова; приближенный не трогаем', () => {
+    const camera = new Camera();
+    const { rerender } = mount(camera);
+    resize(500, 300);
+    rerender(view(camera, true));
+    const fit = vi.spyOn(camera, 'fitPage');
+    resize(500, 200);
+    expect(fit).toHaveBeenCalledTimes(1);
+    camera.set({ scale: 4, offsetX: -900, offsetY: -700 });
+    resize(500, 150);
     expect(fit).toHaveBeenCalledTimes(1);
   });
 });

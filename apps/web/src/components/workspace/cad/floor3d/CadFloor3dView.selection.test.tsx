@@ -187,6 +187,14 @@ describe('3D-вид: общий выбор конструкций', () => {
     expect(onSelect).toHaveBeenCalledWith(null);
   });
 
+  it('рядом с планом Esc во время рисования на плане выбор не снимает', async () => {
+    const onSelect = vi.fn();
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']), planBusy: true });
+    await button('стена');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('клик по стене - выбор {id}, без локальной подсветки; в пустоту - сброс', async () => {
     const onSelect = vi.fn();
     mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']) });

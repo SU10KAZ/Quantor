@@ -23,6 +23,7 @@ import { RegionInspector } from '@/components/workspace/RegionInspector';
 import { WorkspaceModeSwitch } from '@/components/workspace/WorkspaceModeSwitch';
 import { resolveLeftTab, resolveMode } from '@/components/workspace/cad/left-tab';
 import { CadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
+import { CanvasPanes } from '@/components/workspace/cad/CanvasPanes';
 import { CadConstructionPicker } from '@/components/workspace/cad/CadConstructionPicker';
 import { useFloorCheck } from '@/components/workspace/cad/FloorCheck';
 import { CadFloor3dOverlay } from '@/components/workspace/cad/floor3d/CadFloor3dOverlay';
@@ -1105,116 +1106,121 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 ) : null)
               }
             >
-              <DrawingViewport
-                backend={backend}
-                documentKey={revisionId}
-                sheet={viewportSheet}
-                regions={overlayRegions}
-                hiddenTypes={hiddenTypes}
-                overlayVisible={!control && overlayVisible}
-                selectedId={selectedRegionId}
-                onSelect={(id) => setQuery({ region: id })}
-                camera={camera}
-                tool={control && activeTool === 'scale' ? 'pointer' : activeTool}
-                scaleDraft={control ? null : scaleDraft}
-                measurements={control ? [] : overlayMeasurements}
-                tools={!control && activeTab === 'takeoff' ? tools : null}
-                extraPainter={control ? control.painter : cad.painter}
-                pageOpacity={control ? 1 : cad.pageOpacity}
-                onViewChange={(state) => setZoomPercent(Math.round(state.scale * 100))}
-                onError={setRenderError}
-              />
-              {viewportSheet && <DrawingScaleBadge scale={drawingScale} />}
-              {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
-              {viewportSheet && mask?.review?.draft && (
-                <MaskFramePopover
-                  key={`${projectId}:${revisionId}:${viewportSheet.pageIndex}`}
+              <CanvasPanes
+                beside={cad.beside}
+                scene={
+                  control || mode !== 'cad' ? null : cad.mask3d ? (
+                    <MaskSheet3dLazy
+                      key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
+                      projectId={projectId}
+                      state={cad.mask3d}
+                    />
+                  ) : cad.floor3d || cad.floor3dPending ? (
+                    <CadFloor3dOverlay
+                      projectId={projectId}
+                      params={cad.floor3d?.params ?? null}
+                      link={cad.floor3d?.link ?? null}
+                      compact={cad.beside}
+                      onSelectFloor={(floor) => void openBuildingFloor(floor)}
+                      onExit={() => cad.floor3dPending?.onExit()}
+                    />
+                  ) : null
+                }
+              >
+                <DrawingViewport
+                  backend={backend}
+                  documentKey={revisionId}
+                  sheet={viewportSheet}
+                  regions={overlayRegions}
+                  hiddenTypes={hiddenTypes}
+                  overlayVisible={!control && overlayVisible}
+                  selectedId={selectedRegionId}
+                  onSelect={(id) => setQuery({ region: id })}
                   camera={camera}
-                  page={viewportSheet}
-                  rect={mask.review.draft}
-                  number={(mask.sheet.review_frames?.length ?? 0) + 1}
-                  busy={mask.updating}
-                  error={mask.updateError}
-                  issue={mask.review.frameIssue}
-                  rechecking={mask.review.rechecking}
-                  hidden={
-                    mode !== 'cad' ||
-                    !!control ||
-                    !!cad.mask3d ||
-                    !!cad.floor3d ||
-                    !!cad.floor3dPending
-                  }
-                  onSave={mask.review.saveFrame}
-                  onCancel={mask.review.cancelFrame}
+                  tool={control && activeTool === 'scale' ? 'pointer' : activeTool}
+                  scaleDraft={control ? null : scaleDraft}
+                  measurements={control ? [] : overlayMeasurements}
+                  tools={!control && activeTab === 'takeoff' ? tools : null}
+                  extraPainter={control ? control.painter : cad.painter}
+                  pageOpacity={control ? 1 : cad.pageOpacity}
+                  shared={!control && mode === 'cad' && cad.beside}
+                  onViewChange={(state) => setZoomPercent(Math.round(state.scale * 100))}
+                  onError={setRenderError}
                 />
-              )}
-              {!control && cad.zoneCapture && <CadZoneCapture {...cad.zoneCapture} />}
-              {!control && cad.styleCapture && <CadStyleCapture {...cad.styleCapture} />}
-              {!control && cad.zoneEdit && (
-                <CadZoneEdit key={cad.zoneEdit.zoneId} {...cad.zoneEdit} />
-              )}
-              {!control && cad.zoneSplit && (
-                <CadZoneSplit key={cad.zoneSplit.zoneId} {...cad.zoneSplit} />
-              )}
-              {!control && cad.constructionPicker && (
-                <CadConstructionPicker
-                  {...cad.constructionPicker}
-                  disabled={activeTool === 'scale'}
-                />
-              )}
-              {!control && cad.tenderPicker && (
-                <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
-              )}
-              {!control && mode === 'cad' && cad.mask3d && (
-                <MaskSheet3dLazy
-                  key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
-                  projectId={projectId}
-                  state={cad.mask3d}
-                />
-              )}
-              {!control && mode === 'cad' && (cad.floor3d || cad.floor3dPending) && (
-                <CadFloor3dOverlay
-                  projectId={projectId}
-                  params={cad.floor3d?.params ?? null}
-                  link={cad.floor3d?.link ?? null}
-                  onSelectFloor={(floor) => void openBuildingFloor(floor)}
-                  onExit={() => cad.floor3dPending?.onExit()}
-                />
-              )}
-              {draftPhase === 'complete' && draftA && draftB && sheetId && (
-                <div className="absolute top-[var(--s-4)] left-[var(--s-4)] z-10">
-                  <ScaleDialog
-                    pointA={draftA}
-                    pointB={draftB}
-                    geometry={geometryValue}
-                    pending={createCalibration.isPending}
-                    error={scaleError}
-                    onCancel={() => {
-                      scaleDraft.cancel();
-                      setScaleError(null);
-                    }}
-                    onConfirm={(value, unit) => {
-                      setScaleError(null);
-                      createCalibration.mutate(
-                        {
-                          sheetId,
-                          pointA: [draftA.x, draftA.y],
-                          pointB: [draftB.x, draftB.y],
-                          knownDistance: value,
-                          unit,
-                        },
-                        {
-                          onSuccess: () => {
-                            scaleDraft.cancel();
-                            setTool('pointer');
-                          },
-                          onError: (error) => setScaleError(describeScaleError(error)),
-                        },
-                      );
-                    }}
+                {viewportSheet && <DrawingScaleBadge scale={drawingScale} />}
+                {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
+                {viewportSheet && mask?.review?.draft && (
+                  <MaskFramePopover
+                    key={`${projectId}:${revisionId}:${viewportSheet.pageIndex}`}
+                    camera={camera}
+                    page={viewportSheet}
+                    rect={mask.review.draft}
+                    number={(mask.sheet.review_frames?.length ?? 0) + 1}
+                    busy={mask.updating}
+                    error={mask.updateError}
+                    issue={mask.review.frameIssue}
+                    rechecking={mask.review.rechecking}
+                    hidden={
+                      mode !== 'cad' ||
+                      !!control ||
+                      (!cad.beside && (!!cad.mask3d || !!cad.floor3d || !!cad.floor3dPending))
+                    }
+                    onSave={mask.review.saveFrame}
+                    onCancel={mask.review.cancelFrame}
                   />
-                </div>
-              )}
+                )}
+                {!control && cad.zoneCapture && <CadZoneCapture {...cad.zoneCapture} />}
+                {!control && cad.styleCapture && <CadStyleCapture {...cad.styleCapture} />}
+                {!control && cad.zoneEdit && (
+                  <CadZoneEdit key={cad.zoneEdit.zoneId} {...cad.zoneEdit} />
+                )}
+                {!control && cad.zoneSplit && (
+                  <CadZoneSplit key={cad.zoneSplit.zoneId} {...cad.zoneSplit} />
+                )}
+                {!control && cad.constructionPicker && (
+                  <CadConstructionPicker
+                    {...cad.constructionPicker}
+                    disabled={activeTool === 'scale'}
+                  />
+                )}
+                {!control && cad.tenderPicker && (
+                  <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
+                )}
+                {draftPhase === 'complete' && draftA && draftB && sheetId && (
+                  <div className="absolute top-[var(--s-4)] left-[var(--s-4)] z-10">
+                    <ScaleDialog
+                      pointA={draftA}
+                      pointB={draftB}
+                      geometry={geometryValue}
+                      pending={createCalibration.isPending}
+                      error={scaleError}
+                      onCancel={() => {
+                        scaleDraft.cancel();
+                        setScaleError(null);
+                      }}
+                      onConfirm={(value, unit) => {
+                        setScaleError(null);
+                        createCalibration.mutate(
+                          {
+                            sheetId,
+                            pointA: [draftA.x, draftA.y],
+                            pointB: [draftB.x, draftB.y],
+                            knownDistance: value,
+                            unit,
+                          },
+                          {
+                            onSuccess: () => {
+                              scaleDraft.cancel();
+                              setTool('pointer');
+                            },
+                            onError: (error) => setScaleError(describeScaleError(error)),
+                          },
+                        );
+                      }}
+                    />
+                  </div>
+                )}
+              </CanvasPanes>
             </ViewportArea>
           }
           rightTitle={

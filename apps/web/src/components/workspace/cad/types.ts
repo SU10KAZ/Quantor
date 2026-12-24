@@ -277,6 +277,9 @@ export interface IWorkspaceSheetApproval {
   readonly onOpenRemarks: () => void;
 }
 
+/** Что показывает холст: план, 3D или оба рядом (один выбор конструкций на двоих). */
+export type CanvasMode = 'plan' | 'split' | '3d';
+
 /** Строка над холстом: заголовок вида, переключатель видов, «Вписать» для камеры рабочей области. */
 export interface IWorkspaceCadBarProps {
   readonly diagnostics: CadViewDiagnosticsRead | null;
@@ -293,10 +296,10 @@ export interface IWorkspaceCadBarProps {
   readonly geometryShown?: boolean;
   /** Одобрение вида и переход к следующему непроверенному; `null` - решать здесь нечего. */
   readonly approval?: IWorkspaceSheetApproval | null;
-  /** Переключатель «План | 3D» (ADR-0039); нет - переключателя нет. */
+  /** Переключатель «План | Рядом | 3D» (ADR-0039); нет - переключателя нет. */
   readonly floor3d?: {
-    readonly mode: 'plan' | '3d';
-    readonly onModeChange: (mode: 'plan' | '3d') => void;
+    readonly mode: CanvasMode;
+    readonly onModeChange: (mode: CanvasMode) => void;
     readonly source?: 'masks' | 'dxf';
     readonly onSourceChange?: (source: 'masks' | 'dxf') => void;
   } | null;

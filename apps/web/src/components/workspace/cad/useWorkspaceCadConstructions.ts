@@ -44,6 +44,7 @@ import { extractCode } from '@/lib/errors';
 import { useWorkspaceStore } from '@/store/workspace';
 import { useTheme } from '@/lib/theme';
 import type { Camera } from '@/lib/viewer/camera';
+import type { NormalizedBounds } from '@/lib/viewer/spatial-index';
 
 import type {
   IWorkspaceCadConstructionCard,
@@ -100,6 +101,8 @@ export interface IWorkspaceCadConstructionsState {
     readonly selectedIds: ReadonlySet<string>;
     readonly onSelectConstruction: (id: string | null) => void;
   };
+  /** Место конструкции на листе (доли листа); `null` - на плане её нет. */
+  readonly boundsOf: (id: string) => NormalizedBounds | null;
 }
 
 const notReadyText = (status: string | null): string =>
@@ -382,5 +385,6 @@ export const useWorkspaceCadConstructions = ({
     picker,
     card,
     selection: { selectedIds: selected, onSelectConstruction: choose },
+    boundsOf: (id) => shapes.find((shape) => shape.id === id)?.bounds ?? null,
   };
 };

@@ -1,7 +1,7 @@
 'use client';
 
 import { cx } from '@quantor/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { SourceLens } from '@/components/viewer/SourceLens';
 import { usePageRaster } from '@/components/viewer/usePageRaster';
@@ -11,6 +11,7 @@ import type { RenderBackend } from '@/lib/viewer/backend';
 import type { Camera, CameraState } from '@/lib/viewer/camera';
 import { decideFit, isMeasurable, keepsView, type IHostSize } from '@/lib/viewer/fit-gate';
 import { GestureSettle } from '@/lib/viewer/gesture-settle';
+import { isWholeSheetVisible, reframeSheet } from '@/lib/viewer/reframe';
 import { withMaskReview, type MaskMode } from '@/lib/viewer/mask-review';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
 import type { ScaleDraft } from '@/lib/viewer/scale-draft';
@@ -84,6 +85,11 @@ interface IDrawingViewportProps {
    * ни перерисовки растра, ни слоёв, ни кадров камеры значение не требует.
    */
   pageOpacity?: number;
+  /**
+   * Область делится с 3D (режим «Рядом»). Смена значения меняет размер области осознанно: лист,
+   * видный целиком, вписывается заново, приближенное место остаётся в середине.
+   */
+  shared?: boolean;
   onViewChange?: (state: CameraState) => void;
   onError?: (code: string) => void;
   /** Растр листа поставлен: ошибка отрисовки, о которой сообщал `onError`, больше не актуальна. */
@@ -120,6 +126,7 @@ export const DrawingViewport = ({
   measurementColors = NO_COLORS,
   extraPainter = null,
   pageOpacity = 1,
+  shared = false,
   onViewChange,
   onError,
   onRendered,
@@ -321,6 +328,9 @@ export const DrawingViewport = ({
   // Место области на экране живёт дольше листа: при смене листа строка над чертежом пропадает и
   // возвращается, и оба сдвига должны погасить друг друга.
   const place = useRef({ left: 0, top: 0 });
+  // Размер области, под который стоит нынешний вид; `null` - лист ещё не вписан.
+  const seenSize = useRef<IHostSize | null>(null);
+  const sharedBefore = useRef(shared);
 
   // Вписываем лист только при его смене и только если он другого размера. Изменение размера области (панели слева и справа)
   // вид не сбрасывает: лист остаётся на том же месте экрана, область лишь открывает или
@@ -348,6 +358,7 @@ export const DrawingViewport = ({
       fitted.current = { key: documentKey, content };
       const rect = element.getBoundingClientRect();
       place.current = { left: rect.left, top: rect.top };
+      seenSize.current = size;
       return true;
     };
     fitIfReady();
@@ -362,7 +373,15 @@ export const DrawingViewport = ({
       const deltaX = place.current.left - rect.left;
       const deltaY = place.current.top - rect.top;
       place.current = { left: rect.left, top: rect.top };
+      const whole =
+        seenSize.current !== null && isWholeSheetVisible(camera, content, seenSize.current);
       if (deltaX !== 0 || deltaY !== 0) camera.panBy(deltaX, deltaY);
+      // Половина экрана мала: если строка над чертежом подросла и срезала лист, вписываем его снова.
+      const after = hostSize();
+      seenSize.current = after;
+      if (sharedBefore.current && whole && !isWholeSheetVisible(camera, content, after)) {
+        camera.fitPage(content, after);
+      }
       applyCameraRef.current(camera.getState());
     };
 
@@ -370,6 +389,20 @@ export const DrawingViewport = ({
     observer.observe(element);
     return () => observer.disconnect();
   }, [page, camera, documentKey]);
+
+  // До наблюдателя размера: он увидит уже новое место и сдвигать лист не станет.
+  useLayoutEffect(() => {
+    if (sharedBefore.current === shared) return;
+    sharedBefore.current = shared;
+    const element = host.current;
+    if (!element || !page || !seenSize.current) return;
+    const size = { width: element.clientWidth, height: element.clientHeight };
+    if (!isMeasurable(size)) return;
+    reframeSheet(camera, page, seenSize.current, size);
+    seenSize.current = size;
+    const rect = element.getBoundingClientRect();
+    place.current = { left: rect.left, top: rect.top };
+  }, [shared, page, camera]);
 
   const { handlers, panning, measuring } = useViewportInput({
     hostRef: host,

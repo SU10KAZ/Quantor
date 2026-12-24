@@ -76,6 +76,8 @@ export interface ICadFloor3dViewProps {
   readonly hiddenLayerNames?: ReadonlySet<string>;
   /** Конструкция, чья карточка сейчас видна в правой панели: плашка у курсора её не повторяет. */
   readonly panelCardId?: string | null;
+  /** Режим «Рядом»: на плане рисуют или правят контур, Esc сейчас относится к плану. */
+  readonly planBusy?: boolean;
 }
 
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
@@ -88,6 +90,7 @@ export type ICadFloor3dLink = Pick<
   | 'routeJobId'
   | 'hiddenLayerNames'
   | 'panelCardId'
+  | 'planBusy'
 >;
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -122,6 +125,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   routeJobId,
   hiddenLayerNames,
   panelCardId = null,
+  planBusy = false,
 }) => {
   const query = useCadFloor3d(params, true);
   const projectLevels = useCadProjectLevels(params.projectId, true);
@@ -266,6 +270,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
         event.preventDefault();
         return;
       }
+      if (planBusy) return;
       setPicked(null);
       setSelected(null);
       setChosenId(null);
@@ -276,7 +281,16 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     // Перехват: 3D решает раньше карточки справа, чей обработчик стоит на документе.
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [picked, selected, mep.pick, clearMep, selectedIds, measuring, onSelectConstruction]);
+  }, [
+    picked,
+    selected,
+    mep.pick,
+    clearMep,
+    selectedIds,
+    measuring,
+    planBusy,
+    onSelectConstruction,
+  ]);
 
   const request = (kind: IFloor3dViewRequest['kind']) =>
     setViewRequest((current) => ({ kind, seq: (current?.seq ?? 0) + 1 }));

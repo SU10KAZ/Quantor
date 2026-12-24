@@ -213,8 +213,8 @@ export const createBuildingViewer = (
     renderer.setSize(width, height, false);
     const previousAspect = camera.aspect;
     camera.aspect = width / height;
-    if (plan?.siteModel && previousAspect !== camera.aspect) {
-      // При открытии нижней панели сохраняем ракурс и относительный зум.
+    if (plan !== null && previousAspect !== camera.aspect) {
+      // Нижняя панель или план рядом меняют форму области: сохраняем ракурс и относительный зум.
       const ratio =
         fitDistance(1, FOV_DEG, camera.aspect) / fitDistance(1, FOV_DEG, previousAspect);
       camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);

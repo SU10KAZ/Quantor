@@ -1,7 +1,7 @@
 'use client';
 
 import type { CadConstructionRead } from '@quantor/api-client';
-import { useEffect, useMemo, useState, type FC } from 'react';
+import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 import { Button, StatusBadge } from '@/components/ui';
 import {
@@ -65,6 +65,7 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
   // Отказ показываем у той кнопки, которую нажали: форма длинная, наверху его не видно.
   const [fromForm, setFromForm] = useState(false);
   const dirty = !samePropsDraft(draft, stored);
+  const card = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (suspended) return undefined;
@@ -83,6 +84,7 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
   const statusLabels = isFloorSlab(construction.kind) ? SLAB_STATUS_LABELS : STATUS_LABELS;
   return (
     <section
+      ref={card}
       aria-label={`Конструкция: ${constructionTitle(construction)}`}
       data-testid="construction-card"
       hidden={suspended}
@@ -108,7 +110,17 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
         <button
           type="button"
           aria-label="Закрыть карточку"
-          onClick={onClose}
+          onClick={(event) => {
+            // С клавиатуры: карточка исчезает вместе с кнопкой, фокус остаётся в этой же панели, на разделе.
+            const next =
+              event.detail === 0
+                ? card.current?.parentElement?.querySelector<HTMLElement>(
+                    '[role="tab"][aria-selected="true"]',
+                  )
+                : null;
+            onClose();
+            next?.focus();
+          }}
           className="press -mt-[var(--s-3)] -mr-[var(--s-3)] grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text"
         >
           <svg

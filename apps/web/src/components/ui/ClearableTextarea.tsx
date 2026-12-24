@@ -36,7 +36,9 @@ export const ClearableTextarea = ({
         className={cx(
           'min-h-[72px] w-full resize-y rounded-[var(--radius-sm)] border border-border-control bg-surface py-[var(--s-3)] pl-[var(--s-4)] text-base text-text md:text-sm',
           'placeholder:text-muted disabled:opacity-60',
-          showClear ? 'pr-[calc(var(--s-6)+var(--s-5))]' : 'pr-[var(--s-4)]',
+          showClear
+            ? 'pr-[calc(28px+var(--s-2)*2)] max-md:pr-[calc(44px+var(--s-2)*2)]'
+            : 'pr-[var(--s-4)]',
           className,
         )}
       />

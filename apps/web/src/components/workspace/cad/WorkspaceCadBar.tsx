@@ -3,11 +3,17 @@
 import type { FC } from 'react';
 
 import { CadViewTitle } from '@/components/cad/viewer/CadViewTitle';
-import { cx, SegmentedControl } from '@/components/ui';
+import { SegmentedControl } from '@/components/ui';
 import { ToolButton } from '@/components/workspace/Toolbar';
 
 import { SheetApproval } from './SheetApproval';
-import type { IWorkspaceCadBarProps } from './types';
+import type { CanvasMode, IWorkspaceCadBarProps } from './types';
+
+const MODES: readonly { value: CanvasMode; label: string; hint: string }[] = [
+  { value: 'plan', label: 'План', hint: 'Только чертёж листа' },
+  { value: 'split', label: 'Рядом', hint: 'План и 3D на одном экране, выбор общий' },
+  { value: '3d', label: '3D', hint: 'Только 3D этажа' },
+];
 
 /**
  * Строка над холстом рабочей области на вкладке CAD: заголовок вида, переключатель видов и
@@ -48,36 +54,14 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
           )}
         </div>
         {floor3d && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={floor3d.mode === '3d'}
-            aria-label="Режим холста: 3D"
-            title={floor3d.mode === '3d' ? 'Перейти на план' : 'Перейти в 3D'}
-            onClick={() => floor3d.onModeChange(floor3d.mode === '3d' ? 'plan' : '3d')}
-            className="press flex h-[36px] flex-none items-center gap-[var(--s-3)] rounded-full px-[var(--s-3)] text-sm font-medium hover:bg-surface-muted"
-          >
-            <span className={floor3d.mode === 'plan' ? 'text-text' : 'text-muted'}>План</span>
-            <span
-              aria-hidden="true"
-              className={cx(
-                'relative h-[22px] w-[42px] flex-none rounded-full border transition-colors duration-200',
-                floor3d.mode === '3d'
-                  ? 'border-accent bg-accent'
-                  : 'border-border-control bg-surface-sunken',
-              )}
-            >
-              <span
-                className={cx(
-                  'absolute top-[2px] left-[2px] h-[16px] w-[16px] rounded-full bg-surface shadow-sm transition-transform duration-200 ease-out motion-reduce:transition-none',
-                  floor3d.mode === '3d' && 'translate-x-[20px]',
-                )}
-              />
-            </span>
-            <span className={floor3d.mode === '3d' ? 'text-text' : 'text-muted'}>3D</span>
-          </button>
+          <SegmentedControl
+            label="Режим холста"
+            value={floor3d.mode}
+            options={MODES}
+            onChange={floor3d.onModeChange}
+          />
         )}
-        {floor3d?.mode === '3d' && floor3d.source && floor3d.onSourceChange && (
+        {floor3d && floor3d.mode !== 'plan' && floor3d.source && floor3d.onSourceChange && (
           <SegmentedControl
             label="Источник 3D"
             value={floor3d.source}

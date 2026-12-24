@@ -401,3 +401,42 @@ describe('ConstructionCard: плита перекрытия', () => {
     expect(screen.getByText('Объём').nextSibling).toHaveTextContent('не определено');
   });
 });
+
+describe('ConstructionCard: закрытие крестиком', () => {
+  const panel = (detail: number) => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <ConstructionCard
+          construction={construction({ id: 'a' })}
+          doors={0}
+          groupCount={1}
+          saving={false}
+          error={null}
+          onClose={onClose}
+          onSave={vi.fn()}
+          onBulk={vi.fn()}
+          onAccept={vi.fn()}
+        />
+        <button type="button" role="tab" aria-selected="false">
+          Слои
+        </button>
+        <button type="button" role="tab" aria-selected="true">
+          Конструкции
+        </button>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть карточку' }), { detail });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  };
+
+  it('с клавиатуры фокус переходит на открытый раздел панели', () => {
+    panel(0);
+    expect(screen.getByRole('tab', { name: 'Конструкции' })).toHaveFocus();
+  });
+
+  it('мышью фокус не трогаем: пробел остаётся панорамой', () => {
+    panel(1);
+    expect(screen.getByRole('tab', { name: 'Конструкции' })).not.toHaveFocus();
+  });
+});

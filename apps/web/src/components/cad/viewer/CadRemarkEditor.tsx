@@ -91,7 +91,7 @@ export const CadRemarkEditor: FC<ICadRemarkEditorProps> = ({
               event.preventDefault();
               save();
             }}
-            className={`${FIELD} w-full py-[var(--s-3)] pr-[calc(var(--s-6)+var(--s-5))]`}
+            className={`${FIELD} w-full py-[var(--s-3)] pr-[calc(28px+var(--s-2)*2)] max-md:pr-[calc(44px+var(--s-2)*2)]`}
           />
           {comment.length > 0 && (
             <button

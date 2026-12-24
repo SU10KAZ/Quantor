@@ -600,6 +600,7 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       id: 'm',
       page_index: 1,
       has_masks: true,
+      has_mask_3d: true,
       updated_at: 'v1',
       mask_status: 'ready',
       counts: { slab: 1 },
@@ -609,7 +610,14 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       latest_job: { stage_mode: 'auto_masks', job_id: 'm1', status: 'succeeded' },
       sheets: [sheet, { ...sheet, id: 'n', page_index: 2 }],
     };
+    // Рядом с 3D план уже виден: рамка начинается, а 3D остаётся на месте.
+    const beside = mount({ modeParam: 'split' });
+    act(() => beside.result.current.side.monolith?.review?.startFrame());
+    expect(beside.result.current.beside).toBe(true);
+    expect(beside.result.current.capture?.camera).toBe(camera);
+    beside.unmount();
     const { result, rerender } = mount({ modeParam: '3d' });
+    expect(result.current.mask3d).not.toBeNull();
     act(() => result.current.side.monolith?.review?.startFrame());
     expect(result.current.mask3d).toBeNull();
     expect(result.current.capture?.camera).toBe(camera);
@@ -818,6 +826,42 @@ describe('useWorkspaceCad: слои и область проверки масш�
     expect(result.current.side.view?.layers.mode3d).toBe(true);
     expect([...(result.current.side.view?.layers.visibleLayers ?? [])]).toEqual([0]);
     expect(result.current.floor3d?.link.hiddenCategories?.has('slab')).toBe(true);
+  });
+
+  it('«Рядом»: 3D показан вместе с планом, слои плана не гаснут, режим запоминается', () => {
+    recognized();
+    const first = mount({ jobParam: JOB_ID, viewParam: 1 });
+    expect(first.result.current.beside).toBe(false);
+    act(() => first.result.current.bar?.floor3d?.onModeChange('split'));
+    expect(first.result.current.bar?.floor3d?.mode).toBe('split');
+    expect(first.result.current.beside).toBe(true);
+    expect(first.result.current.floor3d).not.toBeNull();
+    expect(first.result.current.side.view?.layers.mode3d).toBe(false);
+    first.unmount();
+    const second = mount({ jobParam: JOB_ID, viewParam: 1 });
+    expect(second.result.current.bar?.floor3d?.mode).toBe('split');
+    act(() => second.result.current.bar?.floor3d?.onModeChange('plan'));
+    expect(second.result.current.beside).toBe(false);
+    expect(second.result.current.floor3d).toBeNull();
+  });
+
+  it('«Рядом» из адреса; калибровка на плане забирает Esc у 3D', () => {
+    recognized();
+    const { result } = mount({ jobParam: JOB_ID, viewParam: 1, modeParam: 'split' });
+    expect(result.current.beside).toBe(true);
+    expect(result.current.floor3d?.link.planBusy).toBe(false);
+    act(() => useWorkspaceStore.getState().setTool('scale'));
+    expect(result.current.floor3d?.link.planBusy).toBe(true);
+    act(() => useWorkspaceStore.getState().setTool('pointer'));
+  });
+
+  it('«Рядом»: при отметке участка на плане 3D не берёт Esc', () => {
+    recognized();
+    const { result } = mount({ jobParam: JOB_ID, viewParam: 1 });
+    act(() => result.current.bar?.floor3d?.onModeChange('split'));
+    expect(result.current.floor3d?.link.planBusy).toBe(false);
+    act(() => result.current.side.view?.remarks?.onMarkingChange(true));
+    expect(result.current.floor3d?.link.planBusy).toBe(true);
   });
 
   it('область проверки масштаба: доступна, рисуется на PDF и без DXF', () => {
