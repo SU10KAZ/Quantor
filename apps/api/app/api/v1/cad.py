@@ -49,8 +49,16 @@ from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, http_error, not_found
 from app.models import CadRemark, DocumentRevision, Job, Project
 from app.services import cad as cad_service
-from app.services import cad_convert_hints, cad_preview_cache, cad_progress, cad_remarks, cad_views
+from app.services import (
+    cad_convert_hints,
+    cad_preview_cache,
+    cad_progress,
+    cad_remark_list,
+    cad_remarks,
+    cad_views,
+)
 from app.services import cad_mep as cad_mep_service
+from app.services import cad_remark_threads as cad_remark_threads_service
 from app.services import jobs as jobs_service
 from app.services import projects as projects_service
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
@@ -708,6 +716,14 @@ async def put_cad_remark(
 ) -> CadRemarkRead:
     job = await _job(session, context, project_id, revision_id, job_id)
     _require_attempt(job, attempt)
+    previous = await cad_remark_threads_service.lock_status(
+        session,
+        job=job,
+        attempt=attempt,
+        page_index=page_index,
+        view=view,
+        remark_key=remark_key,
+    )
     row = await cad_remarks.upsert_remark(
         session,
         job=job,
@@ -718,6 +734,16 @@ async def put_cad_remark(
         body=body,
         user_id=context.principal.user_id,
     )
+    if previous is not None and previous != row.status:
+        # Переписка и отметка «Исправлено» следуют за статусом в той же транзакции (ADR-0066).
+        await cad_remark_threads_service.record_status_change(
+            session,
+            row,
+            cad_remark_threads_service.Actor(
+                context.principal.user_id,
+                cad_remark_list.person_name(context.principal.display_name),
+            ),
+        )
     result = _remark_read(row, job)
     await session.commit()
     return result

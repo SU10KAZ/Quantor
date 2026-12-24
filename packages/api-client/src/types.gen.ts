@@ -7566,6 +7566,99 @@ export type CadQueueRead = {
 };
 
 /**
+ * CadRemarkActionWrite
+ *
+ * Действие над замечанием; автора берёт сервер из сеанса.
+ *
+ * `comment` требует `text`. `assign` требует поле `assignee_id` (`null` - снять исполнителя) и
+ * не принимает `text`. Остальные действия принимают необязательный `text`.
+ */
+export type CadRemarkActionWrite = {
+    /**
+     * Action
+     */
+    action: 'comment' | 'assign' | 'fixed' | 'returned' | 'close' | 'reopen';
+    /**
+     * Assignee Id
+     */
+    assignee_id?: string | null;
+    /**
+     * Text
+     */
+    text?: string | null;
+};
+
+/**
+ * CadRemarkAssigneeRead
+ *
+ * Кого можно назначить исполнителем. E-mail не отдаётся.
+ */
+export type CadRemarkAssigneeRead = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+};
+
+/**
+ * CadRemarkCounts
+ *
+ * `open`, `fixed`, `closed` не пересекаются и вместе дают весь список.
+ */
+export type CadRemarkCounts = {
+    /**
+     * Closed
+     */
+    closed: number;
+    /**
+     * Fixed
+     */
+    fixed: number;
+    /**
+     * Mine Open
+     */
+    mine_open: number;
+    /**
+     * Open
+     */
+    open: number;
+};
+
+/**
+ * CadRemarkEventRead
+ */
+export type CadRemarkEventRead = {
+    /**
+     * Author Id
+     */
+    author_id: string | null;
+    /**
+     * Author Name
+     */
+    author_name: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'comment' | 'assigned' | 'fixed' | 'returned' | 'closed' | 'reopened';
+    /**
+     * Text
+     */
+    text: string | null;
+};
+
+/**
  * CadRemarkFileItem
  *
  * Замечание в файле обмена; лишние поля игнорируются, как у разбора файла в интерфейсе.
@@ -7608,6 +7701,111 @@ export type CadRemarkFileItem = {
      * Updated At
      */
     updated_at: string;
+};
+
+/**
+ * CadRemarkListItem
+ *
+ * Действующая строка замечания и его нить.
+ */
+export type CadRemarkListItem = {
+    assignee: CadRemarkAssigneeRead | null;
+    /**
+     * Attempt
+     */
+    attempt: number;
+    /**
+     * Bbox Pt
+     */
+    bbox_pt: [
+        number,
+        number,
+        number,
+        number
+    ];
+    /**
+     * Carried
+     */
+    carried: boolean;
+    /**
+     * Comment
+     */
+    comment: string;
+    /**
+     * Comments Count
+     */
+    comments_count: number;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Document
+     */
+    document: string;
+    /**
+     * Fixed At
+     */
+    fixed_at: string | null;
+    /**
+     * Fixed By Name
+     */
+    fixed_by_name: string | null;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Last Event At
+     */
+    last_event_at: string | null;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Remark Key
+     */
+    remark_key: string;
+    /**
+     * Reviewer
+     */
+    reviewer: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Sheet Label
+     */
+    sheet_label: string;
+    /**
+     * Status
+     */
+    status: 'open' | 'resolved';
+    /**
+     * Type
+     */
+    type: 'missing_wall' | 'false_wall' | 'missing_door' | 'door_geometry' | 'missing_gate' | 'missing_glazing' | 'monolith' | 'room_boundary' | 'wrong_class' | 'route' | 'other';
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * View
+     */
+    view: number;
+};
+
+/**
+ * CadRemarkListRead
+ */
+export type CadRemarkListRead = {
+    counts: CadRemarkCounts;
+    /**
+     * Items
+     */
+    items: Array<CadRemarkListItem>;
 };
 
 /**
@@ -30488,6 +30686,176 @@ export type ReadCadQueueResponses = {
 };
 
 export type ReadCadQueueResponse = ReadCadQueueResponses[keyof ReadCadQueueResponses];
+
+export type ListCadProjectRemarksData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/remarks';
+};
+
+export type ListCadProjectRemarksErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadProjectRemarksError = ListCadProjectRemarksErrors[keyof ListCadProjectRemarksErrors];
+
+export type ListCadProjectRemarksResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRemarkListRead;
+};
+
+export type ListCadProjectRemarksResponse = ListCadProjectRemarksResponses[keyof ListCadProjectRemarksResponses];
+
+export type ExportCadProjectRemarksData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/remarks.xlsx';
+};
+
+export type ExportCadProjectRemarksErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ExportCadProjectRemarksError = ExportCadProjectRemarksErrors[keyof ExportCadProjectRemarksErrors];
+
+export type ExportCadProjectRemarksResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type ExportCadProjectRemarksResponse = ExportCadProjectRemarksResponses[keyof ExportCadProjectRemarksResponses];
+
+export type ListCadRemarkAssigneesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/remarks/assignees';
+};
+
+export type ListCadRemarkAssigneesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadRemarkAssigneesError = ListCadRemarkAssigneesErrors[keyof ListCadRemarkAssigneesErrors];
+
+export type ListCadRemarkAssigneesResponses = {
+    /**
+     * Response List Cad Remark Assignees
+     *
+     * Successful Response
+     */
+    200: Array<CadRemarkAssigneeRead>;
+};
+
+export type ListCadRemarkAssigneesResponse = ListCadRemarkAssigneesResponses[keyof ListCadRemarkAssigneesResponses];
+
+export type ActOnCadRemarkData = {
+    body: CadRemarkActionWrite;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Remark Key
+         */
+        remark_key: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/actions';
+};
+
+export type ActOnCadRemarkErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ActOnCadRemarkError = ActOnCadRemarkErrors[keyof ActOnCadRemarkErrors];
+
+export type ActOnCadRemarkResponses = {
+    /**
+     * Successful Response
+     */
+    200: CadRemarkListItem;
+};
+
+export type ActOnCadRemarkResponse = ActOnCadRemarkResponses[keyof ActOnCadRemarkResponses];
+
+export type ListCadRemarkEventsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Remark Key
+         */
+        remark_key: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/events';
+};
+
+export type ListCadRemarkEventsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadRemarkEventsError = ListCadRemarkEventsErrors[keyof ListCadRemarkEventsErrors];
+
+export type ListCadRemarkEventsResponses = {
+    /**
+     * Response List Cad Remark Events
+     *
+     * Successful Response
+     */
+    200: Array<CadRemarkEventRead>;
+};
+
+export type ListCadRemarkEventsResponse = ListCadRemarkEventsResponses[keyof ListCadRemarkEventsResponses];
 
 export type ReadCadSheetRisersData = {
     body?: never;

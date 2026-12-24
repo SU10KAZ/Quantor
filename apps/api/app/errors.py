@@ -160,6 +160,9 @@ class ErrorCode(StrEnum):
     CAD_ENGINE_UNAVAILABLE = "CAD_ENGINE_UNAVAILABLE"
     CAD_RESULT_NOT_READY = "CAD_RESULT_NOT_READY"
     CAD_REMARKS_BINDING_MISMATCH = "CAD_REMARKS_BINDING_MISMATCH"
+    # Переписка по замечанию (ADR-0066): действие не подходит к состоянию, исполнитель не годится.
+    CAD_REMARK_TRANSITION_INVALID = "CAD_REMARK_TRANSITION_INVALID"
+    CAD_REMARK_ASSIGNEE_INVALID = "CAD_REMARK_ASSIGNEE_INVALID"
     # У выбранной страницы нет действующей калибровки листа (ADR-0018, ADR-0036 п. 4).
     CAD_CALIBRATION_REQUIRED = "CAD_CALIBRATION_REQUIRED"
     # Лист без калибровки, масштаб по размерным цепочкам движок не подтвердил (ADR-0045).
@@ -371,6 +374,8 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.CAD_ENGINE_UNAVAILABLE: "Движок CAD не установлен или не прошёл проверку",
     ErrorCode.CAD_RESULT_NOT_READY: "Результат преобразования в CAD ещё не готов",
     ErrorCode.CAD_REMARKS_BINDING_MISMATCH: "Замечания относятся к другому результату CAD",
+    ErrorCode.CAD_REMARK_TRANSITION_INVALID: "Действие не подходит к состоянию замечания",
+    ErrorCode.CAD_REMARK_ASSIGNEE_INVALID: "Этого пользователя нельзя назначить исполнителем",
     ErrorCode.CAD_CALIBRATION_REQUIRED: "Откалибруйте масштаб выбранных листов перед "
     "преобразованием в CAD",
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED: "Масштаб листа не подтверждён размерами чертежа — "
@@ -587,6 +592,8 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_ENGINE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.CAD_RESULT_NOT_READY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_REMARKS_BINDING_MISMATCH: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.CAD_REMARK_TRANSITION_INVALID: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_REMARK_ASSIGNEE_INVALID: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_CALIBRATION_REQUIRED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_OPEN_REMARKS: status.HTTP_409_CONFLICT,

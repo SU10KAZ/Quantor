@@ -188,21 +188,23 @@ def _view_rows(convert: Job | None, page_index: int) -> list[dict[str, Any]]:
     return []
 
 
-def _pipeline_of(
-    revision_id: uuid.UUID,
-    *,
-    jobs: list[Job],
-    calibrated: set[int],
-    sheet_rows: list[Any],
-    stamp_titles: dict[uuid.UUID, str],
-    passports: dict[int, Any],
-    zone_infos: dict[int, ZoneInfo],
-    approvals: set[_DecisionKey],
-    open_remarks: dict[_DecisionKey, int],
-    acceptances: set[_DecisionKey],
-    pinned: PinnedVersions | None,
-) -> CadPipelineRead:
-    """Сборка вида конвейера одной ревизии из уже прочитанных данных (без запросов)."""
+@dataclass(frozen=True, slots=True)
+class ShownRuns:
+    """Что сейчас показано по листам ревизии: прогоны, по которым читается состояние конвейера."""
+
+    # Показываемое `cad_pdf_convert` листа и самое новое из всех (любой статус).
+    converts: dict[int, Job]
+    newest: dict[int, Job]
+    # Самое новое задание вида под показываемым прогоном: лист -> тип -> вид.
+    children: dict[int, dict[JobType, dict[int, Job]]]
+    # Самое новое УСПЕШНОЕ cad_walls вида (по всем родителям).
+    walls_ok: dict[_ChildKey, Job]
+    # Листы, по которым было хоть одно задание.
+    pages: set[int]
+
+
+def shown_runs(jobs: Sequence[Job]) -> ShownRuns:
+    """Выбор показываемых заданий по заданиям одной ревизии (без запросов)."""
     # Самое новое задание листа (любой статус) и самое новое успешное с видами по этому листу.
     latest_any: dict[int, Job] = {}
     latest_ready: dict[int, Job] = {}
@@ -230,16 +232,67 @@ def _pipeline_of(
         page: latest_ready.get(page, job) for page, job in latest_any.items()
     }
 
+    by_page: dict[int, dict[JobType, dict[int, Job]]] = defaultdict(lambda: defaultdict(dict))
+    for (job_type, parent, page_index, view), job in latest_child.items():
+        convert = latest_convert.get(page_index)
+        if convert is not None and str(convert.id) == parent:
+            by_page[page_index][job_type][view] = job
+
+    return ShownRuns(
+        converts=latest_convert,
+        newest=latest_any,
+        children=by_page,
+        walls_ok=latest_walls_ok,
+        pages=job_pages,
+    )
+
+
+def shown_attempt(convert: Job) -> int | None:
+    """Попытка показываемого `cad_pdf_convert`: по ней читаются решения и замечания листа."""
+    attempt = cad_service.result_of(convert).get("attempt")
+    return attempt if type(attempt) is int else None
+
+
+def sheet_titles_by_page(
+    sheet_rows: Sequence[Any], stamp_titles: dict[uuid.UUID, str], passports: dict[int, Any]
+) -> dict[int, str | None]:
+    """Название листа: штамп -> паспорт -> подпись страницы."""
+    titles: dict[int, str | None] = {}
+    for sheet_row in sheet_rows:
+        passport = passports.get(sheet_row.page_index)
+        passport_title = (passport.title or "").strip() or None if passport else None
+        stamp_title = stamp_titles.get(sheet_row.id)
+        titles[sheet_row.page_index] = stamp_title or passport_title or sheet_row.page_label
+    return titles
+
+
+def _pipeline_of(
+    revision_id: uuid.UUID,
+    *,
+    jobs: list[Job],
+    calibrated: set[int],
+    sheet_rows: list[Any],
+    stamp_titles: dict[uuid.UUID, str],
+    passports: dict[int, Any],
+    zone_infos: dict[int, ZoneInfo],
+    approvals: set[_DecisionKey],
+    open_remarks: dict[_DecisionKey, int],
+    acceptances: set[_DecisionKey],
+    pinned: PinnedVersions | None,
+) -> CadPipelineRead:
+    """Сборка вида конвейера одной ревизии из уже прочитанных данных (без запросов)."""
+    runs = shown_runs(jobs)
+    latest_convert = runs.converts
+
     # Все листы ревизии: листы-планы (штамп или паспорт листа) входят в конвейер и без работы
     # (массовый запуск, ADR-0045). Название: штамп -> паспорт -> подпись страницы.
     labels: dict[int, str | None] = {row.page_index: row.page_label for row in sheet_rows}
-    titles_by_page: dict[int, str | None] = {}
+    titles_by_page = sheet_titles_by_page(sheet_rows, stamp_titles, passports)
     plan_pages: set[int] = set()
     for sheet_row in sheet_rows:
         passport = passports.get(sheet_row.page_index)
         passport_title = (passport.title or "").strip() or None if passport else None
         stamp_title = stamp_titles.get(sheet_row.id)
-        titles_by_page[sheet_row.page_index] = stamp_title or passport_title or sheet_row.page_label
         if is_plan_sheet(
             stamp_title=stamp_title,
             passport_kind=passport.sheet_kind if passport else None,
@@ -248,14 +301,8 @@ def _pipeline_of(
         ):
             plan_pages.add(sheet_row.page_index)
 
-    by_page: dict[int, dict[JobType, dict[int, Job]]] = defaultdict(lambda: defaultdict(dict))
-    for (job_type, parent, page_index, view), job in latest_child.items():
-        convert = latest_convert.get(page_index)
-        if convert is not None and str(convert.id) == parent:
-            by_page[page_index][job_type][view] = job
-
     titles: dict[int, tuple[int, CadSheetFloorTitle]] = {}
-    for (_kind, parent, page_index, view), job in latest_walls_ok.items():
+    for (_kind, parent, page_index, view), job in runs.walls_ok.items():
         convert = latest_convert.get(page_index)
         if convert is None or str(convert.id) != parent:
             continue
@@ -265,12 +312,12 @@ def _pipeline_of(
             titles[page_index] = (view, title)
 
     sheets: list[CadPipelineSheetRead] = []
-    for page_index in sorted(job_pages | calibrated | plan_pages):
+    for page_index in sorted(runs.pages | calibrated | plan_pages):
         convert = latest_convert.get(page_index)
-        newest = latest_any.get(page_index)
+        newest = runs.newest.get(page_index)
         update = newest if newest is not None and newest is not convert else None
-        convert_attempt = None if convert is None else cad_service.result_of(convert).get("attempt")
-        children = by_page.get(page_index, {})
+        convert_attempt = None if convert is None else shown_attempt(convert)
+        children = runs.children.get(page_index, {})
         zone_info = zone_infos.get(page_index)
         views: list[CadPipelineViewRead] = []
         for row in _view_rows(convert, page_index):
@@ -294,12 +341,12 @@ def _pipeline_of(
                     zones_count=0 if zone_info is None else zone_info.count,
                     zones_recreatable=zone_info is not None and zone_info.only_auto,
                     approved=convert is not None
-                    and type(convert_attempt) is int
+                    and convert_attempt is not None
                     and (convert.id, convert_attempt, page_index, view) in approvals,
                     open_remarks=open_remarks.get(
                         (convert.id, convert_attempt, page_index, view), 0
                     )
-                    if convert is not None and type(convert_attempt) is int
+                    if convert is not None and convert_attempt is not None
                     else 0,
                     routes=None if routes is None else stage_of(routes),
                     routes_accepted=routes is not None
@@ -326,6 +373,70 @@ def _pipeline_of(
     return CadPipelineRead(revision_id=revision_id, server_time=datetime.now(UTC), sheets=sheets)
 
 
+async def load_jobs(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    revision_ids: Sequence[uuid.UUID],
+) -> dict[str, list[Job]]:
+    """Задания конвейера ревизий одним запросом; ключ - идентификатор ревизии строкой."""
+    jobs_by_revision: dict[str, list[Job]] = defaultdict(list)
+    jobs = await session.scalars(
+        select(Job).where(
+            Job.workspace_id == workspace_id,
+            Job.project_id == project_id,
+            Job.job_type.in_(_PIPELINE_TYPES),
+            Job.payload["revision_id"].astext.in_(
+                [str(revision_id) for revision_id in revision_ids]
+            ),
+        )
+    )
+    for job in jobs:
+        raw = job.payload.get("revision_id")
+        if isinstance(raw, str):
+            jobs_by_revision[raw].append(job)
+    return jobs_by_revision
+
+
+@dataclass(frozen=True, slots=True)
+class SheetData:
+    """Листы ревизий и то, из чего складываются их названия."""
+
+    rows: dict[uuid.UUID, list[Any]]
+    stamp_titles: dict[uuid.UUID, str]
+    passports: dict[uuid.UUID, dict[int, Any]]
+
+
+async def load_sheets(session: AsyncSession, *, revision_ids: Sequence[uuid.UUID]) -> SheetData:
+    """Листы, названия из штампа и паспорта ревизий; число запросов от их числа не зависит."""
+    sheet_rows_by_revision: dict[uuid.UUID, list[Any]] = defaultdict(list)
+    sheet_rows = await session.execute(
+        select(Sheet.id, Sheet.revision_id, Sheet.page_index, Sheet.page_label).where(
+            Sheet.revision_id.in_(revision_ids)
+        )
+    )
+    for sheet_row in sheet_rows.all():
+        sheet_rows_by_revision[sheet_row.revision_id].append(sheet_row)
+    stamp_titles = await documents_service.sheet_titles(
+        session,
+        sheet_ids=[row.id for rows in sheet_rows_by_revision.values() for row in rows],
+    )
+
+    passports_by_revision: dict[uuid.UUID, dict[int, Any]] = defaultdict(dict)
+    passport_rows = await session.execute(
+        select(
+            SheetPassport.revision_id,
+            SheetPassport.page_index,
+            SheetPassport.sheet_kind,
+            SheetPassport.title,
+        ).where(SheetPassport.revision_id.in_(revision_ids), SheetPassport.status != "rejected")
+    )
+    for passport_row in passport_rows.all():
+        passports_by_revision[passport_row.revision_id][passport_row.page_index] = passport_row
+    return SheetData(sheet_rows_by_revision, stamp_titles, passports_by_revision)
+
+
 async def build_pipelines(
     session: AsyncSession,
     *,
@@ -343,19 +454,9 @@ async def build_pipelines(
     wanted = list(dict.fromkeys(revision_ids))
     if not wanted:
         return {}
-    jobs_by_revision: dict[str, list[Job]] = defaultdict(list)
-    jobs = await session.scalars(
-        select(Job).where(
-            Job.workspace_id == workspace_id,
-            Job.project_id == project_id,
-            Job.job_type.in_(_PIPELINE_TYPES),
-            Job.payload["revision_id"].astext.in_([str(revision_id) for revision_id in wanted]),
-        )
+    jobs_by_revision = await load_jobs(
+        session, workspace_id=workspace_id, project_id=project_id, revision_ids=wanted
     )
-    for job in jobs:
-        raw = job.payload.get("revision_id")
-        if isinstance(raw, str):
-            jobs_by_revision[raw].append(job)
 
     calibrated_by_revision: dict[uuid.UUID, set[int]] = defaultdict(set)
     calibrated_rows = await session.execute(
@@ -369,30 +470,7 @@ async def build_pipelines(
     for revision_id, page_index in calibrated_rows.tuples():
         calibrated_by_revision[revision_id].add(page_index)
 
-    sheet_rows_by_revision: dict[uuid.UUID, list[Any]] = defaultdict(list)
-    sheet_rows = await session.execute(
-        select(Sheet.id, Sheet.revision_id, Sheet.page_index, Sheet.page_label).where(
-            Sheet.revision_id.in_(wanted)
-        )
-    )
-    for sheet_row in sheet_rows.all():
-        sheet_rows_by_revision[sheet_row.revision_id].append(sheet_row)
-    stamp_titles = await documents_service.sheet_titles(
-        session,
-        sheet_ids=[row.id for rows in sheet_rows_by_revision.values() for row in rows],
-    )
-
-    passports_by_revision: dict[uuid.UUID, dict[int, Any]] = defaultdict(dict)
-    passport_rows = await session.execute(
-        select(
-            SheetPassport.revision_id,
-            SheetPassport.page_index,
-            SheetPassport.sheet_kind,
-            SheetPassport.title,
-        ).where(SheetPassport.revision_id.in_(wanted), SheetPassport.status != "rejected")
-    )
-    for passport_row in passport_rows.all():
-        passports_by_revision[passport_row.revision_id][passport_row.page_index] = passport_row
+    sheet_data = await load_sheets(session, revision_ids=wanted)
 
     zone_infos_by_revision: dict[uuid.UUID, dict[int, ZoneInfo]] = defaultdict(dict)
     zone_rows = await session.execute(
@@ -457,9 +535,9 @@ async def build_pipelines(
             revision_id,
             jobs=jobs_by_revision.get(str(revision_id), []),
             calibrated=calibrated_by_revision.get(revision_id, set()),
-            sheet_rows=sheet_rows_by_revision.get(revision_id, []),
-            stamp_titles=stamp_titles,
-            passports=passports_by_revision.get(revision_id, {}),
+            sheet_rows=sheet_data.rows.get(revision_id, []),
+            stamp_titles=sheet_data.stamp_titles,
+            passports=sheet_data.passports.get(revision_id, {}),
             zone_infos=zone_infos_by_revision.get(revision_id, {}),
             approvals=approvals,
             open_remarks=open_remarks,

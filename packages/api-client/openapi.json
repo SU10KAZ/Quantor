@@ -15319,6 +15319,165 @@
         "title": "CadQueueRead",
         "type": "object"
       },
+      "CadRemarkActionWrite": {
+        "additionalProperties": false,
+        "description": "Действие над замечанием; автора берёт сервер из сеанса.\n\n`comment` требует `text`. `assign` требует поле `assignee_id` (`null` - снять исполнителя) и\nне принимает `text`. Остальные действия принимают необязательный `text`.",
+        "properties": {
+          "action": {
+            "enum": [
+              "comment",
+              "assign",
+              "fixed",
+              "returned",
+              "close",
+              "reopen"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "CadRemarkActionWrite",
+        "type": "object"
+      },
+      "CadRemarkAssigneeRead": {
+        "description": "Кого можно назначить исполнителем. E-mail не отдаётся.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CadRemarkAssigneeRead",
+        "type": "object"
+      },
+      "CadRemarkCounts": {
+        "description": "`open`, `fixed`, `closed` не пересекаются и вместе дают весь список.",
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "fixed": {
+            "title": "Fixed",
+            "type": "integer"
+          },
+          "mine_open": {
+            "title": "Mine Open",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "fixed",
+          "closed",
+          "mine_open"
+        ],
+        "title": "CadRemarkCounts",
+        "type": "object"
+      },
+      "CadRemarkEventRead": {
+        "properties": {
+          "author_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_name": {
+            "title": "Author Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "comment",
+              "assigned",
+              "fixed",
+              "returned",
+              "closed",
+              "reopened"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "author_id",
+          "author_name",
+          "created_at"
+        ],
+        "title": "CadRemarkEventRead",
+        "type": "object"
+      },
       "CadRemarkFileItem": {
         "description": "Замечание в файле обмена; лишние поля игнорируются, как у разбора файла в интерфейсе.",
         "properties": {
@@ -15405,6 +15564,206 @@
           "updated_at"
         ],
         "title": "CadRemarkFileItem",
+        "type": "object"
+      },
+      "CadRemarkListItem": {
+        "description": "Действующая строка замечания и его нить.",
+        "properties": {
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadRemarkAssigneeRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "bbox_pt": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bbox Pt",
+            "type": "array"
+          },
+          "carried": {
+            "title": "Carried",
+            "type": "boolean"
+          },
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "comments_count": {
+            "title": "Comments Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "fixed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed At"
+          },
+          "fixed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed By Name"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "remark_key": {
+            "title": "Remark Key",
+            "type": "string"
+          },
+          "reviewer": {
+            "title": "Reviewer",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sheet_label": {
+            "title": "Sheet Label",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "missing_wall",
+              "false_wall",
+              "missing_door",
+              "door_geometry",
+              "missing_gate",
+              "missing_glazing",
+              "monolith",
+              "room_boundary",
+              "wrong_class",
+              "route",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision_id",
+          "document",
+          "page_index",
+          "view",
+          "job_id",
+          "attempt",
+          "sheet_label",
+          "remark_key",
+          "type",
+          "comment",
+          "reviewer",
+          "status",
+          "bbox_pt",
+          "created_at",
+          "updated_at",
+          "carried",
+          "assignee",
+          "fixed_at",
+          "fixed_by_name",
+          "comments_count",
+          "last_event_at"
+        ],
+        "title": "CadRemarkListItem",
+        "type": "object"
+      },
+      "CadRemarkListRead": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CadRemarkCounts"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CadRemarkListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "counts"
+        ],
+        "title": "CadRemarkListRead",
         "type": "object"
       },
       "CadRemarkRead": {
@@ -57874,6 +58233,282 @@
         "summary": "Очередь CAD проекта: выполняется, ждёт, недавно завершено",
         "tags": [
           "cad-queue"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks": {
+      "get": {
+        "operationId": "list_cad_project_remarks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRemarkListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Замечания CAD по всему проекту: действующие строки, исполнители и счётчики",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks.xlsx": {
+      "get": {
+        "operationId": "export_cad_project_remarks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Excel со списком замечаний CAD проекта",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/assignees": {
+      "get": {
+        "operationId": "list_cad_remark_assignees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadRemarkAssigneeRead"
+                  },
+                  "title": "Response List Cad Remark Assignees",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Кого можно назначить исполнителем замечания",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/actions": {
+      "post": {
+        "operationId": "act_on_cad_remark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remark_key",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Remark Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadRemarkActionWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRemarkListItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ответить, назначить, отметить исправленным, вернуть, закрыть или открыть замечание",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/events": {
+      "get": {
+        "operationId": "list_cad_remark_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remark_key",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Remark Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadRemarkEventRead"
+                  },
+                  "title": "Response List Cad Remark Events",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "История замечания: ответы и смены состояния",
+        "tags": [
+          "cad-qa"
         ]
       }
     },
