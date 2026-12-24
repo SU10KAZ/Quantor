@@ -27,6 +27,8 @@ const engineReasons = new Map<string, [ReviewPriority, string]>([
   ['pit_or_opening', [3, 'Приямок или отверстие']],
   ['opening_unconfirmed', [3, 'Знак проёма без подтверждения · вырез не сделан']],
   ['underlay_edge', [4, 'Край плиты взят с подложки']],
+  ['slab_unconfirmed', [1, 'Плита не подтверждена · в объём не вошла']],
+  ['slab_edge_gap', [1, 'Просвет в крае плиты · сверьте с чертежом']],
   ['key_plan', [4, 'Контур на компоновочной схеме']],
   ['capital_frame_not_found', [2, 'Капитель: рамка не найдена']],
   ['capital_dimension_mismatch', [2, 'Капитель: размер не сошёлся с рамкой']],

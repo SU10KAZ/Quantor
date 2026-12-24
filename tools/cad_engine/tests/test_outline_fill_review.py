@@ -324,6 +324,8 @@ def test_subpixel_arc_at_cut_edge_is_not_ignored(offset: float) -> None:
         "opening_unconfirmed",
         "pit_or_opening",
         "underlay_edge",
+        "slab_unconfirmed",
+        "slab_edge_gap",
         "key_plan",
         "unhatched_strip",
     ],

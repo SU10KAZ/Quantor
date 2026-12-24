@@ -384,6 +384,8 @@ def _verticals(row: _Row, region: Polygon) -> tuple[BaseGeometry, BaseGeometry]:
                         "opening_unconfirmed",
                         "pit_or_opening",
                         "underlay_edge",
+                        "slab_unconfirmed",
+                        "slab_edge_gap",
                         "key_plan",
                     }
                 )
