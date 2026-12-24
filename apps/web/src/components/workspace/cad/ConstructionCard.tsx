@@ -15,7 +15,7 @@ import { draftOf, samePropsDraft, type IPropsDraft } from '@/lib/cad/constructio
 import { formatNumber } from '@/lib/cad/view-format';
 import { useWorkspaceStore } from '@/store/workspace';
 
-import { useCadDraft } from './cad-drafts';
+import { CARD_DRAFT, useCadDraft } from './cad-drafts';
 import { ConstructionComputed } from './ConstructionComputed';
 import { ConstructionPropsForm } from './ConstructionPropsForm';
 import type { IWorkspaceCadConstructionCard } from './types';
@@ -28,6 +28,8 @@ interface IConstructionCardProps extends IWorkspaceCadConstructionCard {
   /** «Править»; `null` или нет - кнопки нет (уже правка, нет права). */
   readonly onEdit?: (() => void) | null;
   readonly editBlocked?: boolean;
+  /** Роль может менять конструкции: без права «Принять» нет, остаётся значок «Принято». */
+  readonly canEdit?: boolean;
 }
 
 /** Где Esc имеет своё значение: поля ввода, окна и меню. Выбор конструкции он там не снимает. */
@@ -68,6 +70,7 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
   formOpen = false,
   onEdit = null,
   editBlocked = false,
+  canEdit = true,
 }) => {
   const stored = useMemo(() => draftOf(construction.props), [construction.props]);
   const [draft, setDraft] = useState<IPropsDraft>(stored);
@@ -81,9 +84,10 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
   // Отказ показываем у той кнопки, которую нажали: форма длинная, наверху его не видно.
   const [fromForm, setFromForm] = useState(false);
   const dirty = !samePropsDraft(draft, stored);
-  useCadDraft('параметры конструкции', dirty);
+  useCadDraft(CARD_DRAFT, dirty);
   const card = useRef<HTMLElement>(null);
   const params = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLElement>(null);
 
   // «Править» исчезает вместе с проверкой: фокус переходит в открывшуюся форму, а не теряется.
   const wasEditing = useRef(editing);
@@ -144,8 +148,12 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
                     '[role="tab"][aria-selected="true"]',
                   )
                 : null;
-            onClose();
-            next?.focus();
+            // При несохранённом сначала вопрос: фокус - после самого закрытия.
+            if (dirty) onClose(() => next?.focus());
+            else {
+              onClose();
+              next?.focus();
+            }
           }}
           className="press -mt-[var(--s-3)] -mr-[var(--s-3)] grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text"
         >
@@ -163,18 +171,20 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
         </button>
       </header>
 
-      <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
-        <Button
-          disabled={saving || dirty}
-          className="max-md:h-[44px]"
-          onClick={() => {
-            setFromForm(false);
-            onAccept(!construction.accepted);
-          }}
-        >
-          {construction.accepted ? 'Снять принятие' : 'Принять'}
-        </Button>
-        {dirty && (
+      <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)] empty:hidden">
+        {canEdit && (
+          <Button
+            disabled={saving || dirty}
+            className="max-md:h-[44px]"
+            onClick={() => {
+              setFromForm(false);
+              onAccept(!construction.accepted);
+            }}
+          >
+            {construction.accepted ? 'Снять принятие' : 'Принять'}
+          </Button>
+        )}
+        {canEdit && dirty && (
           <p className="text-xs text-muted">
             Чтобы принять конструкцию, сначала сохраните изменения.
           </p>
@@ -195,7 +205,10 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
       )}
       {editing && (
         <details className="group min-w-0" open={formOpen}>
-          <summary className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]">
+          <summary
+            ref={summary}
+            className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]"
+          >
             <svg
               aria-hidden="true"
               viewBox="0 0 24 24"
@@ -218,6 +231,10 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
               groupCount={groupCount}
               saving={saving}
               onSave={(props) => {
+                // «Сохранить» на время запроса недоступна и теряет фокус: он уходит на «Параметры».
+                // Enter в поле фокус не теряет - оттуда не уводим.
+                if (!document.activeElement?.matches('input, select, textarea'))
+                  summary.current?.focus();
                 setFromForm(true);
                 onSave(props);
               }}

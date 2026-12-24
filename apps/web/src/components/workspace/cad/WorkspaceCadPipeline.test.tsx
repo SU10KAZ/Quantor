@@ -15,8 +15,9 @@ vi.mock('./WorkspaceCadConvert', () => ({
     pageIndex: number;
     again?: boolean;
     currentJobId?: string | null;
+    canEdit?: boolean;
   }) => (
-    <div data-testid="convert-stub">
+    <div data-testid="convert-stub" data-can-edit={String(props.canEdit)}>
       {props.again ? `заново ${props.currentJobId ?? ''}` : `запуск листа ${props.pageIndex}`}
     </div>
   ),
@@ -37,7 +38,11 @@ const CONVERT: IWorkspaceCadConvert = {
 
 const mount = (
   pipeline: ReturnType<typeof pipelineOfSheet>,
-  extra: { openablePanels?: string[]; onOpenPanel?: (id: string) => void } = {},
+  extra: {
+    openablePanels?: string[];
+    onOpenPanel?: (id: string) => void;
+    canEdit?: boolean;
+  } = {},
 ) =>
   render(
     <QueryClientProvider
@@ -48,6 +53,7 @@ const mount = (
         convert={CONVERT}
         openablePanels={extra.openablePanels ?? ['mep', 'constructions']}
         onOpenPanel={extra.onOpenPanel ?? vi.fn()}
+        canEdit={extra.canEdit}
       />
     </QueryClientProvider>,
   );
@@ -342,5 +348,26 @@ describe('WorkspaceCadPipeline', () => {
       expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('CADв очереди');
       expect(screen.queryByTestId('pipeline-queue-position')).toBeNull();
     });
+  });
+});
+
+describe('WorkspaceCadPipeline: роль без права на правку', () => {
+  it('запусков зон и конструкций нет, переходы остаются, запуску CAD сказано «нельзя»', () => {
+    const empty = pipelineView({ zones: null, zones_count: 0 });
+    mount(pipelineOfSheet(pipelineSheet({ views: [empty] })), { canEdit: false });
+    expect(screen.queryByRole('button', { name: /Разметить зоны/ })).toBeNull();
+    expect(screen.queryByTestId('convert-stub')).toBeNull();
+  });
+
+  it('первый запуск CAD получает признак права, «заново» не предлагается', () => {
+    mount(pipelineOfSheet(pipelineSheet({ convert: null, views: [] })), { canEdit: false });
+    expect(screen.getByTestId('convert-stub')).toHaveAttribute('data-can-edit', 'false');
+  });
+
+  it('упавшие конструкции: «Повторить» нет, переход в раздел есть', () => {
+    const view = pipelineView({ walls: stage({ job_id: 'w1', status: 'failed' }) });
+    mount(pipelineOfSheet(pipelineSheet({ views: [view] })), { canEdit: false });
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Открыть Конструкции' })).toBeInTheDocument();
   });
 });

@@ -95,15 +95,26 @@ export const enterEdit = (
   };
 };
 
-export const leaveEdit = (
-  state: ICadModeState,
-  { tab = null, discard = false }: { tab?: string | null; discard?: boolean } = {},
-): ICadModeState => ({
+export const leaveEdit = (state: ICadModeState, tab: string | null = null): ICadModeState => ({
+  ...state,
   editing: false,
   tabs: { ...state.tabs, review: tab ?? state.tabs.review },
   formFor: null,
-  session: discard ? state.session + 1 : state.session,
 });
+
+/** Отказ от несохранённого: формы начинаются заново. */
+export const resetForms = (state: ICadModeState): ICadModeState => ({
+  ...state,
+  session: state.session + 1,
+});
+
+/** Уводит ли смена адреса с открытого листа: другая страница или другая ревизия. */
+export const leavesSheet = (
+  params: Pick<URLSearchParams, 'get'>,
+  changes: Readonly<Record<string, string | null>>,
+): boolean =>
+  (changes.page !== undefined && (changes.page ?? '1') !== (params.get('page') ?? '1')) ||
+  (changes.revision !== undefined && changes.revision !== params.get('revision'));
 
 /**
  * Есть ли на листе что править: зоны, конструкции или трассы. Страница-разрез без построенного вида
@@ -131,7 +142,7 @@ type SideWork = Pick<
 
 /** Почему сейчас нельзя закончить правку; `null` - можно. Формы проверяются отдельно, по черновикам. */
 export const leaveBlock = ({ zones, constructions, constructionCard }: SideWork): string | null => {
-  if (zones?.drawing) return 'Сначала закончите рисование зоны: Esc или «Свернуть».';
+  if (zones?.drawing) return 'Сначала закончите рисование зоны: „Закончить рисование“ или Esc.';
   if (zones?.shapeEdit)
     return zones.shapeEdit.mode === 'split'
       ? 'Сначала примените или отмените разрез зоны.'

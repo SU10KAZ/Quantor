@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildConstructionIndex, buildShapes } from '@/lib/cad/constructions';
 import { construction } from '@/lib/cad/constructions-fixtures';
 import { Camera } from '@/lib/viewer/camera';
+import { ToolController } from '@/lib/viewer/tool-controller';
 
 import { CadConstructionPicker } from './CadConstructionPicker';
 
@@ -21,7 +22,7 @@ const press = (target: Element, x: number, y: number, type: 'pointerDown' | 'poi
     pointerType: 'mouse',
   });
 
-const mount = (disabled = false) => {
+const mount = (disabled = false, tools: ToolController | null = null) => {
   const camera = new Camera();
   const onPick = vi.fn();
   const index = buildConstructionIndex(buildShapes([construction({ id: 'wall' })], FRAME, PAGE));
@@ -35,6 +36,7 @@ const mount = (disabled = false) => {
         index={index}
         onPick={onPick}
         disabled={disabled}
+        tools={tools}
       />
     </div>,
   );
@@ -89,4 +91,20 @@ describe('CadConstructionPicker: выбор щелчком', () => {
     camera.panBy(10, 10);
     expect(onPick).not.toHaveBeenCalled();
   });
+
+  it.each(['count', 'line', 'polyline', 'polygon'] as const)(
+    'инструмент обмера %s: щелчок ставит точку и выбор не трогает',
+    (mode) => {
+      const tools = new ToolController('select');
+      const { viewport, onPick } = mount(false, tools);
+      tools.send({ type: 'setMode', mode });
+      press(viewport, 800, 800, 'pointerDown');
+      press(viewport, 800, 800, 'pointerUp');
+      expect(onPick).not.toHaveBeenCalled();
+      tools.send({ type: 'setMode', mode: 'select' });
+      press(viewport, 300, 494, 'pointerDown');
+      press(viewport, 300, 494, 'pointerUp');
+      expect(onPick).toHaveBeenCalledWith('wall');
+    },
+  );
 });

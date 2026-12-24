@@ -46,6 +46,8 @@ import { useTheme } from '@/lib/theme';
 import type { Camera } from '@/lib/viewer/camera';
 import type { NormalizedBounds } from '@/lib/viewer/spatial-index';
 
+import { CARD_DRAFT, runUnguarded, type GuardDrafts } from './cad-drafts';
+
 import type {
   IWorkspaceCadConstructionCard,
   IWorkspaceCadConstructionPicker,
@@ -84,6 +86,8 @@ interface IInput {
   hiddenLayerNames?: ReadonlySet<string>;
   /** Привязка замечаний показанного вида: по ней считаются замечания для перестроения. */
   remarkBinding?: IRemarkBinding | null;
+  /** Страж несохранённого: смена выбора и закрытие карточки губят её черновик. */
+  guardDrafts?: GuardDrafts;
 }
 
 export interface IWorkspaceCadConstructionsState {
@@ -99,7 +103,9 @@ export interface IWorkspaceCadConstructionsState {
   /** Общий выбор плана и 3D: множество id и выбор из 3D (`null` - снять). */
   readonly selection: {
     readonly selectedIds: ReadonlySet<string>;
-    readonly onSelectConstruction: (id: string | null) => void;
+    readonly onSelectConstruction: (id: string | null, after?: () => void) => void;
+    /** Всё, что меняет 3D вместе с выбором, выполняется тем же действием: до ответа не меняется. */
+    readonly guardSelection: (next: string | null, action: () => void) => boolean;
   };
   /** Место конструкции на листе (доли листа); `null` - на плане её нет. */
   readonly boundsOf: (id: string) => NormalizedBounds | null;
@@ -130,6 +136,7 @@ export const useWorkspaceCadConstructions = ({
   hiddenCategories,
   hiddenLayerNames,
   remarkBinding = null,
+  guardDrafts = runUnguarded,
 }: IInput): IWorkspaceCadConstructionsState => {
   const theme = useTheme();
   const colors = useMemo(() => {
@@ -238,14 +245,26 @@ export const useWorkspaceCadConstructions = ({
     chosenId !== null && live.has(chosenId)
       ? (data?.constructions.find((item) => item.id === chosenId) ?? null)
       : null;
+  /** Действие, после которого карточка станет другой (`next`), сначала спрашивает про черновик. */
+  const guardSelection = (next: string | null, action: () => void): boolean => {
+    if (next !== chosenId) return guardDrafts(action, CARD_DRAFT);
+    action();
+    return true;
+  };
   /** Выбрать одну конструкцию или снять выбор; карточка скрытой панели была бы не видна. */
-  const choose = (id: string | null) => {
+  const select = (id: string | null) => {
     setCardError(null);
     setGroupKey(null);
     setChosenId(id);
     setSelected(id === null ? NO_IDS : new Set([id]));
     const panels = useWorkspaceStore.getState();
     if (id !== null && panels.rightCollapsed) panels.toggleRight();
+  };
+  const choose = (id: string | null, after?: () => void) => {
+    guardSelection(id, () => {
+      select(id);
+      after?.();
+    });
   };
   const failure = (setError: (text: string) => void) => (error: unknown) =>
     setError(cadErrorText(error));
@@ -259,7 +278,7 @@ export const useWorkspaceCadConstructions = ({
           saving: saveProps.isPending || bulkProps.isPending,
           error: cardError,
           suspended: blocked,
-          onClose: () => choose(null),
+          onClose: (after) => choose(null, after),
           onSave: (props: CadConstructionProps) => {
             setCardError(null);
             saveProps.mutate({ key: construction.id, props }, { onError: failure(setCardError) });
@@ -365,14 +384,16 @@ export const useWorkspaceCadConstructions = ({
         },
         activeGroup: groupKey,
         onSelectGroup: (key, ids) => {
-          setChosenId(null);
-          if (key === groupKey || ids.length === 0) {
-            setGroupKey(null);
-            setSelected(NO_IDS);
-            return;
-          }
-          setGroupKey(key);
-          setSelected(new Set(ids));
+          guardSelection(null, () => {
+            setChosenId(null);
+            if (key === groupKey || ids.length === 0) {
+              setGroupKey(null);
+              setSelected(NO_IDS);
+              return;
+            }
+            setGroupKey(key);
+            setSelected(new Set(ids));
+          });
         },
         vor: vor.side,
       }
@@ -384,7 +405,7 @@ export const useWorkspaceCadConstructions = ({
     paintData,
     picker,
     card,
-    selection: { selectedIds: selected, onSelectConstruction: choose },
+    selection: { selectedIds: selected, onSelectConstruction: choose, guardSelection },
     boundsOf: (id) => shapes.find((shape) => shape.id === id)?.bounds ?? null,
   };
 };
