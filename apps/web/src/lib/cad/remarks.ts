@@ -55,6 +55,23 @@ export const REMARK_STATUS_LABELS: Readonly<Record<RemarkStatus, string>> = {
   resolved: 'Проверено: исправлено',
 };
 
+/** Состояние замечания для показа (ADR-0066): «Исправлено» - отметка у открытого, а не статус. */
+export type RemarkState = 'open' | 'fixed' | 'closed';
+
+export const REMARK_STATE_LABELS: Readonly<Record<RemarkState, string>> = {
+  open: 'Открыто',
+  fixed: 'Исправлено, сверьте',
+  closed: 'Закрыто',
+};
+
+export const remarkState = (remark: {
+  readonly status: RemarkStatus;
+  readonly fixed_at: string | null;
+}): RemarkState => {
+  if (remark.status === 'resolved') return 'closed';
+  return remark.fixed_at === null ? 'open' : 'fixed';
+};
+
 const TYPE_VALUES = REMARK_TYPES.map((item) => item.value) as [RemarkType, ...RemarkType[]];
 
 export const remarkTypeLabel = (type: RemarkType): string =>

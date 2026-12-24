@@ -109,6 +109,8 @@ interface IUseWorkspaceCadInput {
   tenderParam?: string | null;
   /** Режим из адреса: `3d` открывает 3D этажа, `plan` - план; приоритетнее сохранённого выбора. */
   modeParam?: string | null;
+  /** `?remark=`: замечание из общего списка, к участку которого подвести план. */
+  remarkParam?: string | null;
   /** Изменить адрес рабочей области: `null` убирает параметр. */
   navigate: (changes: Record<string, string | null>) => void;
 }
@@ -189,6 +191,7 @@ export const useWorkspaceCad = ({
   viewParam,
   tenderParam = null,
   modeParam = null,
+  remarkParam = null,
   navigate,
 }: IUseWorkspaceCadInput): IWorkspaceCad => {
   const theme = useTheme();
@@ -365,7 +368,18 @@ export const useWorkspaceCad = ({
   );
   // Конструкции всегда относятся к виду листа, даже когда выбраны трассы.
   const wallsBinding = useMemo(() => remarkBindingOf(params, diagnostics), [params, diagnostics]);
-  const viewRemarks = useWorkspaceCadRemarks({ binding, pageSize, camera, viewportSize, active });
+  const viewRemarks = useWorkspaceCadRemarks({
+    binding,
+    pageSize,
+    camera,
+    viewportSize,
+    active,
+    focusKey: remarkParam,
+    // 3D на весь экран закрывает план: участок не было бы видно.
+    onFocus: () => {
+      if (canvasMode === '3d') setView3d(false);
+    },
+  });
 
   // Открытые замечания показанного вида; пока список не прочитан - `null`, и решения заблокированы.
   const remarkStore = viewRemarks.remarks?.store ?? null;

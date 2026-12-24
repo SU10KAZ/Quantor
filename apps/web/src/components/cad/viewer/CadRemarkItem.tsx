@@ -1,10 +1,14 @@
 'use client';
 
-import { useState, type FC } from 'react';
+import type { CadRemarkListItem } from '@quantor/api-client';
+import { useEffect, useRef, useState, type FC } from 'react';
 
+import { RemarkStateTag } from '@/components/remarks/RemarkStateTag';
+import { RemarkThread } from '@/components/remarks/RemarkThread';
 import { Button, cx } from '@/components/ui';
 import {
   REMARK_STATUS_LABELS,
+  remarkState,
   remarkTypeLabel,
   type IRemark,
   type RemarkStatus,
@@ -13,6 +17,9 @@ import {
 interface ICadRemarkItemProps {
   number: number;
   remark: IRemark;
+  projectId: string;
+  /** Исполнитель, отметка и ответы из общего списка; `null` - строки в нём нет. */
+  thread: CadRemarkListItem | null;
   active: boolean;
   onActivate: () => void;
   onStatusChange: (status: RemarkStatus) => void;
@@ -21,10 +28,12 @@ interface ICadRemarkItemProps {
   onDelete: () => void;
 }
 
-/** Строка списка замечаний: номер, тип, комментарий, статус, «К участку», удаление с подтверждением. */
+/** Строка списка замечаний: номер, тип, комментарий, статус, ответы, «К участку», удаление. */
 export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
   number,
   remark,
+  projectId,
+  thread,
   active,
   onActivate,
   onStatusChange,
@@ -32,10 +41,18 @@ export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
   onDelete,
 }) => {
   const [confirming, setConfirming] = useState(false);
+  const [open, setOpen] = useState(false);
   const resolved = remark.status === 'resolved';
+  const row = useRef<HTMLLIElement>(null);
+
+  // Выбранное извне (ссылка из общего списка) должно быть видно в прокрутке панели.
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [active]);
 
   return (
     <li
+      ref={row}
       data-testid="remark-item"
       data-status={remark.status}
       aria-current={active ? 'true' : undefined}
@@ -72,6 +89,25 @@ export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
           )}
         </button>
       </div>
+
+      {thread && (
+        <div className="flex flex-wrap items-center gap-x-[var(--s-4)] gap-y-[var(--s-2)] text-xs text-muted">
+          {remarkState(thread) === 'fixed' && <RemarkStateTag state="fixed" />}
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {thread.assignee?.name ?? 'Без исполнителя'}
+          </span>
+          <Button
+            compact
+            aria-expanded={open}
+            aria-label={`Ответы к замечанию ${number}: ${thread.comments_count}`}
+            onClick={() => setOpen((value) => !value)}
+            className="max-md:h-[44px]"
+          >
+            Ответы: {thread.comments_count}
+          </Button>
+        </div>
+      )}
+      {thread && open && <RemarkThread projectId={projectId} item={thread} />}
 
       <div className="flex flex-wrap items-center gap-[var(--s-3)]">
         <label className="flex min-h-[44px] cursor-pointer items-center gap-[var(--s-3)] text-xs">

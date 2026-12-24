@@ -25,6 +25,7 @@ import { CAD_FEATURE } from '@/lib/cad/access';
 import { cadActivityByDocument } from '@/lib/cad/document-activity';
 import { cadSummaryByDocument } from '@/lib/cad/document-progress';
 import { useCadQueue, useCadSummary } from '@/lib/cad/queue-queries';
+import { useCadProjectRemarks } from '@/lib/cad/remark-thread-queries';
 import { splitDocumentGroups, type DocumentScope } from '@/lib/documentSections';
 import { errorMessage, extractCode } from '@/lib/errors';
 import { projectStatus } from '@/lib/format';
@@ -107,6 +108,7 @@ const ProjectPage = ({ params }: IPageProps) => {
   const cadOn = features[CAD_FEATURE] === true;
   const cadQueue = useCadQueue(projectId, cadOn);
   const cadSummary = useCadSummary(projectId, cadOn);
+  const remarkCounts = useCadProjectRemarks(projectId, cadOn).data?.counts;
   const activityByDocument = useMemo(
     () => cadActivityByDocument(cadQueue.data?.items),
     [cadQueue.data?.items],
@@ -167,7 +169,11 @@ const ProjectPage = ({ params }: IPageProps) => {
       />
 
       {/* Разделы проекта - шагами по порядку, а не рядом кнопок в шапке. */}
-      <ProjectSteps projectId={projectId} current={['documents']} />
+      <ProjectSteps
+        projectId={projectId}
+        current={['documents']}
+        openRemarks={remarkCounts ? remarkCounts.open + remarkCounts.fixed : 0}
+      />
 
       <main className="min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)] md:py-[var(--s-7)] lg:min-h-0 lg:overflow-hidden">
         {/* Страница в высоту экрана от lg, каждая колонка листается сама.

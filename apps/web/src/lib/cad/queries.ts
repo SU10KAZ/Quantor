@@ -21,7 +21,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type QueryClient,
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
@@ -32,6 +31,7 @@ import { unwrap } from '@/lib/queries';
 import { cadPipelineKey } from './pipeline-queries';
 
 import { emptyEventLog, isEventLogComplete, mergeEvents, type ICadEventLog } from './events';
+import { cadJobRemarksKey, invalidateCadRemarks } from './remark-cache';
 import { sortRemarks, type IRemarkBinding } from './remarks';
 
 /**
@@ -53,12 +53,7 @@ export const cadKeys = {
     ['cad', projectId, revisionId, 'job', jobId, 'events', attempt] as const,
   remarks: (binding: IRemarkBinding) =>
     [
-      'cad',
-      binding.projectId,
-      binding.revisionId,
-      'job',
-      binding.jobId,
-      'remarks',
+      ...cadJobRemarksKey(binding.projectId, binding.revisionId, binding.jobId),
       binding.attempt,
       binding.pageIndex,
       binding.view,
@@ -308,13 +303,6 @@ interface ISaveCadRemarkInput {
   readonly body: CadRemarkWrite;
 }
 
-/** Список замечаний и конвейер: число открытых замечаний меняет готовность листа. */
-const settleRemarks = (client: QueryClient, binding: IRemarkBinding): Promise<unknown> =>
-  Promise.all([
-    client.invalidateQueries({ queryKey: cadKeys.remarks(binding) }),
-    client.invalidateQueries({ queryKey: cadPipelineKey(binding.projectId, binding.revisionId) }),
-  ]);
-
 /** Создание или изменение замечания: один запрос, повтор того же `id` обновляет. */
 export const useSaveCadRemark = (
   binding: IRemarkBinding,
@@ -337,7 +325,7 @@ export const useSaveCadRemark = (
       );
     },
     // Список сверяется с сервером и после отказа: правка могла пройти или не дойти.
-    onSettled: () => settleRemarks(client, binding),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };
 
@@ -360,7 +348,7 @@ export const useDeleteCadRemark = (
         current.filter((item) => item.id !== id),
       );
     },
-    onSettled: () => settleRemarks(client, binding),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };
 
@@ -378,6 +366,6 @@ export const useImportCadRemarks = (
           body: file,
         }),
       ),
-    onSettled: () => settleRemarks(client, binding),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };

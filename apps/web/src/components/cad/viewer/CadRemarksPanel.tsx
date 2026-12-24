@@ -1,8 +1,10 @@
 'use client';
 
-import type { FC } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, type FC } from 'react';
 
 import { Button, InspectorSection, cx } from '@/components/ui';
+import { cadErrorText } from '@/lib/cad/errors';
 import {
   cameraForBbox,
   remarksCounter,
@@ -10,6 +12,8 @@ import {
   type IPageSizePt,
   type IRemarkBinding,
 } from '@/lib/cad/remarks';
+import { cadProjectRemarksKey } from '@/lib/cad/remark-cache';
+import { useCadProjectRemarks } from '@/lib/cad/remark-thread-queries';
 import type { CameraState, Viewport } from '@/lib/viewer/camera';
 
 import { CadRemarkEditor } from './CadRemarkEditor';
@@ -59,6 +63,34 @@ export const CadRemarksPanel: FC<ICadRemarksPanelProps> = ({
   onMarksVisibleChange,
 }) => {
   const { remarks } = store;
+  // Нити замечаний - из общего списка проекта: один запрос на панель, а не на замечание.
+  const project = useCadProjectRemarks(binding.projectId);
+  // Лист пересчитан, пока панель открыта: замечания перенесены на новое задание, а список помнит
+  // прежнее - без перечитывания переписка пропала бы.
+  const client = useQueryClient();
+  const place = `${binding.revisionId}:${binding.pageIndex}:${binding.view}`;
+  const run = `${binding.jobId}:${binding.attempt}`;
+  const seen = useRef({ place, run });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { place, run };
+    // Другой лист или вид - не пересчёт: список проекта у них общий.
+    if (before.place !== place || before.run === run) return;
+    void client.invalidateQueries({ queryKey: cadProjectRemarksKey(binding.projectId) });
+  }, [place, run, client, binding.projectId]);
+  // Только строка показанного прогона: действие по нити не должно менять замечание другого.
+  const threads = new Map(
+    (project.data?.items ?? [])
+      .filter(
+        (item) =>
+          item.revision_id === binding.revisionId &&
+          item.job_id === binding.jobId &&
+          item.attempt === binding.attempt &&
+          item.page_index === binding.pageIndex &&
+          item.view === binding.view,
+      )
+      .map((item) => [item.remark_key, item]),
+  );
 
   return (
     <InspectorSection
@@ -119,6 +151,18 @@ export const CadRemarksPanel: FC<ICadRemarksPanelProps> = ({
           )}
         </div>
 
+        {project.isError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-[var(--s-3)] text-xs text-danger"
+          >
+            <span>Не удалось загрузить переписку. {cadErrorText(project.error)}</span>
+            <Button compact onClick={() => void project.refetch()} className="max-md:h-[44px]">
+              Повторить
+            </Button>
+          </div>
+        )}
+
         {draft && (
           <CadRemarkEditor
             number={remarks.length + 1}
@@ -146,6 +190,8 @@ export const CadRemarksPanel: FC<ICadRemarksPanelProps> = ({
                 key={remark.id}
                 number={index + 1}
                 remark={remark}
+                projectId={binding.projectId}
+                thread={threads.get(remark.id) ?? null}
                 active={remark.id === activeId}
                 onActivate={() => onActivate(remark.id === activeId ? null : remark.id)}
                 onStatusChange={(status) => store.update(remark.id, { status })}

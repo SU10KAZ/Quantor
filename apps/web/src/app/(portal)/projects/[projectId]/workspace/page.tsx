@@ -654,6 +654,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     viewParam: cadSelection.view,
     tenderParam: searchParams.get('tender'),
     modeParam: searchParams.get('mode'),
+    remarkParam: searchParams.get('remark'),
     navigate: setQuery,
   });
 

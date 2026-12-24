@@ -28,6 +28,8 @@ export interface IWorkspaceCadTarget {
    * лежит в «Трассах», ручная разметка - в «Зонах». Нет - панель выберет сама.
    */
   readonly side?: string | null;
+  /** Ключ замечания: лист сделает его активным и подведёт план к участку. */
+  readonly remark?: string | null;
   readonly mode?: 'plan' | '3d';
   readonly control?: Omit<ReadCadFloorCheckData['query'], 'revision_id'> & { view: string };
 }
@@ -43,8 +45,12 @@ export const workspaceCadHref = (projectId: string, target: IWorkspaceCadTarget)
   if (target.revision && target.job) {
     params.set('job', target.job);
     if (target.view !== null) params.set('view', String(target.view));
+  } else if (target.revision && target.remark && target.view !== null) {
+    // Замечание без задания (закрытое): вид всё равно назван, иначе открылся бы первый.
+    params.set('view', String(target.view));
   }
   if (target.side) params.set('side', target.side);
+  if (target.remark) params.set('remark', target.remark);
   if (target.mode) params.set('mode', target.mode);
   if (target.control && target.revision) {
     const { grid, floor, view, inputs_sha256, direction } = target.control;
