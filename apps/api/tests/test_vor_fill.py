@@ -15,16 +15,20 @@ from typing import Any, cast
 import pytest
 from httpx import AsyncClient
 from openpyxl import Workbook, load_workbook
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1 import cad_vor_fill
+from app.contracts.cad_building3d import CadBuilding3dServiceSheetRead
 from app.contracts.cad_constructions import CadConstructionGroupRead, CadOpeningRead
 from app.contracts.cad_finishes import CadFinishLayerRead, CadFinishZoneRead, FinishSurface
 from app.contracts.cad_finishes import CadFinishWallsBreakdownRead as Breakdown
 from app.contracts.cad_vor import CadVorItemRead, CadVorLinkRead, CadVorSheetColumnsRead
 from app.contracts.cad_zones import CadZoneKind
 from app.contracts.vor_fill import VorObjectRead
+from app.models import Document
+from app.services import cad_building3d_assembly, cad_vor, vor_fill, vor_fill_export
 from app.services import cad_constructions as calc
-from app.services import cad_vor, vor_fill, vor_fill_export
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
 from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
@@ -693,6 +697,69 @@ async def test_fill_api_end_to_end(
         # Оригинал в хранилище не менялся.
         original = load_workbook(BytesIO(workbook_bytes({"Расчет": rows})))["Расчет"]
         assert original.max_column == 4
+
+
+def test_repeated_typical_sheet_keeps_floors_that_cannot_be_checked() -> None:
+    """Отметок у этажей нет - повторяется один этаж, остальные этажи типового листа считаются."""
+    walls = document([])
+    many = cad_vor_fill._Floors(16, "типовой лист: этажи 2-17, ×16")
+    left = cad_vor_fill._without_repeated_floor(walls, many)
+    assert left.count == 15 and "сложено ×15" in (left.note or "")
+    assert cad_vor_fill._without_repeated_floor(walls, cad_vor_fill._Floors(1, None)).count == 0
+
+
+async def test_removed_document_and_repeated_plan_do_not_enter_volumes(
+    build_api: Callable[..., AsyncClient],
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """«Убрать из расчёта» меняет цифру; повторный план этажа не складывается второй раз."""
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, *_ = await _ready_sheet(api, db_session, fake_storage, settings)
+        fill = f"/api/v1/projects/{project_id}/vor/fill"
+        building_url = f"/api/v1/projects/{project_id}/cad/building3d"
+        assert (await api.get(fill)).json()["objects"]
+        floor = (await api.get(building_url)).json()["floors"][0]
+
+        real = cad_building3d_assembly.build_building3d
+
+        async def with_duplicate(*args: Any, **kwargs: Any) -> Any:
+            built = await real(*args, **kwargs)
+            repeated = CadBuilding3dServiceSheetRead.model_validate(
+                {
+                    **{k: floor[k] for k in ("job_id", "revision_id", "page_index", "view")},
+                    "document_id": floor["document_id"],
+                    "label": floor["label"],
+                    "reason": "superseded",
+                    "message": "дубль плана",
+                }
+            )
+            return built.model_copy(update={"service_sheets": [repeated]})
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cad_building3d_assembly, "build_building3d", with_duplicate)
+            body = (await api.get(fill)).json()
+        assert body["objects"] == [] and body["skipped_sheets"] == ["дубль плана"]
+        assert any("повторных планов этажа - 1" in w for w in body["warnings"])
+
+        await db_session.execute(
+            update(Document)
+            .where(Document.project_id == uuid.UUID(project_id))
+            .values(include_in_calc_override=False)
+        )
+        await db_session.commit()
+        body = (await api.get(fill)).json()
+        assert body["objects"] == []
+        assert len(body["skipped_sheets"]) == 1
+        assert body["skipped_sheets"][0].endswith("документ убран из расчёта")
+        assert any("листов документов вне расчёта - 1" in w for w in body["warnings"])
+        building = (await api.get(building_url)).json()
+        assert building["floors"] == []
+        assert [s["reason"] for s in building["service_sheets"]] == ["not_in_calc"]
 
 
 async def test_fill_routes_are_closed_without_flag(

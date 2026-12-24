@@ -67,6 +67,9 @@ export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
           {remark.comment && (
             <span className="block text-xs whitespace-pre-wrap text-muted">{remark.comment}</span>
           )}
+          {remark.carried && !resolved && (
+            <span className="block text-xs text-muted">С прежнего прогона - сверьте участок</span>
+          )}
         </button>
       </div>
 

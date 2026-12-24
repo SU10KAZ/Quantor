@@ -19,6 +19,9 @@
 переносится, только когда DXF новых трасс совпал с принятым (отпечаток геометрии, а если его нет у
 старого итога, - sha256 файла целиком). Иначе трассы ждут человека.
 
+Открытые замечания человека переходят на новый прогон всегда, при любой геометрии, и пока они
+открыты, вид не одобряется: исправлен ли участок, решает человек.
+
 Всё идемпотентно: любая запись на новом ключе (и отозванная) - перенос пропускается.
 """
 
@@ -33,20 +36,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
-from app.models import CadDecision, Job, Project
+from app.models import CadDecision, CadRemark, Job, Project
 from app.models.cad_decision import (
     DECISION_MEP_ACCEPTANCE,
     DECISION_VIEW_APPROVAL,
     MAX_DECISION_COMMENT,
 )
 from app.services import cad as cad_service
-from app.services import cad_mep
+from app.services import cad_mep, cad_remarks
 from app.services import feature_flags as flags_service
 
 log = get_logger(__name__)
 
 FINGERPRINT_KEY: Final = "dxf_geometry_sha256"
 SCALE_KEY: Final = "scale_sha256"
+# Автор замечаний ИИ (`ai_loop.SYSTEM_USER`): их на новый прогон переносит сама петля.
+SYSTEM_USER: Final = uuid.UUID(int=0)
 # Трассы по перенесённому одобрению ставятся только там, где открыты оба флага пространства.
 ROUTE_FLAGS: Final = ("cad.export", "cad.mep_engine")
 
@@ -153,6 +158,10 @@ async def _carry_after_convert(session: AsyncSession, job: Job, settings: Settin
             if type(page_index) is not int or type(view) is not int:
                 continue
             try:
+                # Замечания - раньше одобрения и отдельно от него: открытое замечание запрещает
+                # перенос одобрения, а сбой одобрения или трасс не должен терять замечания.
+                async with session.begin_nested():
+                    await _carry_remarks(session, job, revision_id, attempt, page_index, view)
                 async with session.begin_nested():
                     await _carry_view(
                         session, job, settings, revision_id, attempt, page_index, view
@@ -164,6 +173,79 @@ async def _carry_after_convert(session: AsyncSession, job: Job, settings: Settin
                     page_index=page_index,
                     view=view,
                 )
+
+
+async def _previous_run(
+    session: AsyncSession, job: Job, revision_id: uuid.UUID, page_index: int, view: int
+) -> tuple[Job, int] | None:
+    """Ближайший прежний успешный прогон вида той же ревизии и попытка его итога."""
+    rows = await session.stream_scalars(
+        select(Job)
+        .where(
+            Job.workspace_id == job.workspace_id,
+            Job.project_id == job.project_id,
+            Job.job_type == JobType.CAD_PDF_CONVERT,
+            Job.status == JobStatus.SUCCEEDED,
+            Job.payload["revision_id"].astext == str(revision_id),
+            Job.id != job.id,
+            Job.created_at <= job.created_at,
+        )
+        .order_by(Job.created_at.desc(), Job.id)
+    )
+    async for previous in rows:
+        result = cad_service.current_result(previous)
+        attempt = result.get("attempt")
+        if type(attempt) is int and _view_row(result, page_index, view) is not None:
+            await rows.close()
+            return previous, attempt
+    return None
+
+
+async def _carry_remarks(
+    session: AsyncSession,
+    job: Job,
+    revision_id: uuid.UUID,
+    attempt: int,
+    page_index: int,
+    view: int,
+) -> None:
+    """Открытые замечания человека с прежнего прогона вида остаются открытыми на новом.
+
+    Исправил ли новый прогон участок, решает человек: он сверяет и закрывает замечание.
+    """
+    has_remarks = await session.scalar(
+        select(CadRemark.id)
+        .where(
+            CadRemark.revision_id == revision_id,
+            CadRemark.workspace_id == job.workspace_id,
+            CadRemark.page_index == page_index,
+            CadRemark.view == view,
+            CadRemark.status == "open",
+            CadRemark.job_id != job.id,
+        )
+        .limit(1)
+    )
+    if has_remarks is None:
+        return
+    previous = await _previous_run(session, job, revision_id, page_index, view)
+    if previous is None:
+        return
+    source, source_attempt = previous
+    folder = cad_service.view_folder(page_index, view)
+    dxf = cad_service.find_artifact(job, f"{folder}/plan_candidates.dxf")
+    carried = await cad_remarks.carry_open_remarks(
+        session,
+        source=source,
+        source_attempt=source_attempt,
+        target=job,
+        target_attempt=attempt,
+        page_index=page_index,
+        view=view,
+        dxf_sha256=None if dxf is None else str(dxf["sha256"]),
+        skip_author=SYSTEM_USER,
+    )
+    if carried:
+        log.info("cad_remarks_carried", job_id=str(job.id), count=carried)
 
 
 async def _carry_view(

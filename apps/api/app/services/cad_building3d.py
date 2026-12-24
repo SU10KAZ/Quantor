@@ -75,6 +75,7 @@ from app.services.cad_facade_windows import SheetLevel
 from app.services.cad_floor_title import floors_text, format_floor_title
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
+from app.services.document_sections import SectionId, document_section
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 if TYPE_CHECKING:
@@ -343,6 +344,10 @@ class SheetRef:
     passport_floor_to: int | None = None
     # Показан прежний прогон листа (у нового конструкций ещё нет): текст предупреждения.
     previous_run_note: str | None = None
+    # Раздел документа и ручной признак «в расчёте» (`None` - человек не выбирал): по ним
+    # `calc_sheets.select_calc_sheets` отбирает листы, которые складываются в объёмы.
+    section: SectionId = "ar"
+    include_override: bool | None = None
     wall_inputs: wall_heights.WallInputs | None = None
 
     @property
@@ -3343,6 +3348,8 @@ async def collect_sheets(
                         else passport.level_from_ordinal,
                         passport_floor_to=None if passport is None else passport.level_to_ordinal,
                         previous_run_note=note,
+                        section=document_section(document.display_name, document.document_kind),
+                        include_override=document.include_in_calc_override,
                     )
                 )
     return sheets, [], project_slab

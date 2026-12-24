@@ -611,7 +611,7 @@ async def read_cad_preview(
 RemarkKey = Path(min_length=1, max_length=64)
 
 
-def _remark_read(row: CadRemark) -> CadRemarkRead:
+def _remark_read(row: CadRemark, job: Job) -> CadRemarkRead:
     # Через разбор словаря: тип и статус из базы проверяются по тем же Literal, что в контракте.
     return CadRemarkRead.model_validate(
         {
@@ -623,6 +623,7 @@ def _remark_read(row: CadRemark) -> CadRemarkRead:
             "bbox_pt": (row.bbox_x0, row.bbox_y0, row.bbox_x1, row.bbox_y1),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
+            "carried": cad_remarks.is_carried(row, job),
         }
     )
 
@@ -653,7 +654,7 @@ async def list_cad_remarks(
     rows = await cad_remarks.list_remarks(
         session, job=job, attempt=attempt, page_index=page_index, view=view
     )
-    return [_remark_read(row) for row in rows]
+    return [_remark_read(row, job) for row in rows]
 
 
 @router.post(
@@ -691,7 +692,7 @@ async def import_cad_remarks(
     "/{job_id}/remarks/{remark_key}",
     response_model=CadRemarkRead,
     summary="Создать или изменить замечание к виду результата (QA)",
-    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+    dependencies=[require(Permission.CAD_REMARK)],
 )
 async def put_cad_remark(
     project_id: uuid.UUID,
@@ -717,7 +718,7 @@ async def put_cad_remark(
         body=body,
         user_id=context.principal.user_id,
     )
-    result = _remark_read(row)
+    result = _remark_read(row, job)
     await session.commit()
     return result
 
@@ -726,7 +727,7 @@ async def put_cad_remark(
     "/{job_id}/remarks/{remark_key}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Удалить замечание к виду результата (QA)",
-    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+    dependencies=[require(Permission.CAD_REMARK)],
 )
 async def delete_cad_remark(
     project_id: uuid.UUID,

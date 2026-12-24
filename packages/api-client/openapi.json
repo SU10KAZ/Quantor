@@ -4080,7 +4080,9 @@
             "enum": [
               "not_plan",
               "superseded",
-              "summary_unplaced"
+              "summary_unplaced",
+              "not_in_calc",
+              "other_section"
             ],
             "title": "Reason",
             "type": "string"
@@ -15331,6 +15333,11 @@
             ],
             "title": "Bbox Pt",
             "type": "array"
+          },
+          "carried": {
+            "default": false,
+            "title": "Carried",
+            "type": "boolean"
           },
           "comment": {
             "title": "Comment",
