@@ -9,6 +9,7 @@ import type {
   CadMonolithJobRead,
   CadMonolithSheetMasksRead,
   CadMonolithSheetRead,
+  CadRoofSheetRead,
   CadRouteJobRead,
   CadSheetFloorTitle,
   CadSheetLevelsWrite,
@@ -466,6 +467,15 @@ export interface IWorkspaceCadUpdate {
   readonly errorText: string | null;
 }
 
+/** Раздел «Кровля» (ADR-0064): ведомость вида листа и выбор участка на чертеже. */
+export interface IWorkspaceCadRoof {
+  readonly data: CadRoofSheetRead;
+  /** Родитель вида: по нему пишутся решения. */
+  readonly params: ICadViewParams;
+  readonly activeAreaId: string | null;
+  readonly onSelectArea: (id: string | null) => void;
+}
+
 export interface IWorkspaceCadSideProps {
   readonly state: WorkspaceCadState;
   /** Подпись листа для подсказок. */
@@ -488,6 +498,8 @@ export interface IWorkspaceCadSideProps {
   readonly zones?: IWorkspaceCadZones | null;
   /** Раздел «Конструкции»; `null` или нет - раздела нет. */
   readonly constructions?: IWorkspaceCadConstructions | null;
+  /** Раздел «Кровля» (только лист кровли); `null` или нет - раздела нет. */
+  readonly roof?: IWorkspaceCadRoof | null;
   /** Карточка выбранной конструкции над разделами; `null` или нет - ничего не выбрано. */
   readonly constructionCard?: IWorkspaceCadConstructionCard | null;
   /** Раздел «Отделка» (нужен и раздел «Зоны»: выбор зон идёт через него); `null` или нет - раздела нет. */

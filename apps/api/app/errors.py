@@ -204,6 +204,9 @@ class ErrorCode(StrEnum):
     # Шаблоны отделки помещений (ADR-0042): название занято / тип помещения уже у другого шаблона.
     CAD_FINISH_TEMPLATE_NAME_TAKEN = "CAD_FINISH_TEMPLATE_NAME_TAKEN"
     CAD_FINISH_ROOM_TYPE_TAKEN = "CAD_FINISH_ROOM_TYPE_TAKEN"
+    CAD_ROOF_TEMPLATE_NAME_TAKEN = "CAD_ROOF_TEMPLATE_NAME_TAKEN"
+    # Кровля: решение по ведомости, посчитанной по прежнему расчёту листа (ADR-0064).
+    CAD_ROOF_OUTDATED = "CAD_ROOF_OUTDATED"
     # Профиль оформления проектировщика (ADR-0049): запись поверх устаревшей версии.
     CAD_STYLE_PROFILE_VERSION_CONFLICT = "CAD_STYLE_PROFILE_VERSION_CONFLICT"
     # Принятие предпросмотра, у которого нет профиля: задание не выполнено или подпись не снята.
@@ -417,6 +420,8 @@ MESSAGES: dict[ErrorCode, str] = {
         "Предпросмотр профиля ещё не готов или не дал профиля: принимать нечего"
     ),
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: "Шаблон отделки с таким названием уже есть в проекте",
+    ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: "Состав кровли с таким названием уже есть в проекте",
+    ErrorCode.CAD_ROOF_OUTDATED: "Расчёт листа обновился: проверьте участки заново",
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: (
         "Тип помещения уже назначен другому шаблону отделки проекта"
     ),
@@ -613,6 +618,8 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_VOR_PARSE_FAILED: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_ROOF_OUTDATED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PROFILE_VERSION_CONFLICT: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PREVIEW_NOT_READY: status.HTTP_409_CONFLICT,
     ErrorCode.JOB_NOT_RETRYABLE: status.HTTP_409_CONFLICT,

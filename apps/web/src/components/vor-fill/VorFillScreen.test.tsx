@@ -37,6 +37,7 @@ const fillItem = (patch: Partial<VorFillItemRead> & { id: string }): VorFillItem
     customer_quantity: 10,
     unit: 'm3',
     quantor_quantity: 10,
+    incomplete: false,
     difference: 0,
     difference_percent: 0,
     group_keys: ['masonry|200|'],
@@ -130,6 +131,16 @@ describe('заполнение ВОР', () => {
     expect(within(table).getByText('+4 (+40 %)')).toBeInTheDocument();
     expect(screen.getByText(/Типовых листов: 1/)).toBeInTheDocument();
     expect(screen.getByText(/Отделка МОП: зон МОП в проекте нет/)).toBeInTheDocument();
+  });
+
+  it('неполное количество связанной позиции помечено «неполно»', async () => {
+    const rows = [fillItem({ id: 'a' }), fillItem({ id: 'b', incomplete: true })];
+    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows })));
+    mount();
+    const table = await screen.findByRole('table');
+    const marks = within(table).getAllByText('неполно');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.closest('tr')).toHaveTextContent('Позиция b');
   });
 
   it('список «нет в ВОР» с количеством объекта', async () => {

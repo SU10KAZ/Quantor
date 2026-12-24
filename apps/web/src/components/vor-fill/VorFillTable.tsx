@@ -56,6 +56,7 @@ export const VorFillTable: FC<ITableProps> = ({ items }) => {
               </td>
               <td className={`${CELL} text-right tabular-nums`}>
                 {quantityText(row.quantor_quantity, row.unit)}
+                {row.incomplete && <span className="block text-warning">неполно</span>}
               </td>
               <td className={`${CELL} text-right tabular-nums`}>{differenceText(row)}</td>
               <td className={`${CELL} font-semibold ${STATUS_CLASSES[row.status]}`}>

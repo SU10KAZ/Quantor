@@ -64,6 +64,7 @@ import { useWorkspaceCadConstructions } from './useWorkspaceCadConstructions';
 import { useWorkspaceCadJob } from './useWorkspaceCadJob';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 import { useWorkspaceCadRemarks } from './useWorkspaceCadRemarks';
+import { useWorkspaceCadRoof } from './useWorkspaceCadRoof';
 import { useWorkspaceCadRoutes } from './useWorkspaceCadRoutes';
 import { useWorkspaceCadFacades } from './useWorkspaceCadFacades';
 import { useWorkspaceCadStyle, type IStyleCaptureData } from './useWorkspaceCadStyle';
@@ -92,6 +93,8 @@ interface IUseWorkspaceCadInput {
   active: boolean;
   /** Профиль читается и принимает щелчки только в открытом инструменте документа. */
   styleOpen?: boolean;
+  /** Открытый раздел правой панели CAD: участки кровли рисуются только на разделе «Кровля». */
+  sideTab?: string | null;
   /** Значения из адреса рабочей области. */
   tabParam: string | null;
   jobParam: string | null;
@@ -170,6 +173,7 @@ export const useWorkspaceCad = ({
   enabled,
   active,
   styleOpen = false,
+  sideTab = null,
   tabParam,
   jobParam,
   viewParam,
@@ -474,6 +478,22 @@ export const useWorkspaceCad = ({
   // Выбрана конструкция - подложка DXF приглушается, чтобы чужие линии не читались как выделение.
   const dimmed = constructionsState.selection.selectedIds.size > 0;
 
+  // --- кровля (ADR-0064): участки движка, решения и составы ---
+  const wallsSide = constructionsState.side;
+  const { side: roofSide, painter: paintRoof } = useWorkspaceCadRoof({
+    params,
+    frame,
+    pageSize,
+    load: enabled && opened && revisionId !== null,
+    open: active && sideTab === 'roof',
+    wallsStamp:
+      wallsSide?.status === 'ready'
+        ? wallsSide.data?.walls_sha256
+        : wallsSide?.status === 'not-ready'
+          ? null
+          : undefined,
+  });
+
   // --- разрезы АР: уровни, решения человека, разметка на листе ---
   const sectionsState = useWorkspaceCadSections({
     projectId,
@@ -629,6 +649,31 @@ export const useWorkspaceCad = ({
     ],
   );
 
+  const roofPainter = useMemo(
+    () =>
+      paintRoof(
+        cadPainter === null &&
+          monolithPainter === null &&
+          constructionsPainter === null &&
+          zonesPainter === null &&
+          remarks.marks.length === 0 &&
+          sectionsPainter === null &&
+          facadesPainter === null &&
+          tenderPainter === null,
+      ),
+    [
+      paintRoof,
+      cadPainter,
+      monolithPainter,
+      constructionsPainter,
+      zonesPainter,
+      sectionsPainter,
+      facadesPainter,
+      tenderPainter,
+      remarks.marks.length,
+    ],
+  );
+
   const painter = useMemo<LayerPainter | null>(() => {
     if (pdfOnly) {
       return frameMarks.length
@@ -658,6 +703,7 @@ export const useWorkspaceCad = ({
       sectionsPainter,
       facadesPainter,
       tenderPainter,
+      roofPainter,
     );
   }, [
     pdfOnly,
@@ -669,6 +715,7 @@ export const useWorkspaceCad = ({
     sectionsPainter,
     facadesPainter,
     tenderPainter,
+    roofPainter,
     remarks.marks,
     remarks.activeId,
     colors.remarks,
@@ -879,6 +926,7 @@ export const useWorkspaceCad = ({
     zones: zonesState.zones,
     constructions: constructionsState.side,
     constructionCard: constructionsState.card,
+    roof: roofSide,
     sections: sectionsState.side,
     facades: enabled ? facadesState.side : null,
     style: enabled ? styleState.side : null,
