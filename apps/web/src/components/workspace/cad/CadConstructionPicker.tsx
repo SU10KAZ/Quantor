@@ -5,7 +5,6 @@ import { useEffect, useRef, type FC } from 'react';
 import { HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
 import { placeViewportPage, toNormalizedPoint } from '@/lib/viewer/coordinates';
 
-import { ConstructionPopover } from './ConstructionPopover';
 import type { IWorkspaceCadConstructionPicker } from './types';
 
 interface ICadConstructionPickerProps extends IWorkspaceCadConstructionPicker {
@@ -23,29 +22,27 @@ interface IDown {
 }
 
 /**
- * Выбор конструкции щелчком по холсту и её карточка (ADR-0038).
+ * Выбор конструкции щелчком по холсту (ADR-0038). Карточка выбранной - в правой панели.
  *
  * Компонент ничего не перехватывает: он лежит рядом с холстом в одном контейнере и слушает
  * события указателя, которые всплывают от холста (`pointer-events-none`). Щелчок - смещение
- * между нажатием и отпусканием меньше 4 px; больше - это панорама, и карточка закрывается. Колесо и
- * любое движение камеры закрывают карточку тоже. Попадание - через пространственный индекс; ни
- * движение указателя, ни камера не проходят через состояние React (ADR-0004).
+ * между нажатием и отпусканием меньше 4 px; больше - это панорама, выбор она не меняет. Попадание -
+ * через пространственный индекс; ни движение указателя, ни камера не проходят через состояние React
+ * (ADR-0004).
  */
 export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
   camera,
   page,
   index,
   onPick,
-  onDismiss,
-  popover,
   disabled = false,
 }) => {
   const marker = useRef<HTMLDivElement>(null);
 
   // Свежие значения без переподписки на каждый рендер.
-  const latest = useRef({ page, index, onPick, onDismiss, disabled });
+  const latest = useRef({ page, index, onPick, disabled });
   useEffect(() => {
-    latest.current = { page, index, onPick, onDismiss, disabled };
+    latest.current = { page, index, onPick, disabled };
   });
 
   useEffect(() => {
@@ -68,10 +65,7 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
       if (start === null || start.pointerId !== event.pointerId || view === null) return;
       const current = latest.current;
       if (current.disabled) return;
-      if (!isClick(start, { x: event.clientX, y: event.clientY })) {
-        current.onDismiss();
-        return;
-      }
+      if (!isClick(start, { x: event.clientX, y: event.clientY })) return;
       const bounds = view.getBoundingClientRect();
       const placement = placeViewportPage(current.page, camera.getState());
       const point = toNormalizedPoint(
@@ -79,34 +73,22 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
         placement,
       );
       const tolerance = placement.width > 0 ? HIT_TOLERANCE_PX / placement.width : 0;
-      current.onPick(current.index.hit(point, tolerance), { x: event.clientX, y: event.clientY });
+      current.onPick(current.index.hit(point, tolerance));
     };
 
     const onPointerCancel = () => {
       down = null;
     };
-    const dismiss = () => latest.current.onDismiss();
 
     host.addEventListener('pointerdown', onPointerDown);
     host.addEventListener('pointerup', onPointerUp);
     host.addEventListener('pointercancel', onPointerCancel);
-    host.addEventListener('wheel', dismiss, { passive: true });
-    const unsubscribe = camera.subscribe(dismiss);
     return () => {
       host.removeEventListener('pointerdown', onPointerDown);
       host.removeEventListener('pointerup', onPointerUp);
       host.removeEventListener('pointercancel', onPointerCancel);
-      host.removeEventListener('wheel', dismiss);
-      unsubscribe();
-      // Выбор выключили (слой скрыт, другая вкладка): карточка не должна вернуться позже.
-      latest.current.onDismiss();
     };
   }, [camera]);
 
-  return (
-    <>
-      <div ref={marker} aria-hidden="true" className="pointer-events-none absolute size-0" />
-      {popover !== null && !disabled && <ConstructionPopover {...popover} />}
-    </>
-  );
+  return <div ref={marker} aria-hidden="true" className="pointer-events-none absolute size-0" />;
 };

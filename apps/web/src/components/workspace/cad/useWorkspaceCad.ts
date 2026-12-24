@@ -129,11 +129,13 @@ export interface IWorkspaceCad {
   /** Правка контура и разрез зоны; `null` - режим выключен. */
   zoneEdit: IWorkspaceCadZonesState['edit'];
   zoneSplit: IWorkspaceCadZonesState['split'];
-  /** Выбор конструкции щелчком и её карточка; `null` - выбор выключен. */
+  /** Выбор конструкции щелчком по плану; `null` - выбор выключен. */
   constructionPicker: IWorkspaceCadConstructionPicker | null;
   /** Вид «3D» открыт поверх холста (ADR-0039): параметры листа и вида; `null` - режим «План». */
   floor3d: { readonly params: ICadViewParams; readonly link: ICadFloor3dLink } | null;
   mask3d: IWorkspaceCadMonolith | null;
+  /** Показанный вид и попытка: по ним человек одобряет вид; `null` - вида нет. */
+  viewParams: ICadViewParams | null;
   openMask3d: (() => void) | null;
   /** Выбор объекта расчёта TENDER щелчком по плану и его плашка; `null` - слоя на виде нет. */
   tenderPicker: ICadTenderPicker | null;
@@ -182,6 +184,7 @@ export const useWorkspaceCad = ({
   }, [theme]);
 
   const setLeftTab = useWorkspaceStore((state) => state.setLeftTab);
+  const rightCollapsed = useWorkspaceStore((state) => state.rightCollapsed);
   const [sliderOpacity, setSliderOpacity] = useStoredNumber(PDF_OPACITY_KEY, DEFAULT_PDF_OPACITY);
   const [view3d, setView3d] = useStoredBoolean(FLOOR3D_MODE_KEY, false);
   const [source3d, setSource3d] = useState<'masks' | 'dxf' | null>(null);
@@ -750,6 +753,7 @@ export const useWorkspaceCad = ({
           onViewChange: (next) => navigate({ job: data.jobId, view: String(next) }),
           onFit: () => page && camera.fitPage(page, viewportSize()),
           notices,
+          geometryShown: geometryReady && pageSize !== null,
           loading: Boolean(
             diagnostics?.preview_available && preview === null && data.previewPending,
           ),
@@ -874,6 +878,7 @@ export const useWorkspaceCad = ({
       : null,
     zones: zonesState.zones,
     constructions: constructionsState.side,
+    constructionCard: constructionsState.card,
     sections: sectionsState.side,
     facades: enabled ? facadesState.side : null,
     style: enabled ? styleState.side : null,
@@ -903,6 +908,7 @@ export const useWorkspaceCad = ({
     hiddenConstructionIds,
     hiddenLayerNames: visibility.hiddenLayerNames,
     routeJobId: shownRoute?.job_id ?? null,
+    panelCardId: rightCollapsed ? null : (constructionsState.card?.construction.id ?? null),
   };
   const floor3d =
     bar !== null && view3d && !mask3d && !sectionSheet && params !== null ? { params, link } : null;
@@ -924,6 +930,7 @@ export const useWorkspaceCad = ({
     tenderPicker: remarks.capturing ? null : tender.picker,
     floor3d,
     mask3d,
+    viewParams: params,
     openMask3d: maskSheet
       ? () => {
           setSource3d('masks');

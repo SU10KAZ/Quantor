@@ -30,6 +30,8 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   readCadVorCoverage: mocks.vorCoverage,
 }));
 
+import { useWorkspaceStore } from '@/store/workspace';
+
 import { useWorkspaceCadConstructions } from './useWorkspaceCadConstructions';
 
 const PARAMS = {
@@ -125,10 +127,9 @@ describe('useWorkspaceCadConstructions', () => {
     mocks.bulk.mockResolvedValue({ data: { changed: 2 } });
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 10, y: 20 }));
-    expect(result.current.picker?.popover?.groupCount).toBe(2);
-    expect(result.current.picker?.popover?.anchor).toEqual({ x: 10, y: 20 });
-    act(() => result.current.picker?.popover?.onBulk({ purpose: 'interior' }));
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card?.groupCount).toBe(2);
+    act(() => result.current.card?.onBulk({ purpose: 'interior' }));
     await waitFor(() => expect(mocks.bulk).toHaveBeenCalled());
     expect(mocks.bulk.mock.calls[0]?.[0]).toMatchObject({
       path: { project_id: 'p1', job_id: 'j1', page_index: 0, view: 1 },
@@ -140,62 +141,86 @@ describe('useWorkspaceCadConstructions', () => {
     mocks.put.mockResolvedValue({ data: A });
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    act(() => result.current.picker?.popover?.onSave({ material: 'aerated_concrete' }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.card?.onSave({ material: 'aerated_concrete' }));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1));
     expect(mocks.put.mock.calls[0]?.[0]).toMatchObject({
       path: { construction_key: 'a' },
       body: { props: { material: 'aerated_concrete' } },
     });
-    act(() => result.current.picker?.popover?.onAccept(true));
+    act(() => result.current.card?.onAccept(true));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
     expect(mocks.put.mock.calls[1]?.[0]).toMatchObject({
       body: { props: {}, accepted: true, walls_sha256: 'w' },
     });
   });
 
-  it('клик по пустому месту снимает выделение, закрытие карточки выделение оставляет', async () => {
+  it('закрытие карточки и клик по пустому месту снимают выделение', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
     expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    act(() => result.current.picker?.onDismiss());
-    expect(result.current.picker?.popover).toBeNull();
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    act(() => result.current.picker?.onPick(null, { x: 0, y: 0 }));
+    act(() => result.current.card?.onClose());
+    expect(result.current.card).toBeNull();
+    expect(result.current.paintData?.selected.size).toBe(0);
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick(null));
+    expect(result.current.card).toBeNull();
     expect(result.current.paintData?.selected.size).toBe(0);
   });
 
-  it('повторный щелчок по выбранной конструкции снимает выбор, даже если карточка уже закрыта', async () => {
+  it('карточка переживает панораму и зум', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect(result.current.picker?.popover).not.toBeNull();
-    // Нажатие по холсту закрывает карточку раньше, чем дойдёт щелчок.
-    act(() => result.current.picker?.onDismiss());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.camera.panBy(40, 40));
+    expect(result.current.card?.construction.id).toBe('a');
+  });
+
+  it('повторный щелчок по выбранной конструкции снимает выбор, третий выбирает снова', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick('a'));
     expect(result.current.paintData?.selected.size).toBe(0);
-    expect(result.current.picker?.popover).toBeNull();
-    // Третий щелчок выбирает снова.
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
+    expect(result.current.card).toBeNull();
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card?.construction.id).toBe('a');
+  });
+
+  it('скрытая правая панель открывается при выборе: иначе карточки не видно', async () => {
+    useWorkspaceStore.setState({ rightCollapsed: true });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick(null));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(true);
+    act(() => result.current.picker?.onPick('a'));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
   });
 
   it('щелчок по другой конструкции переключает выбор', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    act(() => result.current.picker?.onPick('b', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick('b'));
     expect([...(result.current.paintData?.selected ?? [])]).toEqual(['b']);
   });
 
-  it('конструкция, выбранная в 3D или сводом: первый щелчок на плане открывает карточку', async () => {
+  it('выбор в 3D открывает ту же карточку, щелчок по ней на плане снимает выбор', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
     act(() => result.current.selection.onSelectConstruction('a'));
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    expect(result.current.picker?.popover?.construction.id).toBe('a');
+    expect(result.current.card?.construction.id).toBe('a');
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card).toBeNull();
+  });
+
+  it('у группы из свода карточки нет', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.side?.onSelectGroup('masonry|120|', ['a', 'b']));
+    expect(result.current.card).toBeNull();
   });
 
   it('строка свода выделяет набор, повторный выбор той же строки снимает его', async () => {

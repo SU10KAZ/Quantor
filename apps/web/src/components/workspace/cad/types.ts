@@ -217,34 +217,31 @@ export interface IWorkspaceCadReconvert {
   readonly onReconvert: () => void;
 }
 
-/** Карточка выбранной конструкции у курсора. */
-export interface IWorkspaceCadConstructionPopover {
+/** Карточка выбранной конструкции в правой панели. */
+export interface IWorkspaceCadConstructionCard {
   readonly construction: CadConstructionRead;
   /** Дверей, стоящих в этой конструкции. */
   readonly doors: number;
   /** Конструкций того же вида и номинала на листе, включая выбранную. */
   readonly groupCount: number;
-  /** Точка клика, экранные координаты. */
-  readonly anchor: { readonly x: number; readonly y: number };
   readonly saving: boolean;
   readonly error: string | null;
+  /** Холст занят рамкой или зоной: карточка скрыта, но черновик параметров в ней цел. */
+  readonly suspended?: boolean;
   readonly onClose: () => void;
   readonly onSave: (props: CadConstructionProps) => void;
   readonly onBulk: (patch: CadConstructionProps) => void;
   readonly onAccept: (accepted: boolean) => void;
 }
 
-/** Выбор конструкции щелчком по холсту и её карточка. */
+/** Выбор конструкции щелчком по холсту. */
 export interface IWorkspaceCadConstructionPicker {
   readonly camera: Camera;
   /** Размер листа у отрисовщика (pt при масштабе 1). */
   readonly page: { readonly width: number; readonly height: number };
   readonly index: IConstructionIndex;
-  /** Щелчок: конструкция под курсором или `null` (пустое место) и точка клика. */
-  readonly onPick: (id: string | null, anchor: { x: number; y: number }) => void;
-  /** Карточку закрыть (панорама, зум, щелчок вне, Esc); выделение остаётся. */
-  readonly onDismiss: () => void;
-  readonly popover: IWorkspaceCadConstructionPopover | null;
+  /** Щелчок: конструкция под курсором или `null` (пустое место). */
+  readonly onPick: (id: string | null) => void;
 }
 
 /** Левая панель вкладки CAD: листы и задания ревизии рабочей области. */
@@ -260,6 +257,26 @@ export interface IWorkspaceCadLeftProps {
   readonly onWideChange?: (wide: boolean) => void;
 }
 
+/** Решение по показанному виду в строке над чертежом. */
+export interface IWorkspaceSheetApproval {
+  /** Вид одобрен, и открытых замечаний на нём нет. */
+  readonly reviewed: boolean;
+  /** Следующий непроверенный: «вид 2» или «лист 7»; `null` - непроверенных больше нет. */
+  readonly nextLabel: string | null;
+  /** Почему одобрить нельзя; `null` - можно. */
+  readonly block: string | null;
+  /** Одобрение мешают дать открытые замечания: их можно открыть отсюда. */
+  readonly hasOpenRemarks: boolean;
+  readonly pending: boolean;
+  readonly error: string | null;
+  /** Что одобрено перед переходом сюда («Лист 6»); `null` - пометки нет. */
+  readonly justApproved: string | null;
+  readonly onApprove: () => void;
+  readonly onNext: () => void;
+  readonly onBack: () => void;
+  readonly onOpenRemarks: () => void;
+}
+
 /** Строка над холстом: заголовок вида, переключатель видов, «Вписать» для камеры рабочей области. */
 export interface IWorkspaceCadBarProps {
   readonly diagnostics: CadViewDiagnosticsRead | null;
@@ -272,6 +289,10 @@ export interface IWorkspaceCadBarProps {
   readonly loading: boolean;
   /** Показанный вид одобрен человеком. */
   readonly approved?: boolean;
+  /** DXF вида наложен на лист: одобряют то, что видно. */
+  readonly geometryShown?: boolean;
+  /** Одобрение вида и переход к следующему непроверенному; `null` - решать здесь нечего. */
+  readonly approval?: IWorkspaceSheetApproval | null;
   /** Переключатель «План | 3D» (ADR-0039); нет - переключателя нет. */
   readonly floor3d?: {
     readonly mode: 'plan' | '3d';
@@ -467,6 +488,8 @@ export interface IWorkspaceCadSideProps {
   readonly zones?: IWorkspaceCadZones | null;
   /** Раздел «Конструкции»; `null` или нет - раздела нет. */
   readonly constructions?: IWorkspaceCadConstructions | null;
+  /** Карточка выбранной конструкции над разделами; `null` или нет - ничего не выбрано. */
+  readonly constructionCard?: IWorkspaceCadConstructionCard | null;
   /** Раздел «Отделка» (нужен и раздел «Зоны»: выбор зон идёт через него); `null` или нет - раздела нет. */
   readonly finishes?: IWorkspaceCadFinishes | null;
   /** Раздел «Разрезы»; `null` или нет - раздела нет. */

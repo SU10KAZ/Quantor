@@ -1,0 +1,194 @@
+'use client';
+
+import type { CadConstructionRead } from '@quantor/api-client';
+import { useEffect, useMemo, useState, type FC } from 'react';
+
+import { Button, StatusBadge } from '@/components/ui';
+import {
+  SLAB_STATUS_LABELS,
+  STATUS_LABELS,
+  constructionTitle,
+  isFloorSlab,
+  isFramePartition,
+} from '@/lib/cad/construction-labels';
+import { draftOf, samePropsDraft, type IPropsDraft } from '@/lib/cad/construction-props';
+import { formatNumber } from '@/lib/cad/view-format';
+import { useWorkspaceStore } from '@/store/workspace';
+
+import { ConstructionComputed } from './ConstructionComputed';
+import { ConstructionPropsForm } from './ConstructionPropsForm';
+import type { IWorkspaceCadConstructionCard } from './types';
+
+/** Где Esc имеет своё значение: поля ввода, окна и меню. Выбор конструкции он там не снимает. */
+export const ESC_OWNERS =
+  'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]';
+
+/**
+ * Главные величины одной строкой: объём и площадь. У каркасной перегородки объёма нет, она меряется
+ * площадью; неизвестное названо словами, а не нулём.
+ */
+const headline = ({ kind, computed }: CadConstructionRead): string => {
+  const area = isFloorSlab(kind) ? computed.area_m2 : computed.wall_area_m2;
+  const areaText = area == null ? 'площадь не определена' : formatNumber(area, 2, 'м²');
+  if (isFramePartition(kind)) return `Площадь ${areaText}`;
+  const volume =
+    computed.volume_m3 == null ? 'Объём не определён' : formatNumber(computed.volume_m3, 3, 'м³');
+  return `${volume} · ${areaText}`;
+};
+
+/**
+ * Карточка выбранной конструкции в правой панели, над разделами: чертёж она не закрывает и живёт,
+ * пока конструкция выбрана. Сверху - объём и «Принять», параметры свёрнуты: их правят редко.
+ * Закрывают крестик и Esc (из поля ввода Esc карточку не закрывает), выделение снимается вместе с ней.
+ */
+export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
+  construction,
+  doors,
+  groupCount,
+  saving,
+  error,
+  suspended = false,
+  onClose,
+  onSave,
+  onBulk,
+  onAccept,
+}) => {
+  const stored = useMemo(() => draftOf(construction.props), [construction.props]);
+  const [draft, setDraft] = useState<IPropsDraft>(stored);
+  // Параметры пришли с сервера другими: черновик начинается заново, раскрытие остаётся.
+  const storedKey = JSON.stringify(construction.props);
+  const [seenKey, setSeenKey] = useState(storedKey);
+  if (seenKey !== storedKey) {
+    setSeenKey(storedKey);
+    setDraft(stored);
+  }
+  // Отказ показываем у той кнопки, которую нажали: форма длинная, наверху его не видно.
+  const [fromForm, setFromForm] = useState(false);
+  const dirty = !samePropsDraft(draft, stored);
+
+  useEffect(() => {
+    if (suspended) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest(ESC_OWNERS)) return;
+      // Esc при калибровке отменяет её точки, а не выбор конструкции.
+      if (useWorkspaceStore.getState().tool === 'scale') return;
+      onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose, suspended]);
+
+  const { computed } = construction;
+  const statusLabels = isFloorSlab(construction.kind) ? SLAB_STATUS_LABELS : STATUS_LABELS;
+  return (
+    <section
+      aria-label={`Конструкция: ${constructionTitle(construction)}`}
+      data-testid="construction-card"
+      hidden={suspended}
+      // Пробел и стрелки в полях карточки не должны доходить до горячих клавиш просмотрщика.
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') event.stopPropagation();
+      }}
+      className="scroll-area flex max-h-[60%] min-h-0 flex-none flex-col [&[hidden]]:hidden gap-[var(--s-4)] overflow-y-auto overscroll-contain border-b border-border-strong bg-surface-raised p-[var(--s-5)]"
+    >
+      <header className="flex min-w-0 items-start justify-between gap-[var(--s-3)]">
+        <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
+          <h3 className="m-0 text-sm font-medium break-words">{constructionTitle(construction)}</h3>
+          <p data-testid="construction-headline" className="m-0 text-lg font-semibold">
+            {headline(construction)}
+          </p>
+          <div className="flex flex-wrap gap-[var(--s-3)]">
+            {computed.status !== 'ok' && (
+              <StatusBadge tone="warning">{statusLabels[computed.status]}</StatusBadge>
+            )}
+            {construction.accepted && <StatusBadge tone="success">Принято</StatusBadge>}
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Закрыть карточку"
+          onClick={onClose}
+          className="press -mt-[var(--s-3)] -mr-[var(--s-3)] grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="h-[14px] w-[14px]"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </header>
+
+      <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
+        <Button
+          disabled={saving || dirty}
+          className="max-md:h-[44px]"
+          onClick={() => {
+            setFromForm(false);
+            onAccept(!construction.accepted);
+          }}
+        >
+          {construction.accepted ? 'Снять принятие' : 'Принять'}
+        </Button>
+        {dirty && (
+          <p className="text-xs text-muted">
+            Чтобы принять конструкцию, сначала сохраните изменения.
+          </p>
+        )}
+        {error !== null && !fromForm && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <ConstructionComputed construction={construction} doors={doors} />
+
+      <details className="group min-w-0">
+        <summary className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="mr-[var(--s-2)] h-[12px] w-[12px] flex-none transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          >
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+          Параметры
+        </summary>
+        <div className="pt-[var(--s-3)]">
+          <ConstructionPropsForm
+            construction={construction}
+            stored={stored}
+            draft={draft}
+            onDraft={setDraft}
+            groupCount={groupCount}
+            saving={saving}
+            onSave={(props) => {
+              setFromForm(true);
+              onSave(props);
+            }}
+            onBulk={(patch) => {
+              setFromForm(true);
+              onBulk(patch);
+            }}
+          />
+          {error !== null && fromForm && (
+            <p role="alert" className="pt-[var(--s-3)] text-xs text-danger">
+              {error}
+            </p>
+          )}
+        </div>
+      </details>
+    </section>
+  );
+};

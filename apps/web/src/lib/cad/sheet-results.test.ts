@@ -4,6 +4,7 @@ import {
   approvedPages,
   isViewApproved,
   latestSheetJobs,
+  nextUnreviewed,
   readyDxfPages,
   shownSheetJobs,
   sheetJobsForPage,
@@ -186,5 +187,49 @@ describe('одобрение листа', () => {
     expect(isViewApproved(sheet, 'new', 2)).toBe(false);
     expect(isViewApproved(sheet, 'old', 1)).toBe(false);
     expect(isViewApproved(null, 'new', 1)).toBe(false);
+  });
+});
+
+describe('nextUnreviewed', () => {
+  const v = (
+    view: number,
+    patch: { approved?: boolean; open_remarks?: number; has_dxf?: boolean } = {},
+  ) => ({
+    view,
+    approved: false,
+    open_remarks: 0,
+    has_dxf: true,
+    ...patch,
+  });
+  const row = (page_index: number, views: ReturnType<typeof v>[], job: string | null = 'j') => ({
+    page_index,
+    page_label: null,
+    convert: job === null ? null : { job_id: job },
+    views,
+  });
+
+  it('сначала другие виды листа, затем листы вперёд, затем с начала', () => {
+    const at = { pageIndex: 4, view: 2 };
+    const own = row(4, [v(1), v(2), v(3)]);
+    expect(nextUnreviewed([row(1, [v(1)]), own, row(6, [v(1)])], at)).toMatchObject({
+      pageIndex: 4,
+      view: 3,
+      sameSheet: true,
+      named: true,
+    });
+    const last = row(4, [v(1, { approved: true }), v(2)]);
+    expect(nextUnreviewed([row(6, [v(1)]), row(1, [v(1)]), last], at)?.pageIndex).toBe(6);
+    expect(nextUnreviewed([row(1, [v(1)]), last], at)?.pageIndex).toBe(1);
+    expect(nextUnreviewed([last], at)).toBeNull();
+  });
+
+  it('без DXF и без задания пропускается, одобренный с открытым замечанием - нет', () => {
+    const at = { pageIndex: 0, view: 1 };
+    const rows = [
+      row(1, [v(1, { has_dxf: false })]),
+      row(2, [v(1)], null),
+      row(3, [v(1, { approved: true, open_remarks: 1 })]),
+    ];
+    expect(nextUnreviewed(rows, at)?.pageIndex).toBe(3);
   });
 });

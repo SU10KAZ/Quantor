@@ -1,6 +1,6 @@
 import * as client from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { construction, constructionsRead } from '@/lib/cad/constructions-fixtures';
@@ -138,7 +138,7 @@ describe('3D-вид: общий выбор конструкций', () => {
     expect(dialog).toHaveTextContent('11,7 м³');
   });
 
-  it('плашка плиты: площадь, толщина и объём из конструкции slab', async () => {
+  it('без панели плашка плиты: площадь, толщина и объём из конструкции slab', async () => {
     const slab = construction({ id: 'slab', kind: 'floor_slab' });
     vi.mocked(client.readCadConstructions).mockImplementation(
       () =>
@@ -152,12 +152,39 @@ describe('3D-вид: общий выбор конструкций', () => {
           ],
         }) as never,
     );
-    mount({ onSelectConstruction: vi.fn(), selectedIds: new Set(['slab']) });
+    mount();
     fireEvent.click(await button('плита'));
     const dialog = await screen.findByRole('dialog', { name: 'Плита перекрытия' });
     await vi.waitFor(() => expect(dialog).toHaveTextContent('58,5 м²'));
     expect(dialog).toHaveTextContent('200 мм');
     expect(dialog).toHaveTextContent('11,7 м³');
+  });
+
+  it('плита из одной части при открытой панели: величины в карточке справа, плашки нет', async () => {
+    const onSelect = vi.fn();
+    vi.mocked(client.readCadConstructions).mockImplementation(
+      () =>
+        ok({
+          ...constructionsRead(),
+          constructions: [construction({ id: 'slab', kind: 'floor_slab' })],
+        }) as never,
+    );
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['slab']), panelCardId: 'slab' });
+    fireEvent.click(await button('плита'));
+    expect(onSelect).toHaveBeenCalledWith('slab');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('Esc в поле ввода выбор не снимает: он относится к полю карточки справа', async () => {
+    const onSelect = vi.fn();
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']) });
+    await button('стена');
+    const field = document.body.appendChild(document.createElement('input'));
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onSelect).not.toHaveBeenCalled();
+    field.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelect).toHaveBeenCalledWith(null);
   });
 
   it('клик по стене - выбор {id}, без локальной подсветки; в пустоту - сброс', async () => {
@@ -224,7 +251,7 @@ describe('3D-вид: общий выбор конструкций', () => {
     expect(onSelect).toHaveBeenCalledWith(null);
   });
 
-  it('клик по перегородке - выбор {id} как у стены, плашка с площадью без объёма', async () => {
+  it('клик по перегородке - выбор {id} как у стены, плашка с отметками без объёма', async () => {
     const wall = floor3dFixture().walls[0]!;
     vi.mocked(client.readCadFloor3D).mockImplementation(
       () =>
@@ -255,12 +282,14 @@ describe('3D-вид: общий выбор конструкций', () => {
         }) as never,
     );
     const onSelect = vi.fn();
-    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w3']) });
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w3']), panelCardId: 'w3' });
     fireEvent.click(await button('перегородка'));
     expect(onSelect).toHaveBeenLastCalledWith('w3');
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-local', '');
     const dialog = await screen.findByRole('dialog', { name: 'Каркасная перегородка ГКЛ' });
-    await vi.waitFor(() => expect(dialog).toHaveTextContent('13,5 м²'));
+    // Площадь - в карточке правой панели, у курсора остаются отметки.
+    await vi.waitFor(() => expect(dialog).not.toHaveTextContent('13,5 м²'));
+    expect(dialog).toHaveTextContent('Низ, м');
     expect(dialog).not.toHaveTextContent('Объём');
   });
 
@@ -291,6 +320,19 @@ describe('3D-вид: общий выбор конструкций', () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-local', 'o1');
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-ids', 'w1');
+  });
+
+  it('закрытие плашки перемычки и повторный щелчок по ней выбор стены не снимают', async () => {
+    const onSelect = vi.fn();
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']) });
+    fireEvent.click(await button('перемычка'));
+    const dialog = await screen.findByRole('dialog', { name: 'Перемычка над дверью' });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Закрыть/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(await button('перемычка'));
+    fireEvent.click(await button('перемычка'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it('скрытые категории и общий выбор доходят до холста', async () => {

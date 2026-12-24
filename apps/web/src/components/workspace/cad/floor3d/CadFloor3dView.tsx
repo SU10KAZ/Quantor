@@ -48,6 +48,7 @@ import { CadFloor3dLegend } from './CadFloor3dLegend';
 import { CadFloor3dMepPopover } from './CadFloor3dMepPopover';
 import { CadFloor3dPopover } from './CadFloor3dPopover';
 import { CadFloor3dWarnings } from './CadFloor3dWarnings';
+import { ESC_OWNERS } from '../ConstructionCard';
 import { useFloor3dMepPick } from './useFloor3dMepPick';
 
 export interface ICadFloor3dViewProps {
@@ -73,6 +74,8 @@ export interface ICadFloor3dViewProps {
    * Не задано (страница объекта) - читается из браузерного хранилища листа.
    */
   readonly hiddenLayerNames?: ReadonlySet<string>;
+  /** Конструкция, чья карточка сейчас видна в правой панели: плашка у курсора её не повторяет. */
+  readonly panelCardId?: string | null;
 }
 
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
@@ -84,6 +87,7 @@ export type ICadFloor3dLink = Pick<
   | 'hiddenConstructionIds'
   | 'routeJobId'
   | 'hiddenLayerNames'
+  | 'panelCardId'
 >;
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -117,6 +121,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   readOnly = false,
   routeJobId,
   hiddenLayerNames,
+  panelCardId = null,
 }) => {
   const query = useCadFloor3d(params, true);
   const projectLevels = useCadProjectLevels(params.projectId, true);
@@ -253,8 +258,12 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // Esc в поле карточки справа относится к полю: выбор и черновик параметров остаются.
+      if (event.target instanceof Element && event.target.closest(ESC_OWNERS)) return;
       if (measuring) {
         setMeasuring(false);
+        // Отменён замер, а не выбор: карточка справа этот Esc не берёт.
+        event.preventDefault();
         return;
       }
       setPicked(null);
@@ -264,8 +273,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       setPopoverError(null);
       onSelectConstruction?.(null);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Перехват: 3D решает раньше карточки справа, чей обработчик стоит на документе.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [picked, selected, mep.pick, clearMep, selectedIds, measuring, onSelectConstruction]);
 
   const request = (kind: IFloor3dViewRequest['kind']) =>
@@ -290,7 +300,8 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
         ? chosenId === pick.id && selectedIds.has(pick.id)
         : selected !== null && selected.kind === pick.kind && selected.id === pick.id);
     if (again) {
-      closePick();
+      if (construction) closePick();
+      else closeLocal();
       return;
     }
     setSelected(pick !== null && !construction ? pick : null);
@@ -447,7 +458,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
               );
             }}
             onSelectHost={selectHost}
-            onClose={closePick}
+            // Плашка перемычки, двери или отверстия выбор стены не трогает: её карточка остаётся справа.
+            onClose={isConstructionPick(popup.pick) ? closePick : closeLocal}
+            cardInPanel={panelCardId === popup.pick.id}
           />
         )}
       </>

@@ -564,6 +564,7 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
     expect(Object.keys(result.current.bar ?? {}).sort()).toEqual([
       'diagnostics',
       'floor3d',
+      'geometryShown',
       'loading',
       'notices',
       'onFit',

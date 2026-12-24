@@ -11,11 +11,13 @@ import { CadSidePanel, type ICadSideTab } from '@/components/cad/viewer/CadSideP
 import { CadZonesPanel } from '@/components/cad/viewer/CadZonesPanel';
 import { CadZonesQuality } from '@/components/cad/viewer/CadZonesQuality';
 import { Button, SkeletonRows } from '@/components/ui';
+import { constructionTitle } from '@/lib/cad/construction-labels';
 
 import { CadMonolithPanel } from './CadMonolithPanel';
 import { CadSectionsPanel } from './CadSectionsPanel';
 import { CadStylePanel } from './CadStylePanel';
 import { CadUpdateBanner } from './CadUpdateBanner';
+import { ConstructionCard } from './ConstructionCard';
 import { ConstructionsPanel } from './ConstructionsPanel';
 import type { IWorkspaceCadLeftProps, IWorkspaceCadSideProps } from './types';
 import { WorkspaceCadSheetTab } from './WorkspaceCadSheetTab';
@@ -58,6 +60,7 @@ export const WorkspaceCadSide: FC<
   view,
   zones = null,
   constructions = null,
+  constructionCard = null,
   finishes = null,
   sections = null,
   style = null,
@@ -270,10 +273,24 @@ export const WorkspaceCadSide: FC<
   return (
     <>
       {update && <CadUpdateBanner update={update} />}
+      <p aria-live="polite" className="sr-only">
+        {constructionCard ? `Выбрано: ${constructionTitle(constructionCard.construction)}` : ''}
+      </p>
+      {constructionCard && (
+        <ConstructionCard key={constructionCard.construction.id} {...constructionCard} />
+      )}
       {tabs.length === 1 && !job ? (
         <div className="min-h-0 overflow-auto p-[var(--s-5)]">{sheetTab.content}</div>
       ) : (
-        <CadSidePanel label="Панель CAD" tabs={tabs} active={sideTab} onActiveChange={setSideTab} />
+        // Высота снизу: карточка конструкции не должна сжать разделы до полоски.
+        <div className="flex min-h-[240px] flex-1 flex-col">
+          <CadSidePanel
+            label="Панель CAD"
+            tabs={tabs}
+            active={sideTab}
+            onActiveChange={setSideTab}
+          />
+        </div>
       )}
     </>
   );

@@ -133,7 +133,7 @@ export const shownSheetJobs = (jobs: readonly JobForSheets[]): Map<number, IShee
 type ApprovalFields = Pick<CadPipelineSheetRead['views'][number], 'approved' | 'open_remarks'>;
 
 /** Замечание ставят и после одобрения: пока оно открыто, вид проверенным не считается. */
-const isReviewed = (view: ApprovalFields): boolean =>
+export const isReviewed = (view: ApprovalFields): boolean =>
   view.approved && (view.open_remarks ?? 0) === 0;
 
 /**
@@ -183,3 +183,59 @@ export const readyDxfPages = (
       row.convert?.result_status === 'completed_requires_review' ? [row.page_index] : [],
     ),
   );
+
+/** Вид, к которому переходят после решения по текущему. */
+export interface IReviewTarget {
+  readonly pageIndex: number;
+  readonly view: number;
+  /** Показываемое задание листа. */
+  readonly jobId: string;
+  /** Подпись листа из ревизии; `null` - подписи нет. */
+  readonly pageLabel: string | null;
+  /** Вид того же листа: лист ещё не проверен целиком. */
+  readonly sameSheet: boolean;
+  /** На листе несколько видов: в адресе нужно назвать вид, иначе откроется первый. */
+  readonly named: boolean;
+}
+
+/**
+ * Следующий непроверенный вид: сначала остальные виды этого листа, затем листы вперёд по документу и
+ * с начала. Текущий вид не в счёт: его решение ещё могло не дойти до ответа конвейера. Вид без DXF
+ * одобрить нельзя, он пропускается; вид с открытым замечанием проверенным не считается.
+ */
+export const nextUnreviewed = (
+  sheets: readonly (Pick<CadPipelineSheetRead, 'page_index' | 'page_label'> & {
+    readonly convert: Pick<NonNullable<CadPipelineSheetRead['convert']>, 'job_id'> | null;
+    readonly views: readonly (ApprovalFields &
+      Pick<CadPipelineSheetRead['views'][number], 'view' | 'has_dxf'>)[];
+  })[],
+  current: { readonly pageIndex: number; readonly view: number },
+): IReviewTarget | null => {
+  const open = sheets
+    .flatMap((row) =>
+      row.views.flatMap((item) =>
+        row.convert !== null && item.has_dxf && !isReviewed(item)
+          ? [
+              {
+                pageIndex: row.page_index,
+                view: item.view,
+                jobId: row.convert.job_id,
+                pageLabel: row.page_label,
+                sameSheet: row.page_index === current.pageIndex,
+                named: row.views.length > 1,
+              },
+            ]
+          : [],
+      ),
+    )
+    .filter((item) => !item.sameSheet || item.view !== current.view)
+    .sort((a, b) => a.pageIndex - b.pageIndex || a.view - b.view);
+  const own = open.filter((item) => item.sameSheet);
+  return (
+    own.find((item) => item.view > current.view) ??
+    own[0] ??
+    open.find((item) => item.pageIndex > current.pageIndex) ??
+    open[0] ??
+    null
+  );
+};

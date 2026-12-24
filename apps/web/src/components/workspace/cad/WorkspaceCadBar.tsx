@@ -6,6 +6,7 @@ import { CadViewTitle } from '@/components/cad/viewer/CadViewTitle';
 import { cx, SegmentedControl } from '@/components/ui';
 import { ToolButton } from '@/components/workspace/Toolbar';
 
+import { SheetApproval } from './SheetApproval';
 import type { IWorkspaceCadBarProps } from './types';
 
 /**
@@ -21,6 +22,8 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
   notices,
   loading,
   approved = false,
+  approval = null,
+  geometryShown = false,
   floor3d = null,
 }) => {
   return (
@@ -89,6 +92,9 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
           <ToolButton wide label="Вписать" hint="весь лист в экран" onClick={onFit}>
             Вписать
           </ToolButton>
+        )}
+        {approval && (
+          <SheetApproval {...approval} loading={loading} geometryShown={geometryShown} />
         )}
       </div>
       {(notices.length > 0 || loading) && (

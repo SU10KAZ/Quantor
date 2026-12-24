@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildConstructionIndex, buildShapes } from '@/lib/cad/constructions';
@@ -24,7 +24,6 @@ const press = (target: Element, x: number, y: number, type: 'pointerDown' | 'poi
 const mount = (disabled = false) => {
   const camera = new Camera();
   const onPick = vi.fn();
-  const onDismiss = vi.fn();
   const index = buildConstructionIndex(buildShapes([construction({ id: 'wall' })], FRAME, PAGE));
   render(
     <div data-testid="container">
@@ -35,13 +34,11 @@ const mount = (disabled = false) => {
         page={PAGE}
         index={index}
         onPick={onPick}
-        onDismiss={onDismiss}
-        popover={null}
         disabled={disabled}
       />
     </div>,
   );
-  return { camera, onPick, onDismiss, viewport: screen.getByTestId('viewport') };
+  return { camera, onPick, viewport: screen.getByTestId('viewport') };
 };
 
 describe('CadConstructionPicker: выбор щелчком', () => {
@@ -50,26 +47,25 @@ describe('CadConstructionPicker: выбор щелчком', () => {
     HTMLElement.prototype.releasePointerCapture = vi.fn();
   });
 
-  it('щелчок по конструкции отдаёт её и точку клика', () => {
+  it('щелчок по конструкции отдаёт её', () => {
     const { viewport, onPick } = mount();
     press(viewport, 300, 494, 'pointerDown');
     press(viewport, 302, 495, 'pointerUp');
-    expect(onPick).toHaveBeenCalledWith('wall', { x: 302, y: 495 });
+    expect(onPick).toHaveBeenCalledWith('wall');
   });
 
   it('щелчок по пустому месту снимает выбор (id = null)', () => {
     const { viewport, onPick } = mount();
     press(viewport, 800, 800, 'pointerDown');
     press(viewport, 800, 800, 'pointerUp');
-    expect(onPick).toHaveBeenCalledWith(null, { x: 800, y: 800 });
+    expect(onPick).toHaveBeenCalledWith(null);
   });
 
-  it('перетаскивание (4 px и больше) - панорама: выбора нет, карточка закрывается', () => {
-    const { viewport, onPick, onDismiss } = mount();
+  it('перетаскивание (4 px и больше) - панорама: выбор не меняется', () => {
+    const { viewport, onPick } = mount();
     press(viewport, 300, 494, 'pointerDown');
     press(viewport, 320, 494, 'pointerUp');
     expect(onPick).not.toHaveBeenCalled();
-    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it('событие не от холста (плавающее окно) игнорируется', () => {
@@ -87,11 +83,10 @@ describe('CadConstructionPicker: выбор щелчком', () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
-  it('колесо и движение камеры закрывают карточку', async () => {
-    const { viewport, camera, onDismiss } = mount();
+  it('колесо и движение камеры выбор не меняют', () => {
+    const { viewport, camera, onPick } = mount();
     fireEvent.wheel(viewport, { deltaY: -100 });
-    expect(onDismiss).toHaveBeenCalledTimes(1);
     camera.panBy(10, 10);
-    await waitFor(() => expect(onDismiss.mock.calls.length).toBeGreaterThan(1));
+    expect(onPick).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,7 @@ import { MaskFramePopover } from '@/components/workspace/cad/MaskFramePopover';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
+import { useSheetApproval } from '@/components/workspace/cad/useSheetApproval';
 import { useWorkspaceCadPipeline } from '@/components/workspace/cad/useWorkspaceCadPipeline';
 import { WorkspaceCadSide } from '@/components/workspace/cad/WorkspaceCadSide';
 import { openablePanels } from '@/components/workspace/cad/WorkspaceCadPipeline';
@@ -643,6 +644,27 @@ const WorkspacePage = ({ params }: IPageProps) => {
     navigate: setQuery,
   });
 
+  // Решение по виду над чертежом. Листы КР в очередь не входят: их принимают по маскам.
+  const monolithPages = cad.monolithSheetsByPageIndex;
+  const approvalSheets = useMemo(
+    () => pipeline.sheets.filter((row) => !monolithPages.has(row.page_index)),
+    [pipeline.sheets, monolithPages],
+  );
+  const approval = useSheetApproval({
+    sheets: approvalSheets,
+    params: mode === 'cad' && !control ? cad.viewParams : null,
+    onOpen: (target) =>
+      goToPage(
+        (sheetPosition(pages, target.pageIndex) ?? target.pageIndex + 1) - 1,
+        target.named ? { job: target.jobId, view: String(target.view) } : { job: null, view: null },
+      ),
+    onOpenRemarks: () => {
+      setCadSideTab('remarks');
+      const panels = useWorkspaceStore.getState();
+      if (panels.rightCollapsed) panels.toggleRight();
+    },
+  });
+
   // Кнопка «Разметить автоматически» в разделе «Зоны» - из того же конвейера, второго хука нет.
   const sideZones = cad.side.zones ?? null;
   const mask = cad.side.monolith;
@@ -811,7 +833,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
               <ToolButton
                 label="Предыдущий лист"
                 disabled={pageIndex === 0}
-                onClick={() => goToPage(pageIndex - 1)}
+                onClick={() => goToPage(pageIndex - 1, sheetChangeReset())}
               >
                 <IconChevronLeft width={16} height={16} />
               </ToolButton>
@@ -823,7 +845,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
               <ToolButton
                 label="Следующий лист"
                 disabled={pageIndex >= pages.length - 1}
-                onClick={() => goToPage(pageIndex + 1)}
+                onClick={() => goToPage(pageIndex + 1, sheetChangeReset())}
               >
                 <IconChevronRight width={16} height={16} />
               </ToolButton>
@@ -1073,6 +1095,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 (mode === 'cad' && cad.bar ? (
                   <WorkspaceCadBar
                     {...cad.bar}
+                    approval={approval}
                     approved={isViewApproved(
                       pipeline.sheet,
                       cad.bar.diagnostics?.job_id ?? null,
