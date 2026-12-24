@@ -15,6 +15,8 @@ from app.models import Job, Project, TenderBaseRelease
 from app.services import feature_flags, jobs, tender_base
 from app.storage.base import ObjectStorage
 
+_ENQUEUE_LOCK = "tender_base_auto.enqueue"
+
 
 async def _enabled(session: AsyncSession, settings: Settings, workspace_id: uuid.UUID) -> bool:
     flags = await feature_flags.evaluate_all(
@@ -43,11 +45,17 @@ async def enqueue_project(
     project_id: uuid.UUID,
     source_job_id: uuid.UUID | None = None,
 ) -> None:
-    """Одно ожидающее задание на проект, даже если несколько листов закончились одновременно."""
+    """Одно ожидающее задание на проект, даже если несколько листов закончились одновременно.
+
+    Постановщики ждут друг друга на своей блокировке, идущий выпуск их не держит. Изменение,
+    сделанное во время выпуска, подхватит следующее задание.
+    """
     if not await _enabled(session, settings, workspace_id):
         return
-    await session.scalar(
-        select(Project.id).where(Project.id == project_id).with_for_update(key_share=True)
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"{_ENQUEUE_LOCK}:{project_id}", 0))
+        )
     )
     pending = await session.scalar(
         select(Job.id)
