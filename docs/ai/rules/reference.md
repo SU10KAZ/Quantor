@@ -47,13 +47,13 @@ pnpm benchmark:viewer            # замер просмотрщика: холс
 Путь задания: роутер → запись `Job` → исполнитель, в реестре которого есть этот `JobType`. Новый тип регистрируется ровно в
 одном из двух реестров.
 
-| Контур          | Сервер (`apps/api/app/`)                                      | Интерфейс (`apps/web/src/`)                  |
-| --------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| Обмер           | `services/takeoff.py`, `quantity.py`, `scale.py`, `geometry/` | `components/viewer`, `components/workspace`  |
-| Конструкции CAD | `services/cad_*.py`, `cad_worker/`                            | `components/cad`, `lib/cad`                  |
-| Расчёт стадии П | `services/calc/` (`facts`, `rules`, `engine`, `systems/vk`)   | маршрут `projects/[projectId]/calcs`         |
-| Тендер и модель | `services/tender_*.py`, `building_models.py`, `model_*.py`    | `components/tender`, `versions`, `lib/model` |
-| MEP-эксперимент | `services/mep/`                                               | `components/mep`, маршрут `experiments/mep`  |
+| Контур          | Сервер (`apps/api/app/`)                                      | Интерфейс (`apps/web/src/`)                                                               |
+| --------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Обмер           | `services/takeoff.py`, `quantity.py`, `scale.py`, `geometry/` | `components/viewer`, `components/workspace`                                               |
+| Конструкции CAD | `services/cad_*.py`, `cad_worker/`                            | `components/cad`, `lib/cad`                                                               |
+| Расчёт стадии П | `services/calc/` (`facts`, `rules`, `engine`, `systems/vk`)   | экрана в `apps/web` пока нет                                                              |
+| Тендер и модель | `services/tender_*.py`, `building_models.py`, `model_*.py`    | `components/tender`, `versions`, `lib/model`; маршрут `calcs` — расчёты TENDER, не `calc` |
+| MEP-эксперимент | `services/mep/`                                               | `components/mep`, маршрут `experiments/mep`                                               |
 
 Вне портала: `tools/cad_engine` — обвязка движка из `../CAD_engine` по `pins.json`; `vision/` — ML-контур;
 `tools/quantor_agent` — клиент API портала для скриптов и агентов; остальное в `tools/` — офлайн-утилиты (`planswift_gt`,
