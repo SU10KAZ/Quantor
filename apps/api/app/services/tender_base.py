@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from typing import IO, Any, Final
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.context import AuthContext
@@ -118,6 +118,7 @@ from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavaila
 log = get_logger(__name__)
 
 READ_CONCURRENCY: Final = 6
+_RELEASE_LOCK: Final = "tender_base.release"
 ZIP_CHUNK: Final = 1024 * 1024
 # Отступ от границ вида при выборе зон страницы с несколькими видами, мм.
 VIEW_ZONE_MARGIN_MM: Final = 500.0
@@ -1054,11 +1055,17 @@ async def create_release(
     project: Project,
     body: TenderBaseReleaseCreate,
 ) -> TenderBaseRelease | None:
-    """Блокировка проекта общая для координатора и автовыпуска: номер нужен уже в манифесте.
+    """Блокировка выпусков проекта общая для координатора и автовыпуска: номер нужен в манифесте.
 
     Публикация, аудит и завершение фонового задания фиксируются одной транзакцией.
+    Блокировка своя, не строка проекта: пакет собирается минуты, и всё, что ссылается на проект
+    (отметки документов, новые задания, разбор листов), ждало бы его и падало по таймауту.
     """
-    await session.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"{_RELEASE_LOCK}:{project.id}", 0))
+        )
+    )
     previous = await session.scalar(
         select(TenderBaseRelease)
         .where(

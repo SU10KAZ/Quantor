@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -19,11 +20,11 @@ from typing import Any
 import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
 from app.core.workspace import DEV_WORKSPACE_ID
-from app.domain import AuditAction, GeometryStatus, JobStatus, JobType, Role
+from app.domain import AuditAction, DocumentKind, GeometryStatus, JobStatus, JobType, Role
 from app.main import create_app
 from app.models import (
     AuditEvent,
@@ -38,7 +39,7 @@ from app.models import (
     TenderCalcVersion,
     Workspace,
 )
-from app.services import jobs, tender_base_auto
+from app.services import jobs, tender_base, tender_base_auto
 from app.services import projects as projects_service
 from app.services.tender_calc_import import find_prices
 from app.worker.registry import HANDLERS
@@ -1090,6 +1091,77 @@ async def test_auto_base_waits_for_grid_batch_and_reuses_snapshot(
         await run()
         updated = (await api.get(status_url)).json()
         assert updated["number"] == 2 and updated["release_id"] != status["release_id"]
+
+
+async def test_calc_marks_are_saved_while_auto_base_is_building(
+    db_engine: AsyncEngine,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Выпуск собирается минуты: отметки документов его не ждут и ставят один следующий выпуск."""
+    settings = _flags(walls_settings(walls_tools_dir, tmp_path), "tender.exchange=true")
+    project = Project(workspace_id=DEV_WORKSPACE_ID, name="Выпуск и отметки")
+    db_session.add(project)
+    await db_session.flush()
+    documents = [
+        Document(project_id=project.id, display_name=f"АР1.{n}.pdf", document_kind=DocumentKind.PDF)
+        for n in (1, 2, 3)
+    ]
+    db_session.add_all(documents)
+    await db_session.commit()
+
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_build(*_: Any, previous: TenderBaseRelease | None, **__: Any) -> Any:
+        started.set()
+        await finish.wait()
+        return previous
+
+    monkeypatch.setattr(tender_base, "_build_release", slow_build)
+
+    async def exclude(api: AsyncClient, document: Document) -> None:
+        response = await asyncio.wait_for(
+            api.patch(f"/api/v1/documents/{document.id}", json={"include_in_calc": False}), 5
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["include_in_calc"] is False
+
+    async def releases(status: JobStatus) -> int:
+        found = await db_session.scalars(
+            select(Job.id).where(Job.job_type == JobType.TENDER_BASE_RELEASE, Job.status == status)
+        )
+        return len(found.all())
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False, autoflush=False)
+    async with build_api(make_context(), settings=settings) as api, factory() as worker:
+        await exclude(api, documents[0])
+        job = await jobs.claim(
+            worker,
+            worker_id="base-test",
+            job_types=[JobType.TENDER_BASE_RELEASE.value],
+            lease_seconds=600,
+        )
+        await worker.commit()
+        assert job is not None
+        building = asyncio.create_task(
+            tender_base_auto.execute_release(worker, job, fake_storage, settings)
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            await exclude(api, documents[1])
+            await exclude(api, documents[2])
+            assert await releases(JobStatus.RUNNING) == 1
+            assert await releases(JobStatus.QUEUED) == 1
+        finally:
+            finish.set()
+            await asyncio.wait_for(building, 5)
+        await worker.commit()
+        assert await releases(JobStatus.SUCCEEDED) == 1
+        assert await releases(JobStatus.QUEUED) == 1
 
 
 async def test_auto_base_skips_unaligned_views_and_disabled_exchange(
