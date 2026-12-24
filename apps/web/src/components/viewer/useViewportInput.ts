@@ -296,7 +296,8 @@ export const useViewportInput = ({
         setSpacePressed(true);
         event.preventDefault();
       }
-      if (event.key === 'Escape') onSelect(null);
+      // Нажатие, которым отменили черновик обмера, выбора не снимает.
+      if (event.key === 'Escape' && !event.defaultPrevented) onSelect(null);
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') setSpacePressed(false);

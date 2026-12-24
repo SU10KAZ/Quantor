@@ -15,9 +15,20 @@ import { draftOf, samePropsDraft, type IPropsDraft } from '@/lib/cad/constructio
 import { formatNumber } from '@/lib/cad/view-format';
 import { useWorkspaceStore } from '@/store/workspace';
 
+import { useCadDraft } from './cad-drafts';
 import { ConstructionComputed } from './ConstructionComputed';
 import { ConstructionPropsForm } from './ConstructionPropsForm';
 import type { IWorkspaceCadConstructionCard } from './types';
+
+interface IConstructionCardProps extends IWorkspaceCadConstructionCard {
+  /** Режим «Правка»: параметры можно менять. В проверке карточка только показывает и принимает. */
+  readonly editing?: boolean;
+  /** Форму параметров открыть сразу: в правку пришли кнопкой «Править» этой карточки. */
+  readonly formOpen?: boolean;
+  /** «Править»; `null` или нет - кнопки нет (уже правка, нет права). */
+  readonly onEdit?: (() => void) | null;
+  readonly editBlocked?: boolean;
+}
 
 /** Где Esc имеет своё значение: поля ввода, окна и меню. Выбор конструкции он там не снимает. */
 export const ESC_OWNERS =
@@ -38,10 +49,11 @@ const headline = ({ kind, computed }: CadConstructionRead): string => {
 
 /**
  * Карточка выбранной конструкции в правой панели, над разделами: чертёж она не закрывает и живёт,
- * пока конструкция выбрана. Сверху - объём и «Принять», параметры свёрнуты: их правят редко.
+ * пока конструкция выбрана. Сверху - объём и «Принять». Параметры правят только в режиме «Правка»,
+ * в проверке вместо них кнопка «Править».
  * Закрывают крестик и Esc (из поля ввода Esc карточку не закрывает), выделение снимается вместе с ней.
  */
-export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
+export const ConstructionCard: FC<IConstructionCardProps> = ({
   construction,
   doors,
   groupCount,
@@ -52,6 +64,10 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
   onSave,
   onBulk,
   onAccept,
+  editing = false,
+  formOpen = false,
+  onEdit = null,
+  editBlocked = false,
 }) => {
   const stored = useMemo(() => draftOf(construction.props), [construction.props]);
   const [draft, setDraft] = useState<IPropsDraft>(stored);
@@ -65,7 +81,17 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
   // Отказ показываем у той кнопки, которую нажали: форма длинная, наверху его не видно.
   const [fromForm, setFromForm] = useState(false);
   const dirty = !samePropsDraft(draft, stored);
+  useCadDraft('параметры конструкции', dirty);
   const card = useRef<HTMLElement>(null);
+  const params = useRef<HTMLDivElement>(null);
+
+  // «Править» исчезает вместе с проверкой: фокус переходит в открывшуюся форму, а не теряется.
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (editing && !wasEditing.current && formOpen)
+      params.current?.querySelector<HTMLElement>('select, input')?.focus();
+    wasEditing.current = editing;
+  }, [editing, formOpen]);
 
   useEffect(() => {
     if (suspended) return undefined;
@@ -162,45 +188,52 @@ export const ConstructionCard: FC<IWorkspaceCadConstructionCard> = ({
 
       <ConstructionComputed construction={construction} doors={doors} />
 
-      <details className="group min-w-0">
-        <summary className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="mr-[var(--s-2)] h-[12px] w-[12px] flex-none transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          >
-            <path d="M9 6l6 6-6 6" />
-          </svg>
-          Параметры
-        </summary>
-        <div className="pt-[var(--s-3)]">
-          <ConstructionPropsForm
-            construction={construction}
-            stored={stored}
-            draft={draft}
-            onDraft={setDraft}
-            groupCount={groupCount}
-            saving={saving}
-            onSave={(props) => {
-              setFromForm(true);
-              onSave(props);
-            }}
-            onBulk={(patch) => {
-              setFromForm(true);
-              onBulk(patch);
-            }}
-          />
-          {error !== null && fromForm && (
-            <p role="alert" className="pt-[var(--s-3)] text-xs text-danger">
-              {error}
-            </p>
-          )}
-        </div>
-      </details>
+      {onEdit !== null && (
+        <Button disabled={editBlocked} className="self-start max-md:h-[44px]" onClick={onEdit}>
+          Править
+        </Button>
+      )}
+      {editing && (
+        <details className="group min-w-0" open={formOpen}>
+          <summary className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="mr-[var(--s-2)] h-[12px] w-[12px] flex-none transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            >
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+            Параметры
+          </summary>
+          <div ref={params} className="pt-[var(--s-3)]">
+            <ConstructionPropsForm
+              construction={construction}
+              stored={stored}
+              draft={draft}
+              onDraft={setDraft}
+              groupCount={groupCount}
+              saving={saving}
+              onSave={(props) => {
+                setFromForm(true);
+                onSave(props);
+              }}
+              onBulk={(patch) => {
+                setFromForm(true);
+                onBulk(patch);
+              }}
+            />
+            {error !== null && fromForm && (
+              <p role="alert" className="pt-[var(--s-3)] text-xs text-danger">
+                {error}
+              </p>
+            )}
+          </div>
+        </details>
+      )}
     </section>
   );
 };

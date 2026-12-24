@@ -4,6 +4,7 @@ import type { CadRisersCopyOut } from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
 import { Button, InspectorSection, Skeleton } from '@/components/ui';
+import { useCadDraft } from '@/components/workspace/cad/cad-drafts';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   MAX_RISERS,
@@ -48,6 +49,7 @@ const CadRisersEditor: FC<IEditorProps> = ({ params, initial, seed, copyMessage,
   const [touched, setTouched] = useState(false);
 
   const dirty = serializeDrafts(rows) !== serializeDrafts(initial);
+  useCadDraft('реестр стояков', dirty);
   const problems = rows.map(riserProblems);
   const invalid = problems.some(hasProblems);
 

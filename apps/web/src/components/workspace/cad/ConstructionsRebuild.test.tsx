@@ -7,7 +7,10 @@ import { countRebuildRemarks } from '@/lib/cad/remarks';
 import { ConstructionsPanel } from './ConstructionsPanel';
 import type { IWorkspaceCadConstructions } from './types';
 
-const props = (patch: Partial<IWorkspaceCadConstructions> = {}): IWorkspaceCadConstructions => ({
+type Props = IWorkspaceCadConstructions & { readonly editing: boolean };
+/** Запуски и высоты есть только в «Правке»: их тесты идут в этом режиме. */
+const props = (patch: Partial<Props> = {}): Props => ({
+  editing: true,
   status: 'ready',
   data: constructionsRead({}),
   notReadyText: null,

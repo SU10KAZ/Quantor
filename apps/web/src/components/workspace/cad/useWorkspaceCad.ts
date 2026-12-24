@@ -97,6 +97,10 @@ interface IUseWorkspaceCadInput {
   styleOpen?: boolean;
   /** Открытый раздел правой панели CAD: участки кровли рисуются только на разделе «Кровля». */
   sideTab?: string | null;
+  /** Режим «Правка»: рисование и правка контуров зон работают только в нём. */
+  editing: boolean;
+  /** Начат обмер, не законченный на плане: Esc отменяет его, а не выбор конструкции. */
+  measureDraft?: () => boolean;
   /** Значения из адреса рабочей области. */
   tabParam: string | null;
   jobParam: string | null;
@@ -178,6 +182,8 @@ export const useWorkspaceCad = ({
   active,
   styleOpen = false,
   sideTab = null,
+  editing,
+  measureDraft,
   tabParam,
   jobParam,
   viewParam,
@@ -450,6 +456,7 @@ export const useWorkspaceCad = ({
     masks: monolithState.side?.masks,
     load: enabled && opened && revisionId !== null,
     active,
+    editing,
     remarksCapturing: remarks.capturing,
   });
 
@@ -977,6 +984,7 @@ export const useWorkspaceCad = ({
     },
     // Рядом с планом Esc делится: пока на плане рисуют, он относится к рисованию.
     planBusy: canvasMode === 'split' && (planBusy || calibrating),
+    measureDraft: canvasMode === 'split' ? measureDraft : undefined,
     hiddenCategories: visibility.hiddenCategories,
     hiddenConstructionIds,
     hiddenLayerNames: visibility.hiddenLayerNames,

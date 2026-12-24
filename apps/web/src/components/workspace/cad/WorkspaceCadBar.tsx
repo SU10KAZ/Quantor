@@ -6,6 +6,7 @@ import { CadViewTitle } from '@/components/cad/viewer/CadViewTitle';
 import { SegmentedControl } from '@/components/ui';
 import { ToolButton } from '@/components/workspace/Toolbar';
 
+import { EditModeToggle } from './EditModeToggle';
 import { SheetApproval } from './SheetApproval';
 import type { CanvasMode, IWorkspaceCadBarProps } from './types';
 
@@ -29,6 +30,7 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
   loading,
   approved = false,
   approval = null,
+  editMode = null,
   geometryShown = false,
   floor3d = null,
 }) => {
@@ -77,7 +79,9 @@ export const WorkspaceCadBar: FC<IWorkspaceCadBarProps> = ({
             Вписать
           </ToolButton>
         )}
-        {approval && (
+        {editMode && <EditModeToggle {...editMode} />}
+        {/* В «Правке» лист не одобряют: решение - после «Готово». */}
+        {approval && !editMode?.editing && (
           <SheetApproval {...approval} loading={loading} geometryShown={geometryShown} />
         )}
       </div>

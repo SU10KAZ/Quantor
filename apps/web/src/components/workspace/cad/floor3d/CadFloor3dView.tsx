@@ -78,6 +78,8 @@ export interface ICadFloor3dViewProps {
   readonly panelCardId?: string | null;
   /** Режим «Рядом»: на плане рисуют или правят контур, Esc сейчас относится к плану. */
   readonly planBusy?: boolean;
+  /** Режим «Рядом»: на плане начат обмер, Esc отменяет его, а не выбор конструкции. */
+  readonly measureDraft?: () => boolean;
 }
 
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
@@ -91,6 +93,7 @@ export type ICadFloor3dLink = Pick<
   | 'hiddenLayerNames'
   | 'panelCardId'
   | 'planBusy'
+  | 'measureDraft'
 >;
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -107,7 +110,7 @@ const notReadyText = (error: unknown): string => {
   const status = wallsJobStatus(error);
   return isWallsActive(status)
     ? 'Конструкции считаются. Вид появится сам.'
-    : 'Сначала постройте конструкции листа (раздел «Конструкции» справа).';
+    : 'Сначала постройте конструкции листа: «Правка», раздел «Конструкции».';
 };
 
 /**
@@ -126,6 +129,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   hiddenLayerNames,
   panelCardId = null,
   planBusy = false,
+  measureDraft,
 }) => {
   const query = useCadFloor3d(params, true);
   const projectLevels = useCadProjectLevels(params.projectId, true);
@@ -261,7 +265,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
       // Esc в поле карточки справа относится к полю: выбор и черновик параметров остаются.
       if (event.target instanceof Element && event.target.closest(ESC_OWNERS)) return;
       if (measuring) {
@@ -270,7 +274,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
         event.preventDefault();
         return;
       }
-      if (planBusy) return;
+      if (planBusy || measureDraft?.()) return;
       setPicked(null);
       setSelected(null);
       setChosenId(null);
@@ -289,6 +293,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     selectedIds,
     measuring,
     planBusy,
+    measureDraft,
     onSelectConstruction,
   ]);
 

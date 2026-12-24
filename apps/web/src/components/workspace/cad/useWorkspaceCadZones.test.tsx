@@ -44,6 +44,7 @@ const input = (patch: Partial<Input> = {}): Input => ({
   camera,
   load: true,
   active: true,
+  editing: true,
   remarksCapturing: false,
   ...patch,
 });
@@ -197,6 +198,27 @@ describe('useWorkspaceCadZones: правка формы зоны', () => {
     expect(result.current.split).toBeNull();
     expect(result.current.zones.activeId).toBe('a');
     expect(result.current.zones.shapeEdit).toEqual({ id: 'a', mode: 'edit' });
+  });
+
+  it('проверка: зоны на плане и в «Слоях» видны, но ни рисования, ни правки, ни разреза', async () => {
+    const { result, rerender } = await ready({ editing: false });
+    act(() => result.current.zones.onKindChange('room_mop'));
+    for (const start of [
+      () => result.current.zones.onActivate('a'),
+      () => result.current.zones.onStartDrawing(),
+      () => result.current.zones.onStartEdit('a'),
+      () => result.current.zones.onStartSplit('a'),
+    ]) {
+      act(start);
+      expect(result.current).toMatchObject({ capture: null, edit: null, split: null });
+      expect(result.current.zones.tools).toBeUndefined();
+    }
+    expect(result.current.paintData?.zones).toHaveLength(2);
+    expect(result.current.layers).not.toBeNull();
+    // Начатое на проверке в правке само не включается.
+    rerender(input());
+    expect(result.current).toMatchObject({ capture: null, edit: null, split: null });
+    expect(result.current.zones.tools).toBeDefined();
   });
 
   it('у двери режимов правки нет', async () => {

@@ -1,0 +1,158 @@
+'use client';
+
+import { useState } from 'react';
+
+import { useHasPermission } from '@/lib/session';
+import { useWorkspaceStore } from '@/store/workspace';
+
+import type { CadDrafts } from './cad-drafts';
+import {
+  canEditSheet,
+  closeMaskReview,
+  enterBlock,
+  enterEdit,
+  initialMode,
+  leaveBlock,
+  leaveEdit,
+  openTab,
+  tabOwner,
+  type ICadModeState,
+} from './cad-edit-mode';
+import type { IEditModeToggleProps } from './EditModeToggle';
+import type { IWorkspaceCadSideProps } from './types';
+import type { IWorkspaceCadSideEdit } from './WorkspaceCadSide';
+
+/** Право, которого сервер требует от всех операций правки: зоны, параметры, пересчёт, трассы, одобрение. */
+export const CAD_EDIT_PERMISSION = 'document.upload';
+
+export interface ICadSideMode {
+  readonly state: ICadModeState;
+  readonly setState: (update: (state: ICadModeState) => ICadModeState) => void;
+  readonly allowed: boolean;
+  /** Идёт правка: режим включён и роль может править. */
+  readonly editing: boolean;
+  /** Раздел, открытый в действующем режиме; `null` - по умолчанию. */
+  readonly sideTab: string | null;
+}
+
+/**
+ * Режим листа CAD и открытый раздел правой панели - одно состояние страницы. Живёт до ухода со
+ * страницы и переход между листами переживает; новый заход - всегда проверка, `?side=zones|mep` -
+ * сразу правка.
+ */
+export const useCadSideMode = (sideParam: string | null): ICadSideMode => {
+  const [state, setState] = useState(() => initialMode(sideParam));
+  // Ссылка с другим `side` на уже открытом листе действует как новый заход.
+  const [seenParam, setSeenParam] = useState(sideParam);
+  if (seenParam !== sideParam) {
+    setSeenParam(sideParam);
+    if (sideParam !== null) setState((current) => initialMode(sideParam, current.session));
+  }
+  const allowed = useHasPermission(CAD_EDIT_PERMISSION);
+  const editing = state.editing && allowed;
+  return { state, setState, allowed, editing, sideTab: state.tabs[editing ? 'edit' : 'review'] };
+};
+
+interface IControlsInput {
+  readonly mode: ICadSideMode;
+  readonly side: IWorkspaceCadSideProps;
+  /** Лист CAD на экране: открыт режим CAD и нет сверки этажа, которая занимает панель. */
+  readonly shown: boolean;
+  /** Одобрение листа отправлено: после ответа страница сама откроет следующий лист. */
+  readonly approvalPending: boolean;
+  /** Правка закончена: страница убирает `side` из адреса, иначе обновление вернуло бы правку. */
+  readonly onLeave?: () => void;
+}
+
+export interface ICadEditControls {
+  /** Правка на экране: режим включён и на листе есть что править. */
+  readonly editing: boolean;
+  /** Переключатель «Правка» / «Готово»; `null` - править нечего или нельзя. */
+  readonly toggle: IEditModeToggleProps | null;
+  /** Режим для правой панели. */
+  readonly side: IWorkspaceCadSideEdit;
+  readonly sideTab: string | null;
+  /** Раздел выбран в самой панели: режим не меняется. */
+  readonly onSideTabChange: (id: string) => void;
+  /** Раздел открыт извне (окно «Обработка листа», замечания): режим меняется вслед за ним. */
+  readonly openPanel: (id: string) => void;
+}
+
+/** Все смены режима идут отсюда: занятый холст их не пускает, несохранённое спрашивает. */
+export const useCadEditControls = ({
+  mode,
+  side,
+  shown,
+  approvalPending,
+  onLeave,
+}: IControlsInput): ICadEditControls => {
+  const { state, setState, allowed } = mode;
+  const [drafts] = useState<CadDrafts>(() => new Map());
+  /** Вопрос о несохранённом: что не сохранено и какой раздел открыть после отказа. */
+  const [leaving, setLeaving] = useState<{
+    readonly asking: boolean;
+    readonly unsaved: readonly string[];
+    readonly tab: string | null;
+  }>({ asking: false, unsaved: [], tab: null });
+  const stay = () => setLeaving((current) => ({ ...current, asking: false }));
+
+  const available = allowed && shown && canEditSheet(side);
+  const editing = available && state.editing;
+  const block = editing ? leaveBlock(side) : enterBlock(side, approvalPending);
+
+  const enter = (tab: string | null = null, formFor: string | null = null) => {
+    if (!allowed || enterBlock(side, approvalPending) !== null) return;
+    closeMaskReview(side.monolith);
+    setState((current) => enterEdit(current, tab, formFor));
+    // Инструменты правки - в правой панели: свёрнутой их не видно.
+    const panels = useWorkspaceStore.getState();
+    if (panels.rightCollapsed) panels.toggleRight();
+  };
+  const leave = (tab: string | null, discard: boolean) => {
+    stay();
+    setState((current) => leaveEdit(current, { tab, discard }));
+    onLeave?.();
+  };
+  const requestLeave = (tab: string | null = null) => {
+    if (leaveBlock(side) !== null) return;
+    const unsaved = [...new Set(drafts.values())];
+    if (unsaved.length > 0) setLeaving({ asking: true, unsaved, tab });
+    else leave(tab, false);
+  };
+
+  const onSideTabChange = (id: string) =>
+    setState((current) => openTab(current, id, editing ? 'edit' : 'review'));
+
+  return {
+    editing,
+    toggle: available
+      ? {
+          editing,
+          block,
+          asking: leaving.asking,
+          unsaved: leaving.unsaved,
+          onToggle: () => (editing ? requestLeave() : enter()),
+          onStay: stay,
+          onDiscard: () => leave(leaving.tab, true),
+        }
+      : null,
+    side: {
+      editing,
+      available,
+      blocked: block !== null,
+      formFor: state.formFor,
+      session: state.session,
+      drafts,
+      onEditConstruction: (id) => enter('constructions', id),
+    },
+    sideTab: state.tabs[editing ? 'edit' : 'review'],
+    onSideTabChange,
+    openPanel: (id) => {
+      const owner = tabOwner(id);
+      if (owner === 'edit' && !allowed) return;
+      if (owner === 'edit' && !state.editing) enter(id);
+      else if (owner === 'review' && state.editing) requestLeave(id);
+      else onSideTabChange(id);
+    },
+  };
+};

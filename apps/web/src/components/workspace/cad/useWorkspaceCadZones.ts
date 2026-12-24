@@ -66,6 +66,8 @@ interface IInput {
   load: boolean;
   /** Вкладка CAD открыта: зоны рисуются и рисование работает только на ней. */
   active: boolean;
+  /** Режим «Правка»: в проверке зоны только видны - ни рисования, ни правки контура, ни разреза. */
+  editing: boolean;
   /** Идёт отметка участка замечания: она занимает холст, рисование зоны ждёт. */
   remarksCapturing: boolean;
 }
@@ -137,6 +139,7 @@ export const useWorkspaceCadZones = ({
   masks,
   load,
   active,
+  editing,
   remarksCapturing,
 }: IInput): IWorkspaceCadZonesState => {
   const theme = useTheme();
@@ -173,8 +176,9 @@ export const useWorkspaceCadZones = ({
     setActiveId(null);
     setError(null);
   }
-  if (!active && drawing) setDrawing(false);
-  if (!active && shapeMode !== null) setShapeMode(null);
+  const canShape = active && editing;
+  if (!canShape && drawing) setDrawing(false);
+  if (!canShape && shapeMode !== null) setShapeMode(null);
 
   const zoneList = list.data ?? NO_ZONES;
   const input = { kind, apartmentNo, doorHeight };
@@ -185,7 +189,8 @@ export const useWorkspaceCadZones = ({
       : remarksCapturing
         ? 'Сначала закончите отметку участка в разделе «Замечания».'
         : problem;
-  const drawingOn = drawing && active && pageSize !== null && !remarksCapturing && problem === null;
+  const drawingOn =
+    drawing && canShape && pageSize !== null && !remarksCapturing && problem === null;
 
   // Деталь-выбор исчез из списка (удалена, другой лист) - выделения нет.
   const selected =
@@ -226,7 +231,7 @@ export const useWorkspaceCadZones = ({
   const shapeOn =
     shapeMode !== null &&
     shapeZone !== null &&
-    active &&
+    canShape &&
     pageSize !== null &&
     !remarksCapturing &&
     !drawingOn;
@@ -357,7 +362,7 @@ export const useWorkspaceCadZones = ({
 
   const zones: IWorkspaceCadZonesState['zones'] = {
     tools:
-      active && scope && pageSize && !remarksCapturing
+      canShape && scope && pageSize && !remarksCapturing
         ? {
             scope,
             sourceSnap,

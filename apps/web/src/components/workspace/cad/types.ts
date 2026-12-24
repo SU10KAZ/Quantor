@@ -1,3 +1,4 @@
+import type { IEditModeToggleProps } from './EditModeToggle';
 import type { FrameTrialControls } from './useFrameTrial';
 import type {
   CadConstructionProps,
@@ -297,6 +298,8 @@ export interface IWorkspaceCadBarProps {
   readonly geometryShown?: boolean;
   /** Одобрение вида и переход к следующему непроверенному; `null` - решать здесь нечего. */
   readonly approval?: IWorkspaceSheetApproval | null;
+  /** Переключатель «Правка» / «Готово»; `null` - на листе нечего править или нет права. */
+  readonly editMode?: IEditModeToggleProps | null;
   /** Переключатель «План | Рядом | 3D» (ADR-0039); нет - переключателя нет. */
   readonly floor3d?: {
     readonly mode: CanvasMode;

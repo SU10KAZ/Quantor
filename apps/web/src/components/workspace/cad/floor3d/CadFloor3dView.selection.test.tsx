@@ -195,6 +195,19 @@ describe('3D-вид: общий выбор конструкций', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it('рядом с планом Esc при черновике обмера выбор не снимает, следующий - снимает', async () => {
+    const onSelect = vi.fn();
+    let draft = true;
+    const measureDraft = () => draft;
+    mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']), measureDraft });
+    await button('стена');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelect).not.toHaveBeenCalled();
+    draft = false;
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSelect).toHaveBeenCalledWith(null);
+  });
+
   it('клик по стене - выбор {id}, без локальной подсветки; в пустоту - сброс', async () => {
     const onSelect = vi.fn();
     mount({ onSelectConstruction: onSelect, selectedIds: new Set(['w1']) });

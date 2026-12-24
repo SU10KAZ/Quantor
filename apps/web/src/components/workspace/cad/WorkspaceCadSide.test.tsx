@@ -82,6 +82,7 @@ import type {
 } from './types';
 import {
   WorkspaceCadSide,
+  type IWorkspaceCadSideEdit,
   type IWorkspaceCadSideJobs,
   type IWorkspaceCadSidePipeline,
 } from './WorkspaceCadSide';
@@ -151,8 +152,22 @@ const SECTIONS = (isSectionPage: boolean) =>
     onOpenPage: vi.fn(),
   }) as IWorkspaceCadSections;
 
+/** Режим «Правка» и тот же лист на проверке. */
+const EDIT: IWorkspaceCadSideEdit = {
+  editing: true,
+  available: true,
+  blocked: false,
+  formFor: null,
+  session: 0,
+  drafts: null,
+  onEditConstruction: vi.fn(),
+};
+const REVIEW: IWorkspaceCadSideEdit = { ...EDIT, editing: false };
+
 const mount = (
-  patch: Partial<IWorkspaceCadSideProps> & IWorkspaceCadSideJobs & IWorkspaceCadSidePipeline = {},
+  patch: Partial<IWorkspaceCadSideProps> &
+    IWorkspaceCadSideJobs &
+    IWorkspaceCadSidePipeline & { edit?: IWorkspaceCadSideEdit } = {},
 ) =>
   render(
     <WorkspaceCadSide
@@ -343,7 +358,7 @@ describe('WorkspaceCadSide', () => {
 
   it('страница-разрез без вида: «Разрезы» открыты, «Лист» последний', () => {
     mount({ sections: SECTIONS(true), view: null, zones: ZONES });
-    expect(tabNames()).toEqual(['Разрезы', 'Зоны', 'Лист']);
+    expect(tabNames()).toEqual(['Разрезы', 'Лист']);
     expect(screen.getByRole('tab', { name: 'Разрезы' })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -356,8 +371,8 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByRole('checkbox', { name: 'Группа «Кладка и перегородки»' })).toBeChecked();
   });
 
-  it('полный состав: семь разделов в едином порядке, «Лист» последний', () => {
-    mount({
+  it('полный состав: проверка и правка показывают свои разделы, «Лист» последний', () => {
+    const full = {
       sections: SECTIONS(true),
       zones: ZONES,
       constructions: CONSTRUCTIONS,
@@ -366,34 +381,36 @@ describe('WorkspaceCadSide', () => {
       facades: FACADES,
       style: {} as NonNullable<IWorkspaceCadSideProps['style']>,
       jobs: JOBS(),
-    });
-    expect(tabNames()).toEqual([
-      'Разрезы',
-      'Слои',
-      'Зоны',
-      'Конструкции',
-      'Трассы',
-      'Замечания',
-      'Лист',
-    ]);
+    };
+    const { unmount } = mount({ ...full, edit: REVIEW });
+    expect(tabNames()).toEqual(['Разрезы', 'Слои', 'Конструкции', 'Замечания', 'Лист']);
+    unmount();
+    mount({ ...full, edit: EDIT });
+    expect(tabNames()).toEqual(['Зоны', 'Трассы', 'Конструкции', 'Слои']);
+    expect(screen.getByRole('tab', { name: 'Зоны' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('КР без DXF: проверка, просмотр и зоны не перекрывают друг друга', () => {
+  it('КР без DXF: проверка и просмотр не перекрывают друг друга, зоны - в правке', () => {
     const onSetStatus = vi.fn();
     const onToggleLayer = vi.fn();
-    mount({
-      state: 'none',
+    const sheet = {
+      state: 'none' as const,
       job: null,
       view: null,
       zones: ZONES,
       monolith: {
         ...MONOLITH,
-        sheet: { ...MONOLITH_SHEET, mask_status: 'needs_review', qa_notes: ['Проверить оси'] },
+        sheet: {
+          ...MONOLITH_SHEET,
+          mask_status: 'needs_review' as const,
+          qa_notes: ['Проверить оси'],
+        },
         onSetStatus,
         onToggleLayer,
       },
-    });
-    expect(tabNames()).toEqual(['Проверка', 'Просмотр', 'Зоны']);
+    };
+    const { unmount } = mount(sheet);
+    expect(tabNames()).toEqual(['Проверка', 'Просмотр']);
     expect(screen.getByRole('tabpanel', { name: 'Проверка' })).toHaveTextContent('Проверить оси');
     expect(screen.getAllByText(/Проверить оси/)).toHaveLength(1);
     expect(screen.queryByRole('table')).toBeNull();
@@ -407,7 +424,9 @@ describe('WorkspaceCadSide', () => {
     expect(screen.queryByText(/не запускалось/)).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Плиты (1)' }));
     expect(onToggleLayer).toHaveBeenCalledWith('slab');
-    fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
+    unmount();
+    mount({ ...sheet, edit: EDIT });
+    expect(tabNames()).toEqual(['Зоны']);
     expect(screen.getByText('панель зон')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
   });
@@ -640,9 +659,8 @@ describe('WorkspaceCadSide', () => {
   });
 
   it('«Трассы»: реестр стояков передан внутрь раздела', () => {
-    mount({ view: { ...VIEW, mep: MEP } });
-    expect(tabNames()).toEqual(['Слои', 'Трассы', 'Замечания', 'Лист']);
-    fireEvent.click(screen.getByRole('tab', { name: 'Трассы' }));
+    mount({ view: { ...VIEW, mep: MEP }, edit: EDIT });
+    expect(tabNames()).toEqual(['Трассы', 'Слои']);
     expect(screen.getByText('панель трасс')).toBeVisible();
     expect(screen.getByText('реестр стояков j1')).toBeInTheDocument();
   });
@@ -669,7 +687,12 @@ describe('WorkspaceCadSide', () => {
   });
 
   it('окно «Обработка» открывает «Трассы» и «Конструкции» по их id', () => {
-    const { unmount } = mount({ view: { ...VIEW, mep: MEP }, sideTab: 'mep' });
+    const { unmount } = mount({
+      view: { ...VIEW, mep: MEP },
+      zones: ZONES,
+      sideTab: 'mep',
+      edit: EDIT,
+    });
     expect(screen.getByRole('tab', { name: 'Трассы' })).toHaveAttribute('aria-selected', 'true');
     unmount();
     mount({ constructions: CONSTRUCTIONS, sideTab: 'constructions' });
@@ -686,7 +709,7 @@ describe('WorkspaceCadSide', () => {
 
   it('раздела нет у листа без вида: открыт «Лист», а не первая вкладка', () => {
     mount({ view: null, zones: ZONES, sideTab: 'mep' });
-    expect(tabNames()).toEqual(['Зоны', 'Лист']);
+    expect(tabNames()).toEqual(['Лист']);
     expect(screen.getByRole('tab', { name: 'Лист' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('ход задания j1')).toBeVisible();
   });
@@ -774,26 +797,35 @@ describe('WorkspaceCadSide', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('с разделом зон: «Зоны» после «Слоёв», «Лист» последний', () => {
-    mount({ zones: ZONES });
-    expect(tabNames()).toEqual(['Слои', 'Зоны', 'Замечания', 'Лист']);
-    fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
+  it('с разделом зон: в проверке вкладки нет, в правке она первая и открыта', () => {
+    const { unmount } = mount({ zones: ZONES, edit: REVIEW });
+    expect(tabNames()).toEqual(['Слои', 'Замечания', 'Лист']);
+    expect(screen.getByText('панель зон')).not.toBeVisible();
+    unmount();
+    mount({ zones: ZONES, edit: EDIT });
+    expect(tabNames()).toEqual(['Зоны', 'Слои']);
     expect(screen.getByText('панель зон')).toBeVisible();
   });
 
-  it('лист без задания: зоны первые, но открыт «Лист» с подсказкой о преобразовании', () => {
-    mount({ state: 'none', job: null, view: null, zones: ZONES });
-    expect(tabNames()).toEqual(['Зоны', 'Лист']);
+  it('лист без задания: открыт «Лист» с подсказкой о преобразовании, зоны - в правке', () => {
+    const sheet = { state: 'none' as const, job: null, view: null, zones: ZONES };
+    const { unmount } = mount({ ...sheet, edit: REVIEW });
+    expect(tabNames()).toEqual(['Лист']);
     expect(screen.getByRole('tab', { name: 'Лист' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Лист не преобразовывался')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', { name: 'Зоны' }));
+    unmount();
+    mount({ ...sheet, edit: EDIT });
+    expect(tabNames()).toEqual(['Зоны']);
     expect(screen.getByText('панель зон')).toBeVisible();
   });
 
-  it('раздел «Конструкции» стоит после «Слоёв», его слой - в панели слоёв', () => {
-    mount({ constructions: CONSTRUCTIONS });
+  it('раздел «Конструкции» стоит после «Слоёв»; запуск расчёта - только в правке', () => {
+    const { unmount } = mount({ constructions: CONSTRUCTIONS });
     expect(tabNames()).toEqual(['Слои', 'Конструкции', 'Замечания', 'Лист']);
     fireEvent.click(screen.getByRole('tab', { name: 'Конструкции' }));
+    expect(screen.queryByRole('button', { name: 'Посчитать конструкции' })).toBeNull();
+    unmount();
+    mount({ constructions: CONSTRUCTIONS, edit: EDIT });
     expect(screen.getByRole('button', { name: 'Посчитать конструкции' })).toBeVisible();
   });
 

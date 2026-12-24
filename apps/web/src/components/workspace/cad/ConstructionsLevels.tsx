@@ -7,6 +7,7 @@ import { Button } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
 import { sourceLabel } from '@/lib/cad/construction-labels';
 
+import { useCadDraft } from './cad-drafts';
 import { numberOrUndefined } from './ConstructionComputed';
 
 type LevelKey = keyof CadSheetLevelsWrite;
@@ -26,6 +27,8 @@ const LEVELS: readonly ILevelSpec[] = [
 interface IConstructionsLevelsProps {
   data: CadConstructionsRead;
   saving: boolean;
+  /** Проверка: высоты показаны, но не правятся; введённое ждёт возвращения в «Правку». */
+  readOnly?: boolean;
   onSave: (levels: CadSheetLevelsWrite) => void;
 }
 
@@ -49,7 +52,12 @@ const parse = (raw: string, [min, max]: readonly [number, number]): number | nul
  * действует значение из результата расчёта (подсказка в поле). Без высоты этажа объём стен не
  * считается: об этом сказано заметной строкой.
  */
-export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, saving, onSave }) => {
+export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({
+  data,
+  saving,
+  readOnly = false,
+  onSave,
+}) => {
   const initial = Object.fromEntries(
     LEVELS.map(({ key }) => [
       key,
@@ -58,6 +66,10 @@ export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, savin
   ) as Record<LevelKey, string>;
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  useCadDraft(
+    'высоты листа',
+    LEVELS.some(({ key }) => draft[key].trim() !== initial[key]),
+  );
 
   const { heights } = data;
   const missing = heights.floor_height.value_mm === null;
@@ -100,8 +112,22 @@ export const ConstructionsLevels: FC<IConstructionsLevelsProps> = ({ data, savin
           <span className="text-muted"> ({sourceLabel(heights.floor_elevation_source)})</span>
         )}
       </p>
+      {readOnly &&
+        LEVELS.map((spec) => {
+          const level = valueOf(data, spec.key);
+          return (
+            <p key={spec.key} className="text-xs">
+              <span className="text-muted">{spec.label.replace(', мм', '')}: </span>
+              {numberOrUndefined(level.value_mm, 0, 'мм')}
+              {level.value_mm !== null && (
+                <span className="text-muted"> ({sourceLabel(level.source)})</span>
+              )}
+            </p>
+          );
+        })}
       <form
-        className="flex min-w-0 flex-col gap-[var(--s-3)]"
+        hidden={readOnly}
+        className="flex min-w-0 flex-col gap-[var(--s-3)] [&[hidden]]:hidden"
         onSubmit={(event) => {
           event.preventDefault();
           submit();

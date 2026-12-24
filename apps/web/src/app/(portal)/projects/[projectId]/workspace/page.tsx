@@ -32,12 +32,19 @@ import { MaskFramePopover } from '@/components/workspace/cad/MaskFramePopover';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
+import { EditModeToggle } from '@/components/workspace/cad/EditModeToggle';
+import { openTab } from '@/components/workspace/cad/cad-edit-mode';
+import { useCadEditControls, useCadSideMode } from '@/components/workspace/cad/useCadEditMode';
 import { useSheetApproval } from '@/components/workspace/cad/useSheetApproval';
 import { useWorkspaceCadPipeline } from '@/components/workspace/cad/useWorkspaceCadPipeline';
 import { WorkspaceCadSide } from '@/components/workspace/cad/WorkspaceCadSide';
 import { openablePanels } from '@/components/workspace/cad/WorkspaceCadPipeline';
 import { WorkspacePipelineBadge } from '@/components/workspace/cad/WorkspacePipelineBadge';
 import { ScaleDialog } from '@/components/workspace/ScaleDialog';
+import {
+  hasMeasureDraft,
+  useMeasureDraftEscape,
+} from '@/components/workspace/useMeasureDraftEscape';
 import { SheetList } from '@/components/workspace/SheetList';
 import { DrawingScaleBadge, type IDrawingScale } from '@/components/workspace/DrawingScaleBadge';
 import { DeleteMeasurementDialog } from '@/components/workspace/DeleteMeasurementDialog';
@@ -182,9 +189,10 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const [regionSearch, setRegionSearch] = useState('');
   // Измерение, удаление которого ждёт подтверждения.
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Открытый раздел правой панели CAD: действия окна «Обработка» у бейджа открывают его, ссылка
-  // со страницы проекта задаёт его в `?side=` (например, «Проверить вид» - «Трассы»).
-  const [cadSideTab, setCadSideTab] = useState<string | null>(() => searchParams.get('side'));
+  // Проверка или правка листа CAD и открытый раздел правой панели: ссылка со страницы проекта задаёт
+  // раздел в `?side=` (например, «Проверить вид» - «Трассы», они в «Правке»).
+  const sideParam = searchParams.get('side');
+  const cadMode = useCadSideMode(sideParam);
 
   const pages = sheets.data?.items ?? [];
   const pageIndex = Math.min(Math.max(pageParam - 1, 0), Math.max(pages.length - 1, 0));
@@ -427,7 +435,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
 
       if (event.key === 'Enter') tools.send({ type: 'finish' });
       if (event.key === 'Backspace') tools.send({ type: 'backspace' });
-      if (event.key === 'Escape') tools.send({ type: 'cancel' });
+      if (event.key === 'Escape' && !event.defaultPrevented) tools.send({ type: 'cancel' });
       if (event.code === 'Space' && !spaceBelongsToControl(event.target)) {
         tools.send({ type: 'setPanOverride', pressed: true });
       }
@@ -623,6 +631,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     page: viewportSheet,
     viewport: viewportSize,
   });
+  const measureDraft = useCallback(() => hasMeasureDraft(tools), [tools]);
   const cad = useWorkspaceCad({
     projectId,
     revisionId,
@@ -636,8 +645,10 @@ const WorkspacePage = ({ params }: IPageProps) => {
     viewportSize,
     enabled: cadOn,
     active: mode === 'cad',
-    styleOpen: cadSideTab === 'style',
-    sideTab: cadSideTab,
+    styleOpen: cadMode.sideTab === 'style',
+    sideTab: cadMode.sideTab,
+    editing: cadMode.editing,
+    measureDraft: !control && activeTab === 'takeoff' ? measureDraft : undefined,
     tabParam: searchParams.get('tab'),
     jobParam: cadSelection.job,
     viewParam: cadSelection.view,
@@ -661,7 +672,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
         target.named ? { job: target.jobId, view: String(target.view) } : { job: null, view: null },
       ),
     onOpenRemarks: () => {
-      setCadSideTab('remarks');
+      cadMode.setState((current) => openTab(current, 'remarks', 'review'));
       const panels = useWorkspaceStore.getState();
       if (panels.rightCollapsed) panels.toggleRight();
     },
@@ -679,6 +690,22 @@ const WorkspacePage = ({ params }: IPageProps) => {
     () => (sideZones ? { ...sideZones, autoZones } : null),
     [sideZones, autoZones],
   );
+
+  // Проверка или правка: переключатель над чертежом, разделы справа и переходы из «Обработки листа».
+  const editControls = useCadEditControls({
+    mode: cadMode,
+    side: cad.side,
+    shown: mode === 'cad' && !control,
+    approvalPending: approval?.pending ?? false,
+    onLeave: () => {
+      if (sideParam !== null) setQuery({ side: null });
+    },
+  });
+
+  // Черновик обмера виден, пока план не закрыт 3D: только тогда Esc относится сначала к нему.
+  const planCovered =
+    mode === 'cad' && !cad.beside && !!(cad.mask3d || cad.floor3d || cad.floor3dPending);
+  useMeasureDraftEscape(tools, !control && activeTab === 'takeoff' && !planCovered);
 
   const failure = renderError ?? errorCode ?? null;
 
@@ -794,8 +821,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   pipeline={pipeline}
                   cadOn={cadOn}
                   convert={cad.side.convert}
-                  openablePanels={openablePanels(cad)}
-                  onOpenPanel={setCadSideTab}
+                  openablePanels={openablePanels(cad, cadMode.allowed)}
+                  onOpenPanel={editControls.openPanel}
                   monolith={cad.side.monolith?.sheet ?? null}
                 />
               </div>
@@ -1098,12 +1125,18 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   <WorkspaceCadBar
                     {...cad.bar}
                     approval={approval}
+                    editMode={editControls.toggle}
                     approved={isViewApproved(
                       pipeline.sheet,
                       cad.bar.diagnostics?.job_id ?? null,
                       cad.bar.view,
                     )}
                   />
+                ) : // У листа без вида CAD строки над чертежом нет, а зоны на нём править можно.
+                editControls.toggle ? (
+                  <div className="flex-none border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-3)]">
+                    <EditModeToggle {...editControls.toggle} />
+                  </div>
                 ) : null)
               }
             >
@@ -1265,8 +1298,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
                     {...cad.side}
                     zones={zonesWithAuto}
                     jobs={cad.left}
-                    sideTab={cadSideTab}
-                    onSideTabChange={setCadSideTab}
+                    sideTab={editControls.sideTab}
+                    onSideTabChange={editControls.onSideTabChange}
+                    edit={editControls.side}
                   />
                 </>
               ) : activeTab === 'takeoff' ? (

@@ -8,7 +8,8 @@ import { useWorkspaceStore } from '@/store/workspace';
 import { ConstructionCard } from './ConstructionCard';
 import type { IWorkspaceCadConstructionCard } from './types';
 
-const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}) => {
+/** Форма параметров есть только в «Правке»: её тесты идут в этом режиме. */
+const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}, editing = true) => {
   const handlers = {
     onClose: vi.fn(),
     onSave: vi.fn(),
@@ -17,6 +18,7 @@ const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}) => {
   };
   render(
     <ConstructionCard
+      editing={editing}
       construction={construction({ id: 'a' })}
       doors={2}
       groupCount={3}
@@ -206,6 +208,7 @@ describe('ConstructionCard: чужой Esc и черновик', () => {
     const handlers = { onClose: vi.fn(), onSave: vi.fn(), onBulk: vi.fn(), onAccept: vi.fn() };
     const card = (suspended: boolean) => (
       <ConstructionCard
+        editing
         construction={construction({ id: 'a' })}
         doors={0}
         groupCount={1}
@@ -408,6 +411,7 @@ describe('ConstructionCard: закрытие крестиком', () => {
     render(
       <div>
         <ConstructionCard
+          editing
           construction={construction({ id: 'a' })}
           doors={0}
           groupCount={1}

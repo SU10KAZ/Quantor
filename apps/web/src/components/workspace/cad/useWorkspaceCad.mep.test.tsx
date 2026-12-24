@@ -306,6 +306,7 @@ const inputs = (patch: Partial<Inputs> = {}): Inputs => ({
   viewportSize: () => ({ width: 800, height: 600 }),
   enabled: true,
   active: true,
+  editing: true,
   tabParam: null,
   jobParam: null,
   viewParam: null,
