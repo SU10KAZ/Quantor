@@ -9,7 +9,8 @@
 - документ без опознанного раздела, который человек сам включил в расчёт, складывается всегда.
 
 Отсеянный лист не пропадает молча: причина уходит в список пропущенных листов ВОР и в служебные
-листы «Здания». Повторный план того же раздела находит сборка здания (`find_superseded`).
+листы «Здания». Повторный план того же раздела находит сборка здания (`find_superseded`), общий план
+этажа рядом с планами его частей «в осях» - `cad_building3d_overviews` (ADR-0065).
 """
 
 from __future__ import annotations
@@ -96,7 +97,8 @@ def _may_be_plan(sheet: SheetRef) -> bool:
     return sheet.passport_kind in (None, SheetKind.FLOOR_PLAN.value)
 
 
-def _forced(sheet: SheetRef) -> bool:
+def is_forced(sheet: SheetRef) -> bool:
+    """Документ без опознанного раздела, который человек сам включил: складывается всегда."""
     return sheet.section == "other" and sheet.include_override is True
 
 
@@ -121,7 +123,7 @@ def select_calc_sheets(sheets: Sequence[SheetRef]) -> CalcSelection:
         if sheet.include_override is False:
             message = f"{sheet.label}: документ убран из расчёта"
             excluded.append(ExcludedSheet(sheet, "not_in_calc", message))
-        elif main is None or sheet.section == main or _forced(sheet):
+        elif main is None or sheet.section == main or is_forced(sheet):
             kept.append(sheet)
         else:
             message = (

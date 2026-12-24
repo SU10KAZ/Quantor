@@ -19,7 +19,11 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import cad_vor_fill
-from app.contracts.cad_building3d import CadBuilding3dServiceSheetRead
+from app.contracts.cad_building3d import (
+    CadBuilding3dReducedSheetRead,
+    CadBuilding3dServiceSheetRead,
+    CadBuilding3dWarningRead,
+)
 from app.contracts.cad_constructions import CadConstructionGroupRead, CadOpeningRead
 from app.contracts.cad_finishes import CadFinishLayerRead, CadFinishZoneRead, FinishSurface
 from app.contracts.cad_finishes import CadFinishWallsBreakdownRead as Breakdown
@@ -29,6 +33,7 @@ from app.contracts.vor_fill import VorObjectRead
 from app.models import Document
 from app.services import cad_building3d_assembly, cad_vor, vor_fill, vor_fill_export
 from app.services import cad_constructions as calc
+from app.services.cad_building3d_overviews import CODE_REDUCED
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
 from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
@@ -760,6 +765,70 @@ async def test_removed_document_and_repeated_plan_do_not_enter_volumes(
         building = (await api.get(building_url)).json()
         assert building["floors"] == []
         assert [s["reason"] for s in building["service_sheets"]] == ["not_in_calc"]
+
+
+async def test_general_plan_adds_only_what_its_parts_do_not_have(
+    build_api: Callable[..., AsyncClient],
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Общий план этажа: остаток складывается, посчитанное на планах частей - нет."""
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, *_ = await _ready_sheet(api, db_session, fake_storage, settings)
+        fill = f"/api/v1/projects/{project_id}/vor/fill"
+        before = {o["group_key"]: o for o in (await api.get(fill)).json()["objects"]}
+        assert {"masonry|200|", "masonry|100|", "door||1000x2100"} <= set(before)
+        floor = (await api.get(f"/api/v1/projects/{project_id}/cad/building3d")).json()["floors"][0]
+        address = {k: floor[k] for k in ("job_id", "revision_id", "page_index", "view", "label")}
+        real = cad_building3d_assembly.build_building3d
+
+        def patched(update: dict[str, Any]) -> Callable[..., Any]:
+            async def build(*args: Any, **kwargs: Any) -> Any:
+                return (await real(*args, **kwargs)).model_copy(update=update)
+
+            return build
+
+        reduced = CadBuilding3dReducedSheetRead.model_validate(
+            {**address, "excluded_ids": ["aaaaaaaaaaaa", "door00000001"], "message": "остаток"}
+        )
+        warning = CadBuilding3dWarningRead(code=CODE_REDUCED, message="остаток")
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                cad_building3d_assembly,
+                "build_building3d",
+                patched({"reduced_sheets": [reduced], "warnings": [warning]}),
+            )
+            body = (await api.get(fill)).json()
+        after = {o["group_key"]: o for o in body["objects"]}
+        assert set(before) - set(after) == {"masonry|200|", "door||1000x2100"}
+        for key in after:
+            assert after[key]["quantities"] == before[key]["quantities"], key
+            assert after[key]["sources"][0]["note"] == cad_vor_fill.OVERVIEW_NOTE
+        assert "остаток" in body["warnings"]
+        # Параметры конструкций сверены по полному файлу: без вычета всё возвращается.
+        assert {o["group_key"]: o for o in (await api.get(fill)).json()["objects"]} == before
+
+        covered = CadBuilding3dServiceSheetRead.model_validate(
+            {
+                **address,
+                "document_id": floor["document_id"],
+                "reason": "covered_by_parts",
+                "message": "всё на частях",
+            }
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                cad_building3d_assembly,
+                "build_building3d",
+                patched({"service_sheets": [covered]}),
+            )
+            body = (await api.get(fill)).json()
+        assert body["objects"] == [] and body["skipped_sheets"] == ["всё на частях"]
+        assert any("посчитанных по планам частей - 1" in w for w in body["warnings"])
 
 
 async def test_fill_routes_are_closed_without_flag(
