@@ -15,15 +15,17 @@ vi.mock('@/lib/session', () => ({
   useHasPermission: (name: string) => mocks.permissions.includes(name),
 }));
 vi.mock('@/components/cad/viewer/CadZonesPanel', () => ({
-  CadZonesPanel: () => <p>панель зон</p>,
+  CadZonesPanel: ({ autoZones }: { autoZones?: unknown }) => (
+    <p>панель зон{autoZones ? <button type="button">Разметить автоматически</button> : null}</p>
+  ),
 }));
 vi.mock('@/components/cad/viewer/CadRemarksPanel', () => ({
   CadRemarksPanel: () => <input aria-label="Черновик замечания" />,
 }));
 vi.mock('@/components/cad/mep/CadMepPanel', () => ({
-  CadMepPanel: ({ risers }: { risers?: ReactNode }) => (
+  CadMepPanel: ({ risers, canEdit = true }: { risers?: ReactNode; canEdit?: boolean }) => (
     <div>
-      <button type="button">Одобрить вид</button>
+      {canEdit && <button type="button">Одобрить вид</button>}
       {risers}
     </div>
   ),
@@ -459,5 +461,36 @@ describe('режим «Правка» листа CAD', () => {
     mocks.permissions = ['document.upload'];
     act(() => rerender(<Harness sideParam="zones" chosen={construction({ id: 'a' })} />));
     await waitFor(() => expect(openTabName()).toBe('Зоны'));
+  });
+
+  it('«Разметить автоматически» зоны - только с правом на правку', () => {
+    const sheet = {
+      zones: zones({ autoZones: { onStart: vi.fn(), starting: false, error: null } }),
+    };
+    const { unmount } = render(<Harness sideParam="zones" sheet={sheet} />);
+    expect(button('Разметить автоматически')).toBeInTheDocument();
+    unmount();
+    mocks.permissions = [];
+    render(<Harness sideParam="zones" sheet={sheet} />);
+    expect(screen.getByText('панель зон')).toBeInTheDocument();
+    expect(noButton('Разметить автоматически')).toBeNull();
+  });
+
+  it('роль без права: «Принять» нет ни в карточке, ни одобрения в «Трассах»', () => {
+    mocks.permissions = [];
+    render(<Harness chosen={construction({ id: 'a' })} />);
+    expect(screen.getByTestId('construction-card')).toBeInTheDocument();
+    expect(noButton('Принять')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Трассы' }));
+    expect(noButton('Одобрить вид')).toBeNull();
+  });
+
+  it('причина блокировки - строкой под рядом: кнопку «Готово» она не двигает', () => {
+    render(<Harness sideParam="zones" sheet={{ zones: zones({ drawing: true }) }} />);
+    const hint = screen.getByRole('note');
+    expect(hint).toHaveTextContent(
+      'Сначала закончите рисование зоны: „Закончить рисование“ или Esc.',
+    );
+    expect(hint).toHaveClass('absolute', 'top-full');
   });
 });

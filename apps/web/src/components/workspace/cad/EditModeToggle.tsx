@@ -8,7 +8,7 @@ export interface IEditModeToggleProps {
   readonly editing: boolean;
   /** Почему переключить сейчас нельзя; `null` - можно. */
   readonly block: string | null;
-  /** «Готово» ждёт решения по несохранённому. */
+  /** Действие («Готово», смена выбора или листа) ждёт решения по несохранённому. */
   readonly asking: boolean;
   /** Формы с несохранённым; остаются и после ответа, пока окно закрывается. */
   readonly unsaved: readonly string[];
@@ -19,7 +19,9 @@ export interface IEditModeToggleProps {
 
 /**
  * Переключатель «Правка» / «Готово» над чертежом. Кнопка одна и та же, поэтому фокус с клавиатуры
- * остаётся на ней. Пока на листе что-то чертят, она закрыта и рядом сказано почему.
+ * остаётся на ней. Пока на листе что-то чертят, она закрыта, а причина - строкой под рядом: она
+ * ложится поверх верхнего края чертежа, поэтому ни кнопка, ни лист с места не сдвигаются.
+ * Строка `absolute` - место ей даёт `relative` у строки над чертежом.
  */
 export const EditModeToggle: FC<IEditModeToggleProps> = ({
   editing,
@@ -32,7 +34,7 @@ export const EditModeToggle: FC<IEditModeToggleProps> = ({
 }) => {
   const hint = useId();
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-[var(--s-4)] gap-y-[var(--s-2)]">
+    <div className="flex min-w-0 items-center">
       <Button
         variant={editing ? 'primary' : 'default'}
         aria-pressed={editing}
@@ -44,7 +46,11 @@ export const EditModeToggle: FC<IEditModeToggleProps> = ({
         {editing ? 'Готово' : 'Правка'}
       </Button>
       {block !== null && (
-        <span id={hint} role="note" className="text-xs text-muted">
+        <span
+          id={hint}
+          role="note"
+          className="pointer-events-none absolute inset-x-0 top-full z-20 border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-2)] text-xs text-muted"
+        >
           {block}
         </span>
       )}

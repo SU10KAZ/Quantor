@@ -1353,11 +1353,13 @@ class SlabInput:
     shell: list[list[float]]
     area_mm2: float
     holes: list[tuple[list[list[float]], float]] = field(default_factory=list)
+    # Доля плиты, идущая в объёмы: остальное посчитано на планах частей этажа (ADR-0065).
+    share: float = 1.0
 
     @property
     def net_area_mm2(self) -> float:
-        """Площадь нетто: контур минус включённые отверстия, не меньше нуля."""
-        return max(0.0, self.area_mm2 - math.fsum(area for _shell, area in self.holes))
+        """Площадь нетто: контур минус включённые отверстия, не меньше нуля; от неё - доля."""
+        return max(0.0, self.area_mm2 - math.fsum(area for _shell, area in self.holes)) * self.share
 
 
 def _ring_centroid(shell: list[list[float]]) -> list[float]:
@@ -1609,6 +1611,17 @@ def masonry_above_door_host(
             if key in hosts and hosts[key].kind == "masonry":
                 return key
     return opening.host_id
+
+
+def without_items(document: WallsDocument, excluded: Collection[str]) -> WallsDocument:
+    """Лист без конструкций и проёмов с этими адресами (посчитаны на других листах)."""
+    return document.model_copy(
+        update={
+            "constructions": [c for c in document.constructions if c.id not in excluded],
+            "frame_partitions": [c for c in document.frame_partitions if c.id not in excluded],
+            "openings": [o for o in document.openings if o.id not in excluded],
+        }
+    )
 
 
 def compute_sheet(

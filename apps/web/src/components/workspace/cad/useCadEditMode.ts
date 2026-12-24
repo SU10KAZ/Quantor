@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useHasPermission } from '@/lib/session';
 import { useWorkspaceStore } from '@/store/workspace';
 
-import type { CadDrafts } from './cad-drafts';
+import { runUnguarded, useCadDraftGuard, type ICadDraftGuard } from './cad-drafts';
 import {
   canEditSheet,
   closeMaskReview,
@@ -15,6 +15,7 @@ import {
   leaveBlock,
   leaveEdit,
   openTab,
+  resetForms,
   tabOwner,
   type ICadModeState,
 } from './cad-edit-mode';
@@ -37,6 +38,8 @@ export interface ICadSideMode {
   readonly editing: boolean;
   /** Раздел, открытый в действующем режиме; `null` - по умолчанию. */
   readonly sideTab: string | null;
+  /** Страж несохранённого: через него идёт всё, что губит черновики листа. */
+  readonly draftGuard: ICadDraftGuard;
 }
 
 /**
@@ -54,7 +57,16 @@ export const useCadSideMode = (sideParam: string | null): ICadSideMode => {
   }
   const allowed = useHasPermission(CAD_EDIT_PERMISSION);
   const editing = state.editing && allowed;
-  return { state, setState, allowed, editing, sideTab: openedTab(state, editing, allowed) };
+  const draftGuard = useCadDraftGuard(() => setState(resetForms));
+  return {
+    state,
+    setState,
+    allowed,
+    editing,
+    sideTab: openedTab(state, editing, allowed),
+    // Роли без права сохранять нечего, а переключателя с окном вопроса у неё нет: страж не держит.
+    draftGuard: allowed ? draftGuard : { ...draftGuard, guard: runUnguarded },
+  };
 };
 
 interface IControlsInput {
@@ -90,15 +102,7 @@ export const useCadEditControls = ({
   approvalPending,
   onLeave,
 }: IControlsInput): ICadEditControls => {
-  const { state, setState, allowed } = mode;
-  const [drafts] = useState<CadDrafts>(() => new Map());
-  /** Вопрос о несохранённом: что не сохранено и какой раздел открыть после отказа. */
-  const [leaving, setLeaving] = useState<{
-    readonly asking: boolean;
-    readonly unsaved: readonly string[];
-    readonly tab: string | null;
-  }>({ asking: false, unsaved: [], tab: null });
-  const stay = () => setLeaving((current) => ({ ...current, asking: false }));
+  const { state, setState, allowed, draftGuard } = mode;
 
   const available = allowed && shown && canEditSheet(side);
   const editing = available && state.editing;
@@ -112,16 +116,12 @@ export const useCadEditControls = ({
     const panels = useWorkspaceStore.getState();
     if (panels.rightCollapsed) panels.toggleRight();
   };
-  const leave = (tab: string | null, discard: boolean) => {
-    stay();
-    setState((current) => leaveEdit(current, { tab, discard }));
-    onLeave?.();
-  };
   const requestLeave = (tab: string | null = null) => {
     if (leaveBlock(side) !== null) return;
-    const unsaved = [...new Set(drafts.values())];
-    if (unsaved.length > 0) setLeaving({ asking: true, unsaved, tab });
-    else leave(tab, false);
+    draftGuard.guard(() => {
+      setState((current) => leaveEdit(current, tab));
+      onLeave?.();
+    });
   };
 
   const onSideTabChange = (id: string) =>
@@ -137,11 +137,11 @@ export const useCadEditControls = ({
       ? {
           editing,
           block,
-          asking: leaving.asking,
-          unsaved: leaving.unsaved,
+          asking: draftGuard.asking,
+          unsaved: draftGuard.unsaved,
           onToggle: () => (editing ? requestLeave() : enter()),
-          onStay: stay,
-          onDiscard: () => leave(leaving.tab, true),
+          onStay: draftGuard.stay,
+          onDiscard: draftGuard.discard,
         }
       : null,
     side: {
@@ -151,7 +151,7 @@ export const useCadEditControls = ({
       blocked: block !== null,
       formFor: state.formFor,
       session: state.session,
-      drafts,
+      drafts: draftGuard.drafts,
       onEditConstruction: (id) => enter('constructions', id),
     },
     sideTab: openedTab(state, editing, allowed),

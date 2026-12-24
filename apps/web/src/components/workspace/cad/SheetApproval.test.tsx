@@ -87,4 +87,19 @@ describe('SheetApproval', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toHaveTextContent('Не удалось');
   });
+
+  it('роль без права: кнопки и причины нет, состояние вида и замечания - есть', () => {
+    mount({ canApprove: false, block: 'Есть открытые замечания (2)', hasOpenRemarks: true });
+    expect(screen.queryByRole('button', { name: /Одобрить вид/ })).toBeNull();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Открыть замечания' })).toBeEnabled();
+  });
+
+  it('после одобрения фокус на блоке решения: кнопка на время запроса недоступна', () => {
+    mount({ nextLabel: null });
+    const approve = screen.getByRole('button', { name: 'Одобрить вид' });
+    approve.focus();
+    fireEvent.click(approve);
+    expect(screen.getByRole('group', { name: 'Решение по виду' })).toHaveFocus();
+  });
 });

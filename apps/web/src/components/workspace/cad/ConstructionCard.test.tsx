@@ -444,3 +444,24 @@ describe('ConstructionCard: закрытие крестиком', () => {
     expect(screen.getByRole('tab', { name: 'Конструкции' })).not.toHaveFocus();
   });
 });
+
+describe('ConstructionCard: роль без права на правку', () => {
+  it('«Принять» и «Снять принятие» нет, значок «Принято» виден', () => {
+    render(
+      <ConstructionCard
+        canEdit={false}
+        construction={construction({ id: 'a', accepted: true })}
+        doors={2}
+        groupCount={3}
+        saving={false}
+        error={null}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onBulk={vi.fn()}
+        onAccept={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Принят|принятие/ })).toBeNull();
+    expect(screen.getByText('Принято')).toBeInTheDocument();
+  });
+});

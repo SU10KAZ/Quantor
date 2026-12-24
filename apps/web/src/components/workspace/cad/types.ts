@@ -230,7 +230,8 @@ export interface IWorkspaceCadConstructionCard {
   readonly error: string | null;
   /** Холст занят рамкой или зоной: карточка скрыта, но черновик параметров в ней цел. */
   readonly suspended?: boolean;
-  readonly onClose: () => void;
+  /** `after` - после самого закрытия: при несохранённом оно ждёт ответа на вопрос. */
+  readonly onClose: (after?: () => void) => void;
   readonly onSave: (props: CadConstructionProps) => void;
   readonly onBulk: (patch: CadConstructionProps) => void;
   readonly onAccept: (accepted: boolean) => void;
@@ -277,6 +278,8 @@ export interface IWorkspaceSheetApproval {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onOpenRemarks: () => void;
+  /** Роль может одобрять; `false` - кнопки «Одобрить вид» нет, состояние вида видно. */
+  readonly canApprove?: boolean;
 }
 
 /** Что показывает холст: план, 3D или оба рядом (один выбор конструкций на двоих). */

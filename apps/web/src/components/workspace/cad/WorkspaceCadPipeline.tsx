@@ -46,6 +46,8 @@ export interface IWorkspaceCadPipelineProps {
   /** Разделы панели, которые сейчас есть: действие в отсутствующий раздел не показывается. */
   readonly openablePanels: readonly string[];
   readonly onOpenPanel: (id: string) => void;
+  /** Роль может запускать обработку; `false` - только шаги и переходы. */
+  readonly canEdit?: boolean;
 }
 
 const TONE_TEXT: Readonly<Record<string, string>> = {
@@ -87,6 +89,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
   convert,
   openablePanels,
   onOpenPanel,
+  canEdit = true,
 }) => {
   const {
     steps,
@@ -99,7 +102,9 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
     zonesError,
     queueAhead,
   } = pipeline;
-  const convertNode = convert ? <WorkspaceCadConvert key={convert.pageIndex} {...convert} /> : null;
+  const convertNode = convert ? (
+    <WorkspaceCadConvert key={convert.pageIndex} {...convert} canEdit={canEdit} />
+  ) : null;
 
   if (isPending) {
     return (
@@ -136,11 +141,12 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
     // Лист уже преобразован: повторный запуск (после обновления движка) - вторичное действие.
     // Пока новый прогон идёт, второй не предлагается.
     if (key === 'convert' && state === 'done' && next?.key !== 'convert' && convert) {
-      if (sheet && isUpdateActive(sheet)) return null;
+      if (!canEdit || (sheet && isUpdateActive(sheet))) return null;
       return (
         <WorkspaceCadConvert
           key={convert.pageIndex}
           {...convert}
+          canEdit={canEdit}
           again
           currentJobId={sheet?.convert?.job_id ?? null}
         />
@@ -151,7 +157,8 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
     if (key === 'walls' && state === 'failed') {
       const jobId = sheet?.convert?.job_id;
       const failedViews = failedWallsViews(sheet);
-      const showRetry = convert !== null && jobId !== undefined && failedViews.length > 0;
+      const showRetry =
+        canEdit && convert !== null && jobId !== undefined && failedViews.length > 0;
       if (!showRetry && !canOpen(PIPELINE_PANEL_CONSTRUCTIONS)) return null;
       return (
         <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
@@ -179,6 +186,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
     }
     const view = sheet?.views.find((row) => row.has_dxf);
     if (
+      canEdit &&
       key === 'zones' &&
       (state === 'failed' || (state === 'todo' && (view?.zones_count ?? 0) === 0))
     ) {

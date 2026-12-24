@@ -765,10 +765,10 @@ async def test_vor_fill_takes_accepted_roof_and_keeps_other_objects(
         monkeypatch.undo()
 
         # Повторный план кровлю не прибавляет, но и не теряет молча.
-        async def duplicates(*_args: object) -> dict[tuple[uuid.UUID, int, int], str]:
-            return {(uuid.UUID(_rev), 0, 1): "дубль плана."}
+        async def repeats(*_args: object) -> cad_vor_fill._Repeats:
+            return cad_vor_fill._Repeats({(uuid.UUID(_rev), 0, 1): "дубль плана."}, {}, {}, [])
 
-        monkeypatch.setattr(cad_vor_fill, "_duplicate_plans", duplicates)
+        monkeypatch.setattr(cad_vor_fill, "_repeated_plans", repeats)
         repeated = (await api.get(base)).json()
         assert repeated["objects"] == []
         assert any("Принятая кровля" in text for text in repeated["skipped_sheets"])

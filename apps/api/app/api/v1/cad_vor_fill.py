@@ -34,19 +34,22 @@ from app.contracts.ai_vor_map import (
     AiVorMapSuggestionRead,
     AiVorMapUnmatchedRead,
 )
+from app.contracts.cad_building3d import CadBuilding3dServiceReason
 from app.contracts.cad_constructions import WallsDocument
 from app.contracts.cad_roof import CadRoofSheetRead
 from app.contracts.cad_vor import CadVorSheetColumnsRead
 from app.contracts.vor_fill import VorFillExportRead, VorFillRead, VorObjectKind, VorObjectRead
 from app.domain import JobStatus
 from app.errors import DomainError, ErrorCode, not_found
-from app.models import CadVorDocument, CadVorItem, Job, Project
+from app.models import CadVorDocument, CadVorItem, CadZone, Job, Project
 from app.services import (
     cad_building3d,
     cad_building3d_assembly,
+    cad_building3d_overviews,
     cad_finish_templates,
     cad_finishes,
     cad_partitions,
+    cad_plan_parts,
     cad_roof,
     cad_roof_templates,
     cad_zones,
@@ -63,6 +66,8 @@ from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 
 XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 STAMP_PATTERN: Final = r"^\d{8}T\d{6}Z$"
+OVERVIEW_NOTE: Final = "общий план: без конструкций, посчитанных на планах частей"
+SLAB_NOTE: Final = "общий план: плита учтена частью"
 
 router = APIRouter(tags=["cad-vor"])
 
@@ -156,6 +161,8 @@ class _Collected:
         self.other_sections = 0
         self.not_in_calc = 0
         self.duplicates = 0
+        self.covered = 0
+        self.overview_warnings: list[str] = []
 
 
 def _relevant_roof(roof: CadRoofSheetRead, title_kind: str | None) -> bool:
@@ -167,18 +174,59 @@ def _relevant_roof(roof: CadRoofSheetRead, title_kind: str | None) -> bool:
     )
 
 
-async def _duplicate_plans(
+_ViewKey = tuple[uuid.UUID, int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class _Repeats:
+    """Что с листов уже посчитано на других листах, по сборке «Здания»."""
+
+    # Повторный план этажа и общий план, целиком стоящий на планах частей: причина пропуска.
+    duplicates: dict[_ViewKey, str]
+    covered: dict[_ViewKey, str]
+    # Общий план, от которого складывается остаток: адреса, посчитанные на планах частей, и доли
+    # частей плиты, оставшиеся в расчёте.
+    reduced: dict[_ViewKey, tuple[frozenset[str], dict[str, float]]]
+    warnings: list[str]
+
+
+async def _repeated_plans(
     session: SessionDep, storage: StorageDep, context: AuthDep, project: Project
-) -> dict[tuple[uuid.UUID, int, int], str]:
-    """Повторные планы одного этажа по сборке «Здания»: ВОР складывает те же листы, что в 3D."""
+) -> _Repeats:
+    """Повторы этажей по сборке «Здания»: ВОР складывает те же листы и конструкции, что в 3D."""
     building = await cad_building3d_assembly.build_building3d(
         session, storage, workspace_id=context.tenant, project_id=project.id
     )
-    return {
-        (sheet.revision_id, sheet.page_index, sheet.view): sheet.message
-        for sheet in building.service_sheets
-        if sheet.reason == "superseded"
-    }
+
+    def skipped(reason: CadBuilding3dServiceReason) -> dict[_ViewKey, str]:
+        return {
+            (sheet.revision_id, sheet.page_index, sheet.view): sheet.message
+            for sheet in building.service_sheets
+            if sheet.reason == reason
+        }
+
+    return _Repeats(
+        skipped("superseded"),
+        skipped("covered_by_parts"),
+        {
+            (sheet.revision_id, sheet.page_index, sheet.view): (
+                frozenset(sheet.excluded_ids),
+                sheet.slab_left,
+            )
+            for sheet in building.reduced_sheets
+        },
+        [w.message for w in building.warnings if w.code in cad_building3d_overviews.WARNING_CODES],
+    )
+
+
+async def _mop_zones(
+    session: SessionDep, ref: cad_building3d.SheetRef
+) -> tuple[list[CadZone], list[CadZone]]:
+    """Действующие зоны страницы и из них МОП: по ним считается отделка."""
+    zones = cad_zones_review.usable(
+        await cad_zones.list_zones(session, revision_id=ref.revision_id, page_index=ref.page_index)
+    )
+    return zones, [zone for zone in zones if zone.kind == "room_mop"]
 
 
 def _exclusions_warning(collected: _Collected) -> str | None:
@@ -189,6 +237,7 @@ def _exclusions_warning(collected: _Collected) -> str | None:
             ("листов других разделов", collected.other_sections),
             ("листов документов вне расчёта", collected.not_in_calc),
             ("повторных планов этажа", collected.duplicates),
+            ("общих планов, посчитанных по планам частей", collected.covered),
         )
         if count
     ]
@@ -216,7 +265,8 @@ async def _collect(
             collected.other_sections += 1
         else:
             collected.not_in_calc += 1
-    duplicates = await _duplicate_plans(session, storage, context, project)
+    repeats = await _repeated_plans(session, storage, context, project)
+    collected.overview_warnings.extend(repeats.warnings)
     generator = current_walls_generator(settings)
     without_finish = await cad_partitions.apartment_without_finish(session, project_id=project.id)
     templates = [
@@ -265,24 +315,47 @@ async def _collect(
             floors = _sheet_floors(
                 _title_floors(walls.document), ref.passport_floor_from, ref.passport_floor_to
             )
-            duplicate = duplicates.get((ref.revision_id, ref.page_index, ref.view))
+            view_key = (ref.revision_id, ref.page_index, ref.view)
+            covered = repeats.covered.get(view_key)
+            duplicate = repeats.duplicates.get(view_key, covered)
             if duplicate is not None:
-                collected.duplicates += 1
-                floors = _without_repeated_floor(walls.document, floors)
+                if covered is None:
+                    collected.duplicates += 1
+                    floors = _without_repeated_floor(walls.document, floors)
+                else:
+                    # Общий план и его части - один набор этажей: снимаются все этажи листа.
+                    collected.covered += 1
+                    floors = dataclasses.replace(floors, count=0)
                 if floors.count == 0:
                     if roof_objects is not None and roof_objects.accepted_m2:
                         duplicate += (
                             " Принятая кровля этого листа в ВОР тоже не добавлена: "
                             f"{roof_objects.accepted_m2:.2f} м²."
                         )
+                    if covered is not None:
+                        _zones, mop = await _mop_zones(session, ref)
+                        if mop:
+                            duplicate += (
+                                f" Зоны МОП этого листа ({len(mop)}) в отделку не вошли: разметьте "
+                                "их на планах частей."
+                            )
                     collected.skipped.append(duplicate)
                     continue
-            result, _levels = await _totals(session, storage, sheet, walls)
+            excluded, slab_left = repeats.reduced.get(view_key, (frozenset(), {}))
+            result, _levels = await _totals(
+                session, storage, sheet, walls, excluded=excluded, slab_left=slab_left
+            )
             collected.typical_sheets += 1 if floors.count > 1 else 0
             if floors.conflict is not None:
                 collected.floor_conflicts.append(f"{ref.label}: {floors.conflict}")
+            notes = [
+                floors.note,
+                OVERVIEW_NOTE if excluded else None,
+                SLAB_NOTE if slab_left else None,
+            ]
+            note = "; ".join(text for text in notes if text) or None
             source = vor_fill.SheetSource(
-                ref.label, ref.job_id, ref.page_index, ref.view, floors.note, floors.count
+                ref.label, ref.job_id, ref.page_index, ref.view, note, floors.count
             )
             collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
             if roof_objects is not None:
@@ -291,15 +364,15 @@ async def _collect(
             if page in pages_done:
                 continue
             pages_done.add(page)
-            zones = cad_zones_review.usable(
-                await cad_zones.list_zones(
-                    session, revision_id=ref.revision_id, page_index=ref.page_index
-                )
-            )
-            mop = [zone for zone in zones if zone.kind == "room_mop"]
+            zones, mop = await _mop_zones(session, ref)
             collected.mop_zones += len(mop)
             if not mop:
                 continue
+            if view_key in repeats.reduced:
+                collected.overview_warnings.append(
+                    f"{ref.label}: зоны МОП общего плана этажа ({len(mop)}) складываются целиком - "
+                    "проверьте, что их нет на планах частей."
+                )
             finish_context = await cad_finishes.load_finish_context(
                 session,
                 storage,
@@ -321,6 +394,14 @@ async def _collect(
             collected.finishes.append(vor_fill.FinishObjects(source, statement.zones))
         except (DomainError, HTTPException) as error:
             collected.skipped.append(f"{ref.label}: {_reason(error)}")
+            # «Здание» этот лист прочитало и уменьшило на его участок общий план.
+            if cad_plan_parts.is_part_title(ref.stamp_title) and any(
+                key[0] == ref.revision_id for key in (*repeats.reduced, *repeats.covered)
+            ):
+                collected.overview_warnings.append(
+                    f"{ref.label}: план части этажа не прочитан, а общий план мог быть уменьшен на "
+                    "его участок - этот участок в объёмы не вошёл."
+                )
     return collected
 
 
@@ -356,6 +437,7 @@ async def _build(
     excluded = _exclusions_warning(collected)
     if excluded is not None:
         warnings.append(excluded)
+    warnings.extend(collected.overview_warnings)
     warnings.extend(vor_fill.roof_warnings(collected.roofs))
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:

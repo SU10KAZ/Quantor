@@ -31,9 +31,15 @@ CadBuilding3dHeightSource = Literal["derived_stack", "default"]
 # Почему лист с конструкциями не вошёл в стопку этажей: `not_plan` - не план этажа или уровня
 # (разрез, таблица); `superseded` - дубль плана на той же отметке, оставлен лист большей площади;
 # `summary_unplaced` - сводный лист планов нескольких секций, не вставший на площадку;
-# `not_in_calc` - документ убран из расчёта; `other_section` - этажи считаются по другому разделу.
+# `not_in_calc` - документ убран из расчёта; `other_section` - этажи считаются по другому разделу;
+# `covered_by_parts` - общий план этажа, всё с которого стоит на листах его частей «в осях».
 CadBuilding3dServiceReason = Literal[
-    "not_plan", "superseded", "summary_unplaced", "not_in_calc", "other_section"
+    "not_plan",
+    "superseded",
+    "summary_unplaced",
+    "not_in_calc",
+    "other_section",
+    "covered_by_parts",
 ]
 
 
@@ -219,6 +225,21 @@ class CadBuilding3dServiceSheetRead(BaseModel):
     message: str
 
 
+class CadBuilding3dReducedSheetRead(BaseModel):
+    """Общий план этажа, часть которого показана и посчитана на листах его частей «в осях»."""
+
+    job_id: UUID
+    revision_id: UUID
+    page_index: int
+    view: int
+    label: str
+    # Конструкции, части плиты (`slab`, `slab-N`) и проёмы, которые с этого листа не складываются.
+    excluded_ids: list[str]
+    # Части плиты, стоящие на листах-частях не целиком: адрес -> доля, которая складывается (0..1).
+    slab_left: dict[str, float] = Field(default_factory=dict)
+    message: str
+
+
 class CadBuilding3dRead(BaseModel):
     units: Literal["mm"]
     floors: list[CadBuilding3dFloorRead]
@@ -226,3 +247,5 @@ class CadBuilding3dRead(BaseModel):
     warnings: list[CadBuilding3dWarningRead]
     # Листы вне стопки этажей: не планы и дубли планов.
     service_sheets: list[CadBuilding3dServiceSheetRead] = []
+    # Общие планы этажей, которые входят в здание и в объёмы только остатком.
+    reduced_sheets: list[CadBuilding3dReducedSheetRead] = []
