@@ -5,15 +5,18 @@
 ```bash
 pnpm install && pnpm run setup   # node- и python-зависимости
 pnpm infra:up                    # postgres + minio
-pnpm dev                         # api :8000 + web :3000
+pnpm dev                         # api :8000 + worker + web :3000 + admin :3001 (без cad-worker)
 pnpm lint                        # ruff + eslint
 pnpm typecheck                   # mypy + tsc
-pnpm test                        # pytest + vitest
+pnpm test                        # pytest + vitest; по частям — test:api, test:web
+pnpm test:e2e                    # Playwright web и admin, в CI не запускается
 pnpm ai <команда>                # общая база нейронок: resume, check, exp add/report/list
 pnpm test:ai                     # тесты scripts/ai.mjs
 pnpm build                       # генерация клиента + сборка web
-pnpm db:migrate                  # alembic upgrade head
+pnpm db:migrate                  # alembic upgrade head; после git pull, если /health/ready пишет outdated
+pnpm db:revision "<имя>"         # alembic revision --autogenerate
 pnpm api-client:generate         # FastAPI -> openapi.json -> TS
+pnpm api-client:check            # клиент не отстал от API (проверка CI)
 pnpm benchmark:measurement       # замер точности и стоимости измерительного ядра
 pnpm benchmark:geometry          # замер валидатора многоугольника и area_with_holes.v1 (ADR-0026)
 pnpm planswift <команда>         # офлайн PlanSwift: inspect/convert/validate/stats/qa/card/build (вне git)

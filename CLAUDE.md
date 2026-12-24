@@ -1,10 +1,13 @@
-# CLAUDE.md — Quantor / QTO Portal
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Дополняет `Odintsov/CLAUDE.md`. При конфликте приоритет у этого файла и у `AGENTS.md`.
 Правила проекта общие для всех нейронок и живут в `AGENTS.md`; здесь — только особенности Claude Code.
 
 @AGENTS.md
 @docs/ai/rules/tracks.md
+@docs/ai/rules/architecture.md
 @docs/ai/rules/reference.md
 @docs/ai/rules/environment.md
 @docs/ai/rules/calc.md
