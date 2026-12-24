@@ -423,7 +423,7 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
-    from monolith_axis_spans import axis_spans
+    from monolith_axis_spans import axis_spans, shared_axis_lines
     from monolith_layers import coverage_outline, dimension_edges, dimensions
     from monolith_levels import section_candidate
     from monolith_raster_stairs import tile_stairs
@@ -537,6 +537,13 @@ def process(
                     x, y = y, x
                 boxes.append((min(x), min(y), max(x), max(y)))
                 axis_lines.append((x, y))
+            if len(grids) > 1:
+                shared = axis_spans(page, view["roi"], win, grids, tuple(exclude))
+                spans.extend(shared)
+                # Общие оси между корпусами — только опора для колонн вне рамок:
+                # в границы сеток и в масштаб они не входят.
+                if (lines := shared_axis_lines(page, shared)) is not None:
+                    axis_lines.append(lines)
             # Общую плиту над несколькими сетками обрабатываем ровно один раз.
             if ticks and scales[0].mm_per_pt is not None:
                 bars = dimensions(ticks, scales[0].mm_per_pt)
@@ -571,8 +578,6 @@ def process(
                 tiled = layers.source in STAIR_SOURCES
             else:
                 tiled = protected_mode == "revit_raster_tiles"
-            if len(grids) > 1:
-                spans.extend(axis_spans(page, view["roi"], win, grids, tuple(exclude)))
             if tiled and kind in (
                 "horizontal",
                 "vertical",
