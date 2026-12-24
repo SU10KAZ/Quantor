@@ -1,0 +1,24 @@
+[project]
+name = "model-bench"
+version = "0.1.0"
+description = "Стенд сравнения версий нейронок: генератор задач, запуск в песочнице, парная статистика"
+requires-python = ">=3.12"
+dependencies = ["pillow"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "S"]
+# Документация и комментарии на русском: кириллица не «неоднозначный символ».
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+# Запуск CLI моделей списком аргументов; /tmp здесь — пустая папка внутри песочницы.
+"runner.py" = ["S603", "S108"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true

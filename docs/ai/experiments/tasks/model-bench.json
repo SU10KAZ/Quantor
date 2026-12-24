@@ -1,0 +1,36 @@
+{
+  "id": "model-bench",
+  "title": "Новая версия модели против прежней",
+  "track": "ai-base",
+  "goal": "Понять, лучше ли новая версия модели прежней того же поставщика, и насколько.",
+  "input": {
+    "description": "Задачи генератора tools/model_bench: plan (уровень 2, без кода) и route (уровень 2); зёрна случайные, общие для пары моделей",
+    "ref": "tools/model_bench/README.md",
+    "sha256": null
+  },
+  "reference": "Ответ известен генератору точно. Для route лучшее решение неизвестно: точка отсчёта — жадный алгоритм. Слабость: задачи синтетические, правку настоящего кода и чтение настоящих чертежей они не проверяют.",
+  "metrics": [
+    {
+      "key": "plan",
+      "title": "Чтение чертежа",
+      "unit": null,
+      "better": "higher"
+    },
+    {
+      "key": "route",
+      "title": "Трассировка к жадному",
+      "unit": null,
+      "better": "higher"
+    }
+  ],
+  "primary_metric": "plan",
+  "limits": {
+    "cost_usd": null,
+    "minutes": 15
+  },
+  "data_policy": {
+    "allowed_providers": ["anthropic", "openai"],
+    "decision": "Данных Заказчика и кода проекта в задачах нет: всё строит генератор."
+  },
+  "created": "2026-12-24"
+}
