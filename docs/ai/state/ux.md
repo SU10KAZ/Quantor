@@ -16,20 +16,42 @@
 
 ## Продолжать отсюда
 
-1. Находки 1–3 после ревью закоммичены (объёмы и замечания). Пуш и выкатка не разрешены: в `main` лежит чужой 640c1ec, порядок —
-   в `volumes.md`. Партия 1 веба ждёт проверки на стенде, затем свой коммит.
+1. Находки 1–3 (`e28aa01`) в бою: `suvpn` = `origin/main` = b0dd1f8, миграция 0064 (сообщила сессия «Объёмы общестроя»). После коммита правок
+   веба: `git restore docs/ai/state/volumes.md` (автор согласен) и обычное слияние `origin/main` в `main`, без reset. Пересекаются с
+   входящими: `workspace/cad/types.ts`, `packages/api-client/openapi.json` (клиент после слияния сгенерировать заново).
+   `kr-masks.md` в дереве - правка сессии «Kr-masks v0.20 выпуск»: не трогать, не прятать, не коммитить; слияние откажет - написать ей, а
+   после слияния сообщить хеш.
 2. Общий план и его части «в осях» складываются оба: 346, стилобат, листы 11 и 19 АР3 — 881 м³ поверх листов 12–18 и 20–26 (у листа 12
    конструкций нет, его участок есть только на общем). `find_superseded` такое не снимает: сравнивает лист с одним листом, а не с суммой.
 3. 27 старых замечаний ЖК Знаки подняты на текущие прогоны боя 2026-12-24 (стр. 50 — 19, 81 — 1, 82 — 7). Скрипт и список вставленных id для
    отката — `private/quantor-ops/carry-remarks-342-2026-12-24/`. Стр. 50 — повторный план, из объёмов уйдёт: её замечания могут быть не нужны.
-4. Быстрые правки, партия 1 написана (находки 6, 7, 15, 16 и режим CAD из 14): `workspace/page.tsx`, `DeleteMeasurementDialog.tsx`,
-   `lib/viewer/spaceKey.ts`, `useViewportInput.ts`, `useCadRemarks.ts`, `CadRemarkEditor.tsx`. tsc, eslint, vitest (2278) чисты; в браузере
-   не смотрели: проверить на стенде, затем отдельный коммит. Осталось: 4, 11, 12, 17, 18 и масштаб при смене листа из 14.
+4. Быстрые правки, партия 1 (находки 6, 7, 15, 16 и режим CAD из 14) проверена на стенде в браузере, tsc, eslint, vitest чисты.
+   Партия 2 (4, 11, 12, 17, 18 и масштаб из 14) написана, проверки чисты: tsc, eslint, vitest (2937), pytest `test_errors.py`,
+   ruff, mypy. Полный набор API не гоняли; в браузере не смотрели. Дальше:
+   - на стенде обе партии проверены, ревью (6 находок MEDIUM) исправлено: открытое замечание после одобрения снимает «Одобрен»
+     (`open_remarks` в конвейере), виды без DXF не в счёт, вид не сползает и не переносится между документами, `tab=cad` не возвращает CAD;
+   - веб (tsc, eslint, vitest 2939), ruff format, mypy, api-client чисты; находки ревью проверены на стенде (`p3.js`, `p4.js`), вид при смене
+     листа не сползает. Полный набор API идёт (логи `log1.txt`–`log4.txt` в `/var/tmp/claude-usrr/claude-1001/s/542408639764/scratchpad/`,
+     базы `quantor_uxb1`–`quantor_uxb4` удалить после). Чисто - отдельный коммит своих файлов поимённо; его пуш и выкатка - отдельное слово.
+     Решения партии 2: приёмка КР по-прежнему закрывает комментарии, но теперь перечисляет их до нажатия (закрыть один комментарий
+     сервер не умеет, оставленные открытыми не закрылись бы никогда); у слоёв кладки разной толщины цвет один, толщина - в имени слоя;
+     вид сохраняется только между листами одного размера; отказ базы по данным, ограничению или схеме (SQLSTATE 22, 23, 42) - код
+     `DATABASE_REJECTED` и 500, остальное - `DATABASE_UNAVAILABLE` и 503.
 5. Концепция Б, затем В и А.
 
 ## Незавершённое в дереве
 
-- Партия 1 веба — файлы из пункта 4. Чужие: `tools/model_bench`, `kr-masks.md`.
+- Партия 1: `workspace/page.tsx`, `DeleteMeasurementDialog.tsx`, `lib/viewer/spaceKey.ts` с тестом, `useViewportInput.ts`,
+  `useCadRemarks.ts`, `CadRemarkEditor.tsx`.
+- Партия 2, API: `contracts/cad_pipeline.py`, `services/cad_pipeline.py`, `test_cad_zones_auto.py`, api-client, `app/main.py`, `app/errors.py`, `tests/test_errors.py`. Веб: `lib/errors.ts`; `lib/viewer/fit-gate.ts` с тестом;
+  `lib/cad/`: `layer-colors`, `workspace-cad`, `sheet-results` с тестами, `paint-colors.ts`, `queries.ts`; `DrawingViewport.tsx`,
+  `MeasurementInspector.tsx`, `ScaleDialog.tsx`, `SheetList.tsx` с тестом, `CadLayerGroup.tsx`, `CadLayersPanel.test.tsx`, `CadViewTitle.tsx`;
+  `workspace/cad/`: `MaskAcceptance.tsx`, `WorkspaceCadBar.tsx` с тестом, `types.ts`.
+- Чужие: `tools/model_bench`, `kr-masks.md`, `volumes.md`.
+- Стенд запущен (API 8010, веб 3010, база и бакет `quantor-uxreview`), рабочая папка -
+  `/var/tmp/claude-usrr/claude-1001/s/542408639764/scratchpad/ux`: `start.sh`, `stop.sh`, `reseed.sh`, сценарии `p1.js`. После работы погасить,
+  базу и бакет удалить (`rmb.py`). Веб: `next build` и `next start` из `apps/web` с `NEXT_PUBLIC_API_BASE_URL` и
+  `API_INTERNAL_BASE_URL` на порт 8010; прежний процесс на 3010 сначала остановить по PID из `ss`, иначе страницы ломаются.
 
 ## Проверка
 
@@ -47,3 +69,5 @@
 ## Что не сработало
 
 - Ревью по коду и статичным снимкам пропустило главную находку; нужен живой прогон на стенде (`private/…/stand/`).
+- `:focus-visible` не отличает щелчок от клавиатуры в обработчике пробела: Chrome включает его уже на этом нажатии. Тест с подменой
+  `matches` ошибку не видел, нашёл только браузер.

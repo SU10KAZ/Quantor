@@ -32,6 +32,7 @@ from app.contracts.cad_pipeline import (
 from app.domain import JobStatus, JobType
 from app.models import CadDecision, CadZone, Job, ScaleCalibration, Sheet, SheetPassport
 from app.models.cad_decision import DECISION_MEP_ACCEPTANCE, DECISION_VIEW_APPROVAL
+from app.models.cad_remark import CadRemark
 from app.services import cad as cad_service
 from app.services import cad_mep as cad_mep_service
 from app.services import cad_quality, cad_walls
@@ -197,6 +198,7 @@ def _pipeline_of(
     passports: dict[int, Any],
     zone_infos: dict[int, ZoneInfo],
     approvals: set[_DecisionKey],
+    open_remarks: dict[_DecisionKey, int],
     acceptances: set[_DecisionKey],
     pinned: PinnedVersions | None,
 ) -> CadPipelineRead:
@@ -294,6 +296,11 @@ def _pipeline_of(
                     approved=convert is not None
                     and type(convert_attempt) is int
                     and (convert.id, convert_attempt, page_index, view) in approvals,
+                    open_remarks=open_remarks.get(
+                        (convert.id, convert_attempt, page_index, view), 0
+                    )
+                    if convert is not None and type(convert_attempt) is int
+                    else 0,
                     routes=None if routes is None else stage_of(routes),
                     routes_accepted=routes is not None
                     and type(route_attempt) is int
@@ -425,6 +432,26 @@ async def build_pipelines(
         elif decision.kind == DECISION_MEP_ACCEPTANCE:
             acceptances.add(decided)
 
+    remark_rows = await session.execute(
+        select(
+            CadRemark.job_id,
+            CadRemark.attempt,
+            CadRemark.page_index,
+            CadRemark.view,
+            func.count(),
+        )
+        .where(
+            CadRemark.revision_id.in_(wanted),
+            CadRemark.workspace_id == workspace_id,
+            CadRemark.status == "open",
+        )
+        .group_by(CadRemark.job_id, CadRemark.attempt, CadRemark.page_index, CadRemark.view)
+    )
+    open_remarks: dict[_DecisionKey, int] = {
+        (job_id, attempt, page_index, view): count
+        for job_id, attempt, page_index, view, count in remark_rows.tuples()
+    }
+
     return {
         revision_id: _pipeline_of(
             revision_id,
@@ -435,6 +462,7 @@ async def build_pipelines(
             passports=passports_by_revision.get(revision_id, {}),
             zone_infos=zone_infos_by_revision.get(revision_id, {}),
             approvals=approvals,
+            open_remarks=open_remarks,
             acceptances=acceptances,
             pinned=pinned,
         )

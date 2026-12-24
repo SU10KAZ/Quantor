@@ -55,6 +55,9 @@ class CadPipelineViewRead(BaseModel):
     zones_recreatable: bool = False
     # Действующее одобрение вида (после проверки человеком).
     approved: bool
+    # Открытые замечания вида: замечание можно поставить и после одобрения, поэтому «проверено»
+    # - это одобрение без открытых замечаний.
+    open_remarks: int = 0
     routes: CadPipelineStageRead | None
     # Действующее принятие трасс по последнему заданию трасс вида.
     routes_accepted: bool

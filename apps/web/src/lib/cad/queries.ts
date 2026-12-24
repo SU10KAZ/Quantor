@@ -21,6 +21,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
@@ -307,6 +308,13 @@ interface ISaveCadRemarkInput {
   readonly body: CadRemarkWrite;
 }
 
+/** Список замечаний и конвейер: число открытых замечаний меняет готовность листа. */
+const settleRemarks = (client: QueryClient, binding: IRemarkBinding): Promise<unknown> =>
+  Promise.all([
+    client.invalidateQueries({ queryKey: cadKeys.remarks(binding) }),
+    client.invalidateQueries({ queryKey: cadPipelineKey(binding.projectId, binding.revisionId) }),
+  ]);
+
 /** Создание или изменение замечания: один запрос, повтор того же `id` обновляет. */
 export const useSaveCadRemark = (
   binding: IRemarkBinding,
@@ -329,7 +337,7 @@ export const useSaveCadRemark = (
       );
     },
     // Список сверяется с сервером и после отказа: правка могла пройти или не дойти.
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => settleRemarks(client, binding),
   });
 };
 
@@ -352,7 +360,7 @@ export const useDeleteCadRemark = (
         current.filter((item) => item.id !== id),
       );
     },
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => settleRemarks(client, binding),
   });
 };
 
@@ -370,6 +378,6 @@ export const useImportCadRemarks = (
           body: file,
         }),
       ),
-    onSettled: () => client.invalidateQueries({ queryKey: cadKeys.remarks(binding) }),
+    onSettled: () => settleRemarks(client, binding),
   });
 };

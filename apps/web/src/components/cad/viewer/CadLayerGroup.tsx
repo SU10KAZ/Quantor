@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type FC } from 'react';
+import { useEffect, useMemo, useRef, useState, type FC } from 'react';
 
 import { StatusBadge, cx } from '@/components/ui';
-import { layerColorVar } from '@/lib/cad/layer-colors';
+import { layerColorTokens } from '@/lib/cad/layer-colors';
 import type { ILayerGroup } from '@/lib/cad/layer-groups';
 import { formatInt } from '@/lib/cad/view-format';
 
@@ -15,7 +15,7 @@ interface ICadLayerGroupProps {
   onToggleLayer: (index: number) => void;
   /** Скрыть или показать все слои группы разом. */
   onSetLayersHidden: (indices: readonly number[], hidden: boolean) => void;
-  /** Цвет образца слоя; по умолчанию - токен палитры по порядку слоя. */
+  /** Цвет образца слоя; по умолчанию - цвет слоя DXF, тот же, что на холсте. */
   swatchColor?: (index: number) => string;
   /** Слои, которые сейчас недоступны (в 3D - без категории конструкций): неактивны, с пометкой. */
   disabledIndices?: ReadonlySet<number>;
@@ -38,13 +38,15 @@ export const CadLayerGroup: FC<ICadLayerGroupProps> = ({
   visibleLayers,
   onToggleLayer,
   onSetLayersHidden,
-  swatchColor = layerColorVar,
+  swatchColor,
   disabledIndices,
   disabledNote = '',
   countOf,
   groupCount = null,
   noteOf,
 }) => {
+  const tokens = useMemo(() => layerColorTokens(layers), [layers]);
+  const colorOf = swatchColor ?? ((index: number) => `var(${tokens[index] ?? '--muted'})`);
   const [expanded, setExpanded] = useState(true);
   const master = useRef<HTMLInputElement>(null);
 
@@ -135,7 +137,7 @@ export const CadLayerGroup: FC<ICadLayerGroupProps> = ({
                 data-testid="layer-swatch"
                 data-layer-on={on}
                 // Цвет слоя - динамическое значение: токен темы.
-                style={{ backgroundColor: swatchColor(index) }}
+                style={{ backgroundColor: colorOf(index) }}
                 className={cx(
                   'size-4 shrink-0 rounded-[var(--radius-xs)] border border-border-strong transition-opacity',
                   !on && 'opacity-30',

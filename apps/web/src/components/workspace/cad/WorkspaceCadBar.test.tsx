@@ -34,6 +34,12 @@ describe('WorkspaceCadBar', () => {
     expect(screen.queryByRole('button', { name: 'Уменьшить' })).toBeNull();
   });
 
+  it('одобренный вид не подписан «нужна проверка инженером»', () => {
+    mount({ approved: true });
+    expect(screen.getByText('Вид одобрен')).toBeInTheDocument();
+    expect(screen.queryByText(/нужна проверка/)).toBeNull();
+  });
+
   it('«Вписать» идёт в камеру рабочей области', () => {
     const props = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Вписать' }));

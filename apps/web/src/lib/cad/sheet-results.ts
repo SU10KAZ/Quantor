@@ -130,6 +130,46 @@ export const shownSheetJobs = (jobs: readonly JobForSheets[]): Map<number, IShee
   return result;
 };
 
+type ApprovalFields = Pick<CadPipelineSheetRead['views'][number], 'approved' | 'open_remarks'>;
+
+/** Замечание ставят и после одобрения: пока оно открыто, вид проверенным не считается. */
+const isReviewed = (view: ApprovalFields): boolean =>
+  view.approved && (view.open_remarks ?? 0) === 0;
+
+/**
+ * Листы, у которых человек одобрил каждый вид показываемого прогона. Вид без DXF одобрить нельзя,
+ * поэтому он не в счёт.
+ */
+export const approvedPages = (
+  sheets: readonly (Pick<CadPipelineSheetRead, 'page_index'> & {
+    readonly views: readonly (ApprovalFields &
+      Pick<CadPipelineSheetRead['views'][number], 'has_dxf'>)[];
+  })[],
+): ReadonlySet<number> =>
+  new Set(
+    sheets.flatMap((row) => {
+      const views = row.views.filter((view) => view.has_dxf);
+      return views.length > 0 && views.every(isReviewed) ? [row.page_index] : [];
+    }),
+  );
+
+/**
+ * Одобрен ли показанный вид. Конвейер знает решение только о показываемом прогоне: открытый по
+ * ссылке прежний прогон одобренным не считается.
+ */
+export const isViewApproved = (
+  sheet: {
+    readonly convert: Pick<NonNullable<CadPipelineSheetRead['convert']>, 'job_id'> | null;
+    readonly views: readonly (ApprovalFields &
+      Pick<CadPipelineSheetRead['views'][number], 'view'>)[];
+  } | null,
+  jobId: string | null,
+  view: number | null,
+): boolean =>
+  jobId !== null &&
+  sheet?.convert?.job_id === jobId &&
+  sheet.views.some((item) => item.view === view && isReviewed(item));
+
 /**
  * Листы с готовым DXF для ярлыка «CAD» в списке листов. Источник - конвейер ревизии: он видит все
  * задания листов, а список заданий ревизии ограничен 20 новейшими, и трассы механики вытесняют из

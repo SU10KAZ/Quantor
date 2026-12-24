@@ -6,58 +6,48 @@ import { describe, expect, it } from 'vitest';
 import {
   assignLayerColors,
   CAD_LAYER_PALETTE_SIZE,
-  layerColorSlot,
-  layerColorToken,
-  layerColorVar,
+  LAYER_COLOR_TOKENS,
+  layerColorTokens,
+  MASONRY_COLOR_TOKEN,
+  MONOLITH_COLOR_TOKEN,
 } from './layer-colors';
 
-describe('layerColorSlot', () => {
-  it('идёт по порядку и замыкается по размеру палитры', () => {
-    expect(layerColorSlot(0)).toBe(0);
-    expect(layerColorSlot(5)).toBe(5);
-    expect(layerColorSlot(CAD_LAYER_PALETTE_SIZE)).toBe(0);
-    expect(layerColorSlot(CAD_LAYER_PALETTE_SIZE + 3)).toBe(3);
+describe('layerColorTokens', () => {
+  it('кладка и C112 - цвет кладки, монолит - цвет монолита, при любом порядке слоёв', () => {
+    expect(
+      layerColorTokens(['02_МОНОЛИТ', '01_КЛАДКА_200', '01_КЛАДКА_80', 'AUX_C112_100']),
+    ).toEqual([
+      MONOLITH_COLOR_TOKEN,
+      MASONRY_COLOR_TOKEN,
+      MASONRY_COLOR_TOKEN,
+      MASONRY_COLOR_TOKEN,
+    ]);
   });
 
-  it('соседние слои - разные цвета', () => {
-    for (let index = 0; index < CAD_LAYER_PALETTE_SIZE * 2; index += 1) {
-      expect(layerColorSlot(index)).not.toBe(layerColorSlot(index + 1));
+  it('прочие слои не берут цвета, похожие на материалы, и подряд не повторяются', () => {
+    const tokens = layerColorTokens(Array.from({ length: 24 }, (_, index) => `Слой ${index}`));
+    for (const token of tokens) {
+      expect(['--cad-layer-1', '--cad-layer-4', '--cad-layer-10']).not.toContain(token);
+      expect(LAYER_COLOR_TOKENS).toContain(token);
     }
+    tokens.slice(1).forEach((token, index) => expect(token).not.toBe(tokens[index]));
   });
 
-  it('детерминирован и устойчив к мусору на входе', () => {
-    expect(layerColorSlot(7)).toBe(layerColorSlot(7));
-    expect(layerColorSlot(-1)).toBe(CAD_LAYER_PALETTE_SIZE - 1);
-    expect(layerColorSlot(Number.NaN)).toBe(0);
-    expect(layerColorSlot(2.9)).toBe(2);
-  });
-});
-
-describe('токены слоя', () => {
-  it('токен нумеруется с единицы, var() ссылается на него', () => {
-    expect(layerColorToken(0)).toBe('--cad-layer-1');
-    expect(layerColorToken(11)).toBe('--cad-layer-12');
-    expect(layerColorToken(12)).toBe('--cad-layer-1');
-    expect(layerColorVar(2)).toBe('var(--cad-layer-3)');
+  it('слой материала не сдвигает цвета остальных', () => {
+    expect(layerColorTokens(['01_КЛАДКА', '03_ДВЕРИ', '04_ОСИ']).slice(1)).toEqual(
+      layerColorTokens(['03_ДВЕРИ', '04_ОСИ']),
+    );
   });
 });
 
 describe('assignLayerColors', () => {
-  const palette = ['a', 'b', 'c'];
-
-  it('красит слои по порядку палитры', () => {
-    expect(assignLayerColors(palette, 2)).toEqual(['a', 'b']);
-  });
-
-  it('палитра короче числа слоёв - цвета повторяются, пустой палитре цвета нет', () => {
-    expect(
-      assignLayerColors(
-        Array.from({ length: 12 }, (_, i) => `c${i}`),
-        14,
-      ),
-    ).toEqual([...Array.from({ length: 12 }, (_, i) => `c${i}`), 'c0', 'c1']);
-    expect(assignLayerColors([], 3)).toEqual([]);
-    expect(assignLayerColors(palette, 0)).toEqual([]);
+  it('берёт значения токенов темы, пустой палитре цвета нет', () => {
+    const palette = new Map(LAYER_COLOR_TOKENS.map((token) => [token, `цвет ${token}`]));
+    expect(assignLayerColors(palette, ['01_КЛАДКА', '03_ДВЕРИ'])).toEqual([
+      `цвет ${MASONRY_COLOR_TOKEN}`,
+      'цвет --cad-layer-2',
+    ]);
+    expect(assignLayerColors(new Map(), ['01_КЛАДКА'])).toEqual([]);
   });
 });
 

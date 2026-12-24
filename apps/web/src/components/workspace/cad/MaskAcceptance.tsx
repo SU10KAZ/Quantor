@@ -216,11 +216,33 @@ export function MaskAcceptance({
                     )}
                   </>
                 ) : (
-                  <p>
-                    Сверьте лист целиком.{' '}
-                    {open.length > 0 && 'Приёмка закроет все комментарии к листу.'} Приёмка обводки
-                    не утверждает пробную 3D-модель и объёмы.
-                  </p>
+                  <>
+                    <p>
+                      Сверьте лист целиком. Приёмка обводки не утверждает пробную 3D-модель и
+                      объёмы.
+                    </p>
+                    {open.length > 0 && (
+                      <div role="group" aria-label="Приёмка закроет" className="grid min-w-0 gap-1">
+                        <strong className="text-warning">
+                          Приёмка закроет открытые комментарии · {open.length}
+                        </strong>
+                        <ul className="grid max-h-40 gap-1 overflow-auto overscroll-contain">
+                          {open.map((index) => (
+                            <li key={index}>
+                              <button
+                                type="button"
+                                disabled={!canNavigate}
+                                onClick={() => locate(index)}
+                                className="w-full rounded px-1 text-left [overflow-wrap:anywhere] hover:bg-surface-muted max-md:min-h-[44px]"
+                              >
+                                №{index + 1} · {frames[index]?.comment}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
                 )}
                 <div className="flex flex-wrap gap-2">
                   <Button

@@ -54,6 +54,31 @@ describe('SheetList', () => {
     expect(screen.getAllByText('Распознан')).toHaveLength(1);
   });
 
+  it('одобренный лист отличается от построенного, счётчик считает и CAD, и маски КР', () => {
+    render(
+      <SheetList
+        pages={[
+          page({ id: 'a', index: 0, cad: true, approved: true }),
+          page({ id: 'b', index: 1, cad: true }),
+          page({ id: 'c', index: 2, monolith: { status: 'approved', hasMasks: true } }),
+          page({
+            id: 'd',
+            index: 3,
+            cad: true,
+            approved: true,
+            monolith: { status: 'needs_review', hasMasks: true },
+          }),
+          page({ id: 'e', index: 4 }),
+        ]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByText('Одобрен')).toHaveLength(2);
+    expect(screen.getAllByText('CAD')).toHaveLength(1);
+    expect(screen.getByText('Одобрено листов: 2 из 4')).toBeInTheDocument();
+  });
+
   it('клик по листу вызывает onSelect с индексом', async () => {
     const onSelect = vi.fn();
     render(

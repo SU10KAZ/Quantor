@@ -18,6 +18,8 @@ export interface ISheetListPage {
   regionCount: number;
   /** У листа есть готовый DXF (результат CAD без одной диагностики). */
   cad: boolean;
+  /** Все виды листа с DXF одобрены человеком, открытых замечаний нет. */
+  approved?: boolean;
   /** Разметка маски монолита КР листа; `null` или нет — масок нет. */
   monolith?: { readonly status: string; readonly hasMasks: boolean } | null;
 }
@@ -38,6 +40,14 @@ const monolithBadgeOf = (
   }
 };
 
+/** Нужна ли листу проверка человеком: есть DXF или маски КР. */
+const needsReview = (page: ISheetListPage): boolean => page.cad || page.monolith?.hasMasks === true;
+
+/** Решение человека есть по всему, что ждёт его на листе: виды CAD одобрены, маска КР принята. */
+const isReviewed = (page: ISheetListPage): boolean =>
+  (!page.cad || page.approved === true) &&
+  (page.monolith?.hasMasks !== true || page.monolith.status === 'approved');
+
 interface ISheetListProps {
   pages: readonly ISheetListPage[];
   activeIndex: number;
@@ -51,7 +61,7 @@ interface ISheetListProps {
  * Показываются только видимые строки: у документа их 77, и держать в разметке все
  * вместе с миниатюрами значило бы рисовать весь документ ради панели шириной 264 px.
  * Ярлыки справа независимы: «Распознан» — есть регионы, «CAD» — есть готовый DXF.
- * Нет признака — нет ярлыка. Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
+ * Нет признака — нет ярлыка. «Одобрен» заменяет «CAD»: виды листа проверил человек. Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
  */
 export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect }) => {
   const container = useRef<HTMLDivElement>(null);
@@ -64,8 +74,15 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
     return <p className="p-[var(--s-4)] text-xs text-muted">Листов пока нет.</p>;
   }
 
+  const toReview = pages.filter(needsReview);
+
   return (
     <div ref={container} className="flex flex-col py-[var(--s-2)]">
+      {toReview.length > 0 && (
+        <p className="tabular px-[var(--s-4)] py-[var(--s-2)] text-xs text-muted">
+          Одобрено листов: {toReview.filter(isReviewed).length} из {toReview.length}
+        </p>
+      )}
       {pages.map((page) => {
         const recognized = page.regionCount > 0;
         const monolithBadge = monolithBadgeOf(page.monolith);
@@ -126,8 +143,8 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
                   </StatusBadge>
                 )}
                 {page.cad && (
-                  <StatusBadge tone="accent" dot={false}>
-                    CAD
+                  <StatusBadge tone={page.approved ? 'success' : 'accent'} dot={false}>
+                    {page.approved ? 'Одобрен' : 'CAD'}
                   </StatusBadge>
                 )}
               </span>

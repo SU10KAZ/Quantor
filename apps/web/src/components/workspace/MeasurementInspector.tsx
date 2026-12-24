@@ -3,6 +3,7 @@
 import type { FC, ReactNode } from 'react';
 
 import { UNIT_LABELS } from '@/components/workspace/TakeoffPanel';
+import { formatScaleFromMmPerPt } from '@/lib/cad/view-format';
 import { GEOMETRY_ISSUE_LABELS } from '@/lib/geometry-issues';
 import type {
   MeasurementQuantityRead,
@@ -108,14 +109,9 @@ export const MeasurementInspector: FC<IMeasurementInspectorProps> = ({
         <Field label="Величина">
           <QuantityValue quantity={quantity} unit={UNIT_LABELS[item.display_unit] ?? ''} />
         </Field>
-        {quantity && (
-          <Field label="Правило">
-            <span className="tabular text-muted">{quantity.rule_key}</span>
-          </Field>
-        )}
         <Field label="Масштаб">
           {scaled && calibration ? (
-            <span className="tabular">{Number(calibration.mm_per_pt).toFixed(3)} мм/pt</span>
+            <span className="tabular">{formatScaleFromMmPerPt(Number(calibration.mm_per_pt))}</span>
           ) : needsScale ? (
             <span className="text-danger">не задан</span>
           ) : (
@@ -124,9 +120,6 @@ export const MeasurementInspector: FC<IMeasurementInspectorProps> = ({
           )}
         </Field>
         <Field label="Лист">{sheetLabel ?? '—'}</Field>
-        <Field label="Версия">
-          <span className="tabular">{measurement.version}</span>
-        </Field>
         <Field label="Вершин">
           <span className="tabular">{measurement.points.length}</span>
         </Field>
@@ -135,14 +128,38 @@ export const MeasurementInspector: FC<IMeasurementInspectorProps> = ({
             <span className="tabular">{measurement.holes?.length}</span>
           </Field>
         )}
-        {quantity && (
-          <Field label="Отпечаток входа">
-            {/* Полный отпечаток не помещается и не читается; хвост различает записи,
-                а целиком он есть в ответе API. */}
-            <span className="tabular text-muted">{quantity.input_fingerprint.slice(0, 12)}…</span>
-          </Field>
-        )}
       </dl>
+
+      {/* Происхождение числа нужно при разборе расхождений, а не при обмере. */}
+      <details>
+        <summary className="cursor-pointer text-micro text-muted max-md:py-[var(--s-5)]">
+          Подробности
+        </summary>
+        <dl className="mt-[var(--s-2)] flex flex-col">
+          <Field label="Версия">
+            <span className="tabular">{measurement.version}</span>
+          </Field>
+          {scaled && calibration && (
+            <Field label="Коэффициент">
+              <span className="tabular">{Number(calibration.mm_per_pt).toFixed(3)} мм/pt</span>
+            </Field>
+          )}
+          {quantity && (
+            <>
+              <Field label="Правило">
+                <span className="tabular text-muted">{quantity.rule_key}</span>
+              </Field>
+              <Field label="Отпечаток входа">
+                {/* Полный отпечаток не помещается и не читается; начало различает записи,
+                    а целиком он есть в ответе API. */}
+                <span className="tabular text-muted">
+                  {quantity.input_fingerprint.slice(0, 12)}…
+                </span>
+              </Field>
+            </>
+          )}
+        </dl>
+      </details>
 
       {quantity?.state === 'invalid_geometry' && (
         <p role="status" className="text-micro text-danger">
