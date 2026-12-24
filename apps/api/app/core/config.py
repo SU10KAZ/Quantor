@@ -33,7 +33,10 @@ class Settings(BaseSettings):
     environment: Literal["local", "test", "staging", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    api_cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Портал (3000) и админка (3001): те же адреса, что в example.env.
+    api_cors_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+    )
 
     postgres_host: str = "localhost"
     postgres_port: int = 5432

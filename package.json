@@ -21,6 +21,8 @@
     "dev": "concurrently -n api,worker,web,admin -c cyan,yellow,magenta,green \"pnpm run dev:api\" \"pnpm run dev:worker\" \"pnpm run dev:web\" \"pnpm run dev:admin\"",
     "dev:admin": "pnpm --filter @quantor/admin dev",
     "dev:api": "node scripts/py.mjs -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000",
+    "dev:cad": "node scripts/cad-worker.mjs",
+    "dev:local": "WATCHPACK_POLLING=true WATCHFILES_FORCE_POLLING=true concurrently -n api,worker,cad,web,admin -c cyan,yellow,blue,magenta,green \"node scripts/py.mjs -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000\" \"pnpm run dev:worker\" \"pnpm run dev:cad\" \"pnpm --filter @quantor/web exec next dev --webpack --hostname 127.0.0.1 --port 3000\" \"pnpm --filter @quantor/admin exec next dev --webpack --hostname 127.0.0.1 --port 3001\"",
     "dev:web": "pnpm --filter @quantor/web dev",
     "dev:worker": "node scripts/py.mjs -m app.worker",
     "format": "node scripts/py.mjs -m ruff format . && prettier --write --ignore-unknown .",

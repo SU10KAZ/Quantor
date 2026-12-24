@@ -1,6 +1,7 @@
 # Локальные зависимости Quantor: метаданные (PostgreSQL/PostGIS) и объектное хранилище (MinIO).
 # Все значения имеют dev-умолчания, поэтому стек поднимается без .env.
 # Продовые креды задаются только через окружение и в репозиторий не попадают.
+# Порты открыты только на этой машине: пароли по умолчанию известны. Для сети — INFRA_BIND_HOST=0.0.0.0.
 
 name: quantor
 
@@ -17,7 +18,7 @@ services:
       # Корректная сортировка/сравнение для русских наименований проектов и файлов.
       POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale-provider=icu --icu-locale=ru-RU'
     ports:
-      - '${POSTGRES_PORT:-5432}:5432'
+      - '${INFRA_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -26,8 +27,20 @@ services:
       timeout: 5s
       retries: 20
 
+  # Сборка Chainguard работает не от root (65532), а том создаётся принадлежащим root.
+  # -R — для томов, наполненных прежним официальным образом.
+  storage-init:
+    image: busybox:1.37
+    container_name: quantor-storage-init
+    command: ['chown', '-R', '65532:65532', '/data']
+    volumes:
+      - miniodata:/data
+    restart: 'no'
+    network_mode: none
+
   minio:
-    image: minio/minio:latest
+    # Официальные образы MinIO сняты с публикации; digest тот же, что в publish.yml.
+    image: &minio-image cgr.dev/chainguard/minio@sha256:71674988a1c7ddd5724928633199152b11e4ddefd6c6ce2d60772ff4a8f22ca9
     container_name: quantor-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -35,10 +48,13 @@ services:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-quantor_dev}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-quantor_dev_secret}
     ports:
-      - '${S3_PORT:-9000}:9000'
-      - '${S3_CONSOLE_PORT:-9001}:9001'
+      - '${INFRA_BIND_HOST:-127.0.0.1}:${S3_PORT:-9000}:9000'
+      - '${INFRA_BIND_HOST:-127.0.0.1}:${S3_CONSOLE_PORT:-9001}:9001'
     volumes:
       - miniodata:/data
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ['CMD', 'mc', 'ready', 'local']
       interval: 5s
@@ -47,7 +63,7 @@ services:
 
   # Одноразовая инициализация: создаёт бакет и оставляет его приватным.
   minio-init:
-    image: minio/mc:latest
+    image: *minio-image
     container_name: quantor-minio-init
     depends_on:
       minio:
