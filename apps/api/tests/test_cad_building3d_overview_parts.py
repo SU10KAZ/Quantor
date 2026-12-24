@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import uuid
@@ -269,6 +270,45 @@ def test_occupied_section_leaves_the_other_one_to_the_part() -> None:
     items = [_twins(), left(axes=None), second]
     found = assembly.build_stack(items).overviews[0]
     assert found.by_walls == (1,) and found.covered and found.unproven == ()
+
+
+def test_second_sheet_of_an_occupied_section_does_not_go_to_its_twin() -> None:
+    """Два листа одной секции: второй не вытесняется в пустого близнеца, тот остаётся в объёмах."""
+    items = [_twins(), left(), left(order=14, axes=None)]
+    found = assembly.build_stack(items).overviews[0]
+    assert found.parts == (1,) and found.by_walls == () and found.unproven == (2,)
+    assert not {f"om{n}" for n in range(1, 5)} & found.excluded
+
+
+def test_part_does_not_reduce_the_plans_of_two_different_sections() -> None:
+    def section(name: str, order: int) -> Any:
+        item = overview(order)
+        return dataclasses.replace(item, floor=item.floor.model_copy(update={"section": name}))
+
+    items = [section("1", 11), section("2", 12), left()]
+    aligned = b3d.align_floors(items)
+    found = overviews.find_overviews(items, aligned, {})
+    assert set(found) == {0, 1}
+    assert all(not one.excluded and one.unproven == (2,) for one in found.values())
+    # Один общий план: та же часть своё место находит.
+    single = [items[0], items[2]]
+    found = overviews.find_overviews(single, b3d.align_floors(single), {})
+    assert found[0].parts == (1,) and "ol1" in found[0].excluded
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("План 2 этажа в осях 2/А-1/Ж", "2/а-1/ж"),
+        ("План в осях 1–5 / А–Г. Маркировочный", "1-5/а-г"),
+        ("План в осях 1-5/А-Г Маркировочный М1:100", "1-5/а-г"),
+        ("План этажа в осях 1.1-1.12/1.А-1.К (корпус 1)", "1.1-1.12/1.а-1.к"),
+        ("План 2 этажа", ""),
+        (None, ""),
+    ],
+)
+def test_axes_range_of_a_part_title(title: str | None, expected: str) -> None:
+    assert parts.axes_range(title) == expected
 
 
 def test_symmetric_plan_is_not_placed() -> None:

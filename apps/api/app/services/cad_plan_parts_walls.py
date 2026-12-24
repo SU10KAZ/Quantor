@@ -248,14 +248,26 @@ def _elsewhere(first: parts.Move, second: parts.Move) -> bool:
     )
 
 
-def choose(places: Sequence[Place], taken: parts.Region) -> Place | None:
-    """Единственное подходящее место на свободном участке; сомнение - `None`."""
+def choose(
+    places: Sequence[Place], taken: parts.Region, same: parts.Region | None = None
+) -> Place | None:
+    """Единственное подходящее место на свободном участке; сомнение - `None`.
+
+    `same` - занятые участки, на которых может стоять ещё один план того же места (диапазон осей
+    тот же или неизвестен). Встать туда нельзя, но место спорит с лучшим: иначе второй лист одной
+    секции методом исключения ушёл бы в её пустого близнеца.
+    """
     free = [place for place in places if not _occupied(place.region, taken)]
     fitting = [place for place in free if place.fits]
     if not fitting:
         return None
     best = max(fitting, key=lambda place: (place.share, place.hits))
-    rivals = [place for place in free if place.rival and _elsewhere(place.move, best.move)]
+    disputed = free + [
+        place
+        for place in places
+        if same is not None and place not in free and _occupied(place.region, same)
+    ]
+    rivals = [place for place in disputed if place.rival and _elsewhere(place.move, best.move)]
     if any(place.share > best.share - UNIQUE_MARGIN for place in rivals):
         return None
     return best

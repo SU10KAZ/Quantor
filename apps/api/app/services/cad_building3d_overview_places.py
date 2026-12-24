@@ -19,8 +19,8 @@ from app.services import cad_plan_parts_walls as by_walls
 
 # Доля конструкции общего плана на листах-частях, с которой она считается той же самой.
 COVERED_SHARE: Final = 0.9
-# Меньше этой доли - конструкции на частях нет; между долями она стоит и там, и там.
-TOUCHED_SHARE: Final = 0.1
+# Меньше этой доли плиты на частях нет; между долями она стоит и там, и там.
+TOUCHED_SHARE: Final = parts.TOUCHED_SHARE
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,9 +133,14 @@ def place_parts(
             doubts[i] = doubt
     found: list[int] = []
     if pending:
-        taken = parts.Region()
-        for region in regions.values():
-            taken.add(region)
+        axes = {i: sheet.axes for i in near if (sheet := items[i].plan) is not None}
+
+        def union(of: Collection[int]) -> parts.Region:
+            result = parts.Region()
+            for one in of:
+                result.add(regions[one])
+            return result
+
         # Листы «в осях» занимают участки первыми: план корпуса не отбирает место у части.
         order = sorted(pending, key=lambda i: not pending[i].part)
         candidates = {i: by_walls.places_on(target, pending[i].footprints) for i in order}
@@ -146,10 +151,10 @@ def place_parts(
             for i in order:
                 if i in regions:
                     continue
-                place = by_walls.choose(candidates[i], taken)
+                same = [j for j in regions if not (axes[i] and axes[j] and axes[i] != axes[j])]
+                place = by_walls.choose(candidates[i], union(regions), union(same))
                 if place is not None:
                     regions[i] = place.region
-                    taken.add(place.region)
                     found.append(i)
                     progress = True
     # Предупреждаем только о листах «в осях»: план корпуса без места общего плана не касается.

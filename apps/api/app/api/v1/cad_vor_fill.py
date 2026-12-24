@@ -49,6 +49,7 @@ from app.services import (
     cad_finish_templates,
     cad_finishes,
     cad_partitions,
+    cad_plan_parts,
     cad_roof,
     cad_roof_templates,
     cad_zones,
@@ -393,6 +394,14 @@ async def _collect(
             collected.finishes.append(vor_fill.FinishObjects(source, statement.zones))
         except (DomainError, HTTPException) as error:
             collected.skipped.append(f"{ref.label}: {_reason(error)}")
+            # «Здание» этот лист прочитало и уменьшило на его участок общий план.
+            if cad_plan_parts.is_part_title(ref.stamp_title) and any(
+                key[0] == ref.revision_id for key in (*repeats.reduced, *repeats.covered)
+            ):
+                collected.overview_warnings.append(
+                    f"{ref.label}: план части этажа не прочитан, а общий план мог быть уменьшен на "
+                    "его участок - этот участок в объёмы не вошёл."
+                )
     return collected
 
 

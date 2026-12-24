@@ -29,6 +29,7 @@ from app.services import cad_plan_parts as parts
 from app.services.cad_building3d_overview_places import (
     COVERED_SHARE,
     TOUCHED_SHARE,
+    Places,
     place_parts,
 )
 from app.services.calc_sheets import is_forced
@@ -132,6 +133,7 @@ def plan_sheet(
         floors=frozenset(floors),
         forced=is_forced(sheet),
         footprints=tuple(footprints),
+        axes=parts.axes_range(sheet.stamp_title),
     )
 
 
@@ -174,19 +176,25 @@ def _same_floor(first: b3d.BuiltFloor, second: b3d.BuiltFloor) -> bool:
     )
 
 
+def _other_place(first: b3d.BuiltFloor, second: b3d.BuiltFloor) -> bool:
+    """Планы разных корпусов или секций."""
+    pairs = (
+        (first.floor.corps or first.hint[0], second.floor.corps or second.hint[0]),
+        (first.floor.section or first.hint[1], second.floor.section or second.hint[1]),
+    )
+    names = ((_names(one), _names(two)) for one, two in pairs)
+    return any(bool(one and two and not one & two) for one, two in names)
+
+
 def _candidate(overview: b3d.BuiltFloor, other: b3d.BuiltFloor) -> bool:
     """Лист может быть частью общего плана: назван «в осях» либо план корпуса рядом с общим."""
     one, two = overview.plan, other.plan
     if one is None or two is None or one.document_id != two.document_id:
         return False
-    corps = _names(overview.floor.corps or overview.hint[0])
-    section = _names(overview.floor.section or overview.hint[1])
-    other_corps = _names(other.floor.corps or other.hint[0])
-    other_section = _names(other.floor.section or other.hint[1])
-    if (corps and other_corps and not corps & other_corps) or (
-        section and other_section and not section & other_section
-    ):
+    if _other_place(overview, other):
         return False
+    corps = _names(overview.floor.corps or overview.hint[0])
+    other_corps = _names(other.floor.corps or other.hint[0])
     return (
         (two.part or bool(other_corps and (not corps or other_corps < corps)))
         and _same_floor(overview, other)
@@ -241,7 +249,7 @@ def _compare(plan: parts.PlanSheet, regions: Mapping[int, parts.Region]) -> _Spl
             size = b3d._polygon_area(item.rings[0])
             area += size
             covered += size * share
-        elif share >= TOUCHED_SHARE:
+        elif parts.stands_on(item, union):
             shared.append(item)
     for item in plan.footprints:
         # Проём следует за своей стеной; без стен рядом - за таким же проёмом на части.
@@ -253,6 +261,31 @@ def _compare(plan: parts.PlanSheet, regions: Mapping[int, parts.Region]) -> _Spl
             excluded.add(item.id)
     percent = round(100 * covered / area) if area else 0
     return _Split(frozenset(excluded), left, shared, slab_left, percent)
+
+
+def _settled(items: Sequence[b3d.BuiltFloor], found: Mapping[int, Places]) -> dict[int, Places]:
+    """Часть стоит на одном месте здания, поэтому уменьшает один общий план.
+
+    Одинаковые секции подходят части обе. Нашлась часть на планах разных секций (или хотя бы на
+    одном из них - только по стенам) - какой из них её, не доказано, и не уменьшается ни один.
+    Общий план одного места, начерченный дважды, часть заменяет в обоих экземплярах.
+    """
+    result = dict(found)
+    for i in {part for places in found.values() for part in places.regions}:
+        on = [index for index, places in found.items() if i in places.regions]
+        if len(on) < 2 or not (
+            any(i in found[index].by_walls for index in on)
+            or any(_other_place(items[a], items[b]) for a in on for b in on if a < b)
+        ):
+            continue
+        for index in on:
+            places = result[index]
+            result[index] = Places(
+                {j: region for j, region in places.regions.items() if j != i},
+                tuple(sorted({*places.unproven, i})) if is_part(items[i]) else places.unproven,
+                tuple(j for j in places.by_walls if j != i),
+            )
+    return result
 
 
 def find_overviews(
@@ -269,7 +302,7 @@ def find_overviews(
     planned = [i for i, item in enumerate(items) if item.plan is not None]
     if not any(is_part(items[i]) for i in planned):
         return {}
-    result: dict[int, Overview] = {}
+    placed: dict[int, Places] = {}
     for index in planned:
         item = items[index]
         plan = item.plan
@@ -284,8 +317,14 @@ def find_overviews(
         ]
         if not any(is_part(items[i]) for i in near):
             continue
-        found = place_parts(items, aligned, index, near, superseded)
-        regions, unproven = found.regions, found.unproven
+        placed[index] = place_parts(items, aligned, index, near, superseded)
+    result: dict[int, Overview] = {}
+    for index, found in _settled(items, placed).items():
+        plan = items[index].plan
+        if plan is None:
+            continue
+        regions = found.regions
+        unproven = tuple(i for i in found.unproven if i not in superseded)
         if plan.forced:
             counted = tuple(i for i in regions if i not in superseded)
             if counted or unproven:
@@ -298,8 +337,7 @@ def find_overviews(
             entangled = [
                 i
                 for i in regions
-                if i in superseded
-                and any(_share(one, regions[i]) >= TOUCHED_SHARE for one in split.shared)
+                if i in superseded and any(parts.stands_on(one, regions[i]) for one in split.shared)
             ]
             if not entangled:
                 break

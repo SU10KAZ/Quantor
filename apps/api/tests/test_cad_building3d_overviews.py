@@ -378,6 +378,23 @@ def test_part_dropped_as_a_duplicate_returns_only_with_its_whole_region() -> Non
     assert overviews.find_overviews(crossing, aligned, dropped) == {}
 
 
+def test_long_wall_entering_the_part_by_metres_keeps_the_duplicate_dropped() -> None:
+    """На части стоит меньше десятой доли длинной стены, но это метры: вернуть часть нельзя."""
+    walls = {**LEFT, **RIGHT, "l9": wall(500, 11000, 19200, 300)}
+    items = [
+        item_of(OVERVIEW_TITLE, 11, raw_plan(walls, [LEFT_SLAB, RIGHT_SLAB], prefix="o")),
+        item_of(
+            RIGHT_TITLE,
+            13,
+            raw_plan({**RIGHT, "r9": wall(18000, 11000, 1700, 300)}, [RIGHT_SLAB]),
+        ),
+    ]
+    assert overviews.find_overviews(items, b3d.align_floors(items), {1: 0}) == {}
+    # Часть не была снята: стена складывается целиком, но названа.
+    found = overviews.find_overviews(items, b3d.align_floors(items), {})
+    assert found[0].shared == 1
+
+
 def test_sheets_without_axis_range_titles_keep_the_previous_result() -> None:
     plain = [
         dataclasses.replace(item, plan=None)

@@ -29,6 +29,11 @@ FootprintKind = Literal["wall", "slab", "opening"]
 
 # Лист-часть назван по осям своего участка: «План 2 этажа в осях 2/А-1/Ж».
 PART_TITLE: Final = re.compile(r"\bв\s+осях\b", re.IGNORECASE)
+# Диапазон осей участка: «2/А-1/Ж», «1.1-5/А'-Г», «1–5, А–Г».
+_AXIS: Final = r"[0-9A-ZА-ЯЁ]{1,3}(?:\.[0-9A-ZА-ЯЁ]{1,3})*['’*]?"
+_AXES_RANGE: Final = re.compile(
+    rf"\bв\s+осях\s+({_AXIS}(?:\s*[-–—/;,]\s*{_AXIS}(?!\w))*)", re.IGNORECASE
+)
 # Клетка стен; участок части расширен на одну клетку: допуск совмещения листов.
 WALL_CELL_MM: Final = 250.0
 # Шаг точек по контуру: не больше клетки, чтобы контур не проскакивал клетки.
@@ -40,6 +45,10 @@ SLAB_SCAN_MM: Final = 50.0
 # стенах части (случайное совпадение чужого места - до четверти), всего не меньше 80 точек (16 м).
 PROOF_SHARE: Final = 0.5
 PROOF_MIN_POINTS: Final = 80
+# Конструкция стоит на участке, если на его стены легла десятая часть её контура или 3 м: у длинной
+# склеенной стены и малая доля - метры. Примыкание чужой стены даёт до полутора метров.
+TOUCHED_SHARE: Final = 0.1
+TOUCHED_POINTS: Final = 15
 # Проём без стены-хозяина - тот же, если центр проёма части не дальше.
 OPENING_REACH_MM: Final = 500.0
 
@@ -106,10 +115,20 @@ class PlanSheet:
     floors: frozenset[int]
     forced: bool
     footprints: tuple[Footprint, ...]
+    # Диапазон осей из названия части; пусто - не прочитан или лист назван без осей.
+    axes: str = ""
 
 
 def is_part_title(title: str | None) -> bool:
     return title is not None and PART_TITLE.search(title) is not None
+
+
+def axes_range(title: str | None) -> str:
+    """Диапазон осей участка в едином написании: по нему различаются листы разных участков."""
+    found = _AXES_RANGE.search(title or "")
+    if found is None:
+        return ""
+    return re.sub(r"[–—]", "-", re.sub(r"\s+", "", found[1])).casefold()
 
 
 def _ring(points: Sequence[Sequence[float]]) -> Ring:
@@ -288,11 +307,22 @@ def region_of(items: Iterable[Footprint]) -> Region:
     return region
 
 
+def _on_walls(item: Footprint, region: Region) -> tuple[int, int]:
+    """Точки контура конструкции: сколько легло на стены участка и сколько всего."""
+    points = list(outline_points(item.rings))
+    return sum(1 for x, y in points if _cell(x, y, WALL_CELL_MM) in region.walls), len(points)
+
+
 def wall_share(item: Footprint, region: Region) -> float:
     """Доля контура конструкции, лежащая на стенах участка."""
-    points = list(outline_points(item.rings))
-    hits = sum(1 for x, y in points if _cell(x, y, WALL_CELL_MM) in region.walls)
-    return hits / len(points) if points else 0.0
+    hits, total = _on_walls(item, region)
+    return hits / total if total else 0.0
+
+
+def stands_on(item: Footprint, region: Region) -> bool:
+    """Стена хотя бы заметным куском стоит на участке: доля контура или метры."""
+    hits, total = _on_walls(item, region)
+    return hits > 0 and (hits >= TOUCHED_POINTS or hits >= TOUCHED_SHARE * total)
 
 
 def slab_share(item: Footprint, region: Region) -> float:
