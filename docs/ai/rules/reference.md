@@ -1,11 +1,11 @@
-# Команды и карта документации
+# Команды, карта кода и документации
 
 ## Команды
 
 ```bash
 pnpm install && pnpm run setup   # node- и python-зависимости
 pnpm infra:up                    # postgres + minio
-pnpm dev                         # api :8000 + web :3000
+pnpm dev                         # api :8000, worker, web :3000, admin :3001 (без cad_worker)
 pnpm lint                        # ruff + eslint
 pnpm typecheck                   # mypy + tsc
 pnpm test                        # pytest + vitest
@@ -29,6 +29,35 @@ pnpm benchmark:viewer            # замер просмотрщика: холс
 `deploy/update.sh <git-sha>`. С 2026-11-13 Quantor живёт только на suvpn ([ADR-0046](../../adr/0046-pereezd-boevogo-stenda-na-suvpn.md));
 прежний сервер `quantor` (Selectel) выведен из выкладки — на него не деплоить. Вход в бою — `AUTH_MODE=local` с одобрением заявок в админке (ADR-0031);
 первый администратор — `python -m app.cli create-admin`.
+
+## Карта кода
+
+Процессы (в бою — сервисы `deploy/docker-compose.yml`):
+
+- **API** — `apps/api/app/main.py`. Роутеры `api/v1/` → логика `services/` → таблицы `models/`; схемы обмена — `contracts/`
+  и `schemas.py`, миграции — `apps/api/alembic/`.
+- **worker** — `python -m app.worker`: импорт пакета, геометрия PDF, паспорта и реестры листов. Тип задания → обработчик —
+  `worker/registry.py`; тела обработчиков лежат в `services/`.
+- **cad-worker** — `python -m app.cad_worker`, образ `deploy/Dockerfile.cad-worker`. Тот же цикл `worker/runner.py`, но свой
+  реестр в `cad_worker/__init__.py`. Движок и генераторы запускает подпроцессами и не импортирует; без настроенного
+  движка (`CAD_ENGINE_*`) не стартует.
+- **web** и **admin** — два приложения Next.js: `apps/web` (портал) и `apps/admin` (админ-консоль). Общие компоненты —
+  `packages/ui`, клиент API — `packages/api-client`.
+
+Путь задания: роутер → запись `Job` → исполнитель, в реестре которого есть этот `JobType`. Новый тип регистрируется ровно в
+одном из двух реестров.
+
+| Контур          | Сервер (`apps/api/app/`)                                      | Интерфейс (`apps/web/src/`)                  |
+| --------------- | ------------------------------------------------------------- | -------------------------------------------- |
+| Обмер           | `services/takeoff.py`, `quantity.py`, `scale.py`, `geometry/` | `components/viewer`, `components/workspace`  |
+| Конструкции CAD | `services/cad_*.py`, `cad_worker/`                            | `components/cad`, `lib/cad`                  |
+| Расчёт стадии П | `services/calc/` (`facts`, `rules`, `engine`, `systems/vk`)   | маршрут `projects/[projectId]/calcs`         |
+| Тендер и модель | `services/tender_*.py`, `building_models.py`, `model_*.py`    | `components/tender`, `versions`, `lib/model` |
+| MEP-эксперимент | `services/mep/`                                               | `components/mep`, маршрут `experiments/mep`  |
+
+Вне портала: `tools/cad_engine` — обвязка движка из `../CAD_engine` по `pins.json`; `vision/` — ML-контур;
+`tools/quantor_agent` — клиент API портала для скриптов и агентов; остальное в `tools/` — офлайн-утилиты (`planswift_gt`,
+`building_model`, `model_bench` и другие).
 
 ## Документация
 

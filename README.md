@@ -2,9 +2,10 @@
 
 Портал автоматизированного подсчёта строительных объёмов по проектной документации.
 
-Текущее состояние — **Stage 1, фундамент**: работает каркас портала, API отдаёт версии
-контракта и состояние зависимостей, интерфейс показывает страницу проектов. Загрузка файлов,
-импорт распознанных пакетов и просмотрщик чертежей — следующие шаги (см. `_prompts/stage1/`).
+Работают импорт распознанных пакетов, просмотр PDF, вход и рабочие пространства, админ-консоль и
+ручной обмер: калибровка масштаба, счёт, длины, площади (Stage 1, 1.5 и 2A закрыты). Текущий этап —
+**Stage 2B, AI Geometry Lab**. Часть возможностей закрыта флагами. Параллельные направления — в
+[списке треков](docs/ai/rules/tracks.md), границы этапа — в [AGENTS.md](AGENTS.md).
 
 ## Что нужно на машине
 
@@ -26,7 +27,7 @@ pnpm run setup     # окружение Python: apps/api/.venv + зависим�
 
 pnpm infra:up      # PostgreSQL/PostGIS и MinIO в Docker
 pnpm db:migrate    # миграции базы
-pnpm dev           # API на :8000 и веб на :3000
+pnpm dev           # API :8000, исполнитель заданий, портал :3000, админка :3001
 ```
 
 Открыть <http://localhost:3000> — произойдёт переход на `/projects`, на странице будет виден
@@ -62,28 +63,34 @@ API_CORS_ORIGINS=http://192.168.1.50:3000
 | `pnpm run setup`                    | создаёт `apps/api/.venv` и ставит зависимости Python                                                       |
 | `pnpm infra:up` / `pnpm infra:down` | поднимает и останавливает PostgreSQL и MinIO                                                               |
 | `pnpm infra:logs`                   | логи контейнеров                                                                                           |
-| `pnpm dev`                          | API и веб одновременно                                                                                     |
+| `pnpm dev`                          | API, исполнитель заданий, портал и админка одновременно                                                    |
 | `pnpm lint`                         | `ruff` для бэкенда, `eslint` для фронтенда                                                                 |
 | `pnpm typecheck`                    | `mypy` и `tsc`                                                                                             |
 | `pnpm test`                         | `pytest` и `vitest`                                                                                        |
 | `pnpm test:e2e`                     | Playwright: десктоп 1440/1920 и телефон 430/390/360 (нужен `pnpm exec playwright install chromium webkit`) |
 | `pnpm icons:generate`               | иконки и `apple-touch-icon` из `apps/web/public/quantor-favicon.svg`                                       |
-| `pnpm build`                        | генерация клиента API и сборка веб-приложения                                                              |
+| `pnpm build`                        | генерация клиента API и сборка портала и админки                                                           |
 | `pnpm db:migrate`                   | накатывает миграции                                                                                        |
 | `pnpm api-client:generate`          | FastAPI → `openapi.json` → TypeScript-клиент                                                               |
 
 ## Структура
 
 ```text
-apps/web              интерфейс: Next.js + React + TypeScript
-apps/api              API: FastAPI + SQLAlchemy + Alembic
+apps/web              портал: Next.js + React + TypeScript
+apps/admin            админ-консоль: Next.js
+apps/api              API и исполнители заданий: FastAPI + SQLAlchemy + Alembic
 packages/api-client   сгенерированный TypeScript-клиент (не править руками)
+packages/ui           общие компоненты портала и админки
 infra                 docker compose: PostgreSQL/PostGIS + MinIO
-docs/adr              архитектурные решения
-docs/architecture     аудит репозитория и целевая архитектура
-_prompts/stage1       пакет промтов этапа и reference-документы
+deploy                боевая установка и обновление
+tools                 движок CAD и офлайн-утилиты
+vision                ML-контур: обучение и оценка моделей
+docs                  решения (adr), отчёты этапов, общая база нейронок (ai)
+_prompts              пакеты промтов этапов и треков
 scripts               кроссплатформенные команды разработчика
 ```
+
+Подробнее, с процессами и контурами, — [карта кода](docs/ai/rules/reference.md#карта-кода).
 
 ## Если что-то не запускается
 
@@ -93,18 +100,18 @@ scripts               кроссплатформенные команды раз
 | `pnpm infra:up` пишет про docker      | запустите Docker Desktop и повторите                                             |
 | `/health/ready` отвечает `degraded`   | не подняты контейнеры (`pnpm infra:up`) или заняты порты                         |
 | порт 5432 занят локальным PostgreSQL  | в `.env` поставьте `POSTGRES_PORT=5433` и повторите `pnpm infra:up`              |
-| порт 9000 занят                       | в `.env` поставьте `S3_PORT=9001` и `S3_ENDPOINT_URL=http://localhost:9001`      |
+| порт 9000 занят                       | в `.env` поставьте `S3_PORT=9002` и `S3_ENDPOINT_URL=http://localhost:9002`      |
 | «API недоступен» на странице проектов | бэкенд не запущен или в `NEXT_PUBLIC_API_BASE_URL` не тот адрес                  |
 | CI падает на `api-client:check`       | контракт изменился: выполните `pnpm api-client:generate` и закоммитьте результат |
 
 ## Документация
 
-- [План работ этапа](docs/stage1/ROADMAP.md)
 - [Образец дизайна](docs/design/design-reference.html) — откройте файл в браузере
-- [Границы этапа и правила разработки](CLAUDE.md)
+- [Границы этапа и правила разработки](AGENTS.md)
+- [Боевая выкладка](deploy.md)
 - [Архитектурные решения](docs/adr/README.md)
 - [Аудит репозитория](docs/architecture/repo-audit-2026-09-04.md)
-- [Что сделано на Stage 1](docs/stage1/README.md)
+- Отчёты этапов: [Stage 1](docs/stage1/README.md), [Stage 2A](docs/stage2a/16-acceptance.md), [Stage 2B](docs/stage2b/)
 
 ## Если портал не показывает данные
 
