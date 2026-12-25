@@ -369,3 +369,24 @@ def test_sheet_register_rows_are_not_floor_plans() -> None:
 def test_register_row_with_leading_sheet_number_is_not_title() -> None:
     result = parse_page(_page(_stamp("ПД-00000001-12-АР1", "71 Корпус 9. План 3 этажа")))
     assert result.sheet_kind != SheetKind.FLOOR_PLAN
+
+
+def test_legend_caption_nearer_to_stamp_than_title() -> None:
+    text = "\n".join(
+        [
+            "Условные обозначения:",
+            "Конструкции на отметке",
+            "Лист Стадия Листов",
+            "Изм. Кол.уч. Лист № док. Подпись Дата",
+            *(f"Фамилия {letter}" for letter in "абвг"),
+            "Схема расположения несущих конструкций",
+            "технического пространства на отм. -3,550",
+        ]
+    )
+
+    result = parse_page(_page(text))
+
+    assert result.title is not None
+    assert result.title.startswith("Схема расположения несущих конструкций")
+    assert "-3,550" in result.title
+    assert result.sheet_kind == SheetKind.SCHEME

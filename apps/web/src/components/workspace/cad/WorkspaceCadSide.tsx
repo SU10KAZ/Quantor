@@ -5,17 +5,22 @@ import { useEffect, useRef, useState, type FC } from 'react';
 import { CadJobList } from '@/components/cad/CadJobList';
 import { CadMepPanel } from '@/components/cad/mep/CadMepPanel';
 import { CadRisersPanel } from '@/components/cad/risers/CadRisersPanel';
+import { RoofPanel } from '@/components/cad/roof/RoofPanel';
 import { CadLayersPanel } from '@/components/cad/viewer/CadLayersPanel';
 import { CadRemarksPanel } from '@/components/cad/viewer/CadRemarksPanel';
 import { CadSidePanel, type ICadSideTab } from '@/components/cad/viewer/CadSidePanel';
 import { CadZonesPanel } from '@/components/cad/viewer/CadZonesPanel';
 import { CadZonesQuality } from '@/components/cad/viewer/CadZonesQuality';
 import { Button, SkeletonRows } from '@/components/ui';
+import { constructionTitle } from '@/lib/cad/construction-labels';
 
 import { CadMonolithPanel } from './CadMonolithPanel';
 import { CadSectionsPanel } from './CadSectionsPanel';
 import { CadStylePanel } from './CadStylePanel';
+import { CadDraftsContext, type CadDrafts } from './cad-drafts';
+import { closeMaskReview, sideTabOrder } from './cad-edit-mode';
 import { CadUpdateBanner } from './CadUpdateBanner';
+import { ConstructionCard } from './ConstructionCard';
 import { ConstructionsPanel } from './ConstructionsPanel';
 import type { IWorkspaceCadLeftProps, IWorkspaceCadSideProps } from './types';
 import { WorkspaceCadSheetTab } from './WorkspaceCadSheetTab';
@@ -36,15 +41,54 @@ export interface IWorkspaceCadSidePipeline {
   readonly onSideTabChange?: (id: string) => void;
 }
 
+/** Режим листа для правой панели: страница владеет им вместе с открытым разделом. */
+export interface IWorkspaceCadSideEdit {
+  /** Идёт правка: разделы и формы правки на экране. */
+  readonly editing: boolean;
+  /** На листе есть что править, и роль это может. */
+  readonly available: boolean;
+  /** Роль без права на правку: действий проверки и одобрения у неё нет. */
+  readonly reader: boolean;
+  /** Править здесь нельзя - нет права или узкий экран: зоны и трассы видны в проверке без правки. */
+  readonly viewing: boolean;
+  /** Режим сейчас не сменить: причина написана у переключателя над чертежом. */
+  readonly blocked: boolean;
+  /** Конструкция, у которой нажали «Править»: форма параметров открыта сразу. */
+  readonly formFor: string | null;
+  /** Меняется при отказе от несохранённого: формы начинаются заново. */
+  readonly session: number;
+  readonly drafts: CadDrafts | null;
+  /** «Править» в карточке: включить правку, оставив конструкцию выбранной. */
+  readonly onEditConstruction: (id: string) => void;
+}
+
+interface IWorkspaceCadSideMode {
+  /** Нет - лист только проверяют. */
+  readonly edit?: IWorkspaceCadSideEdit;
+}
+
+const REVIEW_ONLY: IWorkspaceCadSideEdit = {
+  editing: false,
+  available: false,
+  reader: false,
+  viewing: false,
+  blocked: false,
+  formFor: null,
+  session: 0,
+  drafts: null,
+  onEditConstruction: () => undefined,
+};
+
 const HINT = 'p-[var(--s-5)] text-xs text-muted';
 
 /**
  * У листа КР проверка и просмотр занимают ту же область, что и остальные разделы CAD.
  * «Просмотр» заменяет «Лист», сохраняя его id для переходов из других частей портала.
  * Инструменты всего документа монтируются только по явному запросу из «Обработки листа».
+ * Состав разделов зависит от режима (`CAD_SIDE_TABS`); разделы другого режима скрыты, но живы.
  */
 export const WorkspaceCadSide: FC<
-  IWorkspaceCadSideProps & IWorkspaceCadSideJobs & IWorkspaceCadSidePipeline
+  IWorkspaceCadSideProps & IWorkspaceCadSideJobs & IWorkspaceCadSidePipeline & IWorkspaceCadSideMode
 > = ({
   state,
   sheetLabel,
@@ -58,22 +102,27 @@ export const WorkspaceCadSide: FC<
   view,
   zones = null,
   constructions = null,
+  constructionCard = null,
+  roof = null,
   finishes = null,
   sections = null,
   style = null,
   monolith = null,
+  monolithVolume = null,
   jobs = null,
   sideTab: sideTabProp = null,
   onSideTabChange,
+  edit: pageEdit,
 }) => {
   const [innerTab, setInnerTab] = useState<string | null>(null);
   const isSectionPage = sections?.isSectionPage ?? false;
-  const wantedTab = sideTabProp ?? innerTab;
+  const edit = pageEdit ?? REVIEW_ONLY;
+  const { editing, session } = edit;
+  // Режимом и разделом владеет страница - своего выбора у панели нет: он был бы из другого режима.
+  const wantedTab = sideTabProp ?? (pageEdit ? null : innerTab);
   const shownView = state !== 'none' && job !== null ? view : null;
   const setSideTab = (id: string) => {
-    if (id !== 'review' && monolith?.review?.drawing) monolith.review.cancelFrame();
-    if (id !== 'review' && monolith?.review?.step != null && !monolith.visible)
-      monolith.onVisibleChange(true);
+    if (id !== 'review') closeMaskReview(monolith);
     setInnerTab(id);
     onSideTabChange?.(id);
   };
@@ -136,6 +185,43 @@ export const WorkspaceCadSide: FC<
     );
   }
 
+  // Что есть на листе; порядок и принадлежность режиму - в `CAD_SIDE_TABS`.
+  const present: Readonly<Record<string, boolean>> = {
+    style: wantedTab === 'style' && style !== null,
+    jobs: wantedTab === 'jobs' && jobs !== null,
+    // «Разрезы» работают по PDF ревизии и не требуют преобразования листа в CAD; они есть только у
+    // страницы-разреза. С планов разрезы открывают из запуска трасс.
+    sections: isSectionPage,
+    review: monolith?.sheet.has_masks === true,
+    job: true,
+    layers: shownView !== null,
+    // У листа КР зон нет: читателю раздел был бы пустым.
+    zones: zones !== null && (edit.available || (edit.viewing && !monolith)),
+    constructions: shownView !== null && constructions !== null,
+    roof: shownView !== null && roof !== null,
+    mep: shownView?.mep != null && (edit.available || edit.viewing),
+    remarks: shownView !== null && !monolith?.review,
+  };
+  const idsOf = (mode: 'review' | 'edit') =>
+    sideTabOrder(mode, monolith !== null, edit.viewing).filter((id) => present[id]);
+  const shownIds = idsOf(editing ? 'edit' : 'review');
+  const needsReview = present.review && maskSheet?.mask_status !== 'approved';
+  const reviewDefault = present.sections
+    ? 'sections'
+    : needsReview
+      ? 'review'
+      : monolith || !shownView
+        ? 'job'
+        : 'layers';
+  const sideTab =
+    wantedTab && shownIds.includes(wantedTab)
+      ? wantedTab
+      : editing
+        ? (shownIds[0] ?? null)
+        : reviewDefault;
+
+  // Авторазметка - запись: роли без права на правку её не предлагаем.
+  const autoZones = edit.viewing ? null : (zones?.autoZones ?? null);
   const zonesTab: ICadSideTab | null = zones
     ? {
         id: 'zones',
@@ -147,24 +233,19 @@ export const WorkspaceCadSide: FC<
                 projectId={finishes.projectId}
                 revisionId={finishes.revisionId}
                 pageIndex={finishes.pageIndex}
-                load={finishes.load && wantedTab === 'zones'}
+                load={finishes.load && sideTab === 'zones'}
                 zones={zones.zones}
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
-                recreate={zones.autoZones ?? null}
+                recreate={autoZones}
+                canEdit={!edit.viewing}
               />
             )}
-            <ZoneContourTools zones={zones} />
-            <CadZonesPanel {...zones} />
+            {!edit.viewing && <ZoneContourTools zones={zones} />}
+            <CadZonesPanel key={session} {...zones} autoZones={autoZones} canEdit={!edit.viewing} />
           </div>
         ),
       }
-    : null;
-
-  // Раздел «Разрезы» работает по PDF ревизии и не требует преобразования листа в CAD; он есть
-  // только у страницы-разреза и стоит первым. С планов разрезы открывают из запуска трасс.
-  const sectionsTab: ICadSideTab | null = sections?.isSectionPage
-    ? { id: 'sections', label: 'Разрезы', content: <CadSectionsPanel {...sections} /> }
     : null;
 
   const sheetTab: ICadSideTab = {
@@ -179,26 +260,19 @@ export const WorkspaceCadSide: FC<
         viewError={viewError}
         view={shownView}
         monolith={monolith}
+        monolithVolume={monolithVolume}
+        canEdit={!edit.reader}
       />
     ),
   };
 
-  const reviewTab: ICadSideTab | null = monolith?.sheet.has_masks
-    ? {
-        id: 'review',
-        label: 'Проверка',
-        content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} />,
-      }
-    : null;
-  let documentTab: ICadSideTab | null = null;
-  if (wantedTab === 'style' && style) {
-    documentTab = {
+  const contents: readonly (ICadSideTab | null | undefined | false)[] = [
+    style && {
       id: 'style',
       label: 'Профиль оформления',
       content: <CadStylePanel {...style} />,
-    };
-  } else if (wantedTab === 'jobs' && jobs) {
-    documentTab = {
+    },
+    jobs && {
       id: 'jobs',
       label: 'Задания документа',
       content: (
@@ -213,66 +287,106 @@ export const WorkspaceCadSide: FC<
           }}
         />
       ),
-    };
-  }
-
-  const tabs: readonly ICadSideTab[] = [
-    ...(documentTab ? [documentTab] : []),
-    ...(sectionsTab ? [sectionsTab] : []),
-    ...(reviewTab ? [reviewTab] : []),
-    ...(monolith ? [sheetTab] : []),
-    ...(shownView
-      ? [{ id: 'layers', label: 'Слои', content: <CadLayersPanel {...shownView.layers} /> }]
-      : []),
-    ...(zonesTab ? [zonesTab] : []),
-    ...(shownView && constructions
-      ? [
-          {
-            id: 'constructions',
-            label: 'Конструкции',
-            content: <ConstructionsPanel {...constructions} />,
-          },
-        ]
-      : []),
-    ...(shownView?.mep
-      ? [
-          {
-            id: 'mep',
-            label: 'Трассы',
-            content: (
-              <CadMepPanel
-                {...shownView.mep}
-                // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
-                risers={<CadRisersPanel parent={shownView.mep.parent} />}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(shownView && !monolith?.review
-      ? [
-          {
-            id: 'remarks',
-            label: 'Замечания',
-            content: shownView.remarks ? <CadRemarksPanel {...shownView.remarks} /> : null,
-          },
-        ]
-      : []),
-    ...(monolith ? [] : [sheetTab]),
+    },
+    sections && { id: 'sections', label: 'Разрезы', content: <CadSectionsPanel {...sections} /> },
+    monolith && {
+      id: 'review',
+      label: 'Проверка',
+      content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} canEdit={!edit.reader} />,
+    },
+    sheetTab,
+    shownView && {
+      id: 'layers',
+      label: 'Слои',
+      content: <CadLayersPanel {...shownView.layers} />,
+    },
+    zonesTab,
+    constructions && {
+      id: 'constructions',
+      label: 'Конструкции',
+      content: (
+        <ConstructionsPanel
+          {...constructions}
+          editing={editing}
+          canEdit={edit.available}
+          session={session}
+        />
+      ),
+    },
+    roof && {
+      id: 'roof',
+      label: 'Кровля',
+      // Свой экземпляр на каждый вид: ошибка и подтверждение другого листа не переносятся.
+      content: (
+        <RoofPanel
+          key={`${roof.params.revisionId}:${roof.params.jobId}:${roof.params.pageIndex}:${roof.params.view}`}
+          {...roof}
+        />
+      ),
+    },
+    shownView?.mep && {
+      id: 'mep',
+      label: 'Трассы',
+      content: (
+        <CadMepPanel
+          {...shownView.mep}
+          canEdit={!edit.viewing}
+          // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
+          risers={
+            <CadRisersPanel key={session} parent={shownView.mep.parent} canEdit={!edit.viewing} />
+          }
+        />
+      ),
+    },
+    shownView && {
+      id: 'remarks',
+      label: 'Замечания',
+      content: shownView.remarks ? <CadRemarksPanel {...shownView.remarks} /> : null,
+    },
   ];
+  const tabsOf = (ids: readonly string[]): readonly ICadSideTab[] =>
+    ids.flatMap((id) => contents.find((tab) => tab && tab.id === id) || []);
+  const tabs = tabsOf(shownIds);
+  // Разделы другого режима остаются смонтированными: черновик замечания и поля трасс ждут возвращения.
+  const background = tabsOf(
+    idsOf(editing ? 'review' : 'edit').filter((id) => !shownIds.includes(id)),
+  );
 
-  const needsReview = reviewTab && maskSheet?.mask_status !== 'approved';
-  const defaultTab =
-    sectionsTab?.id ?? (needsReview ? 'review' : monolith || !shownView ? 'job' : 'layers');
-  const sideTab = wantedTab && tabs.some((tab) => tab.id === wantedTab) ? wantedTab : defaultTab;
   return (
-    <>
+    <CadDraftsContext value={edit.drafts}>
       {update && <CadUpdateBanner update={update} />}
-      {tabs.length === 1 && !job ? (
+      <p aria-live="polite" className="sr-only">
+        {constructionCard ? `Выбрано: ${constructionTitle(constructionCard.construction)}` : ''}
+      </p>
+      {constructionCard && (
+        <ConstructionCard
+          key={`${constructionCard.construction.id}:${session}`}
+          {...constructionCard}
+          editing={editing}
+          canEdit={!edit.reader}
+          formOpen={edit.formFor === constructionCard.construction.id}
+          onEdit={
+            edit.available && !editing
+              ? () => edit.onEditConstruction(constructionCard.construction.id)
+              : null
+          }
+          editBlocked={edit.blocked}
+        />
+      )}
+      {tabs.length === 1 && !job && background.length === 0 ? (
         <div className="min-h-0 overflow-auto p-[var(--s-5)]">{sheetTab.content}</div>
       ) : (
-        <CadSidePanel label="Панель CAD" tabs={tabs} active={sideTab} onActiveChange={setSideTab} />
+        // Высота снизу: карточка конструкции не должна сжать разделы до полоски.
+        <div className="flex min-h-[240px] flex-1 flex-col">
+          <CadSidePanel
+            label="Панель CAD"
+            tabs={tabs}
+            background={background}
+            active={sideTab ?? undefined}
+            onActiveChange={setSideTab}
+          />
+        </div>
       )}
-    </>
+    </CadDraftsContext>
   );
 };

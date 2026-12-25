@@ -230,6 +230,9 @@ def zones(
     items = []
     held = []
     for i, el in enumerate(data["elements"]):
+        # Участок толщины движка уже подписан и посчитан: слои собираются из зон человека.
+        if "plate_mm" in el["details"]:
+            continue
         if el["class"] in {"review", "unresolved_zone", "foundation"}:
             held.append(
                 {"element": i, "reason": el["details"].get("reason") or el["class"]}

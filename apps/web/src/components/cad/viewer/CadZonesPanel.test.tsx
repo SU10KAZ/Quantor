@@ -341,3 +341,27 @@ describe('CadZonesPanel', () => {
     });
   });
 });
+
+describe('CadZonesPanel без права правки', () => {
+  const room = zone({});
+  const open = (canEdit: boolean) => {
+    render(<CadZonesPanel {...props({ zones: [room], activeId: room.id })} canEdit={canEdit} />);
+  };
+
+  it('нет рисования и действий у выделенной зоны, список и площадь видны', () => {
+    open(false);
+    expect(screen.getByTestId('cad-zone-list')).toHaveTextContent('3-1/6');
+    for (const name of ['Отрисовать зону', 'Переименовать', 'Удалить', 'Изменить контур']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: 'Разрезать' })).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('с правом действия есть', () => {
+    open(true);
+    for (const name of ['Отрисовать зону', 'Переименовать', 'Удалить', 'Изменить контур']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
+  });
+});

@@ -17,8 +17,17 @@ from datetime import datetime
 from typing import Final, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
+from app.contracts.cad_roof import WallsRoof
 from app.domain import JobStatus
 
 WALLS_SCHEMA: Final = "quantor.cad_walls.v1"
@@ -285,6 +294,20 @@ class WallsDocument(BaseModel):
     slab: WallsSlabBasis | None = None
     # Итоги подсказок по замечаниям (cad_walls v1.26); нет, если скрипт запускали без `--hints`.
     hints_applied: list[CadHintResultRead] | None = None
+    # Кровля (cad_walls v1.32, ADR-0064); в старых файлах блока нет - «не посчитана».
+    roof: WallsRoof | None = None
+
+    @field_validator("roof", mode="wrap")
+    @classmethod
+    def _tolerant_roof(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        """Битый блок кровли не роняет чтение конструкций листа."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return WallsRoof(
+                status="missing",
+                message="Блок кровли в walls.json не читается: пересчитайте конструкции листа",
+            )
 
 
 # --------------------------------------------------------------------------- данные человека
@@ -379,7 +402,12 @@ class CadSheetLevelsWrite(BaseModel):
         default=None, ge=1500, le=3500, description="Высота дверного проёма, мм"
     )
     floor_elevation_mm: int | None = Field(
-        default=None, ge=-100000, le=500000, description="Отметка этажа = верх плиты, мм"
+        default=None,
+        ge=-100000,
+        le=500000,
+        description=(
+            "Отметка этажа, мм: чистый пол (у кровли - верх кровли); верх плиты ниже на пирог"
+        ),
     )
     window_sill_mm: int | None = Field(
         default=None,
@@ -413,6 +441,11 @@ class CadConstructionPropsPut(BaseModel):
     accepted: bool | None = Field(
         default=None, description="Принято человеком; не передано - прежнее значение"
     )
+    walls_sha256: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Результат, который видел человек: принять плиту другого результата нельзя",
+    )
 
 
 class CadConstructionPropsBulk(BaseModel):
@@ -428,6 +461,11 @@ class CadConstructionPropsBulk(BaseModel):
     props_patch: CadConstructionProps
     accepted: bool | None = Field(
         default=None, description="Принято человеком; не передано - прежнее значение"
+    )
+    walls_sha256: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Результат, который видел человек: принять плиту другого результата нельзя",
     )
 
 
@@ -514,6 +552,8 @@ class CadConstructionComputedRead(BaseModel):
     area_m2: float | None = None
     # Основание высоты; у плиты (высоты нет) - `None`.
     height_basis: CadHeightBasis | None = None
+    # Толщина группы итогов и ВОР; у монолита без номинала - измеренная с шагом 10 мм.
+    group_thickness_mm: float | None = None
 
 
 class CadConstructionMaterialRead(BaseModel):
@@ -560,6 +600,8 @@ class CadOpeningRead(BaseModel):
     # Проём между перегородками с маячным рядом: разрыв выкладки, не проём кладки - без полотна,
     # перемычки и надпроёмной части, из объёма не вычитается.
     marker_row_gap: bool = False
+    # Действующая высота двери: зона двери человека, иначе высота листа; у окон и разрывов - `None`.
+    door_height_mm: int | None = None
 
 
 class CadConstructionGroupRead(BaseModel):
@@ -606,6 +648,11 @@ class CadConstructionsSummaryRead(BaseModel):
     door_count: int = 0
     # Внутриквартирные двери, не учтённые из-за ответа «Отделка квартир: без отделки».
     doors_excluded_without_finish: int = 0
+    # Заполнение под окнами в пролётах между колоннами и пилонами: материал не задан, ни в бетон,
+    # ни в кладку не входит. Окна без высоты здесь не считаются.
+    window_infill_count: int = 0
+    window_infill_length_m: float = 0.0
+    window_infill_area_m2: float = 0.0
 
 
 class CadWallsWarningRead(BaseModel):

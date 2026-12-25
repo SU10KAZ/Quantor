@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import CadSlabHoleDecision
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_constructions_api import (
     STUB,
     _construction,
     _ready_sheet,
+    _recompute,
     _url,
     walls_settings,
 )
@@ -301,3 +305,83 @@ async def test_acceptance_of_the_main_slab_is_not_inherited_by_the_extra_part(
         body = (await api.get(_url(project_id, job_id, "constructions"))).json()
         assert _construction(body, "slab-2")["accepted"] is False
         assert _construction(body, "slab")["accepted"] is True
+
+
+MOVED = """
+    doc["slab_holes"][1]["shell"] = [[x + 6.0, y] for x, y in doc["slab_holes"][1]["shell"]]
+"""
+SHRUNK = """
+    doc["slab"]["shell"] = [[0.0, 0.0], [5000.0, 0.0], [5000.0, 4000.0], [0.0, 4000.0]]
+    doc["slab"]["area_mm2"] = 20000000.0
+"""
+
+
+def _patch_stub(tools: Path, extra: str) -> None:
+    anchor = "out = pathlib.Path(args.out)\n"
+    assert anchor in FLOOR_STUB
+    (tools / "run_walls.py").write_text(
+        FLOOR_STUB.replace(anchor, textwrap.dedent(extra) + anchor), encoding="utf-8"
+    )
+
+
+async def test_recompute_keeps_the_hole_decision_and_drops_a_stale_acceptance(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    floor_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(floor_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        ids = await _setup(api, db_session, fake_storage, floor_tools, tmp_path)
+        constructions, props = _url(*ids, "constructions"), _url(*ids, "constructions/slab/props")
+
+        async def slab() -> tuple[float, bool, list[str]]:
+            body = (await api.get(constructions)).json()
+            item = _construction(body, "slab")
+            return (
+                item["computed"]["area_m2"],
+                item["accepted"],
+                [w["code"] for w in body["warnings"]],
+            )
+
+        key = (await api.get(_url(*ids, "floor3d"))).json()["slab_holes"][1]["key"]
+        hole = await api.put(_url(*ids, f"floor3d/holes/{key}"), json={"enabled": False})
+        assert hole.status_code == 200, hole.text
+        assert (await api.put(props, json={"props": {}, "accepted": True})).status_code == 200
+        assert (await slab())[:2] == (23.0, True)
+        seen = (await api.get(constructions)).json()["walls_sha256"]
+
+        # Отверстие сдвинулось на 6 мм: решение «не отверстие» перенесено, плита та же.
+        _patch_stub(floor_tools, MOVED)
+        await _recompute(api, db_session, fake_storage, settings, ids)
+        moved = (await api.get(_url(*ids, "floor3d"))).json()["slab_holes"][1]
+        assert moved["key"] != key and moved["state"] == "disabled"
+        # 3D переносит решение в памяти, пишет его только запрос с commit.
+        stored = (await db_session.scalars(select(CadSlabHoleDecision.hole_key))).all()
+        assert list(stored) == [key]
+        area, accepted, codes = await slab()
+        assert (area, accepted) == (23.0, True) and "slab_acceptance_stale" not in codes
+        rows = (await db_session.scalars(select(CadSlabHoleDecision.hole_key))).all()
+        assert list(rows) == [moved["key"]]
+
+        # Контур стал другим: «принято» снято с предупреждением и правкой параметров не вернулось.
+        _patch_stub(floor_tools, MOVED + SHRUNK)
+        await _recompute(api, db_session, fake_storage, settings, ids)
+        area, accepted, codes = await slab()
+        assert (area, accepted) == (19.0, False) and "slab_acceptance_stale" in codes
+        edited = await api.put(props, json={"props": {"thickness_override_mm": 250}})
+        assert edited.json()["accepted"] is False
+        # Человек смотрел прежний результат: новый контур вслепую не принимается.
+        stale = {"accepted": True, "walls_sha256": seen}
+        refused = await api.put(props, json={"props": {}, **stale})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "CAD_WALLS_CHANGED"
+        bulk = await api.put(
+            _url(*ids, "constructions/props:bulk"),
+            json={"keys": ["slab"], "props_patch": {}, **stale},
+        )
+        assert bulk.status_code == 409, bulk.text
+        assert (await api.put(props, json={"props": {}, "accepted": True})).status_code == 200
+        area, accepted, codes = await slab()
+        assert accepted is True and "slab_acceptance_stale" not in codes

@@ -13,6 +13,8 @@ import {
 } from '@/lib/cad/monolith-volumes';
 import { useHasPermission } from '@/lib/session';
 
+import { SheetVolumes } from './SheetVolumes';
+
 interface Props {
   projectId: string;
   onOpen: (revision: string, page: number) => void;
@@ -162,9 +164,22 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
     );
   const data = query.data;
   const excluded = Object.entries(data.excluded);
+  const bySheets = data.sheet_volumes?.total_m3 != null;
+  // Объём по листам есть, а базовые плиты ничего не дали: второго итога нет, не о чем и писать.
+  const empty =
+    data.subtotal_m3 === null &&
+    !data.rows.length &&
+    !data.joints &&
+    !(data.review_plans && data.review_plans.length);
+  const sheets = data.sheet_volumes && (
+    <SheetVolumes data={data.sheet_volumes} onOpen={(page) => onOpen(volume.revision_id, page)} />
+  );
+  if (bySheets && empty) return <div className="my-2">{sheets}</div>;
   return (
     <div className="my-2 space-y-2">
+      {sheets}
       <p className="font-medium">
+        {bySheets && 'Другой расчёт, с объёмом по листам не складывать. '}
         {data.subtotal_m3 === null
           ? 'Объём не определён'
           : `Базовые плиты: ${fmt.format(data.subtotal_m3)} м³`}
@@ -310,7 +325,9 @@ export function MonolithVolumes(props: Props) {
         Предварительный расчёт. Типовой план повторяется только по этажам с подтверждёнными
         отметками. Толщину по марке применяем ко всему контуру, отверстия вычитаем по внутренним
         кольцам. Проверьте стыки, повторы и границы зон. Для поэтажных сборок с масками отдельно
-        показаны капители и вертикали. Фундаменты, балки, лестницы и парапеты в расчёт не входят.
+        показаны капители и вертикали. Объём по листам — отдельный черновик движка: плиты и
+        фундаменты с участками, балки, капители и вертикали; с базовыми плитами его не складывайте.
+        Лестницы и парапеты не считаются.
       </p>
       <div className="my-4 flex flex-wrap items-center gap-3">
         {canStart && (

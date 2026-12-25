@@ -31,6 +31,7 @@ import { unwrap } from '@/lib/queries';
 import { cadPipelineKey } from './pipeline-queries';
 
 import { emptyEventLog, isEventLogComplete, mergeEvents, type ICadEventLog } from './events';
+import { cadJobRemarksKey, invalidateCadRemarks } from './remark-cache';
 import { sortRemarks, type IRemarkBinding } from './remarks';
 
 /**
@@ -52,12 +53,7 @@ export const cadKeys = {
     ['cad', projectId, revisionId, 'job', jobId, 'events', attempt] as const,
   remarks: (binding: IRemarkBinding) =>
     [
-      'cad',
-      binding.projectId,
-      binding.revisionId,
-      'job',
-      binding.jobId,
-      'remarks',
+      ...cadJobRemarksKey(binding.projectId, binding.revisionId, binding.jobId),
       binding.attempt,
       binding.pageIndex,
       binding.view,
@@ -329,7 +325,7 @@ export const useSaveCadRemark = (
       );
     },
     // Список сверяется с сервером и после отказа: правка могла пройти или не дойти.
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };
 
@@ -352,7 +348,7 @@ export const useDeleteCadRemark = (
         current.filter((item) => item.id !== id),
       );
     },
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };
 
@@ -370,6 +366,6 @@ export const useImportCadRemarks = (
           body: file,
         }),
       ),
-    onSettled: () => client.invalidateQueries({ queryKey: cadKeys.remarks(binding) }),
+    onSettled: () => invalidateCadRemarks(client, binding),
   });
 };

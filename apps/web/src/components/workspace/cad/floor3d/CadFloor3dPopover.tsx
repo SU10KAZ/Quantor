@@ -39,6 +39,8 @@ interface ICadFloor3dPopoverProps {
   /** Выбрать стену-владельца проёма: плашка переключается на неё. */
   readonly onSelectHost?: (id: string) => void;
   readonly onClose: () => void;
+  /** Величины стены и плиты показывает карточка правой панели: здесь остаются только отметки. */
+  readonly cardInPanel?: boolean;
 }
 
 const Row: FC<{ readonly label: string; readonly value: string }> = ({ label, value }) => (
@@ -69,7 +71,9 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
   onDecide,
   onSelectHost,
   onClose,
+  cardInPanel = false,
 }) => {
+  const inPanel = cardInPanel;
   let title = '';
   let body: ReactNode = null;
 
@@ -106,33 +110,46 @@ export const CadFloor3dPopover: FC<ICadFloor3dPopoverProps> = ({
       value === null || value === undefined ? 'не определено' : formatNumber(value, digits, unit);
     body = (
       <>
-        <Row label="Семейство" value={WALL_FAMILY_TEXT[wall.family]} />
-        <Row
-          label="Толщина (номинал)"
-          value={
-            wall.thickness_nominal_mm === null ? 'не определена' : `${wall.thickness_nominal_mm} мм`
-          }
-        />
+        {!inPanel && (
+          <>
+            <Row label="Семейство" value={WALL_FAMILY_TEXT[wall.family]} />
+            <Row
+              label="Толщина (номинал)"
+              value={
+                wall.thickness_nominal_mm === null
+                  ? 'не определена'
+                  : `${wall.thickness_nominal_mm} мм`
+              }
+            />
+          </>
+        )}
         <Row label="Низ, м" value={formatMeters(wall.z_bottom_mm)} />
         <Row label="Верх, м" value={top === null ? 'не определён' : formatMeters(top)} />
         <Row
           label="Высота стены, м"
           value={top === null ? 'не определена' : formatMeters(top - wall.z_bottom_mm)}
         />
-        <Row label="Длина по оси" value={orUndefined(quantities?.lengthM, 2, 'м')} />
-        <Row label="Высота в расчёте" value={orUndefined(quantities?.heightMm, 0, 'мм')} />
-        <Row label="Площадь стены" value={orUndefined(quantities?.wallAreaM2, 2, 'м²')} />
-        {framePartition ? null : quantities === null || quantities.volumeM3 === null ? (
+        {!inPanel && (
+          <>
+            <Row label="Длина по оси" value={orUndefined(quantities?.lengthM, 2, 'м')} />
+            <Row label="Высота в расчёте" value={orUndefined(quantities?.heightMm, 0, 'мм')} />
+            <Row label="Площадь стены" value={orUndefined(quantities?.wallAreaM2, 2, 'м²')} />
+          </>
+        )}
+        {framePartition || inPanel ? null : quantities === null || quantities.volumeM3 === null ? (
           <p className="text-xs text-muted">Объём не определён</p>
         ) : (
           <Row label="Объём" value={formatNumber(quantities.volumeM3, 3, 'м³')} />
         )}
-        {quantities !== null && (
+        {quantities !== null && !inPanel && (
           <Row label="Состояние" value={quantities.accepted ? 'принято' : 'проверить'} />
         )}
       </>
     );
   } else if (pick.kind === 'prism' && pick.category === 'slab') {
+    // Сумму частей плиты карточка панели не показывает: она о выбранной части.
+    const parts = constructions?.constructions.filter((item) => item.kind === 'floor_slab') ?? [];
+    if (inPanel && parts.length === 1) return null;
     // Величины плиты - из конструкций листа: сумма частей (`slab`, `slab-N`); вид ничего не считает.
     const slab = slabTotals(constructions);
     title = KIND_LABELS.floor_slab;

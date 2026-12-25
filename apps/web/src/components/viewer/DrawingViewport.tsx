@@ -1,7 +1,7 @@
 'use client';
 
 import { cx } from '@quantor/ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { SourceLens } from '@/components/viewer/SourceLens';
 import { usePageRaster } from '@/components/viewer/usePageRaster';
@@ -9,8 +9,9 @@ import { useViewportInput } from '@/components/viewer/useViewportInput';
 import { useViewportLayers } from '@/components/viewer/useViewportLayers';
 import type { RenderBackend } from '@/lib/viewer/backend';
 import type { Camera, CameraState } from '@/lib/viewer/camera';
-import { decideFit, type IHostSize } from '@/lib/viewer/fit-gate';
+import { decideFit, isMeasurable, keepsView, type IHostSize } from '@/lib/viewer/fit-gate';
 import { GestureSettle } from '@/lib/viewer/gesture-settle';
+import { isWholeSheetVisible, reframeSheet } from '@/lib/viewer/reframe';
 import { withMaskReview, type MaskMode } from '@/lib/viewer/mask-review';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
 import type { ScaleDraft } from '@/lib/viewer/scale-draft';
@@ -52,6 +53,8 @@ export interface ViewportSheet {
 
 interface IDrawingViewportProps {
   backend: RenderBackend | null;
+  /** Документ листа: вид сохраняется только между листами одного документа. */
+  documentKey?: string | null;
   sheet: ViewportSheet | null;
   regions: readonly OverlayRegion[];
   hiddenTypes: ReadonlySet<string>;
@@ -82,6 +85,17 @@ interface IDrawingViewportProps {
    * ни перерисовки растра, ни слоёв, ни кадров камеры значение не требует.
    */
   pageOpacity?: number;
+  /**
+   * Область делится с 3D (режим «Рядом»). Смена значения меняет размер области осознанно: лист,
+   * видный целиком, вписывается заново, приближенное место остаётся в середине.
+   */
+  shared?: boolean;
+  /**
+   * Узкая раскладка: инструментов нет, лист двигают любым указателем, видный целиком лист
+   * вписывается заново, а место листа держится за область, а не за экран - строка над чертежом
+   * появляется и исчезает, и переход к месту промахивался бы на её высоту.
+   */
+  compact?: boolean;
   onViewChange?: (state: CameraState) => void;
   onError?: (code: string) => void;
   /** Растр листа поставлен: ошибка отрисовки, о которой сообщал `onError`, больше не актуальна. */
@@ -89,6 +103,9 @@ interface IDrawingViewportProps {
 }
 
 /** Холст слоя перекрывает область просмотра, а не лист; сдвигается от левого верхнего угла. */
+/** Лупа ходит за курсором, «H» нажимают на клавиатуре: на касании ни того, ни другого нет. */
+const NO_HOVER_HIDDEN = '[@media(hover:none)]:hidden';
+
 const LAYER_CLASS = 'pointer-events-none absolute top-0 left-0 origin-top-left';
 
 /**
@@ -103,6 +120,7 @@ const NO_COLORS: Readonly<Record<string, string>> = {};
 
 export const DrawingViewport = ({
   backend,
+  documentKey = null,
   sheet,
   regions,
   hiddenTypes,
@@ -117,10 +135,13 @@ export const DrawingViewport = ({
   measurementColors = NO_COLORS,
   extraPainter = null,
   pageOpacity = 1,
+  shared: beside = false,
+  compact = false,
   onViewChange,
   onError,
   onRendered,
 }: IDrawingViewportProps) => {
+  const shared = beside || compact;
   const host = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   // Растры страницы живут внутри этого контейнера и меняются целиком после каждой отрисовки,
@@ -314,7 +335,19 @@ export const DrawingViewport = ({
     };
   }, [camera, settleLayers, settleRaster]);
 
-  // Вписываем лист только при его смене. Изменение размера области (панели слева и справа)
+  const fitted = useRef<{ readonly key: string | null; readonly content: IHostSize } | null>(null);
+  // Место области на экране живёт дольше листа: при смене листа строка над чертежом пропадает и
+  // возвращается, и оба сдвига должны погасить друг друга.
+  const place = useRef({ left: 0, top: 0 });
+  // Размер области, под который стоит нынешний вид; `null` - лист ещё не вписан.
+  const seenSize = useRef<IHostSize | null>(null);
+  const sharedBefore = useRef(shared);
+  const compactRef = useRef(compact);
+  useLayoutEffect(() => {
+    compactRef.current = compact;
+  }, [compact]);
+
+  // Вписываем лист только при его смене и только если он другого размера. Изменение размера области (панели слева и справа)
   // вид не сбрасывает: лист остаётся на том же месте экрана, область лишь открывает или
   // закрывает края. Сдвиг левой кромки области компенсируется смещением камеры; холсты
   // слоёв под новый размер подгоняет принудительный кадр камеры.
@@ -328,19 +361,19 @@ export const DrawingViewport = ({
       height: element.clientHeight,
     });
 
+    const previous = fitted.current?.key === documentKey ? fitted.current.content : null;
     // Скрытая область (`hidden lg:flex` на узком окне) даёт размер 0x0: вписка при нём дала бы
     // минимальный масштаб. Откладываем её до первого ненулевого размера.
-    let fitPending = true;
-    let left = 0;
-    let top = 0;
+    let fitPending = !isMeasurable(hostSize()) || !keepsView(previous, content);
     const fitIfReady = (): boolean => {
       const size = hostSize();
       if (decideFit(size, fitPending) !== 'fit') return false;
       camera.fitPage(content, size);
       fitPending = false;
+      fitted.current = { key: documentKey, content };
       const rect = element.getBoundingClientRect();
-      left = rect.left;
-      top = rect.top;
+      place.current = { left: rect.left, top: rect.top };
+      seenSize.current = size;
       return true;
     };
     fitIfReady();
@@ -352,18 +385,41 @@ export const DrawingViewport = ({
         return;
       }
       const rect = element.getBoundingClientRect();
-      const deltaX = left - rect.left;
-      const deltaY = top - rect.top;
-      left = rect.left;
-      top = rect.top;
-      if (deltaX !== 0 || deltaY !== 0) camera.panBy(deltaX, deltaY);
+      const deltaX = place.current.left - rect.left;
+      const deltaY = place.current.top - rect.top;
+      place.current = { left: rect.left, top: rect.top };
+      const whole =
+        seenSize.current !== null && isWholeSheetVisible(camera, content, seenSize.current);
+      if (!compactRef.current && (deltaX !== 0 || deltaY !== 0)) camera.panBy(deltaX, deltaY);
+      // Половина экрана мала: если строка над чертежом подросла и срезала лист, вписываем его снова.
+      const after = hostSize();
+      seenSize.current = after;
+      // На узком экране вписываем всегда: после закрытия панели лист снова занимает всё место.
+      const cut = !isWholeSheetVisible(camera, content, after);
+      if (whole && (compactRef.current || (sharedBefore.current && cut))) {
+        camera.fitPage(content, after);
+      }
       applyCameraRef.current(camera.getState());
     };
 
     const observer = new ResizeObserver(keepPlace);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [page, camera]);
+  }, [page, camera, documentKey]);
+
+  // До наблюдателя размера: он увидит уже новое место и сдвигать лист не станет.
+  useLayoutEffect(() => {
+    if (sharedBefore.current === shared) return;
+    sharedBefore.current = shared;
+    const element = host.current;
+    if (!element || !page || !seenSize.current) return;
+    const size = { width: element.clientWidth, height: element.clientHeight };
+    if (!isMeasurable(size)) return;
+    reframeSheet(camera, page, seenSize.current, size);
+    seenSize.current = size;
+    const rect = element.getBoundingClientRect();
+    place.current = { left: rect.left, top: rect.top };
+  }, [shared, page, camera]);
 
   const { handlers, panning, measuring } = useViewportInput({
     hostRef: host,
@@ -379,6 +435,7 @@ export const DrawingViewport = ({
     tools,
     scaleDraft,
     tool,
+    dragPan: compact,
     onSelect,
     paintRegions,
   });
@@ -389,7 +446,8 @@ export const DrawingViewport = ({
       {...handlers}
       data-testid="viewport"
       className={cx(
-        'relative h-full w-full overflow-hidden bg-canvas-well',
+        // Жесты касания ведёт сам просмотрщик: без touch-none браузер прокручивал бы страницу.
+        'relative h-full w-full touch-none overflow-hidden bg-canvas-well select-none',
         panning
           ? 'cursor-grab'
           : measuring
@@ -430,7 +488,10 @@ export const DrawingViewport = ({
       {page && (backend || extraPainter) && (
         <div
           data-viewport-review=""
-          className="absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow"
+          className={cx(
+            'absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow',
+            !extraPainter && NO_HOVER_HIDDEN,
+          )}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerMove={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
@@ -459,7 +520,7 @@ export const DrawingViewport = ({
             </label>
           )}
           {backend && (
-            <label>
+            <label className={NO_HOVER_HIDDEN}>
               <input
                 type="checkbox"
                 checked={lens}
@@ -468,7 +529,9 @@ export const DrawingViewport = ({
               Лупа PDF ×3
             </label>
           )}
-          <span title="Удерживайте H, чтобы скрыть наложения">H — исходник</span>
+          <span title="Удерживайте H, чтобы скрыть наложения" className={NO_HOVER_HIDDEN}>
+            H — исходник
+          </span>
         </div>
       )}
 

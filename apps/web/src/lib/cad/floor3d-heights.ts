@@ -26,7 +26,7 @@ export interface ISheetLevelSpec {
 }
 
 export const SHEET_LEVEL_SPECS: readonly ISheetLevelSpec[] = [
-  { key: 'floor_elevation_mm', label: 'Отметка этажа (верх плиты), мм', range: [-100000, 500000] },
+  { key: 'floor_elevation_mm', label: 'Отметка этажа (чистый пол), мм', range: [-100000, 500000] },
   { key: 'floor_height_mm', label: 'Высота этажа, мм', range: [2000, 6000] },
   { key: 'slab_thickness_mm', label: 'Толщина плиты листа, мм', range: [100, 1000] },
   { key: 'door_height_mm', label: 'Высота двери, мм', range: [1500, 3500] },

@@ -1,0 +1,1193 @@
+"""Кровля в пилоте CAD (ADR-0064): блок walls.json, ведомость, решения по участкам и ВОР.
+
+Участки синтетические, в мм вида; кадр листа - из заглушки родителя (начало 10;20 pt,
+35,2778 мм на точку).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+from httpx import AsyncClient, Response
+from openpyxl import load_workbook
+from pydantic import ValidationError
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from app.api.v1 import cad_vor_collect
+from app.contracts.cad_constructions import WallsDocument
+from app.contracts.cad_roof import (
+    CadRoofDecisionWrite,
+    CadRoofSheetRead,
+    CadRoofTemplatePatch,
+    CadRoofTemplateRead,
+    CadRoofTemplateWrite,
+    WallsRoof,
+)
+from app.core.config import Settings
+from app.domain import DocumentKind, JobStatus, Role
+from app.main import create_app
+from app.models import CadRoofDecision, CadRoofTemplate, Document, Project, Workspace
+from app.services import cad_building3d, cad_finishes, cad_roof, cad_roof_templates, vor_fill
+from app.services.cad_finishes import FinishFrame
+from app.services.cad_roof import RoofSheetKey, build_roof_sheet
+from app.services.cad_roof_geometry import (
+    mm_to_norm,
+    norm_to_mm,
+    point_in_area,
+    representative_point,
+)
+from tests.conftest import FakeObjectStorage, clean_settings, make_context
+from tests.test_cad_constructions_api import (
+    STUB,
+    _ready_sheet,
+    _run_walls_worker,
+    _url,
+    walls_settings,
+    walls_tools,
+)
+from tests.test_cad_vor_api import _upload
+from tests.test_cad_vor_import import workbook_bytes
+
+__all__ = ["walls_tools"]
+
+NOW = datetime(2026, 12, 24, tzinfo=UTC)
+FRAME = FinishFrame(1191.0, 842.0, (10.0, 20.0), 35.2778)
+KEY = RoofSheetKey(uuid.uuid4(), uuid.uuid4(), 0, 1)
+
+ROOF_STUB = STUB.replace(
+    "out = pathlib.Path(args.out)\n",
+    'extra = here / "extra.json"\n'
+    "if extra.exists():\n"
+    '    data = json.loads(extra.read_text(encoding="utf-8"))\n'
+    '    if "roof" in data:\n'
+    '        doc["roof"] = data["roof"]\n'
+    '    if "title" in data:\n'
+    '        doc["heights"]["title"] = data["title"]\n'
+    "out = pathlib.Path(args.out)\n",
+)
+assert ROOF_STUB != STUB
+
+LAYERS: list[dict[str, Any]] = [
+    {"work": "Пароизоляция", "material": "плёнка"},
+    {"work": "Утепление", "material": "XPS", "thickness_mm": 100, "coats": 2},
+    {"work": "Разуклонка", "material": "керамзит", "thickness_mm": 50, "by_slope": True},
+]
+
+
+def rect(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def area(key: str, shell: list[list[float]], m2: float, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": key,
+        "area_mm2": round(m2 * 1_000_000),
+        "perimeter_mm": 30000,
+        "holes_perimeter_mm": 0,
+        "shell": shell,
+        "holes": [],
+        "low_mm": None,
+        "high_mm": None,
+        "other_marks_mm": [],
+        "slopes_permille": [15],
+        "facets": 1,
+        "evidence": "slope_label",
+        **extra,
+    }
+
+
+R1 = area("r1", rect(1000, -6000, 11000, -1000), 50.0)
+R2 = area("r2", rect(12000, -6000, 16000, -1000), 20.0, source="lines")
+R3 = area("r3", rect(17000, -6000, 19000, -1000), 10.0)
+
+
+def block(*areas: dict[str, Any], status: str = "ok", **extra: Any) -> dict[str, Any]:
+    return {
+        "status": status,
+        "message": "тест",
+        "source": "facets",
+        "areas": list(areas),
+        "rejected": [{"area_mm2": 999_000_000, "reason": "мала", "shell": rect(0, -1, 1, 0)}],
+        "slopes_total": 3,
+        "slopes_unplaced": 0,
+        "area_mm2": sum(item["area_mm2"] for item in areas),
+        **extra,
+    }
+
+
+def template(name: str = "Кровля 1", layers: Sequence[dict[str, Any]] = LAYERS) -> Any:
+    return CadRoofTemplateRead.model_validate(
+        {
+            "id": uuid.uuid4(),
+            "project_id": KEY.project_id,
+            "name": name,
+            "layers": list(layers),
+            "created_at": NOW,
+            "updated_at": NOW,
+        }
+    )
+
+
+def decision(
+    point: tuple[float, float],
+    kind: str = "accepted",
+    template_id: uuid.UUID | None = None,
+    of: dict[str, Any] | None = None,
+) -> CadRoofDecision:
+    """`of` - участок, по которому принято решение (площадь и источник на тот момент)."""
+    seen = R1 if of is None else of
+    norm = mm_to_norm(point, FRAME)
+    return CadRoofDecision(
+        x_norm=norm.x,
+        y_norm=norm.y,
+        decision=kind,
+        area_mm2=seen["area_mm2"],
+        source=seen.get("source", "facets"),
+        template_id=template_id,
+    )
+
+
+def sheet_of(
+    roof: dict[str, Any] | None,
+    decisions: Sequence[CadRoofDecision] = (),
+    templates: Sequence[CadRoofTemplateRead] = (),
+    *,
+    view_kind: str | None = None,
+    frame: FinishFrame | None = FRAME,
+) -> CadRoofSheetRead:
+    return build_roof_sheet(
+        key=KEY,
+        roof=None if roof is None else WallsRoof.model_validate(roof),
+        view_kind=view_kind,
+        frame=frame,
+        decisions=decisions,
+        templates=templates,
+        walls_sha256="a" * 64,
+    )
+
+
+def codes(sheet: CadRoofSheetRead) -> dict[str, list[str]]:
+    return {warning.code: warning.area_ids for warning in sheet.warnings}
+
+
+# ------------------------------------------------------------------ геометрия и контракты
+
+
+@pytest.mark.parametrize(
+    ("shell", "holes"),
+    [
+        (rect(0, 0, 10, 10), []),
+        # Г-образный контур: центр габарита вне участка.
+        ([[0, 0], [10, 0], [10, 1], [1, 1], [1, 10], [0, 10]], []),
+        # Кольцо: центр занят отверстием.
+        (rect(0, 0, 10, 10), [rect(1, 1, 9, 9)]),
+        ([[0, 0], [1000, 1000], [1000, 1001], [0, 1]], []),
+    ],
+)
+def test_representative_point_is_inside(
+    shell: list[list[float]], holes: list[list[list[float]]]
+) -> None:
+    ring = [(x, y) for x, y in shell]
+    inner = [[(x, y) for x, y in hole] for hole in holes]
+    point = representative_point(ring, inner)
+    assert point is not None and point_in_area(point, ring, inner)
+
+
+def test_degenerate_contour_has_no_point_and_frame_round_trips() -> None:
+    assert representative_point([(0, 0), (5, 0), (9, 0)], []) is None
+    back = norm_to_mm(mm_to_norm((1234.0, -5678.0), FRAME), FRAME)
+    assert back == pytest.approx((1234.0, -5678.0))
+
+
+def _document(**extra: Any) -> dict[str, Any]:
+    return {
+        "schema": "quantor.cad_walls.v1",
+        "generator": "cad_walls.v1.32",
+        "params_version": "v1",
+        "params_sha256": "a" * 64,
+        "dxf_sha256": "b" * 64,
+        "units": "mm",
+        "heights": {
+            "floor_elevation_mm": None,
+            "floor_height_mm": None,
+            "elevation_status": "no_data",
+            "height_status": "no_data",
+            "evidence": None,
+            "message": None,
+            "slab_thickness_mm": None,
+            "slab_status": "no_data",
+            "door_height_mm": None,
+            "door_height_status": "no_data",
+        },
+        "constructions": [],
+        "openings": [],
+        "checks": {"warnings": []},
+        **extra,
+    }
+
+
+def test_old_walls_json_has_no_roof() -> None:
+    assert WallsDocument.model_validate(_document()).roof is None
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "не объект",
+        {"status": "новый"},
+        {"status": "ok", "areas": [{"id": "r1"}]},
+        {"status": "ok", "areas": [area("r1", [[0, 0]], 1.0)]},
+        {"status": "ok", "areas": [R1, R1]},
+    ],
+)
+def test_broken_roof_block_does_not_break_the_document(broken: object) -> None:
+    roof = WallsDocument.model_validate(_document(roof=broken)).roof
+    assert roof is not None and roof.status == "missing" and roof.areas == []
+    assert roof.message is not None and "не читается" in roof.message
+
+
+def test_write_contracts() -> None:
+    with pytest.raises(ValidationError):
+        CadRoofDecisionWrite(decision="excluded", template_id=uuid.uuid4(), walls_sha256="a")
+    with pytest.raises(ValidationError):
+        CadRoofDecisionWrite.model_validate({"decision": "accepted"})
+    for bad in (
+        {"name": "x", "layers": []},
+        {"name": "x", "layers": [{"work": " "}]},
+        {"name": "x", "layers": [{"work": "a", "coats": 0}]},
+        {"name": "x", "layers": [{"work": "a", "thickness_mm": 0}]},
+        {"name": "x", "layers": [{"work": "a", "лишнее": 1}]},
+    ):
+        with pytest.raises(ValidationError):
+            CadRoofTemplateWrite.model_validate(bad)
+    for field in ("name", "layers"):
+        with pytest.raises(ValidationError):
+            CadRoofTemplatePatch.model_validate({field: None})
+
+
+# ------------------------------------------------------------------ ведомость
+
+
+def test_old_file_is_not_computed_not_zero() -> None:
+    sheet = sheet_of(None, [decision((2000, -2000))])
+    assert sheet.status is None and sheet.areas == []
+    assert sheet.accepted_m2 is None and sheet.unreviewed_m2 is None
+    assert set(codes(sheet)) == {"roof_not_computed", "decision_lost"}
+
+
+@pytest.mark.parametrize("status", ["not_roof", "missing"])
+def test_sheet_that_is_not_a_roof_has_no_sums(status: str) -> None:
+    sheet = sheet_of(block(status=status))
+    assert sheet.status == status and sheet.areas == [] and sheet.accepted_m2 is None
+    assert set(codes(sheet)) == ({"roof_not_computed"} if status == "missing" else set())
+
+
+def test_layers_have_exact_area_and_volume() -> None:
+    state = template()
+    sheet = sheet_of(block(R1), [decision((2000, -2000), template_id=state.id)], [state])
+    (row,) = sheet.areas
+    assert row.decision == "accepted" and row.template_name == "Кровля 1"
+    assert [(p.area_m2, p.volume_m3) for p in row.layers] == [
+        (50.0, None),
+        (100.0, pytest.approx(10.0)),  # 50 м² x 0,1 м x 2 слоя
+        (50.0, None),  # по уклону объём не определён
+    ]
+    assert row.perimeter_m == 30.0 and sheet.accepted_m2 == 50.0
+    assert sheet.unreviewed_m2 == 0.0 and sheet.excluded_m2 == 0.0
+    assert set(codes(sheet)) == {"parapets_not_included"}
+
+
+def test_sums_split_by_decision_and_lines_are_not_accepted_by_themselves() -> None:
+    sheet = sheet_of(
+        block(R1, R2, R3, status="partial"),
+        [decision((2000, -2000)), decision((18000, -2000), "excluded", of=R3)],
+        view_kind="roof_exit",
+    )
+    assert (sheet.accepted_m2, sheet.unreviewed_m2, sheet.excluded_m2) == (50.0, 20.0, 10.0)
+    assert sheet.no_template_m2 == 50.0
+    total = sum(row.area_m2 for row in sheet.areas)
+    assert total == 80.0  # отброшенный движком участок не входит никуда
+    assert codes(sheet) == {
+        "roof_partial": [],
+        "no_template": ["r1"],
+        "lines_unreviewed": ["r2"],
+        "roof_exit_sheet": [],
+        "parapets_not_included": [],
+    }
+
+
+def test_two_decisions_on_one_area_are_a_conflict_and_not_accepted() -> None:
+    sheet = sheet_of(block(R1), [decision((2000, -2000)), decision((9000, -3000))])
+    (row,) = sheet.areas
+    assert row.conflict and row.decision is None and row.layers == []
+    assert sheet.accepted_m2 == 0.0 and sheet.unreviewed_m2 == 50.0
+    assert codes(sheet)["decision_conflict"] == ["r1"]
+
+
+def test_decision_outside_every_area_or_without_frame_is_lost() -> None:
+    sheet = sheet_of(block(R1), [decision((18000, -2000))])
+    assert sheet.lost_decisions == 1 and "decision_lost" in codes(sheet)
+    sheet = sheet_of(block(R1), [decision((2000, -2000))], frame=None)
+    assert sheet.lost_decisions == 1 and sheet.accepted_m2 == 0.0
+
+
+def test_point_in_a_hole_does_not_belong_to_the_outer_area() -> None:
+    ring = area("r1", rect(1000, -9000, 11000, -1000), 60.0, holes=[rect(3000, -6000, 8000, -3000)])
+    inner = area("r2", rect(3000, -6000, 8000, -3000), 15.0)
+    sheet = sheet_of(block(ring, inner), [decision((5000, -4000), "excluded", of=inner)])
+    assert {row.id: row.decision for row in sheet.areas} == {"r1": None, "r2": "excluded"}
+
+
+@pytest.mark.parametrize(
+    ("status", "view_kind", "expected"),
+    [
+        (None, None, False),
+        (None, "floor", False),
+        (None, "roof", True),
+        (None, "roof_exit", True),
+        ("ok", None, True),
+        ("partial", None, True),
+        ("missing", None, True),
+        ("not_roof", None, False),
+        ("not_roof", "roof", False),
+    ],
+)
+def test_roof_sheet_sign(status: str | None, view_kind: str | None, expected: bool) -> None:
+    roof = None if status is None else block(status=status)
+    assert sheet_of(roof, view_kind=view_kind).is_roof_sheet is expected
+
+
+# ------------------------------------------------------------------ ВОР
+
+
+def roof_objects(sheet: CadRoofSheetRead, floors: int = 1) -> vor_fill.RoofObjects:
+    source = vor_fill.SheetSource(
+        "Кровля · лист 1", uuid.uuid4(), 0, 1, floors=floors, revision_id=uuid.uuid4()
+    )
+    return vor_fill.RoofObjects(source, sheet)
+
+
+def test_vor_objects_come_from_accepted_areas_and_floors_do_not_multiply() -> None:
+    state = template()
+    sheet = sheet_of(
+        block(R1, R2, R3),
+        [
+            decision((2000, -2000), template_id=state.id),
+            decision((18000, -2000), "excluded", of=R3),
+        ],
+        [state],
+    )
+    objects = vor_fill.build_objects([], [], [roof_objects(sheet, floors=4)])
+    values = {
+        obj.title: ({q.unit: q.value for q in obj.quantities}, obj.incomplete) for obj in objects
+    }
+    assert values == {
+        # R2 не проверен: неполны все слои кровли, а не только слой без объёма.
+        "Кровля: Пароизоляция, плёнка": ({"m2": 50.0}, True),
+        "Кровля: Утепление, XPS, 100 мм": ({"m2": 100.0, "m3": 10.0}, True),
+        "Кровля: Разуклонка, керамзит, 50 мм, по уклону": ({"m2": 50.0}, True),
+    }
+    assert {obj.kind for obj in objects} == {"roof"}
+    keys = {obj.group_key for obj in objects}
+    assert vor_fill.roof_key("Утепление", "XPS", 100) in keys
+    assert all(vor_fill.is_fill_key(key) and key.startswith("roof|") for key in keys)
+
+    warnings = " ".join(vor_fill.roof_warnings([roof_objects(sheet)]))
+    assert "парапеты" in warnings and "не проверена и в объёмы не входит: 20,00 м²" in warnings
+    assert "roof" not in {
+        u.kind
+        for u in vor_fill.unavailable_kinds(
+            objects, sheets_count=1, mop_zones_count=0, roof_areas_count=3
+        )
+    }
+    assert "roof" in {
+        u.kind
+        for u in vor_fill.unavailable_kinds(
+            [], sheets_count=1, mop_zones_count=0, roof_areas_count=3
+        )
+    }
+
+
+# ------------------------------------------------------------------ API
+
+
+def test_routes_are_in_openapi() -> None:
+    paths = create_app(clean_settings()).openapi()["paths"]
+    base = "/api/v1/projects/{project_id}/cad"
+    view = f"{base}/{{job_id}}/views/{{page_index}}/{{view}}/roof"
+    assert set(paths[f"{base}/roof-templates"]) == {"get", "post"}
+    assert set(paths[f"{base}/roof-templates/{{template_id}}"]) == {"patch", "delete"}
+    assert set(paths[view]) == {"get"}
+    assert set(paths[f"{view}/areas/{{area_id}}"]) == {"put", "delete"}
+    assert set(paths[f"{view}/lost-decisions"]) == {"delete"}
+
+
+def _templates_url(project_id: str) -> str:
+    return f"/api/v1/projects/{project_id}/cad/roof-templates"
+
+
+def _set_engine(tools: Path, roof: dict[str, Any] | str | None, title: str | None = None) -> None:
+    data: dict[str, Any] = {}
+    if roof is not None:
+        data["roof"] = roof
+    if title is not None:
+        data["title"] = {"floors": [], "text": "План", "kind": title, "marks_mm": []}
+    (tools / "extra.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+async def _roof_sheet(
+    api: AsyncClient,
+    session: AsyncSession,
+    storage: FakeObjectStorage,
+    tools: Path,
+    settings: Settings,
+    roof: dict[str, Any] | str | None,
+    title: str | None = None,
+) -> tuple[str, str, str]:
+    (tools / "run_walls.py").write_text(ROOF_STUB, encoding="utf-8")
+    _set_engine(tools, roof, title)
+    project_id, revision_id, job_id, _walls = await _ready_sheet(api, session, storage, settings)
+    return project_id, revision_id, job_id
+
+
+async def _rerun(
+    api: AsyncClient,
+    session: AsyncSession,
+    storage: FakeObjectStorage,
+    settings: Settings,
+    project_id: str,
+    job_id: str,
+) -> None:
+    queued = await api.post(_url(project_id, job_id, "walls"))
+    assert queued.status_code == 202, queued.text
+    job = await _run_walls_worker(session, storage, settings, queued.json()["job_id"])
+    assert job.status is JobStatus.SUCCEEDED, (job.error_code, job.error_message)
+
+
+async def _sha(api: AsyncClient, url: str) -> str:
+    response = await api.get(url)
+    assert response.status_code == 200, response.text
+    return str(response.json()["walls_sha256"])
+
+
+async def _put(api: AsyncClient, url: str, area_id: str, body: dict[str, Any]) -> Response:
+    """Решение по ведомости, которую только что прочитали."""
+    seen = {"walls_sha256": await _sha(api, url)}
+    return await api.put(f"{url}/areas/{area_id}", json=body | seen)
+
+
+async def _delete(api: AsyncClient, url: str, path: str) -> Response:
+    return await api.delete(f"{url}/{path}", params={"walls_sha256": await _sha(api, url)})
+
+
+async def test_decisions_over_the_api_survive_a_new_run(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1, R2, R3)
+        )
+        url = _url(project_id, job_id, "roof")
+        first = (await api.get(url)).json()
+        assert first["revision_id"] == revision_id and first["unreviewed_m2"] == 80.0
+
+        templates = _templates_url(project_id)
+        created = await api.post(templates, json={"name": "Кровля 1", "layers": LAYERS})
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        taken = await api.post(templates, json={"name": "Кровля 1", "layers": LAYERS})
+        assert taken.json()["detail"]["code"] == "CAD_ROOF_TEMPLATE_NAME_TAKEN"
+        patched = await api.patch(f"{templates}/{template_id}", json={"name": "Кровля А"})
+        assert patched.json()["name"] == "Кровля А" and len(patched.json()["layers"]) == 3
+        assert [t["name"] for t in (await api.get(templates)).json()] == ["Кровля А"]
+
+        body = {"decision": "accepted", "template_id": template_id}
+        unknown = await _put(api, url, "нет", body)
+        assert unknown.status_code == 404
+        foreign = await _put(
+            api, url, "r1", {"decision": "accepted", "template_id": str(uuid.uuid4())}
+        )
+        assert foreign.status_code == 404
+        # Повторная запись заменяет решение, а не создаёт конфликт.
+        assert (await _put(api, url, "r1", {"decision": "excluded"})).status_code == 200
+        assert (await _put(api, url, "r1", body)).status_code == 200
+        saved = await _put(api, url, "r3", {"decision": "accepted"})
+        assert saved.status_code == 200, saved.text
+        assert (saved.json()["accepted_m2"], saved.json()["no_template_m2"]) == (60.0, 10.0)
+        assert len((await db_session.scalars(select(CadRoofDecision))).all()) == 2
+
+        # Новый прогон: контур сдвинут, id другие - решения находят участки по точке.
+        moved = area("r7", rect(1300, -6200, 11300, -1200), 51.0)
+        _set_engine(walls_tools, block(moved, R3 | {"id": "r8"}), title="roof_exit")
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        after = (await api.get(url)).json()
+        assert {a["id"]: a["decision"] for a in after["areas"]} == {
+            "r7": "accepted",
+            "r8": "accepted",
+        }
+        assert after["accepted_m2"] == 61.0 and after["lost_decisions"] == 0
+        assert "roof_exit_sheet" in {w["code"] for w in after["warnings"]}
+
+        # Участки слились: два решения на один - конфликт; одно потеряно - участка нет.
+        merged = area("r9", rect(1000, -6000, 19000, -1000), 90.0)
+        _set_engine(walls_tools, block(merged))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        clash = (await api.get(url)).json()
+        assert clash["areas"][0]["conflict"] and clash["accepted_m2"] == 0.0
+        resolved = await _put(api, url, "r9", body)
+        assert resolved.json()["accepted_m2"] == 90.0
+        assert not resolved.json()["areas"][0]["conflict"]
+
+        _set_engine(walls_tools, block(R3))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        lost = (await api.get(url)).json()
+        assert lost["lost_decisions"] == 1
+        assert "decision_lost" in {w["code"] for w in lost["warnings"]}
+
+        _set_engine(walls_tools, block(merged))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        assert (await api.delete(f"{templates}/{template_id}")).status_code == 204
+        bare = (await api.get(url)).json()
+        assert bare["no_template_m2"] == 90.0 and bare["areas"][0]["layers"] == []
+        assert bare["areas"][0]["template_id"] is None
+
+        cleared = await _delete(api, url, "areas/r9")
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["areas"][0]["decision"] is None
+
+
+async def _decisions(session: AsyncSession) -> list[tuple[float, float]]:
+    rows = await session.execute(select(CadRoofDecision.x_norm, CadRoofDecision.y_norm))
+    return sorted((x, y) for x, y in rows.all())
+
+
+async def test_lost_decisions_are_removed_only_when_roof_is_computed(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1, R2, R3)
+        )
+        url = _url(project_id, job_id, "roof")
+        for area_id in ("r1", "r2", "r3"):
+            saved = await _put(api, url, area_id, {"decision": "accepted"})
+            assert saved.status_code == 200, saved.text
+        stored = await _decisions(db_session)
+        assert len(stored) == 3
+
+        # Кровля не посчитана: все решения выглядят потерянными, удалять их нельзя.
+        for roof in (None, block(status="missing"), block(status="not_roof")):
+            _set_engine(walls_tools, roof)
+            await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+            refused = await _delete(api, url, "lost-decisions")
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"]["code"] == "VALIDATION_FAILED"
+            assert await _decisions(db_session) == stored
+
+        # Слились r1 и r2 (конфликт), участка r3 больше нет.
+        merged = area("r9", rect(1000, -6000, 16000, -1000), 75.0)
+        _set_engine(walls_tools, block(merged, status="partial"))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+
+        async def no_frame(*_args: object, **_kwargs: object) -> None:
+            return None
+
+        with monkeypatch.context() as patched:
+            patched.setattr(cad_finishes, "_sheet_frame", no_frame)
+            refused = await _delete(api, url, "lost-decisions")
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "CAD_CALIBRATION_REQUIRED"
+        assert await _decisions(db_session) == stored
+        assert (await api.get(url)).json()["lost_decisions"] == 1
+
+        cleaned = await _delete(api, url, "lost-decisions")
+        assert cleaned.status_code == 200, cleaned.text
+        body = cleaned.json()
+        assert body["lost_decisions"] == 0 and body["areas"][0]["conflict"]
+        assert "decision_lost" not in {w["code"] for w in body["warnings"]}
+        assert len(await _decisions(db_session)) == 2
+
+
+async def test_broken_block_keeps_constructions_readable(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, "мусор"
+        )
+        constructions = await api.get(_url(project_id, job_id, "constructions"))
+        assert constructions.status_code == 200, constructions.text
+        roof = (await api.get(_url(project_id, job_id, "roof"))).json()
+        assert roof["status"] == "missing" and roof["accepted_m2"] is None
+
+
+async def test_roof_routes_are_closed_by_flag_role_and_workspace(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    second_workspace: Workspace,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    # Постановка листа сбрасывает объекты сессии: id пространства берётся заранее.
+    second_id = second_workspace.id
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        state = (
+            await api.post(_templates_url(project_id), json={"name": "А", "layers": LAYERS})
+        ).json()
+    templates = _templates_url(project_id)
+    item = f"{templates}/{state['id']}"
+    url = _url(project_id, job_id, "roof")
+    calls: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("get", templates, None),
+        ("post", templates, {"name": "Б", "layers": LAYERS}),
+        ("patch", item, {"name": "В"}),
+        ("delete", item, None),
+        ("get", url, None),
+        ("put", f"{url}/areas/r1", {"decision": "accepted", "walls_sha256": "a"}),
+        ("delete", f"{url}/areas/r1?walls_sha256=a", None),
+        ("delete", f"{url}/lost-decisions?walls_sha256=a", None),
+    ]
+    closed_settings = walls_settings(walls_tools, tmp_path, flag=False)
+    async with build_api(make_context(), settings=closed_settings) as closed:
+        for method, path, body in calls:
+            response = await closed.request(method, path, json=body)
+            assert response.status_code == 403, path
+            assert response.json()["detail"]["code"] == "FEATURE_DISABLED", path
+
+    viewer = make_context(Role.VIEWER, platform_admin=False)
+    async with build_api(viewer, settings=settings) as reader:
+        for method, path, body in calls:
+            expected = 200 if method == "get" else 403
+            response = await reader.request(method, path, json=body)
+            assert response.status_code == expected, path
+
+    stranger = make_context(platform_admin=False, workspace_id=second_id)
+    async with build_api(stranger, settings=settings) as foreign:
+        for method, path, body in calls:
+            assert (await foreign.request(method, path, json=body)).status_code == 404, path
+
+    stored = (await db_session.scalars(select(CadRoofTemplate))).one()
+    assert stored.name == "А"
+    assert (await db_session.scalars(select(CadRoofDecision))).all() == []
+
+
+async def test_vor_fill_takes_accepted_roof_and_keeps_other_objects(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1, R2)
+        )
+        base = f"/api/v1/projects/{project_id}/vor/fill"
+        before = (await api.get(base)).json()
+        others = {o["group_key"]: o["quantities"] for o in before["objects"]}
+        assert not any(o["kind"] == "roof" for o in before["objects"])
+        assert "roof" in {u["kind"] for u in before["unavailable"]}
+
+        state = (
+            await api.post(_templates_url(project_id), json={"name": "А", "layers": LAYERS})
+        ).json()
+        url = _url(project_id, job_id, "roof")
+        await _put(api, url, "r1", {"decision": "accepted", "template_id": state["id"]})
+        filled = (await api.get(base)).json()
+        roof = [o for o in filled["objects"] if o["kind"] == "roof"]
+        assert len(roof) == 3
+        assert {
+            o["group_key"]: o["quantities"] for o in filled["objects"] if o["kind"] != "roof"
+        } == others
+        assert any("не проверена" in text for text in filled["warnings"])
+
+        rows: list[list[object]] = [
+            ["Ведомость"],
+            ["№ п/п", "Наименование работ", "Ед. изм.", "Кол-во"],
+            [1, "Утеплитель кровли", "м3", 10],
+        ]
+        document = (await _upload(api, project_id, data=workbook_bytes({"Расчет": rows}))).json()
+        items = (
+            await api.get(f"/api/v1/projects/{project_id}/cad/vor/{document['id']}/items")
+        ).json()["items"]
+        key = next(o["group_key"] for o in roof if "Утепление" in o["title"])
+        vor = f"/api/v1/projects/{project_id}/cad/vor"
+        suggested = (await api.get(f"{vor}/suggest", params={"group_key": key})).json()
+        assert [s["item"]["name"] for s in suggested] == ["Утеплитель кровли"]
+        linked = await api.put(f"{vor}/links/{key}", json={"vor_item_ids": [items[0]["id"]]})
+        assert linked.status_code == 200, linked.text
+        (row,) = (await api.get(base)).json()["items"]
+        assert (row["status"], row["quantor_quantity"]) == ("match", 10.0)
+        # R2 не проверен: связанная строка помечена неполной и на экране, и в файле.
+        assert row["incomplete"] is True
+        exported = (await api.post(f"{base}/export")).json()
+        file = await api.get(exported["download_url"])
+        sheet = load_workbook(BytesIO(file.content))["Расчет"]
+        assert str(sheet.cell(row=3, column=7).value).startswith(
+            "неполно (часть величин не определена). "
+        )
+
+        # Лист без плана этажа входит в ВОР только своей кровлей.
+        monkeypatch.setattr(cad_building3d, "plan_problem", lambda _doc, _kind: "не план этажа")
+        only_roof = (await api.get(base)).json()
+        assert {o["kind"] for o in only_roof["objects"]} == {"roof"}
+        assert any("вошла только кровля" in text for text in only_roof["skipped_sheets"])
+        monkeypatch.undo()
+
+        # Повторный план кровлю не прибавляет, но и не теряет молча.
+        async def repeats(*_args: object) -> cad_vor_collect._Repeats:
+            return cad_vor_collect._Repeats({(uuid.UUID(_rev), 0, 1): "дубль плана."}, {}, {}, [])
+
+        monkeypatch.setattr(cad_vor_collect, "_repeated_plans", repeats)
+        repeated = (await api.get(base)).json()
+        assert repeated["objects"] == []
+        assert any("Принятая кровля" in text for text in repeated["skipped_sheets"])
+
+
+# ------------------------------------------------------------------ устаревшее решение
+
+
+@pytest.mark.parametrize(
+    ("seen_m2", "seen_source", "outdated"),
+    [
+        (50.0, "facets", False),
+        (49.1, "facets", False),  # +1,8 %
+        (51.0, "facets", False),  # -1,96 %
+        (48.9, "facets", True),  # +2,25 %
+        (52.0, "facets", True),  # -3,8 %
+        (50.0, "lines", True),
+    ],
+)
+@pytest.mark.parametrize("kind", ["accepted", "excluded"])
+def test_decision_does_not_survive_a_changed_contour(
+    seen_m2: float, seen_source: str, outdated: bool, kind: str
+) -> None:
+    state = template()
+    template_id = state.id if kind == "accepted" else None
+    seen = area("r1", rect(1000, -6000, 11000, -1000), seen_m2, source=seen_source)
+    sheet = sheet_of(block(R1), [decision((2000, -2000), kind, template_id, of=seen)], [state])
+    (row,) = sheet.areas
+    if not outdated:
+        assert (row.decision, row.outdated_m2, row.previous_template_id) == (kind, None, None)
+        assert "decision_outdated" not in codes(sheet)
+        return
+    assert row.decision is None and row.layers == [] and row.template_id is None
+    assert (row.outdated_m2, row.previous_template_id) == (seen_m2, template_id)
+    assert codes(sheet)["decision_outdated"] == ["r1"]
+    assert (sheet.accepted_m2, sheet.excluded_m2, sheet.unreviewed_m2) == (0.0, 0.0, 50.0)
+
+
+def test_outdated_lines_area_is_unreviewed_lines_again() -> None:
+    seen = area("r2", rect(12000, -6000, 16000, -1000), 30.0, source="lines")
+    sheet = sheet_of(block(R2), [decision((14000, -2000), of=seen)])
+    assert codes(sheet)["lines_unreviewed"] == ["r2"]
+
+
+async def test_new_run_outdates_decision_and_a_new_one_replaces_it(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        url = _url(project_id, job_id, "roof")
+        state = (
+            await api.post(_templates_url(project_id), json={"name": "А", "layers": LAYERS})
+        ).json()
+        body = {"decision": "accepted", "template_id": state["id"]}
+        assert (await _put(api, url, "r1", body)).status_code == 200
+
+        # Площадь участка выросла: прежнее «принят» на новый контур не переносится.
+        grown = area("r1", rect(1000, -7000, 11000, -1000), 60.0)
+        _set_engine(walls_tools, block(grown))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        after = (await api.get(url)).json()
+        (row,) = after["areas"]
+        assert (row["decision"], row["outdated_m2"]) == (None, 50.0)
+        assert row["previous_template_id"] == state["id"]
+        assert (after["accepted_m2"], after["unreviewed_m2"]) == (0.0, 60.0)
+        assert "decision_outdated" in {w["code"] for w in after["warnings"]}
+
+        again = (await _put(api, url, "r1", body)).json()
+        assert again["accepted_m2"] == 60.0 and again["areas"][0]["outdated_m2"] is None
+        stored = (await db_session.scalars(select(CadRoofDecision))).all()
+        assert [(d.area_mm2, d.source) for d in stored] == [(60_000_000, "facets")]
+
+        # Тот же контур, но теперь по линиям.
+        _set_engine(walls_tools, block(grown | {"source": "lines"}))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        (row,) = (await api.get(url)).json()["areas"]
+        assert (row["decision"], row["outdated_m2"]) == (None, 60.0)
+        assert (await _delete(api, url, "areas/r1")).status_code == 200
+        assert (await db_session.scalars(select(CadRoofDecision))).all() == []
+
+
+async def test_write_by_an_old_fingerprint_is_refused(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1, R3)
+        )
+        url = _url(project_id, job_id, "roof")
+        assert (await _put(api, url, "r1", {"decision": "accepted"})).status_code == 200
+        old = await _sha(api, url)
+        stored = await _decisions(db_session)
+
+        _set_engine(walls_tools, block(R3))
+        await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
+        assert await _sha(api, url) != old
+        accept = {"decision": "excluded", "walls_sha256": old}
+        seen = {"walls_sha256": old}
+        for response in (
+            await api.put(f"{url}/areas/r3", json=accept),
+            # Участка уже нет: всё равно «обновился», а не «не найден».
+            await api.put(f"{url}/areas/r1", json=accept),
+            await api.delete(f"{url}/areas/r3", params=seen),
+            await api.delete(f"{url}/lost-decisions", params=seen),
+        ):
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["code"] == "CAD_ROOF_OUTDATED"
+        assert await _decisions(db_session) == stored
+        # Без отпечатка запись не принимается вовсе.
+        assert (await api.delete(f"{url}/areas/r3")).status_code == 422
+        assert (await api.delete(f"{url}/lost-decisions")).status_code == 422
+
+
+# ------------------------------------------------------------------ блокировка
+
+
+async def test_storage_is_not_read_under_the_roof_lock(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1, R3)
+        )
+        url = _url(project_id, job_id, "roof")
+        seen = {"walls_sha256": await _sha(api, url)}
+
+        events: list[str] = []
+        read, lock = fake_storage.iter_stream, cad_roof_templates.lock_roof
+
+        def logged_read(key: str, **kwargs: Any) -> Any:
+            events.append("storage")
+            return read(key, **kwargs)
+
+        async def logged_lock(session: AsyncSession, project: uuid.UUID) -> None:
+            events.append("lock")
+            await lock(session, project)
+
+        monkeypatch.setattr(fake_storage, "iter_stream", logged_read)
+        monkeypatch.setattr(cad_roof_templates, "lock_roof", logged_lock)
+        for method, path, body in (
+            ("put", f"{url}/areas/r1", {"decision": "accepted", **seen}),
+            ("delete", f"{url}/areas/r1?walls_sha256={seen['walls_sha256']}", None),
+            ("delete", f"{url}/lost-decisions?walls_sha256={seen['walls_sha256']}", None),
+        ):
+            events.clear()
+            response = await api.request(method, path, json=body)
+            assert response.status_code == 200, response.text
+            assert "storage" in events, path
+            assert events[events.index("lock") :] == ["lock"], (path, events)
+
+
+async def test_decision_does_not_hold_the_project_row(
+    db_engine: AsyncEngine,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Пока пишется решение, проект правят и на него ссылаются новые строки."""
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        url = _url(project_id, job_id, "roof")
+        body = {"decision": "accepted", "walls_sha256": await _sha(api, url)}
+        await db_session.commit()
+
+        locked, release = asyncio.Event(), asyncio.Event()
+        load = cad_roof.load_decisions
+
+        async def paused(session: AsyncSession, key: RoofSheetKey) -> list[CadRoofDecision]:
+            if not locked.is_set():
+                locked.set()
+                await release.wait()
+            return await load(session, key)
+
+        monkeypatch.setattr(cad_roof, "load_decisions", paused)
+        factory = async_sessionmaker(db_engine, expire_on_commit=False)
+        writing = asyncio.create_task(api.put(f"{url}/areas/r1", json=body))
+        try:
+            await asyncio.wait_for(locked.wait(), 5)
+            async with factory() as other:
+                await other.execute(text("set local lock_timeout = '2s'"))
+                await other.execute(
+                    update(Project).where(Project.id == uuid.UUID(project_id)).values(name="Новое")
+                )
+                other.add(
+                    Document(
+                        project_id=uuid.UUID(project_id),
+                        display_name="АР.pdf",
+                        document_kind=DocumentKind.PDF,
+                    )
+                )
+                await other.commit()
+        finally:
+            release.set()
+            response = await asyncio.wait_for(writing, 5)
+        assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    "action", ["create", "rename", "layers", "delete", "decide", "clear", "lost"]
+)
+async def test_roof_writes_wait_for_each_other(
+    action: str,
+    db_engine: AsyncEngine,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        url = _url(project_id, job_id, "roof")
+        templates = _templates_url(project_id)
+        state = (await api.post(templates, json={"name": "А", "layers": LAYERS})).json()
+        item = f"{templates}/{state['id']}"
+        sha = await _sha(api, url)
+        await db_session.commit()
+        calls: dict[str, tuple[str, str, dict[str, Any] | None]] = {
+            "create": ("post", templates, {"name": "Б", "layers": LAYERS}),
+            "rename": ("patch", item, {"name": "В"}),
+            "layers": ("patch", item, {"layers": LAYERS[:1]}),
+            "delete": ("delete", item, None),
+            "decide": ("put", f"{url}/areas/r1", {"decision": "excluded", "walls_sha256": sha}),
+            "clear": ("delete", f"{url}/areas/r1?walls_sha256={sha}", None),
+            "lost": ("delete", f"{url}/lost-decisions?walls_sha256={sha}", None),
+        }
+        method, path, body = calls[action]
+        factory = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with factory() as other:
+            await cad_roof_templates.lock_roof(other, uuid.UUID(project_id))
+            writing = asyncio.create_task(api.request(method, path, json=body))
+            try:
+                done, _ = await asyncio.wait({writing}, timeout=1)
+                assert not done, "запись не ждёт блокировку кровли"
+            finally:
+                await other.commit()
+                response = await asyncio.wait_for(writing, 5)
+        assert response.status_code in (200, 201, 204), response.text
+
+
+async def test_template_deleted_while_the_decision_waits_is_not_found(
+    db_engine: AsyncEngine,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        url = _url(project_id, job_id, "roof")
+        state = (
+            await api.post(_templates_url(project_id), json={"name": "А", "layers": LAYERS})
+        ).json()
+        body = {
+            "decision": "accepted",
+            "template_id": state["id"],
+            "walls_sha256": await _sha(api, url),
+        }
+        await db_session.commit()
+        factory = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with factory() as other:
+            await cad_roof_templates.lock_roof(other, uuid.UUID(project_id))
+            writing = asyncio.create_task(api.put(f"{url}/areas/r1", json=body))
+            try:
+                done, _ = await asyncio.wait({writing}, timeout=1)
+                assert not done
+                row = await other.get(CadRoofTemplate, uuid.UUID(state["id"]))
+                assert row is not None
+                await other.delete(row)
+            finally:
+                await other.commit()
+                response = await asyncio.wait_for(writing, 5)
+        assert response.status_code == 404, response.text
+        await db_session.rollback()
+        assert (await db_session.scalars(select(CadRoofDecision))).all() == []
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+async def test_template_deleted_while_its_change_waits_is_not_found(
+    method: str,
+    db_engine: AsyncEngine,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, _job = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(R1)
+        )
+        templates = _templates_url(project_id)
+        state = (await api.post(templates, json={"name": "А", "layers": LAYERS})).json()
+        body = {"layers": LAYERS[:1]} if method == "patch" else None
+        await db_session.commit()
+        factory = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with factory() as other:
+            await cad_roof_templates.lock_roof(other, uuid.UUID(project_id))
+            writing = asyncio.create_task(
+                api.request(method, f"{templates}/{state['id']}", json=body)
+            )
+            try:
+                done, _ = await asyncio.wait({writing}, timeout=1)
+                assert not done
+                row = await other.get(CadRoofTemplate, uuid.UUID(state["id"]))
+                assert row is not None
+                await other.delete(row)
+            finally:
+                await other.commit()
+                response = await asyncio.wait_for(writing, 5)
+        assert response.status_code == 404, response.text
+        await db_session.rollback()
+
+
+# ------------------------------------------------------------------ неполнота и повтор плана
+
+
+def _accepted(area_json: dict[str, Any], state: Any, point: tuple[float, float]) -> CadRoofDecision:
+    return decision(point, template_id=state.id, of=area_json)
+
+
+@pytest.mark.parametrize(
+    "trouble",
+    ["unreviewed", "no_template", "conflict", "lost", "outdated", "partial", "missing", "old"],
+)
+def test_any_trouble_on_a_roof_sheet_marks_all_roof_objects(trouble: str) -> None:
+    state = template("А", LAYERS[:1])
+    good = sheet_of(block(R1), [_accepted(R1, state, (2000, -2000))], [state])
+    (clean,) = vor_fill.build_objects([], [], [roof_objects(good)])
+    assert clean.incomplete is False
+
+    bare = sheet_of(block(R3), [decision((18000, -2000), of=R3)])
+    other = {
+        "unreviewed": sheet_of(block(R3)),
+        "no_template": bare,
+        "conflict": sheet_of(
+            block(R3), [decision((18000, -2000), of=R3), decision((18500, -3000), of=R3)]
+        ),
+        "lost": sheet_of(block(status="ok"), [decision((2000, -2000))]),
+        "outdated": sheet_of(block(R3), [decision((18000, -2000), "excluded", of=R1)]),
+        "partial": sheet_of(block(status="partial")),
+        "missing": sheet_of(block(status="missing")),
+        "old": sheet_of(None),
+    }[trouble]
+    (marked,) = vor_fill.build_objects([], [], [roof_objects(good), roof_objects(other)])
+    assert marked.incomplete is True
+    assert [(q.unit, q.value) for q in marked.quantities] == [("m2", 50.0)]
+
+
+def test_by_slope_layer_is_not_added_to_the_flat_one() -> None:
+    flat = {"work": "Стяжка", "thickness_mm": 50}
+    state = template("А", [flat, flat | {"by_slope": True}])
+    sheet = sheet_of(block(R1), [_accepted(R1, state, (2000, -2000))], [state])
+    objects = vor_fill.build_objects([], [], [roof_objects(sheet)])
+    assert [(o.title, [(q.unit, q.value) for q in o.quantities]) for o in objects] == [
+        ("Кровля: Стяжка, 50 мм", [("m2", 50.0), ("m3", 2.5)]),
+        ("Кровля: Стяжка, 50 мм, по уклону", [("m2", 50.0)]),
+    ]
+    assert objects[0].group_key == vor_fill.roof_key("Стяжка", None, 50)
+    assert objects[1].group_key != objects[0].group_key
+
+
+@pytest.mark.parametrize(
+    ("m2", "marks", "repeated"),
+    [
+        (50.0, (99000, 99200), True),
+        (50.4, (99000, 99200), True),
+        (51.0, (99000, 99200), False),
+        (50.0, (99000, 99300), False),
+        (50.0, (None, None), False),
+    ],
+)
+def test_the_same_area_accepted_on_two_sheets_is_reported(
+    m2: float, marks: tuple[int | None, int | None], repeated: bool
+) -> None:
+    def roof(label: str, size: float, low: int | None, high: int | None) -> vor_fill.RoofObjects:
+        item = area("r1", rect(1000, -6000, 11000, -1000), size, low_mm=low, high_mm=high)
+        sheet = sheet_of(block(item), [decision((2000, -2000), of=item)])
+        source = vor_fill.SheetSource(label, uuid.uuid4(), 0, 1, revision_id=uuid.uuid4())
+        return vor_fill.RoofObjects(source, sheet)
+
+    first_marks = (None, None) if marks == (None, None) else (99000, 99200)
+    roofs = [roof("лист 1", 50.0, *first_marks), roof("лист 2", m2, *marks)]
+    text_found = [w for w in vor_fill.roof_warnings(roofs) if "дважды" in w]
+    expected = "Кровля: возможно, один участок принят дважды — листы лист 1 и лист 2: 50,00 м²."
+    assert text_found == ([expected] if repeated else [])
+    # Два одинаковых участка одного листа повтором плана не считаются.
+    assert not any("дважды" in w for w in vor_fill.roof_warnings(roofs[:1]))

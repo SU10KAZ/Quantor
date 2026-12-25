@@ -3,10 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { diagnostics } from '@/components/cad/viewer/fixtures';
 
-import type { IWorkspaceCadBarProps } from './types';
+import type { CanvasMode, IWorkspaceCadBarProps } from './types';
 import { WorkspaceCadBar } from './WorkspaceCadBar';
 
-const mount = (mode: 'plan' | '3d', onModeChange = vi.fn()) => {
+const mount = (mode: CanvasMode, onModeChange = vi.fn()) => {
   const props: IWorkspaceCadBarProps = {
     diagnostics: diagnostics(),
     views: [1],
@@ -21,29 +21,36 @@ const mount = (mode: 'plan' | '3d', onModeChange = vi.fn()) => {
   return { props, onModeChange };
 };
 
-describe('переключатель «План ⇄ 3D»', () => {
-  it('один переключатель; режим «План» — выключен, «Вписать» плана на месте', () => {
+const segment = (name: string) => screen.getByRole('button', { name });
+
+describe('переключатель «План | Рядом | 3D»', () => {
+  it('показывает выбранный режим; «Вписать» плана есть, пока план виден', () => {
     mount('plan');
-    expect(screen.getByRole('switch', { name: 'Режим холста: 3D' })).toHaveAttribute(
-      'aria-checked',
-      'false',
-    );
-    expect(screen.getByRole('button', { name: 'Вписать' })).toBeInTheDocument();
+    expect(segment('План')).toHaveAttribute('aria-pressed', 'true');
+    expect(segment('Рядом')).toHaveAttribute('aria-pressed', 'false');
+    expect(segment('Вписать')).toBeInTheDocument();
   });
 
-  it('клик на плане включает 3D', () => {
-    const { onModeChange } = mount('plan');
-    fireEvent.click(screen.getByRole('switch', { name: 'Режим холста: 3D' }));
-    expect(onModeChange).toHaveBeenCalledWith('3d');
+  it('«Рядом»: план виден, «Вписать» на месте', () => {
+    mount('split');
+    expect(segment('Рядом')).toHaveAttribute('aria-pressed', 'true');
+    expect(segment('Вписать')).toBeInTheDocument();
   });
 
-  it('клик в 3D возвращает на план; «Вписать» плана скрыта', () => {
-    const { onModeChange } = mount('3d');
-    const toggle = screen.getByRole('switch', { name: 'Режим холста: 3D' });
-    expect(toggle).toHaveAttribute('aria-checked', 'true');
+  it('в 3D «Вписать» плана скрыта', () => {
+    mount('3d');
+    expect(segment('3D')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('button', { name: 'Вписать' })).toBeNull();
-    fireEvent.click(toggle);
-    expect(onModeChange).toHaveBeenCalledWith('plan');
+  });
+
+  it.each([
+    ['План', 'plan'],
+    ['Рядом', 'split'],
+    ['3D', '3d'],
+  ] as const)('«%s» отдаёт режим', (name, mode) => {
+    const { onModeChange } = mount(mode === 'plan' ? '3d' : 'plan');
+    fireEvent.click(segment(name));
+    expect(onModeChange).toHaveBeenCalledWith(mode);
   });
 
   it('без floor3d переключателя нет', () => {
@@ -58,6 +65,6 @@ describe('переключатель «План ⇄ 3D»', () => {
         loading={false}
       />,
     );
-    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Режим холста' })).toBeNull();
   });
 });

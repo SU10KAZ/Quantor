@@ -34,8 +34,8 @@ export function schematicPlan(
 ): ScenePlan | null {
   const [width, height] = masks.page_size_pt;
   if (!width || !height || width < 0 || height < 0) return null;
-  const slabs: Point2[][][] = [];
-  const verticals: Point2[][][] = [];
+  const slabs: { id: string; rings: Point2[][] }[] = [];
+  const verticals: { id: string; rings: Point2[][] }[] = [];
   let left = Infinity,
     bottom = Infinity,
     right = -Infinity,
@@ -64,7 +64,7 @@ export function schematicPlan(
         if (points.length < 3) return null;
         rings.push(points);
       }
-      if (rings.length) (key === 'slab' ? slabs : verticals).push(rings);
+      if (rings.length) (key === 'slab' ? slabs : verticals).push({ id: element.id, rings });
     }
   }
   if (!(left < right && bottom < top)) return null;
@@ -75,8 +75,9 @@ export function schematicPlan(
       (x - (left + right) / 2) * scale,
       (y - (bottom + top) / 2) * scale,
     ]);
-  const profiles = (parts: Point2[][][], elevation: number) =>
-    parts.map(([shell, ...holes]) => ({
+  const profiles = (parts: typeof slabs, elevation: number) =>
+    parts.map(({ id, rings: [shell, ...holes] }) => ({
+      id,
       shell: ring(shell ?? []),
       holes: holes.map(ring),
       top: elevation,

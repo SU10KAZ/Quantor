@@ -4,6 +4,7 @@ import type { CadPipelineSheetRead } from '@quantor/api-client';
 import { useMemo, useState, type FC } from 'react';
 
 import { Button, ButtonLink, Dialog, DialogActions } from '@/components/ui';
+import { qualityWord } from '@/lib/cad/pipeline';
 import {
   isMachineAction,
   nextPipelineAction,
@@ -115,6 +116,7 @@ export const CadPipelineSheetControls: FC<ICadPipelineSheetControlsProps> = ({
             projectId={projectId}
             revisionId={revisionId}
             row={row}
+            reviewLabel={qualityWord(sheet.state)}
             pendingId={actions.pendingId}
             error={row.actions.map((action) => actions.errors[action.id]).find(Boolean) ?? null}
             notice={row.actions.map((action) => actions.notices[action.id]).find(Boolean) ?? null}

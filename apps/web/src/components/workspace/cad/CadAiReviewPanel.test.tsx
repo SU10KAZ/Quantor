@@ -10,6 +10,10 @@ vi.mock('@quantor/api-client', () => ({
   readCadAiReviews: vi.fn(),
   startCadAiReview: vi.fn(),
 }));
+const session = vi.hoisted(() => ({ permissions: [] as string[] }));
+vi.mock('@/lib/session', () => ({
+  useHasPermission: (name: string) => session.permissions.includes(name),
+}));
 vi.mock('@/lib/queries', () => ({
   unwrap: (response: { data: unknown }) => response.data,
 }));
@@ -84,6 +88,7 @@ const renderPanel = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  session.permissions = ['jobs.read', 'document.upload'];
 });
 
 it('shows the last review: findings, property suggestions, VOR check and cost', async () => {
@@ -144,4 +149,22 @@ it('renders nothing when unavailable and there are no reviews', async () => {
   const { container } = renderPanel();
   await waitFor(() => expect(readCadAiReviews).toHaveBeenCalled());
   expect(container).toBeEmptyDOMElement();
+});
+
+it('does not request reviews without jobs.read', () => {
+  session.permissions = ['document.upload'];
+  const { container } = renderPanel();
+  expect(container).toBeEmptyDOMElement();
+  expect(readCadAiReviews).not.toHaveBeenCalled();
+});
+
+it('shows the report but no start buttons without document.upload', async () => {
+  session.permissions = ['jobs.read'];
+  vi.mocked(readCadAiReviews).mockResolvedValue({
+    ...transport(),
+    data: state,
+  } as Awaited<ReturnType<typeof readCadAiReviews>>);
+  renderPanel();
+  await screen.findByRole('region', { name: 'ИИ-проверка вида' });
+  expect(screen.queryByRole('button', { name: /ИИ-/ })).toBeNull();
 });

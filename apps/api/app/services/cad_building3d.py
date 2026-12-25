@@ -34,7 +34,7 @@ import statistics
 import uuid
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import ValidationError
@@ -73,8 +73,10 @@ from app.services import documents as documents_service
 from app.services.cad_constructions import EffectiveLevels, ProjectSlab, effective_levels
 from app.services.cad_facade_windows import SheetLevel
 from app.services.cad_floor_title import floors_text, format_floor_title
+from app.services.cad_plan_parts import PackedFootprints, PlanSheet, footprints, pack
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
+from app.services.document_sections import SectionId, document_section
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 if TYPE_CHECKING:
@@ -343,7 +345,14 @@ class SheetRef:
     passport_floor_to: int | None = None
     # Показан прежний прогон листа (у нового конструкций ещё нет): текст предупреждения.
     previous_run_note: str | None = None
+    # Раздел документа и ручной признак «в расчёте» (`None` - человек не выбирал): по ним
+    # `calc_sheets.select_calc_sheets` отбирает листы, которые складываются в объёмы.
+    section: SectionId = "ar"
+    include_override: bool | None = None
     wall_inputs: wall_heights.WallInputs | None = None
+    # Лист сравнивается с общим планом этажа (`cad_building3d_overviews`): нужны отпечатки
+    # конструкций; у остальных листов они не собираются.
+    plan_parts: bool = False
 
     @property
     def walls_job_id(self) -> uuid.UUID | None:
@@ -1065,6 +1074,8 @@ class BuiltFloor:
     # сохранённая координация эталона не применена: эталон -> текст для `alignment_note`.
     coordination: tuple[CoordinationHint, ...] = ()
     coordination_notes: tuple[tuple[ViewKey, str], ...] = ()
+    # Лист для поиска общего плана и его частей «в осях»; сравнивать не с чем - `None`.
+    plan: PlanSheet | None = None
 
 
 def _agreed(diffs: dict[str, float]) -> tuple[list[str], int]:
@@ -3343,6 +3354,8 @@ async def collect_sheets(
                         else passport.level_from_ordinal,
                         passport_floor_to=None if passport is None else passport.level_to_ordinal,
                         previous_run_note=note,
+                        section=document_section(document.display_name, document.document_kind),
+                        include_override=document.include_in_calc_override,
                     )
                 )
     return sheets, [], project_slab
@@ -3486,6 +3499,8 @@ class _SheetFloor:
     title_marked: bool = False
     # Оси с идентификаторами для координации ИИ (по кадру вида; нет кадра - пусто).
     coord_axes: tuple[CoordAxis, ...] = ()
+    # Отпечатки конструкций (только у листа с `SheetRef.plan_parts`).
+    footprints: PackedFootprints = field(default_factory=PackedFootprints)
 
 
 # Ключ - всё, от чего зависит этаж листа: адрес и подпись листа, ключи артефактов (неизменны в
@@ -3570,6 +3585,7 @@ def _sheet_key(sheet: SheetRef, project_slab: ProjectSlab | None, include_walls:
         sheet.overrides.model_dump_json(),
         project_slab,
         include_walls,
+        sheet.plan_parts,
         sheet.wall_inputs.cache_key() if include_walls and sheet.wall_inputs else None,
     )
 
@@ -3646,8 +3662,10 @@ def _sheet_floor(
     if windows is not None and decisions is not None:
         # Не менять состав входа сопоставления фасадов: пропускаем проёмы при построении.
         windows = dataclasses.replace(windows, skipped_openings=decisions.skipped_openings)
+    prints = pack(footprints(document, extras)) if sheet.plan_parts else PackedFootprints()
     cost = (
         1
+        + prints.cost
         + (0 if windows is None else windows.points)
         + sum(len(ring) for ring in cores)
         + len(floor.outline)
@@ -3666,6 +3684,7 @@ def _sheet_floor(
         title_floors=tuple(title.floors) if title is not None else (),
         title_marked=title is not None and bool(title.marks_mm),
         coord_axes=coord_axes,
+        footprints=prints,
     )
 
 

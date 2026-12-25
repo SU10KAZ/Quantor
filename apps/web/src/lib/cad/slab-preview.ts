@@ -10,6 +10,8 @@ export const slabPlan = (
   data: CadSlabPreviewRead,
   rows: CadSlabFloorRead[],
   layer: MaskLayer | 'stairs' = 'both',
+  /** Передать id вертикалей в сцену для выбора; «Здание» их не берёт: копии этажей общие. */
+  withIds = false,
 ): ScenePlan => {
   const stairsOnly = layer === 'stairs';
   const stairs = (layer === 'both' || stairsOnly ? (data.stairs ?? []) : []).filter((s) =>
@@ -74,6 +76,7 @@ export const slabPlan = (
           ? []
           : (data.verticals_m[row.view] ?? []).flatMap((element) =>
               element.polygons_m.map(([shell, ...holes]) => ({
+                ...(withIds && { id: element.id }),
                 shell: ring(shell ?? []),
                 holes: holes.map(ring),
                 top: wallTop,

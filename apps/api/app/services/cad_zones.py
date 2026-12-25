@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Final
@@ -75,6 +76,11 @@ _APARTMENT_RULES: Final[tuple[tuple[tuple[str, ...], CadRoomType], ...]] = (
     (("комнат", "спальн", "гостин", "кабинет", "детск"), "living"),
 )
 
+# Санузел в сокращениях штампа: «Сан. узел», «Санитарный узел», «С.у.», «С/у», «СУ», «СУ-2».
+_BATH_NAME_RE: Final = re.compile(
+    r"сан(?:итарн\w*)?\.?[\s-]*уз|(?<!\w)с\s?[./\\]\s?у(?!\w)|(?<!\w)су(?:-?\d+)?(?!\w)"
+)
+
 # Дверь - отрезок, а не точка: две совпавшие вершины ширины не дают.
 _MIN_DOOR_SEGMENT: Final = 1e-6
 
@@ -131,6 +137,8 @@ def derive_room_type(kind: str, name: str | None) -> CadRoomType | None:
     else:
         return None
     text = (name or "").lower()
+    if kind == "room_apartment" and _BATH_NAME_RE.search(text):
+        return "bath"
     for substrings, code in rules:
         if any(part in text for part in substrings):
             return code

@@ -78,6 +78,7 @@ export const projectExtraLinks = (projectId: string, features: Features): IProje
     on(features, TENDER_VERSIONS_FEATURE)
       ? { label: 'Версии тендера', href: `${base}/versions` }
       : null,
+    on(features, CAD_FEATURE) ? { label: 'Замечания', href: `${base}/remarks` } : null,
     on(features, CAD_FEATURE) ? { label: 'ВОР', href: `${base}/vor` } : null,
   ].filter((link): link is IProjectLink => link !== null);
 };

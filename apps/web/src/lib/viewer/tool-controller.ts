@@ -11,6 +11,7 @@
  */
 
 import {
+  DRAWING_MODES,
   applyToolEvent,
   initialToolState,
   type CompletedShape,
@@ -19,6 +20,14 @@ import {
   type ToolState,
   type VertexDrag,
 } from '@/lib/viewer/tool-machine';
+
+/** События, которые меняют измерения: без права на обмер они ничего не делают. */
+const WRITE_EVENTS: readonly ToolEvent['type'][] = [
+  'pointerDown',
+  'startVertexDrag',
+  'finish',
+  'backspace',
+];
 
 export interface ToolControllerHandlers {
   /** Фигура завершена и должна быть сохранена. */
@@ -32,6 +41,7 @@ export class ToolController {
   private listeners = new Set<(state: ToolState) => void>();
   private frame: number | null = null;
   private handlers: ToolControllerHandlers = {};
+  private readOnly = false;
 
   constructor(mode: ToolMode = 'select') {
     this.state = initialToolState(mode);
@@ -49,6 +59,21 @@ export class ToolController {
    */
   setHandlers(handlers: ToolControllerHandlers): void {
     this.handlers = handlers;
+  }
+
+  /** Роль без права на обмер: измерения выбирают, но не рисуют и вершины не тянут. */
+  setReadOnly(readOnly: boolean): void {
+    this.readOnly = readOnly;
+  }
+
+  /** Щелчок по листу ставит точку: включён инструмент обмера и менять измерения можно. */
+  isDrawing(): boolean {
+    return !this.readOnly && DRAWING_MODES.includes(this.state.mode);
+  }
+
+  /** Начатая фигура ждёт широкого экрана: дорисовать её здесь нельзя, а выбор другой стёр бы её. */
+  holdsDraft(): boolean {
+    return this.readOnly && this.state.points.length > 0;
   }
 
   /**
@@ -72,6 +97,7 @@ export class ToolController {
 
   /** Прогоняет событие через машину и уведомляет подписчиков, если состояние изменилось. */
   send(event: ToolEvent): void {
+    if (this.readOnly && WRITE_EVENTS.includes(event.type)) return;
     const transition = applyToolEvent(this.state, event);
     const changed = transition.state !== this.state;
     this.state = transition.state;

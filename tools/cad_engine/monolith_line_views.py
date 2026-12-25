@@ -297,6 +297,12 @@ def cached_frame(directory: Path | None, row: dict, digest: str) -> Frame | None
     return data.get("line_frame")
 
 
+def _added(element: dict) -> bool:
+    """Балки и участки толщины движка дополняют контуры листа: в его привязке и в поиске
+    хозяина марки толщины они не участвуют. Ручные зоны поля plate_mm не имеют."""
+    return element["class"] == "beam" or "plate_mm" in element["details"]
+
+
 def bind(
     page: pymupdf.Page,
     row: dict,
@@ -352,7 +358,8 @@ def bind(
         return
     w, h = page.rect.width, page.rect.height
     bounds = [clip.x0 / w, clip.y0 / h, clip.x1 / w, clip.y1 / h]
-    for item in row["elements"]:
+    contours = [e for e in row["elements"] if not _added(e)]
+    for item in contours:
         if item["details"].get("roi", 1) != 1 or any(
             not (raw[0] <= x <= raw[2] and raw[1] <= y <= raw[3])
             for part in item["polygons_pt"]
@@ -436,7 +443,7 @@ def bind(
         return
     shapes = {
         e["id"]: [Polygon(p[0], p[1:]) for p in e["polygons_pt"]]
-        for e in row["elements"]
+        for e in contours
         if e["class"]
         in {"slab", "slab_hole", "stairs", "review", "zone", "unresolved_zone"}
     }
@@ -444,9 +451,13 @@ def bind(
         title, lines, tags, shapes, slabs[0]["id"], page.derotation_matrix
     )
     if any(
-        e["class"] in ("review", "zone", "unresolved_zone")
+        (
+            e["class"] in ("review", "zone", "unresolved_zone")
+            # Непроверенный знак проёма не меняет отметку и толщину плиты.
+            and e["details"].get("reason") != "opening_unconfirmed"
+        )
         or e["details"].get("outside")
-        for e in row["elements"]
+        for e in contours
     ):
         tops = {}
     diag["plan_evidence"] = {

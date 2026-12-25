@@ -82,6 +82,7 @@ class ErrorCode(StrEnum):
     SHEET_REGISTER_EXTRACT_FAILED = "SHEET_REGISTER_EXTRACT_FAILED"
     # Совмещение планов: задание совмещения не удалось выполнить.
     PLAN_ALIGN_FAILED = "PLAN_ALIGN_FAILED"
+    PROJECT_VOLUMES_FAILED = "PROJECT_VOLUMES_FAILED"
 
     # --- калибровка масштаба (ADR-0018) ---
     SCALE_GEOMETRY_REQUIRED = "SCALE_GEOMETRY_REQUIRED"
@@ -140,6 +141,8 @@ class ErrorCode(StrEnum):
     # --- инфраструктура ---
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
     DATABASE_UNAVAILABLE = "DATABASE_UNAVAILABLE"
+    # База работает, но запрос отвергла: нарушенное ограничение, несовместимые данные или схема.
+    DATABASE_REJECTED = "DATABASE_REJECTED"
     CONTENT_NOT_AVAILABLE = "CONTENT_NOT_AVAILABLE"
 
     # --- задания ---
@@ -158,6 +161,9 @@ class ErrorCode(StrEnum):
     CAD_ENGINE_UNAVAILABLE = "CAD_ENGINE_UNAVAILABLE"
     CAD_RESULT_NOT_READY = "CAD_RESULT_NOT_READY"
     CAD_REMARKS_BINDING_MISMATCH = "CAD_REMARKS_BINDING_MISMATCH"
+    # Переписка по замечанию (ADR-0066): действие не подходит к состоянию, исполнитель не годится.
+    CAD_REMARK_TRANSITION_INVALID = "CAD_REMARK_TRANSITION_INVALID"
+    CAD_REMARK_ASSIGNEE_INVALID = "CAD_REMARK_ASSIGNEE_INVALID"
     # У выбранной страницы нет действующей калибровки листа (ADR-0018, ADR-0036 п. 4).
     CAD_CALIBRATION_REQUIRED = "CAD_CALIBRATION_REQUIRED"
     # Лист без калибровки, масштаб по размерным цепочкам движок не подтвердил (ADR-0045).
@@ -181,6 +187,7 @@ class ErrorCode(StrEnum):
     CAD_RECOMPUTE_SAME_PARAMS = "CAD_RECOMPUTE_SAME_PARAMS"
     # Конструкции кладки и монолита (ADR-0038): результата ещё нет / расчёт этого вида идёт.
     CAD_WALLS_NOT_READY = "CAD_WALLS_NOT_READY"
+    CAD_WALLS_CHANGED = "CAD_WALLS_CHANGED"
     CAD_WALLS_BUSY = "CAD_WALLS_BUSY"
     # Автоматическая разметка зон: на листе уже есть зоны / разметка этого вида уже идёт.
     CAD_ZONES_NOT_EMPTY = "CAD_ZONES_NOT_EMPTY"
@@ -201,6 +208,9 @@ class ErrorCode(StrEnum):
     # Шаблоны отделки помещений (ADR-0042): название занято / тип помещения уже у другого шаблона.
     CAD_FINISH_TEMPLATE_NAME_TAKEN = "CAD_FINISH_TEMPLATE_NAME_TAKEN"
     CAD_FINISH_ROOM_TYPE_TAKEN = "CAD_FINISH_ROOM_TYPE_TAKEN"
+    CAD_ROOF_TEMPLATE_NAME_TAKEN = "CAD_ROOF_TEMPLATE_NAME_TAKEN"
+    # Кровля: решение по ведомости, посчитанной по прежнему расчёту листа (ADR-0064).
+    CAD_ROOF_OUTDATED = "CAD_ROOF_OUTDATED"
     # Профиль оформления проектировщика (ADR-0049): запись поверх устаревшей версии.
     CAD_STYLE_PROFILE_VERSION_CONFLICT = "CAD_STYLE_PROFILE_VERSION_CONFLICT"
     # Принятие предпросмотра, у которого нет профиля: задание не выполнено или подпись не снята.
@@ -302,6 +312,7 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.DOC_QUESTIONS_SEARCH_FAILED: "Найти ответы на вопросы к документации не удалось",
     ErrorCode.SHEET_REGISTER_EXTRACT_FAILED: "Разобрать ведомости листов не удалось",
     ErrorCode.PLAN_ALIGN_FAILED: "Совместить планы с уровнями не удалось",
+    ErrorCode.PROJECT_VOLUMES_FAILED: "Посчитать объёмы проекта не удалось",
     ErrorCode.SCALE_GEOMETRY_REQUIRED: "Масштаб нельзя задать до извлечения геометрии страницы",
     ErrorCode.SCALE_SEGMENT_TOO_SHORT: "Отрезок калибровки слишком короткий",
     ErrorCode.SHEET_PASSPORT_EXTRACT_FAILED: "Разобрать паспорта листов не удалось",
@@ -352,6 +363,7 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.GEOMETRY_INVALID: "Контур не годится для площади",
     ErrorCode.STORAGE_UNAVAILABLE: "Хранилище файлов недоступно",
     ErrorCode.DATABASE_UNAVAILABLE: "База данных недоступна",
+    ErrorCode.DATABASE_REJECTED: "Внутренняя ошибка портала: база отклонила запрос",
     ErrorCode.CONTENT_NOT_AVAILABLE: "Файл ревизии недоступен",
     ErrorCode.JOB_TRANSITION_INVALID: "Недопустимый переход состояния задания",
     ErrorCode.JOB_LEASE_LOST: "Исполнитель перестал отвечать, задание брошено",
@@ -364,6 +376,8 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.CAD_ENGINE_UNAVAILABLE: "Движок CAD не установлен или не прошёл проверку",
     ErrorCode.CAD_RESULT_NOT_READY: "Результат преобразования в CAD ещё не готов",
     ErrorCode.CAD_REMARKS_BINDING_MISMATCH: "Замечания относятся к другому результату CAD",
+    ErrorCode.CAD_REMARK_TRANSITION_INVALID: "Действие не подходит к состоянию замечания",
+    ErrorCode.CAD_REMARK_ASSIGNEE_INVALID: "Этого пользователя нельзя назначить исполнителем",
     ErrorCode.CAD_CALIBRATION_REQUIRED: "Откалибруйте масштаб выбранных листов перед "
     "преобразованием в CAD",
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED: "Масштаб листа не подтверждён размерами чертежа — "
@@ -388,6 +402,9 @@ MESSAGES: dict[ErrorCode, str] = {
         "Пересчёт с теми же отметкой и высотой даст тот же результат"
     ),
     ErrorCode.CAD_WALLS_NOT_READY: "Конструкции вида ещё не посчитаны",
+    ErrorCode.CAD_WALLS_CHANGED: (
+        "Лист пересчитан, пока вы его смотрели: проверьте плиту на новом результате и примите её"
+    ),
     ErrorCode.CAD_WALLS_BUSY: "Расчёт конструкций этого вида уже идёт",
     ErrorCode.CAD_ZONES_NOT_EMPTY: (
         "На листе есть зоны, созданные или правленные человеком либо неизвестного происхождения: "
@@ -410,6 +427,8 @@ MESSAGES: dict[ErrorCode, str] = {
         "Предпросмотр профиля ещё не готов или не дал профиля: принимать нечего"
     ),
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: "Шаблон отделки с таким названием уже есть в проекте",
+    ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: "Состав кровли с таким названием уже есть в проекте",
+    ErrorCode.CAD_ROOF_OUTDATED: "Расчёт листа обновился: проверьте участки заново",
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: (
         "Тип помещения уже назначен другому шаблону отделки проекта"
     ),
@@ -526,6 +545,7 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.DOC_QUESTIONS_SEARCH_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SHEET_REGISTER_EXTRACT_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PLAN_ALIGN_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.PROJECT_VOLUMES_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SCALE_GEOMETRY_REQUIRED: status.HTTP_409_CONFLICT,
     ErrorCode.SCALE_SEGMENT_TOO_SHORT: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.MEASUREMENT_VERSION_CONFLICT: status.HTTP_409_CONFLICT,
@@ -559,6 +579,7 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.GEOMETRY_INVALID: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.STORAGE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.DATABASE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
+    ErrorCode.DATABASE_REJECTED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.CONTENT_NOT_AVAILABLE: status.HTTP_404_NOT_FOUND,
     ErrorCode.JOB_TRANSITION_INVALID: status.HTTP_409_CONFLICT,
     # Брошенное задание и исчерпанный срок — это состояние задания, а не ошибка
@@ -574,6 +595,8 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_ENGINE_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.CAD_RESULT_NOT_READY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_REMARKS_BINDING_MISMATCH: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ErrorCode.CAD_REMARK_TRANSITION_INVALID: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_REMARK_ASSIGNEE_INVALID: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_CALIBRATION_REQUIRED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_OPEN_REMARKS: status.HTTP_409_CONFLICT,
@@ -590,6 +613,7 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_FLOOR_HEIGHT_NOT_FOUND: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_RECOMPUTE_SAME_PARAMS: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_WALLS_NOT_READY: status.HTTP_404_NOT_FOUND,
+    ErrorCode.CAD_WALLS_CHANGED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_WALLS_BUSY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ZONES_NOT_EMPTY: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ZONES_BUSY: status.HTTP_409_CONFLICT,
@@ -604,6 +628,8 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.CAD_VOR_PARSE_FAILED: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_ROOF_OUTDATED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PROFILE_VERSION_CONFLICT: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PREVIEW_NOT_READY: status.HTTP_409_CONFLICT,
     ErrorCode.JOB_NOT_RETRYABLE: status.HTTP_409_CONFLICT,

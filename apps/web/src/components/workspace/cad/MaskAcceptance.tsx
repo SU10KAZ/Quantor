@@ -8,7 +8,11 @@ import { reviewSteps, reviewState } from '@/lib/cad/manual-mask-review';
 import { FrameReview } from './FrameReview';
 import type { IWorkspaceCadMonolith } from './types';
 
-type Props = IWorkspaceCadMonolith & { review: NonNullable<IWorkspaceCadMonolith['review']> };
+type Props = IWorkspaceCadMonolith & {
+  review: NonNullable<IWorkspaceCadMonolith['review']>;
+  /** Роль без права на запись листает замечания и слои, но не решает по листу. */
+  canEdit?: boolean;
+};
 
 /** Указатель отмечает только переход к месту на PDF, не решение инженера. */
 export function MaskAcceptance({
@@ -22,9 +26,11 @@ export function MaskAcceptance({
   visible,
   onVisibleChange,
   onSetStatus,
+  onClearMarks,
   focusId,
   sourcePreview,
   layerCounts,
+  canEdit = true,
 }: Props) {
   const { step, next, show, comparison } = review;
   const current = step === null ? undefined : reviewSteps[step];
@@ -35,6 +41,7 @@ export function MaskAcceptance({
   const ready = step === reviewSteps.length;
   const draft = review.drawing || !!review.draft;
   const frames = sheet.review_frames ?? [];
+  const marks = sheet.marks ?? [];
   const open = frames.flatMap((frame, i) => (frame.resolved ? [] : [i]));
   const selected = review.selectedFrame ?? -1;
   const at = open.indexOf(selected);
@@ -58,10 +65,35 @@ export function MaskAcceptance({
           Принято в томе: {review.accepted} из {review.total}
         </span>
       </div>
+      {marks.length > 0 && onClearMarks && (
+        <div
+          role="group"
+          aria-label="Отметки на листе без масок"
+          className="grid min-w-0 gap-2 rounded border border-border bg-surface p-3"
+        >
+          <strong className="text-warning">Отметки на листе без масок · {marks.length}</strong>
+          <ul className="grid gap-1 [overflow-wrap:anywhere]">
+            {marks.map((mark, i) => (
+              <li key={i}>{mark}</li>
+            ))}
+          </ul>
+          <p>
+            Если новое построение не сочтёт этот лист планом, оно остановится, чтобы отметки не
+            пропали. Перенесите нужное и снимите их: замечания удалятся, рамки закроются.
+          </p>
+          {canEdit && (
+            <Button disabled={busy || draft} onClick={onClearMarks}>
+              Снять отметки
+            </Button>
+          )}
+        </div>
+      )}
       {status === 'approved' ? (
-        <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>
-          Вернуть на проверку
-        </Button>
+        canEdit && (
+          <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>
+            Вернуть на проверку
+          </Button>
+        )
       ) : status === 'blocked' ? (
         <p>Нет готовой маски для приёмки. Проверьте исходный PDF.</p>
       ) : (
@@ -73,7 +105,7 @@ export function MaskAcceptance({
               </strong>
               <Button onClick={review.cancelFrame}>Отмена · Esc</Button>
             </div>
-          ) : !review.draft ? (
+          ) : canEdit && !review.draft ? (
             <Button
               disabled={busy || (!review.snapshotId && !!masksError)}
               onClick={review.startFrame}
@@ -145,7 +177,11 @@ export function MaskAcceptance({
                 </div>
               )}
             {comparison && !draft && at >= 0 && (
-              <FrameReview comparison={comparison} number={selected + 1} />
+              <FrameReview
+                // Повторная обводка - запись: без права остаётся только сравнение.
+                comparison={canEdit ? comparison : { ...comparison, launch: undefined }}
+                number={selected + 1}
+              />
             )}
             {step === null ? (
               <>
@@ -216,11 +252,33 @@ export function MaskAcceptance({
                     )}
                   </>
                 ) : (
-                  <p>
-                    Сверьте лист целиком.{' '}
-                    {open.length > 0 && 'Приёмка закроет все комментарии к листу.'} Приёмка обводки
-                    не утверждает пробную 3D-модель и объёмы.
-                  </p>
+                  <>
+                    <p>
+                      Сверьте лист целиком. Приёмка обводки не утверждает пробную 3D-модель и
+                      объёмы.
+                    </p>
+                    {open.length > 0 && (
+                      <div role="group" aria-label="Приёмка закроет" className="grid min-w-0 gap-1">
+                        <strong className="text-warning">
+                          Приёмка закроет открытые комментарии · {open.length}
+                        </strong>
+                        <ul className="grid max-h-40 gap-1 overflow-auto overscroll-contain">
+                          {open.map((index) => (
+                            <li key={index}>
+                              <button
+                                type="button"
+                                disabled={!canNavigate}
+                                onClick={() => locate(index)}
+                                className="w-full rounded px-1 text-left [overflow-wrap:anywhere] hover:bg-surface-muted max-md:min-h-[44px]"
+                              >
+                                №{index + 1} · {frames[index]?.comment}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </>
                 )}
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -246,6 +304,8 @@ export function MaskAcceptance({
                   <Button disabled={busy || draft} onClick={() => show(step)}>
                     Вернуться к сверке слоя
                   </Button>
+                ) : ready && !canEdit ? (
+                  <p className="text-muted">Решение по листу принимает инженер с правом правки.</p>
                 ) : (
                   <Button
                     variant="primary"

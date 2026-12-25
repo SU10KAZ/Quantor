@@ -1,13 +1,15 @@
 import type { CadConstructionMaterialRead } from '@quantor/api-client';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { construction } from '@/lib/cad/constructions-fixtures';
+import { useWorkspaceStore } from '@/store/workspace';
 
-import { ConstructionPopover } from './ConstructionPopover';
-import type { IWorkspaceCadConstructionPopover } from './types';
+import { ConstructionCard } from './ConstructionCard';
+import type { IWorkspaceCadConstructionCard } from './types';
 
-const mount = (patch: Partial<IWorkspaceCadConstructionPopover> = {}) => {
+/** Форма параметров есть только в «Правке»: её тесты идут в этом режиме. */
+const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}, editing = true) => {
   const handlers = {
     onClose: vi.fn(),
     onSave: vi.fn(),
@@ -15,11 +17,11 @@ const mount = (patch: Partial<IWorkspaceCadConstructionPopover> = {}) => {
     onAccept: vi.fn(),
   };
   render(
-    <ConstructionPopover
+    <ConstructionCard
+      editing={editing}
       construction={construction({ id: 'a' })}
       doors={2}
       groupCount={3}
-      anchor={{ x: 100, y: 100 }}
       saving={false}
       error={null}
       {...handlers}
@@ -29,12 +31,12 @@ const mount = (patch: Partial<IWorkspaceCadConstructionPopover> = {}) => {
   return handlers;
 };
 
-const dialog = () => screen.getByRole('dialog');
+const card = () => screen.getByTestId('construction-card');
 
-describe('ConstructionPopover: содержимое', () => {
+describe('ConstructionCard: содержимое', () => {
   it('заголовок - вид и толщина; бейдж «Принято»', () => {
     mount({ construction: construction({ id: 'a', accepted: true }) });
-    expect(dialog()).toHaveAccessibleName('Конструкция: Кладка, 120 мм');
+    expect(card()).toHaveAccessibleName('Конструкция: Кладка, 120 мм');
     expect(screen.getByRole('heading', { name: 'Кладка, 120 мм' })).toBeInTheDocument();
     expect(screen.getByText('Принято')).toBeInTheDocument();
   });
@@ -121,7 +123,7 @@ describe('ConstructionPopover: содержимое', () => {
   });
 });
 
-describe('ConstructionPopover: материал и каркасная перегородка', () => {
+describe('ConstructionCard: материал и каркасная перегородка', () => {
   const documentMaterial: CadConstructionMaterialRead = {
     value: 'aerated_concrete',
     source: 'document',
@@ -172,41 +174,105 @@ describe('ConstructionPopover: материал и каркасная перег
   });
 });
 
-describe('ConstructionPopover: закрытие', () => {
-  it('Esc, крестик и щелчок вне закрывают; щелчок внутри - нет', () => {
+describe('ConstructionCard: закрытие', () => {
+  it('Esc и крестик закрывают; щелчок по чертежу или панели сам по себе - нет', () => {
     const { onClose } = mount();
-    fireEvent.pointerDown(dialog());
+    fireEvent.pointerDown(document.body);
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть карточку' }));
     expect(onClose).toHaveBeenCalledTimes(2);
-    fireEvent.pointerDown(document.body);
-    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it('Esc в поле ввода карточку не закрывает: черновик не теряется', () => {
+    const { onClose } = mount();
+    fireEvent.keyDown(screen.getByLabelText('Примечание', { selector: 'input' }), {
+      key: 'Escape',
+    });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
-describe('ConstructionPopover: положение', () => {
-  afterEach(() => vi.restoreAllMocks());
+describe('ConstructionCard: чужой Esc и черновик', () => {
+  afterEach(() => useWorkspaceStore.setState({ tool: 'pointer' }));
 
-  it('у правого края окна переворачивается влево от точки клика', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      width: 340,
-      height: 400,
-    } as DOMRect);
-    mount({ anchor: { x: window.innerWidth - 20, y: 50 } });
-    expect(dialog().style.left).toBe(`${window.innerWidth - 20 - 12 - 340}px`);
-    expect(dialog().style.top).toBe('62px');
+  it('Esc при калибровке отменяет её точки, а не выбор', () => {
+    useWorkspaceStore.setState({ tool: 'scale' });
+    const { onClose } = mount();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('карточка прокручивается внутри и не растягивает окно', () => {
+  it('холст занят рамкой: карточка скрыта, Esc не берёт, черновик цел', () => {
+    const handlers = { onClose: vi.fn(), onSave: vi.fn(), onBulk: vi.fn(), onAccept: vi.fn() };
+    const card = (suspended: boolean) => (
+      <ConstructionCard
+        editing
+        construction={construction({ id: 'a' })}
+        doors={0}
+        groupCount={1}
+        saving={false}
+        error={null}
+        suspended={suspended}
+        {...handlers}
+      />
+    );
+    const { rerender } = render(card(false));
+    const note = screen.getByLabelText('Примечание', { selector: 'input' });
+    fireEvent.change(note, { target: { value: 'черновик' } });
+    rerender(card(true));
+    expect(screen.getByTestId('construction-card')).not.toBeVisible();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    rerender(card(false));
+    expect(note).toHaveValue('черновик');
+  });
+
+  it('отказ сохранения показан в форме, а не над ней', () => {
+    mount({ error: 'Отказ' });
+    expect(screen.getByRole('alert').closest('details')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(screen.getByRole('alert').closest('details')).not.toBeNull();
+  });
+});
+
+describe('ConstructionCard: порядок', () => {
+  it('объём и площадь - сразу под названием; неизвестное названо словами', () => {
     mount();
-    expect(dialog().className).toContain('max-h-[70dvh]');
-    expect(dialog().className).toContain('overscroll-contain');
+    expect(screen.getByTestId('construction-headline')).toHaveTextContent('1,62 м³ · 13,5 м²');
+    cleanup();
+    const base = construction({ id: 'x' });
+    mount({
+      construction: construction({
+        id: 'a',
+        computed: { ...base.computed, volume_m3: null, wall_area_m2: null },
+      }),
+    });
+    expect(screen.getByTestId('construction-headline')).toHaveTextContent(
+      'Объём не определён · площадь не определена',
+    );
+  });
+
+  it('«Принять» стоит до параметров, параметры свёрнуты', () => {
+    mount();
+    const accept = screen.getByRole('button', { name: 'Принять' });
+    const details = screen.getByText('Параметры').closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(accept.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('клавиши полей не доходят до горячих клавиш просмотрщика', () => {
+    const onKey = vi.fn();
+    document.body.addEventListener('keydown', onKey);
+    mount();
+    fireEvent.keyDown(screen.getByLabelText('Примечание', { selector: 'input' }), { key: ' ' });
+    document.body.removeEventListener('keydown', onKey);
+    expect(onKey).not.toHaveBeenCalled();
   });
 });
 
-describe('ConstructionPopover: форма', () => {
+describe('ConstructionCard: форма', () => {
   it('«Сохранить» отдаёт заполненные поля', () => {
     const { onSave } = mount();
     fireEvent.change(screen.getByLabelText('Материал'), { target: { value: 'aerated_concrete' } });
@@ -272,7 +338,7 @@ describe('ConstructionPopover: форма', () => {
   });
 });
 
-describe('ConstructionPopover: плита перекрытия', () => {
+describe('ConstructionCard: плита перекрытия', () => {
   const base = construction({ id: 'x' });
   const slab = (patch: Partial<ReturnType<typeof construction>> = {}) =>
     construction({
@@ -293,7 +359,7 @@ describe('ConstructionPopover: плита перекрытия', () => {
 
   it('заголовок «Плита перекрытия»; площадь нетто, толщина, объём; без длины, высоты и стены', () => {
     mount({ construction: slab(), groupCount: 1 });
-    expect(dialog()).toHaveAccessibleName('Конструкция: Плита перекрытия');
+    expect(card()).toHaveAccessibleName('Конструкция: Плита перекрытия');
     expect(screen.getByRole('heading', { name: 'Плита перекрытия' })).toBeInTheDocument();
     expect(screen.getByText('Площадь (нетто)').nextSibling).toHaveTextContent('52,5 м²');
     expect(screen.getByText('Толщина').nextSibling).toHaveTextContent('200 мм');
@@ -336,5 +402,66 @@ describe('ConstructionPopover: плита перекрытия', () => {
     expect(screen.getAllByText('Толщина плиты не задана').length).toBeGreaterThan(0);
     expect(screen.getByText('Толщина').nextSibling).toHaveTextContent('не определено');
     expect(screen.getByText('Объём').nextSibling).toHaveTextContent('не определено');
+  });
+});
+
+describe('ConstructionCard: закрытие крестиком', () => {
+  const panel = (detail: number) => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <ConstructionCard
+          editing
+          construction={construction({ id: 'a' })}
+          doors={0}
+          groupCount={1}
+          saving={false}
+          error={null}
+          onClose={onClose}
+          onSave={vi.fn()}
+          onBulk={vi.fn()}
+          onAccept={vi.fn()}
+        />
+        <button type="button" role="tab" aria-selected="false">
+          Слои
+        </button>
+        <button type="button" role="tab" aria-selected="true">
+          Конструкции
+        </button>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть карточку' }), { detail });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  };
+
+  it('с клавиатуры фокус переходит на открытый раздел панели', () => {
+    panel(0);
+    expect(screen.getByRole('tab', { name: 'Конструкции' })).toHaveFocus();
+  });
+
+  it('мышью фокус не трогаем: пробел остаётся панорамой', () => {
+    panel(1);
+    expect(screen.getByRole('tab', { name: 'Конструкции' })).not.toHaveFocus();
+  });
+});
+
+describe('ConstructionCard: роль без права на правку', () => {
+  it('«Принять» и «Снять принятие» нет, значок «Принято» виден', () => {
+    render(
+      <ConstructionCard
+        canEdit={false}
+        construction={construction({ id: 'a', accepted: true })}
+        doors={2}
+        groupCount={3}
+        saving={false}
+        error={null}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onBulk={vi.fn()}
+        onAccept={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Принят|принятие/ })).toBeNull();
+    expect(screen.getByText('Принято')).toBeInTheDocument();
   });
 });

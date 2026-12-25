@@ -9,7 +9,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import (
@@ -52,8 +52,8 @@ from app.services import cad as cad_service
 from app.services import cad_pins
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
-    RECOMPUTED_NOTE_PREFIXES,
     SheetRegionContext,
+    is_recomputed_note,
     load_revision_region_contexts,
     normalize_point_from_mediabox,
 )
@@ -62,6 +62,7 @@ from app.storage.base import ObjectNotFoundError, ObjectStorage
 MONOLITH_PAGES_JSON: Final = "monolith_pages.json"
 RUNNER_NAME: Final = "run_monolith.py"
 RESULT_READY: Final = "monolith_ready"
+MASK_MODES: Final = ("auto_masks", "mask_snapshot")
 
 _PINS_SCHEMA: Final = "quantor.cad_engine.pins.v1"
 _SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
@@ -199,6 +200,19 @@ def load_params(settings: Settings) -> MonolithParams:
     )
 
 
+def current_generator_version(settings: Settings) -> str | None:
+    """Закреплённая версия для показа. Недоступный пин не мешает читать готовые маски."""
+    try:
+        return _load_monolith_pin(settings).generator_version
+    except DomainError:
+        return None
+
+
+def recorded_version(raw: object) -> str | None:
+    """Версия движка из документа или задания; посторонний текст версией не считается."""
+    return raw if isinstance(raw, str) and _VERSION_RE.match(raw) else None
+
+
 def idempotency_key(
     revision_id: uuid.UUID,
     *,
@@ -227,7 +241,7 @@ def normalized_pages(page_indexes: list[int] | None) -> list[int] | None:
 
 async def published_masks(session: AsyncSession, latest: Job | None) -> Job | None:
     """Во время повторного прохода и после ошибки открывается прежняя публикация."""
-    if latest is None or latest.payload.get("stage_mode") not in ("auto_masks", "mask_snapshot"):
+    if latest is None or latest.payload.get("stage_mode") not in MASK_MODES:
         return None
     if latest.status == JobStatus.SUCCEEDED:
         return latest
@@ -242,7 +256,7 @@ async def published_masks(session: AsyncSession, latest: Job | None) -> Job | No
             Job.workspace_id == latest.workspace_id,
             Job.project_id == latest.project_id,
             Job.payload["revision_id"].astext == latest.payload["revision_id"],
-            Job.payload["stage_mode"].astext == "auto_masks",
+            Job.payload["stage_mode"].astext.in_(MASK_MODES),
         )
     )
     return result.one_or_none()
@@ -275,6 +289,17 @@ def _row_versions(rows: list[CadMonolithSheet]) -> dict[str, str]:
     return {str(row.page_index): row.updated_at.isoformat() for row in rows}
 
 
+def edited_pages(published: Job, rows: Sequence[CadMonolithSheet]) -> set[int]:
+    """Листы, где после публикации меняли замечания, рамки или статус. Контуры здесь не правят."""
+    before = _int_pages(published.payload.get("edited_pages"))
+    return {
+        row.page_index
+        for row in rows
+        if row.page_index in before
+        or (published.finished_at and row.updated_at > published.finished_at)
+    }
+
+
 async def schedule(
     session: AsyncSession,
     *,
@@ -297,12 +322,13 @@ async def schedule(
         session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
     )
     published = await published_masks(session, current)
-    if (current and current.payload.get("stage_mode") == "mask_snapshot") or (
+    if previous_job_id and (not published or previous_job_id != published.id):
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Срез КР изменился. Обновите страницу")
+    # Поверх публикации, в том числе снимка, — только авторазбор всего тома (ADR-0059).
+    if (published is None and current and current.payload.get("stage_mode") == "mask_snapshot") or (
         published and (stage_mode != "auto_masks" or previous_job_id != published.id)
     ):
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите срез КР целиком в «Здании»")
-    if previous_job_id and (not published or previous_job_id != published.id):
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Срез КР изменился. Обновите страницу")
     auto_transition = stage_mode == "auto_masks" or (
         current and current.payload.get("stage_mode") == "auto_masks"
     )
@@ -322,32 +348,14 @@ async def schedule(
         if published:
             if not rows or any(row.mask_status == "approved" for row in rows):
                 raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте принятые листы КР")
-            edited = _int_pages(published.payload.get("edited_pages"))
-            edited.update(
-                row.page_index
-                for row in rows
-                if published.finished_at and row.updated_at > published.finished_at
-            )
             refresh = {
                 "previous_job_id": str(published.id),
                 "row_versions": _row_versions(rows),
-                "edited_pages": sorted(edited),
+                "edited_pages": sorted(edited_pages(published, rows)),
+                # Явный повтор обводит том заново: прежние контуры не защищаются и не переносятся.
+                "replace_masks": True,
+                "legacy_view_pages": [],
             }
-            # В ранних авторазборах все вертикали хранились единым классом.
-            # Для них сохраняем исходный порядок, идентификаторы и байты масок;
-            # новые признаки остаются в диагностике задания. SHA проверяется как обычно.
-            prior = cad_service.current_result(published)
-            if "legacy_view_pages" in prior:
-                legacy = _int_pages(prior["legacy_view_pages"])
-            elif any("vertical" in row.counts for row in rows) and not any(
-                row.counts.keys()
-                & {"column", "pillar", "wall", "core_candidate", "perimeter_review"}
-                for row in rows
-            ):
-                legacy = _int_pages(prior.get("model_pages"))
-            else:
-                legacy = set()
-            refresh["legacy_view_pages"] = sorted(legacy)
         elif rows:
             raise DomainError(
                 ErrorCode.CAD_RESULT_NOT_READY, "Авторазбор доступен для нового тома КР"
@@ -481,6 +489,7 @@ def _extract_axes_read(axes: MonolithAxesMeta | None) -> CadMonolithAxesRead | N
         origin_x_axis=origin_x,
         origin_y_axis=origin_y,
         rotation_deg=axes.rotation_deg,
+        tilt_deg=axes.tilt_deg,
     )
 
 
@@ -502,7 +511,10 @@ def _region_grids(page: MonolithPageFile) -> list[CadMonolithRegionGridRead]:
                 if missing:
                     warnings.append("Без подтверждения линией: " + ", ".join(sorted(missing)))
                 axes = CadMonolithAxesRead(
-                    x_pt=grid.x_pt, y_pt=grid.y_pt, rotation_deg=grid.rotation_deg
+                    x_pt=grid.x_pt,
+                    y_pt=grid.y_pt,
+                    rotation_deg=grid.rotation_deg,
+                    tilt_deg=grid.tilt_deg,
                 )
             result.append(
                 CadMonolithRegionGridRead(
@@ -561,6 +573,7 @@ class MaskProtection:
     previous_openings: dict[str, str] = field(default_factory=dict)
     plan_reviews: dict[str, str] = field(default_factory=dict)
     previous_plan_reviews: dict[str, str] = field(default_factory=dict)
+    dropped: set[int] = field(default_factory=set)
 
 
 def _previous_layout(
@@ -595,6 +608,90 @@ def _previous_layout(
     return original.model_dump_json().encode()
 
 
+def _has_outlines(row: CadMonolithSheet) -> bool:
+    """Есть построенные контуры, а не одни знаки проёмов и зоны лестниц для проверки."""
+    counts = {k: n for k, n in row.counts.items() if k not in ("stair_review", "shaft_review")}
+    return bool(row.polygons_storage_key) and (any(counts.values()) or bool(row.areas_m2))
+
+
+_MARK_STATUSES: Final = {"ready": "Маска готова", "approved": "Принято"}
+
+
+def _human_notes(result: Mapping[str, object], row: CadMonolithSheet) -> list[str]:
+    """Заметки листа, кроме пометок сборки: пересчитываемых и записанных при публикации.
+
+    У публикаций без `auto_notes` пометки сборки от слов человека не отличить: остаются все.
+    """
+    stored = result.get("auto_notes")
+    auto = stored.get(str(row.page_index)) if isinstance(stored, dict) else None
+    known = auto if isinstance(auto, list) else []
+    return [v for v in row.qa_notes if v not in known and not is_recomputed_note(v)]
+
+
+def _marks(result: Mapping[str, object], row: CadMonolithSheet, edited: set[int]) -> list[str]:
+    """Неснятые отметки человека на листе без контуров.
+
+    Важно нынешнее содержимое листа, а не факт правки: убрал человек своё — держать нечего.
+    """
+    if _has_outlines(row):
+        return []
+    touched = row.page_index in edited
+    marks = _human_notes(result, row) if touched else []
+    for i, frame in enumerate(row.review_frames or [], 1):
+        if not frame.get("resolved"):
+            marks.append(f"Рамка №{i}: {frame.get('comment') or 'без текста'}")
+    if touched and row.mask_status in _MARK_STATUSES:
+        marks.append(f"Статус «{_MARK_STATUSES[row.mask_status]}»")
+    return marks
+
+
+def _check_replacement(
+    job: Job,
+    result: Mapping[str, object],
+    revision: DocumentRevision,
+    document: MonolithPagesFile,
+    rows: list[CadMonolithSheet],
+    notes: dict[int, list[str]],
+) -> MaskProtection:
+    """Замена комплекта по правилам ADR-0059: тот же PDF и маски на каждом прежнем листе.
+
+    Лист без контуров, который новый движок планом не считает, из реестра уходит. Если на нём
+    есть неснятая отметка человека, действует прежний комплект: молча терять её нельзя.
+    """
+    if result.get("input_sha256") != revision.source_sha256 or result.get("processed_pages") != [
+        row.page_index for row in rows
+    ]:
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Листы не совпадают со срезом КР")
+    found = {p.page for p in document.pages}
+    built = {p.page for p in document.pages if any(el.polygons_pt for el in p.elements)}
+    outlined = {row.page_index for row in rows if _has_outlines(row)}
+    edited = _int_pages(job.payload.get("edited_pages"))
+    marked = {row.page_index for row in rows if _marks(result, row, edited)}
+    gone = {row.page_index for row in rows} - found
+    for title, missing, advice in (
+        ("Нет новых масок на страницах", outlined - built, ""),
+        (
+            "Не найдены прежние листы с замечаниями на страницах",
+            gone & marked,
+            ". Откройте лист, нажмите «Снять отметки» и постройте маски тома заново",
+        ),
+    ):
+        if missing:
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY,
+                f"{title} {', '.join(map(str, sorted(missing)))}. "
+                f"Сохранён прежний комплект{advice}",
+            )
+    for row in rows:
+        n = row.page_index
+        if n in outlined or n in edited:
+            kept = _human_notes(result, row)
+            notes[n] = list(dict.fromkeys([*kept, *notes.get(n, [])]))
+        else:
+            notes.setdefault(n, [])
+    return MaskProtection({}, edited, dropped=gone)
+
+
 async def check_auto_publication(
     session: AsyncSession,
     job: Job,
@@ -625,6 +722,9 @@ async def check_auto_publication(
     if not previous or not previous.finished_at:
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Нет предыдущего авторазбора")
     result = cad_service.current_result(previous)
+    if job.payload.get("replace_masks") is True:
+        return _check_replacement(job, result, revision, document, rows, notes)
+    # Побайтовая защита — для повторов, поставленных до разрешения заменять контуры.
     protected = _int_pages(result.get("model_pages"))
     hashes = result.get("polygons_sha256")
     bindings = result.get("binding_sha256", {})
@@ -656,7 +756,7 @@ async def check_auto_publication(
     for row in rows:
         n = row.page_index
         if n in protected or n in edited:
-            kept = [v for v in row.qa_notes if not v.startswith(RECOMPUTED_NOTE_PREFIXES)]
+            kept = [v for v in row.qa_notes if not is_recomputed_note(v)]
             notes[n] = list(dict.fromkeys([*kept, *notes.get(n, [])]))
         elif n not in notes:
             notes[n] = []
@@ -1079,6 +1179,13 @@ async def publish_pages(
 
         now = datetime.now(UTC)
         async with session.begin_nested():
+            if protected_masks and protected_masks.dropped:
+                await session.execute(
+                    delete(CadMonolithSheet).where(
+                        CadMonolithSheet.revision_id == revision_id,
+                        CadMonolithSheet.page_index.in_(protected_masks.dropped),
+                    )
+                )
             for item in prepared:
                 storage_key = stored_keys.get(item.page_index)
                 page_force_review = bool(
@@ -1268,6 +1375,7 @@ def sheet_to_read(
     scale_confirmed: bool = False,
     has_plan_region: bool = False,
     ai_reviewed: bool = False,
+    marks: Sequence[str] = (),
 ) -> CadMonolithSheetRead:
     """Преобразовать ORM-запись листа монолита в контракт ответа."""
     return CadMonolithSheetRead(
@@ -1290,6 +1398,7 @@ def sheet_to_read(
         ai_reviewed=ai_reviewed,
         qa_notes=list(row.qa_notes),
         review_frames=[CadMonolithFrameRead.model_validate(f) for f in row.review_frames or []],
+        marks=list(marks),
         updated_at=row.updated_at,
     )
 
@@ -1419,9 +1528,12 @@ async def list_revision_sheets(
     )
     monolith_jobs = list((await session.scalars(jobs_stmt)).all())
     latest = monolith_jobs[0] if monolith_jobs else None
-    snapshot = latest is not None and latest.payload.get("stage_mode") == "mask_snapshot"
-    auto = latest is not None and latest.payload.get("stage_mode") == "auto_masks"
     published = await published_masks(session, latest)
+    # Во время пересчёта и после его ошибки листы описывает действующая публикация.
+    shown_job = published or latest
+    shown_mode = shown_job.payload.get("stage_mode") if shown_job is not None else None
+    snapshot = shown_mode == "mask_snapshot"
+    auto = shown_mode == "auto_masks"
     if published is not None:
         plan_region_pages = (
             {r.page_index for r in rows}
@@ -1591,7 +1703,9 @@ async def list_revision_sheets(
                 stage=2,
                 key="template_run",
                 title="Маски по видам" if snapshot or auto else "Шаблон монолита (ИИ) и прогон",
-                status="ready" if snapshot and masked_pages == total_target else stage2_status,
+                status="ready"
+                if snapshot and not running_modes and masked_pages == total_target
+                else stage2_status,
                 done=masked_pages,
                 total=total_target,
                 detail=f"Листов с масками: {masked_pages}" if snapshot else stage2_detail,
@@ -1628,6 +1742,9 @@ async def list_revision_sheets(
         ],
     )
 
+    edited = edited_pages(published, rows) if published else set()
+    publication = cad_service.current_result(published) if published else {}
+    marks = {row.page_index: _marks(publication, row, edited) for row in rows if published}
     return CadMonolithRevisionRead(
         revision_id=revision_id,
         total_sheets=len(rows),
@@ -1643,6 +1760,7 @@ async def list_revision_sheets(
                 scale_confirmed=row.page_index in scaled_pages_set,
                 has_plan_region=row.page_index in plan_region_pages,
                 ai_reviewed=row.page_index in ai_reviewed_pages_set,
+                marks=marks.get(row.page_index, []),
             )
             for row in rows
         ],
@@ -1650,6 +1768,16 @@ async def list_revision_sheets(
         published_job_id=published.id if published else None,
         active_profile=active_profile,
         pipeline_stages=pipeline_stages,
+        published_stage_mode=str(shown_mode) if published else None,
+        # Том с перенесёнными без пересчёта листами одной версией не описывается.
+        generator_version=recorded_version(published.payload.get("generator_version"))
+        if published and not _int_pages(publication.get("legacy_view_pages"))
+        else None,
+        masks_built_at=published.finished_at if published else None,
+        edited_sheets=sum(
+            row.page_index in edited and (_has_outlines(row) or bool(marks.get(row.page_index)))
+            for row in rows
+        ),
     )
 
 
@@ -1763,6 +1891,31 @@ async def _read_sheet_depth_groups(
     if page is None:
         return [], None
     return _validated_depth_groups(page_index, rotation, page_size_pt, page)
+
+
+def _masks_origin(
+    publication: Job | None,
+    *,
+    sheet: CadMonolithSheet,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> tuple[str | None, datetime | None]:
+    """Версия и дата только той публикации, которая записала открытые контуры."""
+    if publication is None or sheet.polygons_storage_key != masks_storage_key(
+        workspace_id,
+        project_id,
+        sheet.revision_id,
+        publication.id,
+        publication.attempt,
+        sheet.page_index,
+    ):
+        return None, None
+    if sheet.page_index in _int_pages(
+        cad_service.current_result(publication).get("legacy_view_pages")
+    ):
+        # Контуры перенесены из прежней публикации без пересчёта: её версия здесь неизвестна.
+        return None, None
+    return recorded_version(publication.payload.get("generator_version")), publication.finished_at
 
 
 async def read_sheet_masks(
@@ -1896,6 +2049,9 @@ async def read_sheet_masks(
         rotation=payload.rotation,
         page_size_pt=payload.page_size_pt,
     )
+    generator_version, masks_built_at = _masks_origin(
+        publication, sheet=sheet, workspace_id=workspace_id, project_id=project_id
+    )
     return CadMonolithSheetMasksRead(
         revision_id=sheet.revision_id,
         page_index=sheet.page_index,
@@ -1914,6 +2070,8 @@ async def read_sheet_masks(
         axis_spans=review.axes,
         depth_groups=depth_groups,
         depth_conflict=depth_conflict,
+        generator_version=generator_version,
+        masks_built_at=masks_built_at,
     )
 
 
@@ -1944,13 +2102,25 @@ async def update_sheet(
         current = await latest_job(
             session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
         )
-        if current and current.payload.get("stage_mode") in ("mask_snapshot", "auto_masks"):
+        if current and current.payload.get("stage_mode") in MASK_MODES:
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите лист перед проверкой")
     if body.mask_status == "approved" and not _row_has_masks(sheet):
         raise DomainError(
             ErrorCode.VALIDATION_FAILED,
             "Нельзя принять маску листа без готовых полигонов или при ошибке распознавания",
         )
+    if body.clear_marks:
+        current = await latest_job(
+            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+        )
+        publication = await published_masks(session, current)
+        if publication is None or _has_outlines(sheet):
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY, "Отметки снимаются только с листа, где нет масок"
+            )
+        human = _human_notes(cad_service.current_result(publication), sheet)
+        sheet.qa_notes = [note for note in sheet.qa_notes if note not in human]
+        sheet.review_frames = [dict(f, resolved=True) for f in sheet.review_frames or []]
     if frame := body.add_frame:
         if not _row_has_masks(sheet) or sheet.mask_status == "approved":
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте маску для проверки")

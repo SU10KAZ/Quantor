@@ -502,7 +502,7 @@ def build_coverage(
     not_in_vor_keys: list[str] = []
     if has_vor:
         for construction in constructions:
-            thickness = construction.computed.thickness_mm
+            thickness = construction.computed.group_thickness_mm
             if construction.computed.status != "ok" or thickness is None:
                 continue
             # Действующий материал (ввод человека, иначе документ) — как в итогах листа.

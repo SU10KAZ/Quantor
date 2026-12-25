@@ -165,6 +165,8 @@
   --cad-construction-check: #c07a00;
   --cad-construction-slab: #5f7f8c;
   --cad-construction-not-in-vor: #c4182c;
+  /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+  --cad-pick: #f59e0b;
 
   /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
   --tender-sys-heating: #c0261f;
@@ -395,6 +397,8 @@
     --cad-construction-check: #d99a14;
     --cad-construction-slab: #7f9ca8;
     --cad-construction-not-in-vor: #ff6b7a;
+    /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+    --cad-pick: #fbbf24;
 
     /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
     --tender-sys-heating: #d53631;
@@ -554,6 +558,8 @@
   --cad-construction-check: #d99a14;
   --cad-construction-slab: #7f9ca8;
   --cad-construction-not-in-vor: #ff6b7a;
+  /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+  --cad-pick: #fbbf24;
 
   /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
   --tender-sys-heating: #d53631;
@@ -1042,6 +1048,16 @@
   .ctl,
   a[role='button'],
   [role='tab'] {
+    min-height: var(--tap-min, 44px);
+  }
+}
+
+/* То же для раскладки, которую держат в руках и шире 767px: телефон боком, планшет. */
+@media (max-width: 1023px) {
+  .touch-scope :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .touch-scope :is(button, .ctl, a[role='button'], [role='tab']) {
     min-height: var(--tap-min, 44px);
   }
 }

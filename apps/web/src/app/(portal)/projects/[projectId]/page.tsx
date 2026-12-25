@@ -9,6 +9,7 @@ import { DocumentPipelinePanel } from '@/components/projects/DocumentPipelinePan
 import { DocumentSections } from '@/components/projects/DocumentSections';
 import { ProjectBaseStatus } from '@/components/projects/ProjectBaseStatus';
 import { ProjectSteps } from '@/components/projects/ProjectSteps';
+import { ProjectVolumes } from '@/components/projects/ProjectVolumes';
 import { UploadFilesDialog } from '@/components/projects/UploadFilesDialog';
 import { TopBar } from '@/components/shell/TopBar';
 import {
@@ -25,6 +26,7 @@ import { CAD_FEATURE } from '@/lib/cad/access';
 import { cadActivityByDocument } from '@/lib/cad/document-activity';
 import { cadSummaryByDocument } from '@/lib/cad/document-progress';
 import { useCadQueue, useCadSummary } from '@/lib/cad/queue-queries';
+import { useCadProjectRemarks } from '@/lib/cad/remark-thread-queries';
 import { splitDocumentGroups, type DocumentScope } from '@/lib/documentSections';
 import { errorMessage, extractCode } from '@/lib/errors';
 import { projectStatus } from '@/lib/format';
@@ -107,6 +109,7 @@ const ProjectPage = ({ params }: IPageProps) => {
   const cadOn = features[CAD_FEATURE] === true;
   const cadQueue = useCadQueue(projectId, cadOn);
   const cadSummary = useCadSummary(projectId, cadOn);
+  const remarkCounts = useCadProjectRemarks(projectId, cadOn).data?.counts;
   const activityByDocument = useMemo(
     () => cadActivityByDocument(cadQueue.data?.items),
     [cadQueue.data?.items],
@@ -135,8 +138,10 @@ const ProjectPage = ({ params }: IPageProps) => {
     params.set('doc', documentId);
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
 
-    // Узкий экран: панель под списком, к ней нужно подвести. Широкий - она рядом.
-    if (!window.matchMedia('(min-width: 1024px)').matches) {
+    // Узкий экран: панель под списком. Широкий: рядом, но под объёмами - они могли её вытеснить.
+    const top = panelRef.current?.getBoundingClientRect().top ?? 0;
+    const wide = window.matchMedia('(min-width: 1024px)').matches;
+    if (!wide || top > window.innerHeight * 0.75) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       requestAnimationFrame(() =>
         panelRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }),
@@ -167,7 +172,11 @@ const ProjectPage = ({ params }: IPageProps) => {
       />
 
       {/* Разделы проекта - шагами по порядку, а не рядом кнопок в шапке. */}
-      <ProjectSteps projectId={projectId} current={['documents']} />
+      <ProjectSteps
+        projectId={projectId}
+        current={['documents']}
+        openRemarks={remarkCounts ? remarkCounts.open + remarkCounts.fixed : 0}
+      />
 
       <main className="min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)] md:py-[var(--s-7)] lg:min-h-0 lg:overflow-hidden">
         {/* Страница в высоту экрана от lg, каждая колонка листается сама.
@@ -315,40 +324,48 @@ const ProjectPage = ({ params }: IPageProps) => {
             </div>
           </section>
 
-          <div
-            ref={panelRef}
-            className="min-w-0 scroll-mt-[var(--s-6)] lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:[&>section]:flex-1"
-          >
-            <ProjectBaseStatus projectId={projectId} />
-            {selected ? (
-              <DocumentPipelinePanel
-                key={selected.id}
-                projectId={projectId}
-                document={selected}
-                revisions={revisions.byDocument.get(selected.id)?.items ?? null}
-                cadEnabled={cadOn}
-                importJob={project.data?.last_job ?? null}
-                onToggleCalc={canEdit ? handleToggleCalc : undefined}
-                toggling={togglingId === selected.id}
-              />
-            ) : (
-              <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">
-                <header className="flex shrink-0 flex-wrap items-center gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
-                  <h2 className="flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
-                    Обработка
-                  </h2>
-                </header>
-                <div className="px-[var(--s-6)] py-[var(--s-5)]">
-                  {documents.isPending ? (
-                    <Skeleton className="h-[96px] w-full" />
-                  ) : (
-                    <p className="text-sm text-muted">
-                      Выберите документ, чтобы увидеть обработку.
-                    </p>
-                  )}
-                </div>
-              </section>
+          <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:overscroll-contain">
+            {cadOn && (
+              <div className="mb-[var(--s-5)] shrink-0">
+                <ProjectVolumes projectId={projectId} />
+              </div>
             )}
+            {/* Обработке остаётся высота под объёмами, но не меньше рабочей: дальше листается колонка. */}
+            <div
+              ref={panelRef}
+              className="scroll-mt-[var(--s-6)] lg:flex lg:min-h-[420px] lg:flex-1 lg:shrink-0 lg:flex-col lg:[&>section]:min-h-0 lg:[&>section]:flex-1"
+            >
+              <ProjectBaseStatus projectId={projectId} />
+              {selected ? (
+                <DocumentPipelinePanel
+                  key={selected.id}
+                  projectId={projectId}
+                  document={selected}
+                  revisions={revisions.byDocument.get(selected.id)?.items ?? null}
+                  cadEnabled={cadOn}
+                  importJob={project.data?.last_job ?? null}
+                  onToggleCalc={canEdit ? handleToggleCalc : undefined}
+                  toggling={togglingId === selected.id}
+                />
+              ) : (
+                <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">
+                  <header className="flex shrink-0 flex-wrap items-center gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
+                    <h2 className="flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
+                      Обработка
+                    </h2>
+                  </header>
+                  <div className="px-[var(--s-6)] py-[var(--s-5)]">
+                    {documents.isPending ? (
+                      <Skeleton className="h-[96px] w-full" />
+                    ) : (
+                      <p className="text-sm text-muted">
+                        Выберите документ, чтобы увидеть обработку.
+                      </p>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
           </div>
         </div>
       </main>

@@ -295,6 +295,18 @@ describe('группы, двери и свод', () => {
     ).toEqual(['b']);
   });
 
+  it('монолит без номинала попадает в группу с шагом 10 мм, а не по своей толщине', () => {
+    const base = construction({ id: 'm', kind: 'monolith_column' });
+    const column = {
+      ...base,
+      computed: { ...base.computed, thickness_mm: 549, group_thickness_mm: 550 },
+    };
+    const material = column.material.value ?? null;
+    expect(groupIds([column], { kind: 'monolith_column', thickness_mm: 550, material })).toEqual([
+      'm',
+    ]);
+  });
+
   it('statusIds и двери конструкции', () => {
     expect(statusIds(all, 'thickness_check')).toEqual(['e']);
     const doors = [

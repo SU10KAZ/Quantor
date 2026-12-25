@@ -36,6 +36,7 @@ export type MonolithLayerKey =
   | 'shaft_review'
   | 'wall'
   | 'column'
+  | 'beam'
   | 'other'
   | 'zone'
   | 'capital'
@@ -110,6 +111,13 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
     swatch: '#dc2626',
   },
   {
+    key: 'beam',
+    label: 'Балки',
+    fill: 'rgba(77, 124, 15, 0.40)',
+    stroke: '#4d7c0f',
+    swatch: '#4d7c0f',
+  },
+  {
     key: 'zone',
     label: 'Зоны толщины',
     fill: 'rgba(8,145,178,0.28)',
@@ -182,6 +190,7 @@ export const DEFAULT_MONOLITH_VISIBLE_LAYERS: Readonly<Record<MonolithLayerKey, 
   shaft_review: true,
   wall: true,
   column: true,
+  beam: true,
   vertical: true,
   vertical_review: true,
   stair_review: true,
@@ -225,6 +234,7 @@ export const classifyMonolithLayer = (elementClass: string): MonolithLayerKey =>
     case 'zone':
     case 'unresolved_zone':
     case 'capital':
+    case 'beam':
     case 'depth_label':
       return normalized;
     case 'core_candidate':
@@ -334,6 +344,7 @@ const prepareLayers = (data: IMonolithPaintData): readonly IPreparedLayer[] => {
     shaft_review: [],
     wall: [],
     column: [],
+    beam: [],
     vertical: [],
     vertical_review: [],
     stair_review: [],
@@ -474,6 +485,47 @@ const finiteValues = (record: Readonly<Record<string, number>> | undefined): rea
   return Object.values(record).filter((value) => Number.isFinite(value));
 };
 
+const axisReach = (entries: readonly (readonly [string, number])[]): [number, number] => {
+  const values = entries.map(([, value]) => value);
+  return [Math.min(...values) - AXIS_EXTEND_PT, Math.max(...values) + AXIS_EXTEND_PT];
+};
+
+/** Пункты листа → оси сетки с наклоном tiltDeg, как `ray_grid.turn` в движке. */
+export const pageToTiltedPoint = (x: number, y: number, tiltDeg: number): [number, number] => {
+  if (!tiltDeg) return [x, y];
+  const angle = (tiltDeg * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [x * cos + y * sin, y * cos - x * sin];
+};
+
+/** Точка в осях наклонной сетки → пункты листа. */
+const tiltedToPagePoint = (x: number, y: number, tiltDeg: number): [number, number] =>
+  pageToTiltedPoint(x, y, -tiltDeg);
+
+/** Часть наклонного отрезка внутри рамки вида. */
+const clipSegment = (
+  [x0, y0, x1, y1]: readonly [number, number, number, number],
+  [left, top, right, bottom]: NormBounds,
+): [number, number, number, number] | null => {
+  let from = 0;
+  let to = 1;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  for (const [step, room] of [
+    [-dx, x0 - left],
+    [dx, right - x0],
+    [-dy, y0 - top],
+    [dy, bottom - y0],
+  ] as const) {
+    if (step === 0) {
+      if (room < 0) return null;
+    } else if (step < 0) from = Math.max(from, room / step);
+    else to = Math.min(to, room / step);
+  }
+  return from < to ? [x0 + from * dx, y0 + from * dy, x0 + to * dx, y0 + to * dy] : null;
+};
+
 const prepareGrid = (
   masks: CadMonolithSheetMasksRead,
   roi?: NormBounds,
@@ -494,6 +546,9 @@ const prepareGrid = (
 
   const axesRot = (((masks.axes.rotation_deg ?? 0) % 360) + 360) % 360;
   const isAxesRot90 = axesRot === 90 || axesRot === 270;
+
+  const tilt = masks.axes.tilt_deg ?? 0;
+  if (tilt && (xEntries.length === 0 || yEntries.length === 0)) return [];
 
   let wx0 = 0;
   let wy0 = 0;
@@ -546,11 +601,23 @@ const prepareGrid = (
     }
   }
 
+  if (tilt) {
+    // Границы листа в повёрнутых осях не действуют: линия идёт от крайней до крайней оси.
+    [wx0, wx1] = axisReach(xEntries);
+    [wy0, wy1] = axisReach(yEntries);
+  }
+
   const lines: IPreparedAxisLine[] = [];
   const pushSegment = (label: string, x0: number, y0: number, x1: number, y1: number): void => {
-    let [u0, v0] = normalizeMonolithPoint(x0, y0, pageWidth, pageHeight, masks.rotation);
-    let [u1, v1] = normalizeMonolithPoint(x1, y1, pageWidth, pageHeight, masks.rotation);
-    if (roi) {
+    const start = tiltedToPagePoint(x0, y0, tilt);
+    const end = tiltedToPagePoint(x1, y1, tilt);
+    let [u0, v0] = normalizeMonolithPoint(...start, pageWidth, pageHeight, masks.rotation);
+    let [u1, v1] = normalizeMonolithPoint(...end, pageWidth, pageHeight, masks.rotation);
+    if (roi && tilt) {
+      const clipped = clipSegment([u0, v0, u1, v1], roi);
+      if (!clipped) return;
+      [u0, v0, u1, v1] = clipped;
+    } else if (roi) {
       const [left, top, right, bottom] = roi;
       if (
         Math.max(u0, u1) < left ||
@@ -596,14 +663,31 @@ const prepareGrid = (
   return lines;
 };
 
+/**
+ * Сетки видов для показа. Единственный вид, чья сетка не имеет ни одной общей оси
+ * с подтверждённой сеткой листа, прочитан по схеме-ключу: берётся сетка листа.
+ */
+export const viewGrids = (
+  masks: CadMonolithSheetMasksRead,
+): NonNullable<CadMonolithSheetMasksRead['region_grids']> => {
+  const grids = masks.region_grids ?? [];
+  const sheet = masks.axes;
+  const view = grids.length === 1 ? grids[0]?.axes : null;
+  if (!sheet || !view || !masks.scale_confirmed) return grids;
+  const own = new Set([...Object.keys(sheet.x_pt ?? {}), ...Object.keys(sheet.y_pt ?? {})]);
+  const labels = [...Object.keys(view.x_pt ?? {}), ...Object.keys(view.y_pt ?? {})];
+  return own.size > 0 && !labels.some((label) => own.has(label)) ? [] : grids;
+};
+
 export const pdfAxisSpans = (masks: CadMonolithSheetMasksRead) => {
   // Выносы из исходного PDF уже в координатах видимой страницы. Они заменяют
   // короткую линию только в своём виде, не объединяя координаты корпусов.
   const spans = new Map<number, Map<string, IPreparedAxisLine>>();
-  if (!masks.region_grids?.length) return spans;
+  const grids = viewGrids(masks);
+  if (!grids.length) return spans;
   for (const { roi, label, start, end, paired } of masks.axis_spans ?? []) {
     const bounds = masks.plan_regions_norm?.[roi - 1];
-    if (!bounds || !masks.region_grids.some((g) => g.roi === roi && g.axes)) continue;
+    if (!bounds || !grids.some((g) => g.roi === roi && g.axes)) continue;
     const [left, top, right, bottom] = bounds;
     if (
       left === undefined ||
@@ -633,9 +717,10 @@ export const pdfAxisSpans = (masks: CadMonolithSheetMasksRead) => {
 export const monolithAxisLines = (
   masks: CadMonolithSheetMasksRead,
 ): readonly IPreparedAxisLine[] => {
-  if (!masks.region_grids?.length) return prepareGrid(masks);
+  const grids = viewGrids(masks);
+  if (!grids.length) return prepareGrid(masks);
   const spans = pdfAxisSpans(masks);
-  const local = masks.region_grids.flatMap(({ roi, axes }) => {
+  const local = grids.flatMap(({ roi, axes }) => {
     const bounds = masks.plan_regions_norm?.[roi - 1];
     if (!axes || !bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return [];
     const [left = 0, top = 0, right = 0, bottom = 0] = bounds;

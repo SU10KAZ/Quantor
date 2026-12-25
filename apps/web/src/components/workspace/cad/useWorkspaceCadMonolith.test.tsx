@@ -4,21 +4,61 @@ import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { cadMonolithSheetsKey } from '@/lib/cad/monolith-queries';
+import { MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 import { Camera } from '@/lib/viewer/camera';
 
 import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
 import { MaskAcceptance } from './MaskAcceptance';
 import { MaskFramePopover } from './MaskFramePopover';
+import type { IWorkspaceCadMonolith } from './types';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 
-const api = vi.hoisted(() => ({ sheets: vi.fn(), masks: vi.fn(), update: vi.fn() }));
+const api = vi.hoisted(() => ({
+  volumes: vi.fn(),
+  sheets: vi.fn(),
+  masks: vi.fn(),
+  update: vi.fn(),
+}));
 vi.mock('@quantor/api-client', () => ({
   readCadFrameReview: async () => ({ data: { status: 'idle', entries: [], holds: [] } }),
   readCadMonolithSheets: api.sheets,
   readCadMonolithSheetMasks: api.masks,
   updateCadMonolithSheet: api.update,
   createCadMonolithJob: vi.fn(),
+  listCadMonolithVolumes: api.volumes,
 }));
+
+it('необработанный том КР отличает от прочих документов по реестру томов', async () => {
+  api.sheets.mockResolvedValue({ data: { revision_id: 'r', sheets: [], latest_job: null } });
+  const open = () => {
+    const client = new QueryClient();
+    return renderHook(
+      () =>
+        useWorkspaceCadMonolith({
+          projectId: 'pr',
+          revisionId: 'r',
+          pageIndex: 0,
+          load: true,
+          onOpenPage: vi.fn(),
+          onFit: vi.fn(),
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    ).result;
+  };
+  api.volumes.mockResolvedValue({ data: [{ revision_id: 'r', suggested: true }] });
+  const kr = open();
+  await waitFor(() => expect(kr.current.volume).toEqual({ projectId: 'pr', revisionId: 'r' }));
+  expect(kr.current.side).toBeNull();
+  api.volumes.mockClear();
+  api.volumes.mockResolvedValue({ data: [{ revision_id: 'r', suggested: false }] });
+  const other = open();
+  await waitFor(() => expect(api.volumes).toHaveBeenCalled());
+  expect(other.current.volume).toBeNull();
+});
 
 it('сравнивает локальную кромку только в исходной рамке и снимает вариант при смене листа или вводе', async () => {
   const client = new QueryClient();
@@ -1112,4 +1152,181 @@ it('приближает марку со всеми отметками и ном
   expect(screen.getByText('Показать контур')).toBeEnabled();
   expect(screen.getByRole('link', { name: /Приёмка КР/ })).toBeVisible();
   expect(api.update).not.toHaveBeenCalled();
+});
+
+/** Кнопки, после которых сервер меняет лист: без права правки их быть не должно. */
+const WRITE =
+  /^(Отметить на PDF|Принять .+|Вернуть на проверку|На проверку|Доработать \(ИИ\)|Пересчитать|Запустить обводку замечаний листа)$/;
+const writeButtons = () =>
+  screen
+    .queryAllByRole('button')
+    .map((button) => button.textContent ?? '')
+    .filter((text) => WRITE.test(text));
+
+const flags = <T,>(value: T) =>
+  Object.fromEntries(MONOLITH_LAYERS.map(({ key }) => [key, value])) as Record<
+    (typeof MONOLITH_LAYERS)[number]['key'],
+    T
+  >;
+
+const rightsPanel = (
+  status: string,
+  step: number | null | 'без обхода',
+): IWorkspaceCadMonolith => ({
+  sheet: {
+    id: 's',
+    revision_id: 'r',
+    page_index: 1,
+    title: null,
+    sheet_kind: 'horizontal',
+    elevation_m: null,
+    building_keys: [],
+    extraction_mode: 'vector',
+    mask_status: status,
+    has_masks: true,
+    counts: { slab: 1 },
+    areas_m2: {},
+    qa_notes: [],
+    review_frames: [{ comment: 'Край', bbox_norm: [0, 0, 0.5, 0.5] }],
+    updated_at: 'v1',
+  },
+  visible: true,
+  onVisibleChange: vi.fn(),
+  layers: flags(true),
+  onToggleLayer: vi.fn(),
+  layerCounts: flags(1),
+  masks: {
+    revision_id: 'r',
+    page_index: 1,
+    elements: [{ id: 'p', element_class: 'slab', polygons_pt: [] }],
+  } as unknown as IWorkspaceCadMonolith['masks'],
+  masksLoading: false,
+  masksError: null,
+  updating: false,
+  updateError: null,
+  onSetStatus: vi.fn(),
+  onRefineWithAi: vi.fn(),
+  onRecomputeSheet: vi.fn(),
+  review:
+    step === 'без обхода'
+      ? undefined
+      : {
+          href: '/review',
+          accepted: 0,
+          total: 1,
+          step,
+          show: vi.fn(),
+          accept: vi.fn(),
+          drawing: false,
+          draft: null,
+          startFrame: vi.fn(),
+          cancelFrame: vi.fn(),
+          drawFrame: vi.fn(),
+          saveFrame: vi.fn(),
+          selectedFrame: 0,
+          comparison: {
+            mode: 'before',
+            pending: false,
+            local: false,
+            stopped: false,
+            launch: vi.fn(),
+            open: vi.fn(),
+            show: vi.fn(),
+          },
+          locateFrame: vi.fn(),
+          nextPage: vi.fn(),
+        },
+});
+
+const MARK = ['Отметить на PDF', 'Запустить обводку замечаний листа'];
+// Задание монолита не снимок: ИИ-доработка и пересчёт есть на листе в любом состоянии.
+const RERUN = ['Доработать (ИИ)', 'Пересчитать'];
+
+it.each([
+  ['обход не начат', 'needs_review', null, [...MARK, ...RERUN]],
+  ['решение по листу', 'needs_review', 4, [...MARK, 'Принять весь лист', ...RERUN]],
+  ['принятый лист', 'approved', null, ['Вернуть на проверку', ...RERUN]],
+  ['без обхода', 'ready', 'без обхода', ['Принять маску', 'На проверку', ...RERUN]],
+] as const)('кнопки записи КР только с правом правки: %s', (_, status, step, expected) => {
+  const props = rightsPanel(status, step);
+  const { unmount } = render(<CadMonolithPanel {...props} />);
+  expect(writeButtons()).toEqual(expected);
+  unmount();
+  render(<CadMonolithPanel {...props} canEdit={false} />);
+  expect(writeButtons()).toEqual([]);
+  expect(screen.queryByText('Решение по листу принимает инженер с правом правки.') !== null).toBe(
+    step === 4,
+  );
+});
+
+it('снимает отметки человека с листа без масок и не показывает кнопку, когда их нет', async () => {
+  const client = new QueryClient();
+  const sheet = {
+    id: 's',
+    revision_id: 'r',
+    page_index: 1,
+    mask_status: 'needs_review',
+    has_masks: false,
+    updated_at: 'v1',
+    qa_notes: ['Обработка целого листа', 'Это не план'],
+    counts: {},
+    review_frames: [],
+    marks: ['Это не план'],
+  };
+  const cleared = { ...sheet, updated_at: 'v2', qa_notes: ['Обработка целого листа'], marks: [] };
+  const report = (row: typeof sheet) => ({
+    data: {
+      revision_id: 'r',
+      sheets: [row],
+      published_job_id: 'p',
+      latest_job: {
+        stage_mode: 'auto_masks',
+        job_id: 'p',
+        status: 'succeeded',
+        page_indexes: null,
+      },
+    },
+  });
+  api.sheets.mockResolvedValue(report(sheet));
+  api.update.mockReset().mockImplementation(async () => {
+    api.sheets.mockResolvedValue(report(cleared));
+    return { data: cleared };
+  });
+  function Panel() {
+    const { side } = useWorkspaceCadMonolith({
+      projectId: 'p',
+      revisionId: 'r',
+      pageIndex: 0,
+      load: true,
+      onOpenPage: vi.fn(),
+      onFit: vi.fn(),
+    });
+    return side && <CadMonolithPanel {...side} launch={null} />;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Panel />
+    </QueryClientProvider>,
+  );
+  const group = await screen.findByRole('group', { name: 'Отметки на листе без масок' });
+  expect(group).toHaveTextContent('Это не план');
+  expect(group).not.toHaveTextContent('Обработка целого листа');
+  fireEvent.click(screen.getByRole('button', { name: 'Снять отметки' }));
+  await waitFor(() =>
+    expect(api.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: expect.objectContaining({ page_index: 1 }),
+        body: { mask_status: 'needs_review', expected_updated_at: 'v1', clear_marks: true },
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Снять отметки' })).toBeNull());
+});
+
+it('читатель видит отметки на листе без масок, но не кнопку снятия', () => {
+  const props = rightsPanel('needs_review', null);
+  const sheet = { ...props.sheet, marks: ['Это не план'] };
+  render(<CadMonolithPanel {...props} sheet={sheet} onClearMarks={vi.fn()} canEdit={false} />);
+  expect(screen.getByRole('group', { name: 'Отметки на листе без масок' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Снять отметки' })).toBeNull();
 });

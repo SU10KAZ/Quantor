@@ -1,6 +1,10 @@
 'use client';
 
-import type { CadMonolithFrame, CadMonolithSheetRead, CadZoneMaskRef } from '@quantor/api-client';
+import type {
+  CadMonolithSheetRead,
+  CadMonolithSheetUpdate,
+  CadZoneMaskRef,
+} from '@quantor/api-client';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
@@ -19,12 +23,13 @@ import {
   useCreateCadMonolithJob,
   useUpdateCadMonolithSheet,
 } from '@/lib/cad/monolith-queries';
+import { useMonolithVolumes } from '@/lib/cad/monolith-volumes';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { extractCode } from '@/lib/errors';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
 import type { ReviewPaintData } from './mask-comparison';
-import type { IFrameIssue, IWorkspaceCadMonolith } from './types';
+import type { IFrameIssue, IWorkspaceCadMonolith, IWorkspaceMonolithVolume } from './types';
 import { useFrameTrial } from './useFrameTrial';
 
 const isFrameConflict = (error: unknown) =>
@@ -52,6 +57,8 @@ export interface IWorkspaceCadMonolithState {
   };
   /** Данные компактного блока управления в боковой панели CAD; `null` — у листа нет записи монолита. */
   readonly side: IWorkspaceCadMonolith | null;
+  /** Том КР без масок на открытом листе; `null` — у листа есть `side` или том не КР. */
+  readonly volume: IWorkspaceMonolithVolume | null;
   /** Карта листов монолита ревизии по 0-based индексу страницы (`item.page_index - 1 -> item`). */
   readonly sheetsByPageIndex: ReadonlyMap<number, CadMonolithSheetRead>;
 }
@@ -61,7 +68,7 @@ export interface IWorkspaceCadMonolithState {
  *
  * Сопоставление страниц: в просмотрщике `sheet.page_index` 0-based, в `cad_monolith`
  * `page_index` 1-based (`sheet.page_index + 1`). Если по ревизии или текущему листу нет данных
- * монолита, возвращает `{ paintData: null, side: null }`.
+ * монолита, возвращает `{ paintData: null, side: null }` и том, если его можно построить.
  */
 export const useWorkspaceCadMonolith = ({
   projectId,
@@ -77,6 +84,8 @@ export const useWorkspaceCadMonolith = ({
   const [focus, setFocus] = useState<{
     version: string;
     id: string;
+    /** Выбран щелчком по плану или в 3D: остальные маски не прячутся. */
+    picked?: boolean;
     target?: MaskLink;
     sourceVersion?: string;
     depthIndex?: number;
@@ -114,6 +123,15 @@ export const useWorkspaceCadMonolith = ({
     () => (pageIndex !== null ? (sheetsByPageIndex.get(pageIndex) ?? null) : null),
     [sheetsByPageIndex, pageIndex],
   );
+
+  // У необработанного тома признак КР есть только в реестре томов проекта.
+  const known = Boolean(latestJob) || sheetsByPageIndex.size > 0;
+  const volumes = useMonolithVolumes(
+    projectId,
+    load && revisionId !== null && pageIndex !== null && sheetsQuery.isSuccess && !known,
+  );
+  const isKr =
+    known || !!volumes.data?.some((item) => item.revision_id === revisionId && item.suggested);
 
   const hasOverlayData =
     currentSheet !== null &&
@@ -172,6 +190,7 @@ export const useWorkspaceCadMonolith = ({
       shaft_review: 0,
       wall: 0,
       column: 0,
+      beam: 0,
       vertical: 0,
       vertical_review: 0,
       stair_review: 0,
@@ -262,6 +281,7 @@ export const useWorkspaceCadMonolith = ({
   const linked =
     target && masksQuery.data ? resolveMaskLink(masksQuery.data.elements, target) : undefined;
   const focusId = linked?.id ?? (focus.version === version ? focus.id : '');
+  const picked = focus.version === version && !!focus.picked;
   const depthIndex = focus.version === version ? focus.depthIndex : undefined;
   const frameArea = focus.version === version && !!focus.frameArea;
   const contour = useMemo(() => {
@@ -324,6 +344,8 @@ export const useWorkspaceCadMonolith = ({
       return null;
     }
     const target = focusId ? masksQuery.data.elements.find((el) => el.id === focusId) : null;
+    if (target && picked && !preview)
+      return { masks: masksQuery.data, visibleLayers: reviewLayers, highlight: target };
     if (target)
       return {
         original: preview ? target : undefined,
@@ -350,6 +372,7 @@ export const useWorkspaceCadMonolith = ({
     reviewLayers,
     layerCounts.axes,
     focusId,
+    picked,
     preview,
     frameTrial,
   ]);
@@ -357,7 +380,8 @@ export const useWorkspaceCadMonolith = ({
   // Даже если строка временно исчезла из реестра, оставляем открытым поле для копирования.
   const sheet = currentSheet ?? (frame?.rect ? { ...frame.sheet, has_masks: false } : null);
   if (sheet === null) {
-    return { paintData: null, side: null, sheetsByPageIndex };
+    const volume = load && isKr && revisionId !== null ? { projectId, revisionId } : null;
+    return { paintData: null, side: null, volume, sheetsByPageIndex };
   }
   const locateFrame = ([x, y, x1, y1]: NormalizedRect, depthIndex?: number) => {
     onOpenPlan?.();
@@ -405,9 +429,10 @@ export const useWorkspaceCadMonolith = ({
 
   const save = (
     status: 'approved' | 'needs_review',
-    addition?: CadMonolithFrame,
+    extra: Pick<CadMonolithSheetUpdate, 'add_frame' | 'clear_marks'> = {},
     advance = false,
   ) => {
+    const addition = extra.add_frame;
     if (
       !currentSheet ||
       active.current.reviewKey !== reviewKey ||
@@ -432,7 +457,7 @@ export const useWorkspaceCadMonolith = ({
         body: {
           mask_status: status,
           expected_updated_at: currentSheet.updated_at,
-          ...(addition && { add_frame: addition }),
+          ...extra,
         },
       },
       {
@@ -476,6 +501,7 @@ export const useWorkspaceCadMonolith = ({
   const showReview = maskMode || !!frame?.rect;
   const side: IWorkspaceCadMonolith = {
     sheet,
+    launch: revisionId === null ? null : { projectId, revisionId },
     visible,
     onVisibleChange: (value) => {
       if (active.current.frame && preview) return;
@@ -501,8 +527,7 @@ export const useWorkspaceCadMonolith = ({
               onFit(null);
           },
           accept: () => {
-            if (step === reviewSteps.length && visible && !focusId)
-              save('approved', undefined, true);
+            if (step === reviewSteps.length && visible && !focusId) save('approved', {}, true);
           },
           drawing,
           draft: frame?.rect ?? null,
@@ -534,10 +559,12 @@ export const useWorkspaceCadMonolith = ({
             )
               return;
             save('needs_review', {
-              bbox_norm: [...frame.rect],
-              comment: text.trim(),
-              snapshot_id: snapshotId,
-              edge_ids: frame.edges,
+              add_frame: {
+                bbox_norm: [...frame.rect],
+                comment: text.trim(),
+                snapshot_id: snapshotId,
+                edge_ids: frame.edges,
+              },
             });
           },
           selectedFrame: selectedFrame?.index,
@@ -578,10 +605,10 @@ export const useWorkspaceCadMonolith = ({
             setFocus({ version, id: focusId, sourceVersion: enabled ? sourceVersion : undefined });
           }
         : undefined,
-    onFocusMask: (id) => {
+    onFocusMask: (id, onSheet = false) => {
       if (active.current.frame || active.current.reviewKey !== reviewKey) return;
       setSelectedFrame(null);
-      setFocus({ version, id });
+      setFocus({ version, id, picked: onSheet });
     },
     depthIndex,
     onFitDepth: (index) => {
@@ -643,6 +670,7 @@ export const useWorkspaceCadMonolith = ({
         ? cadErrorText(updateMutation.error)
         : null,
     onSetStatus: (status) => save(status),
+    onClearMarks: () => save('needs_review', { clear_marks: true }),
     jobActive,
     latestJob,
     launching: createJobMutation.isPending,
@@ -666,5 +694,5 @@ export const useWorkspaceCadMonolith = ({
     },
   };
 
-  return { paintData, side, sheetsByPageIndex, sourceSnap };
+  return { paintData, side, volume: null, sheetsByPageIndex, sourceSnap };
 };

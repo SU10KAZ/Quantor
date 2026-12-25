@@ -426,3 +426,25 @@ async def test_foreign_workspace_and_wrong_revision_get_404(
         assert (await foreign.delete(zone_url)).status_code == 404
     stored = (await db_session.scalars(select(CadZone))).one()
     assert stored.name is None
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Сан. узел", "bath"),
+        ("Сан.узел", "bath"),
+        ("С.у.", "bath"),
+        ("С/У", "bath"),
+        ("СУ", "bath"),
+        ("СУ-2", "bath"),
+        ("Санитарный узел", "bath"),
+        ("Санузел", "bath"),
+        ("Сушильная", "apt_other"),
+        ("Комната", "living"),
+        ("Кухня", "kitchen"),
+    ],
+)
+def test_bath_is_recognised_in_short_names(name: str, expected: str) -> None:
+    from app.services.cad_zones import derive_room_type
+
+    assert derive_room_type("room_apartment", name) == expected

@@ -202,3 +202,5 @@ export const useSaveCadProjectLevels = (
 
 /** Режим холста листа CAD («План» или «3D») запоминается между сеансами. */
 export const FLOOR3D_MODE_KEY = 'quantor.cad.view-3d';
+/** Рядом с 3D виден план (режим «Рядом»); читается, только когда 3D включено. */
+export const FLOOR3D_SPLIT_KEY = 'quantor.cad.view-split';

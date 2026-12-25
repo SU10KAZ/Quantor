@@ -10,6 +10,18 @@ export type FitAction = 'fit' | 'defer' | 'keep';
 /** Область можно мерить только при ненулевых сторонах: скрытый контейнер (`hidden`) даёт 0x0. */
 export const isMeasurable = ({ width, height }: IHostSize): boolean => width > 0 && height > 0;
 
+/** Лист того же размера: этажи одного тома, соседние планы. */
+const sameSize = (a: IHostSize, b: IHostSize): boolean =>
+  Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+
+/**
+ * Сохранить ли вид при смене листа: масштаб и место остаются, если прежний лист уже был вписан и
+ * новый того же размера. Так один и тот же узел сравнивают на соседних этажах. Лист другого
+ * размера вписывается: прежнее смещение указывало бы мимо него.
+ */
+export const keepsView = (previous: IHostSize | null, next: IHostSize): boolean =>
+  previous !== null && sameSize(previous, next);
+
 /**
  * Решает, вписывать ли лист при новом размере области.
  *

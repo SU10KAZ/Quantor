@@ -554,6 +554,11 @@ async def test_door_zone_sets_lintel_height_through_the_view_frame(
             "manual",
         )
         assert (gap["z_bottom_mm"], gap["z_top_mm"]) == (BASE + 2200, BASE + 2800)
+        # Свод листа берёт те же высоты: дверь - из своей зоны, разрыв посчитан.
+        totals = (await api.get(_floor(project_id, job_id, "constructions"))).json()
+        heights = {item["id"]: item["door_height_mm"] for item in totals["openings"]}
+        assert heights["door00000001"] == 2300 and heights["gap000000001"] is None
+        assert totals["summary"]["unaccounted_gap_openings"] == 0
 
 
 # ------------------------------------------------------------------ зоны помещений входом cad_walls

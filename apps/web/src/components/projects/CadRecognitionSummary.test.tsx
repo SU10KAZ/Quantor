@@ -54,7 +54,7 @@ describe('CadRecognitionSummary', () => {
       await screen.findByText('Конвейер CAD: готово 4 из 8 листов · 50 %'),
     ).toBeInTheDocument();
     const labels = screen.getAllByRole('listitem').map((item) => item.textContent);
-    expect(labels).toEqual(['Готово 4', 'Идёт 2', 'Не запускались 2']);
+    expect(labels).toEqual(['Готово 4', 'Идёт 2', 'Не обработаны 2']);
     expect(mocks.summary).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p-1' } }),
     );
@@ -68,7 +68,7 @@ describe('CadRecognitionSummary', () => {
     const bar = await screen.findByRole('img');
     expect(bar).toHaveAttribute(
       'aria-label',
-      'готово 2, идёт 0, ошибки 1, не запускались 1 из 4 листов',
+      'готово 2, идёт 0, ошибки 1, не обработаны 1 из 4 листов',
     );
     const widths = Array.from(bar.children).map((segment) => (segment as HTMLElement).style.width);
     expect(widths).toEqual(['50%', '25%']);
@@ -82,7 +82,7 @@ describe('CadRecognitionSummary', () => {
     const bar = await screen.findByRole('img');
     expect(bar).toHaveAttribute(
       'aria-label',
-      'готово 1, на проверку 2, идёт 0, ошибки 0, не запускались 1 из 4 листов',
+      'готово 1, на проверку 2, идёт 0, ошибки 0, не обработаны 1 из 4 листов',
     );
     expect(screen.getByText(/Конвейер CAD: готово 1 из 4 листов/)).toBeInTheDocument();
   });

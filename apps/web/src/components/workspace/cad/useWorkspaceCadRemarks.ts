@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useCadRemarks, type IRemarkDraft } from '@/components/cad/viewer/useCadRemarks';
-import type { BboxPt, IRemarkBinding } from '@/lib/cad/remarks';
+import { cameraForBbox, type BboxPt, type IRemarkBinding } from '@/lib/cad/remarks';
 import type { IRemarkMark } from '@/lib/cad/remarks-painter';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import { IDLE_REMARK_BINDING, WORKSPACE_DRAFT_ID, workspaceMarks } from '@/lib/cad/workspace-cad';
 import type { Camera, Viewport } from '@/lib/viewer/camera';
+import { useWorkspaceStore } from '@/store/workspace';
+
+import { useRightHidden } from '../useRightHidden';
 
 import type { IWorkspaceCadRemarks } from './types';
 
@@ -21,6 +24,10 @@ interface IInput {
   viewportSize: () => Viewport;
   /** Вкладка CAD открыта: рамки рисуются и отметка работает только на ней. */
   active: boolean;
+  /** `?remark=` из адреса: ключ замечания, к участку которого подвести план. */
+  focusKey?: string | null;
+  /** Перед подводом: убрать то, что закрывает план. */
+  onFocus?: () => void;
 }
 
 export interface IWorkspaceCadRemarksState {
@@ -45,6 +52,8 @@ export const useWorkspaceCadRemarks = ({
   camera,
   viewportSize,
   active,
+  focusKey = null,
+  onFocus,
 }: IInput): IWorkspaceCadRemarksState => {
   const store = useCadRemarks(binding ?? IDLE_REMARK_BINDING, binding !== null);
   const [marksVisible, setMarksVisible] = useStoredBoolean(REMARKS_VISIBLE_KEY, true);
@@ -64,6 +73,32 @@ export const useWorkspaceCadRemarks = ({
     setActiveRemark(null);
   }
   if (!active && marking) setMarking(false);
+
+  // Ссылка «Открыть на листе»: один раз на значение адреса, когда пришли список и лист. Замечания
+  // нет на этом виде - просто открытый лист. Стоит после сброса по виду: выбор не затирается.
+  const [focus, setFocus] = useState<{ key: string; bbox: BboxPt } | null>(null);
+  if (focusKey !== null && focus?.key !== focusKey && active && binding && pageSize) {
+    const target = store.remarks.find((item) => item.id === focusKey);
+    if (target) {
+      setFocus({ key: focusKey, bbox: target.bbox_pt });
+      setActiveRemark(target.id);
+    }
+  }
+
+  const rightHidden = useRightHidden();
+  const applied = useRef<typeof focus>(null);
+  useEffect(() => {
+    if (focus === null || applied.current === focus) return;
+    // Сначала раскрыть панель: область листа сузится, и середину надо считать уже по ней.
+    if (rightHidden) {
+      useWorkspaceStore.getState().openRight();
+      return;
+    }
+    applied.current = focus;
+    onFocus?.();
+    const state = cameraForBbox(focus.bbox, viewportSize());
+    if (state) camera.set(state);
+  }, [focus, rightHidden, onFocus, viewportSize, camera]);
 
   const markDisabledReason =
     pageSize === null ? 'Отметка станет доступна, когда загрузится страница PDF.' : null;

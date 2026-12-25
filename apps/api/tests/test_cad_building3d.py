@@ -176,7 +176,7 @@ def test_floor_base_is_the_slab_top_of_walls_json_v19_and_old_files_keep_the_she
     )
     assert (new.elevation_known, new.base_z_mm) == (True, 50800)
     assert floor_of(raw_document(), raw_extras()).base_z_mm == BASE
-    # Ручная отметка этажа не уменьшается на пирог пола.
+    # Ручная отметка этажа - чистый пол: верх плиты ниже на пирог файла.
     document = WallsDocument.model_validate(
         raw_document(floor_elevation_mm=50900, slab_top_elevation_mm=50800)
     )
@@ -186,7 +186,7 @@ def test_floor_base_is_the_slab_top_of_walls_json_v19_and_old_files_keep_the_she
     floor, _ = b3d.build_floor(
         sheet(overrides=levels), document, WallsFloorExtras.model_validate(raw_extras()), None
     )
-    assert floor.base_z_mm == 9000
+    assert floor.base_z_mm == 8900
 
 
 def test_floors_stack_on_the_slab_top_base() -> None:

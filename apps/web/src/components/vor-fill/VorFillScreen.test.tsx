@@ -1,7 +1,12 @@
 import * as client from '@quantor/api-client';
-import type { VorFillItemRead, VorFillRead, VorObjectRead } from '@quantor/api-client';
+import type {
+  VorFillItemRead,
+  VorFillRead,
+  VorObjectRead,
+  VorObjectSourceRead,
+} from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,9 +30,20 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   listCadVorLinks: vi.fn(),
   suggestCadVorItems: vi.fn(),
   listCadVorItems: vi.fn(),
+  listRevisionSheets: vi.fn(),
 }));
 
 const ok = (data: unknown) => Promise.resolve({ data }) as never;
+
+const source = (patch: Partial<VorObjectSourceRead> = {}): VorObjectSourceRead => ({
+  label: 'План 1 · лист 1',
+  revision_id: 'r1',
+  job_id: 'j1',
+  page_index: 0,
+  view: 1,
+  note: null,
+  ...patch,
+});
 
 const fillItem = (patch: Partial<VorFillItemRead> & { id: string }): VorFillItemRead => {
   const { id, ...rest } = patch;
@@ -37,11 +53,12 @@ const fillItem = (patch: Partial<VorFillItemRead> & { id: string }): VorFillItem
     customer_quantity: 10,
     unit: 'm3',
     quantor_quantity: 10,
+    incomplete: false,
     difference: 0,
     difference_percent: 0,
     group_keys: ['masonry|200|'],
     missing_group_keys: [],
-    sources: ['План 1 · лист 1'],
+    sources: [source()],
     ...rest,
   };
 };
@@ -52,7 +69,7 @@ const object = (patch: Partial<VorObjectRead> = {}): VorObjectRead => ({
   title: 'Дверь 900 x 2100 мм',
   quantities: [{ unit: 'pcs', value: 12 }],
   incomplete: false,
-  sources: [{ label: 'План 1 · лист 1', job_id: 'j1', page_index: 0, view: 1, note: null }],
+  sources: [source()],
   ...patch,
 });
 
@@ -117,6 +134,7 @@ beforeEach(() => {
   vi.mocked(client.listCadVorLinks).mockReturnValue(ok([]));
   vi.mocked(client.suggestCadVorItems).mockReturnValue(ok([]));
   vi.mocked(client.listCadVorItems).mockReturnValue(ok({ total: 0, items: [] }));
+  vi.mocked(client.listRevisionSheets).mockReturnValue(ok({ items: [] }));
 });
 
 describe('заполнение ВОР', () => {
@@ -130,6 +148,16 @@ describe('заполнение ВОР', () => {
     expect(within(table).getByText('+4 (+40 %)')).toBeInTheDocument();
     expect(screen.getByText(/Типовых листов: 1/)).toBeInTheDocument();
     expect(screen.getByText(/Отделка МОП: зон МОП в проекте нет/)).toBeInTheDocument();
+  });
+
+  it('неполное количество связанной позиции помечено «неполно»', async () => {
+    const rows = [fillItem({ id: 'a' }), fillItem({ id: 'b', incomplete: true })];
+    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows })));
+    mount();
+    const table = await screen.findByRole('table');
+    const marks = within(table).getAllByText('неполно');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]?.closest('tr')).toHaveTextContent('Позиция b');
   });
 
   it('список «нет в ВОР» с количеством объекта', async () => {
@@ -188,5 +216,44 @@ describe('заполнение ВОР', () => {
     await user.click(within(section).getByRole('button', { name: 'Связать с ВОР' }));
     expect(await screen.findByText('Связать со строками ВОР')).toBeInTheDocument();
     expect(client.suggestCadVorItems).toHaveBeenCalled();
+  });
+
+  it('лист позиции - ссылка на рабочую область с группой, которая на этом листе есть', async () => {
+    const other = source({ label: 'План 2 · лист 3', page_index: 2 });
+    const objects = [
+      object({ group_key: 'masonry|200|', kind: 'construction', sources: [source()] }),
+      object({ group_key: 'masonry|100|', kind: 'construction', sources: [source(), other] }),
+    ];
+    const rows = [
+      fillItem({
+        id: 'a',
+        group_keys: ['masonry|200|', 'masonry|100|'],
+        sources: [source(), other],
+      }),
+    ];
+    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows, objects, unlinked: [] })));
+    mount();
+    const table = await screen.findByRole('table');
+    const first = within(table).getByRole('link', { name: 'План 1 · лист 1' });
+    expect(first).toHaveAttribute(
+      'href',
+      '/projects/p1/workspace?revision=r1&page=1&tab=cad&job=j1&view=1&side=constructions&group=masonry%7C200%7C',
+    );
+    const second = within(table).getByRole('link', { name: 'План 2 · лист 3' });
+    expect(second.getAttribute('href')).toContain('page=3');
+    expect(second.getAttribute('href')).toContain('group=masonry%7C100%7C');
+  });
+
+  it('позиция листа в ссылке берётся из списка листов ревизии', async () => {
+    vi.mocked(client.listRevisionSheets).mockReturnValue(ok({ items: [{ page_index: 4 }] }));
+    const rows = [fillItem({ id: 'a', sources: [source({ page_index: 4 })] })];
+    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows, unlinked: [] })));
+    mount();
+    const table = await screen.findByRole('table');
+    await waitFor(() =>
+      expect(
+        within(table).getByRole('link', { name: 'План 1 · лист 1' }).getAttribute('href'),
+      ).toContain('page=1&'),
+    );
   });
 });

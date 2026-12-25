@@ -61,6 +61,7 @@ from app.services import cad as cad_service
 from app.services import cad_mask_site, cad_monolith, cad_pins, cad_progress, tender_base_auto
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
+    VIEW_AXES_NOTE,
     SheetRegionContext,
     check_plan_masks,
     filter_page_elements_by_regions,
@@ -850,6 +851,16 @@ def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -
         ):
             raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверная привязка размерных цепочек")
         keys.add(str(directed))
+    # Вид с отказом остаётся без масштаба и без масок, кроме пометки на проверку.
+    # Ключ сетки корпуса — «вид.корпус».
+    skipped = {k for k in keys - scales.keys() if k.split(".")[0] in page.diagnostics.view_skipped}
+    if any(
+        e.element_class != "review" and str(e.details.get("roi")) in page.diagnostics.view_skipped
+        for e in page.elements
+    ):
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "У пропущенного вида есть маски")
+    single = len(views) == len(keys) == 1
+    keys -= skipped
     if (
         not local
         or local.diagnostics.region_candidates != views
@@ -866,7 +877,6 @@ def _check_view_scales(page: MonolithPageFile, local: MonolithPageFile | None) -
         )
     ):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Масштабы не соответствуют сеткам видов")
-    single = len(views) == len(keys) == 1
     if page.scale != (next(iter(scales.values())) if single else None):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Неверный общий масштаб листа КР")
 
@@ -1854,7 +1864,7 @@ async def execute_cad_monolith(
                 if has_model:
                     model_pages.append(page.page)
                 if page.page in region_pages and page.page not in supported_pages:
-                    notes.append("Проверьте оси отдельных видов")
+                    notes.append(VIEW_AXES_NOTE)
                 if notes:
                     extra_qa_notes.setdefault(page.page, []).extend(notes)
             if not model_pages:
@@ -1883,8 +1893,15 @@ async def execute_cad_monolith(
             return job
         try:
             protected_masks = None
+            auto_notes: dict[str, list[str]] = {}
             if stage_mode == "auto_masks":
                 extra_qa_notes = extra_qa_notes or {}
+                # Пометки движка на листах без масок: позже по ним видно, что дописал человек.
+                auto_notes = {
+                    str(p.page): list(extra_qa_notes.get(p.page, []))
+                    for p in document.pages
+                    if not any(el.polygons_pt for el in p.elements)
+                }
                 protected_masks = await cad_monolith.check_auto_publication(
                     session, job, revision, document, model_pages, extra_qa_notes
                 )
@@ -1969,6 +1986,7 @@ async def execute_cad_monolith(
     }
     if stage_mode == "auto_masks":
         result["model_pages"] = sorted(model_pages)
+        result["auto_notes"] = auto_notes
         if protected_masks and protected_masks.bindings:
             result["binding_sha256"] = protected_masks.bindings
         if protected_masks and protected_masks.openings:

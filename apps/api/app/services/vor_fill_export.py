@@ -30,6 +30,7 @@ _STATUS_NOTES: Final = {
     "unit_mismatch": "Единицы не совпадают",
 }
 _MAX_SOURCES: Final = 5
+_INCOMPLETE_NOTE: Final = "неполно (часть величин не определена)."
 
 
 def _sources_text(labels: Sequence[str]) -> str:
@@ -87,9 +88,12 @@ def fill_workbook(
             if item.difference is not None:
                 sheet.cell(row=row_no, column=first + 1, value=item.difference)
             note = _STATUS_NOTES.get(item.status)
-            text = _sources_text(item.sources) if item.sources else (note or "")
+            labels = list(dict.fromkeys(source.label for source in item.sources))
+            text = _sources_text(labels) if labels else (note or "")
             if item.sources and note is not None:
                 text = f"{note}. {text}"
+            if item.incomplete:
+                text = f"{_INCOMPLETE_NOTE} {text}".rstrip()
             if text:
                 sheet.cell(row=row_no, column=first + 2, value=text)
         first_filled = first_filled or name
@@ -128,5 +132,5 @@ def _write_unlinked(
         sheet.cell(row=row, column=first_extra, value=value)
         text = _sources_text([source.label for source in obj.sources])
         if obj.incomplete:
-            text = f"неполно (часть величин не определена). {text}"
+            text = f"{_INCOMPLETE_NOTE} {text}"
         sheet.cell(row=row, column=first_extra + 2, value=text)

@@ -14,11 +14,13 @@ import { unwrap } from '@/lib/queries';
 
 import { cadMonolithSheetsKey, isMonolithJobActive, MONOLITH_POLL_MS } from './monolith-queries';
 
-const volumesKey = (project: string) => ['cad-building3d', project, 'volumes'] as const;
+export const monolithVolumesKey = (project: string) =>
+  ['cad-building3d', project, 'volumes'] as const;
 
-export function useMonolithVolumes(project: string) {
+export function useMonolithVolumes(project: string, enabled = true) {
   return useQuery<CadMonolithVolumeRead[]>({
-    queryKey: volumesKey(project),
+    enabled,
+    queryKey: monolithVolumesKey(project),
     retry: false,
     refetchInterval: (q) =>
       q.state.data?.some((v) => isMonolithJobActive(v.status)) ? MONOLITH_POLL_MS : false,
@@ -60,7 +62,7 @@ export function useStartVolumes(project: string) {
       return failed;
     },
     retry: false,
-    onSettled: () => client.invalidateQueries({ queryKey: volumesKey(project) }),
+    onSettled: () => client.invalidateQueries({ queryKey: monolithVolumesKey(project) }),
   });
 }
 

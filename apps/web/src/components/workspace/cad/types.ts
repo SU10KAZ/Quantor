@@ -1,3 +1,4 @@
+import type { IEditModeToggleProps } from './EditModeToggle';
 import type { FrameTrialControls } from './useFrameTrial';
 import type {
   CadConstructionProps,
@@ -9,6 +10,7 @@ import type {
   CadMonolithJobRead,
   CadMonolithSheetMasksRead,
   CadMonolithSheetRead,
+  CadRoofSheetRead,
   CadRouteJobRead,
   CadSheetFloorTitle,
   CadSheetLevelsWrite,
@@ -217,34 +219,37 @@ export interface IWorkspaceCadReconvert {
   readonly onReconvert: () => void;
 }
 
-/** Карточка выбранной конструкции у курсора. */
-export interface IWorkspaceCadConstructionPopover {
+/** Карточка выбранной конструкции в правой панели. */
+export interface IWorkspaceCadConstructionCard {
   readonly construction: CadConstructionRead;
   /** Дверей, стоящих в этой конструкции. */
   readonly doors: number;
   /** Конструкций того же вида и номинала на листе, включая выбранную. */
   readonly groupCount: number;
-  /** Точка клика, экранные координаты. */
-  readonly anchor: { readonly x: number; readonly y: number };
   readonly saving: boolean;
   readonly error: string | null;
-  readonly onClose: () => void;
+  /** Холст занят рамкой или зоной: карточка скрыта, но черновик параметров в ней цел. */
+  readonly suspended?: boolean;
+  /** `after` - после самого закрытия: при несохранённом оно ждёт ответа на вопрос. */
+  readonly onClose: (after?: () => void) => void;
   readonly onSave: (props: CadConstructionProps) => void;
   readonly onBulk: (patch: CadConstructionProps) => void;
   readonly onAccept: (accepted: boolean) => void;
 }
 
-/** Выбор конструкции щелчком по холсту и её карточка. */
+/** Блок масок для 3D листа: выбор элемента из сцены (`null` - щелчок в пустоту). */
+export type IWorkspaceCadMask3d = IWorkspaceCadMonolith & {
+  readonly onPickElement: (id: string | null) => void;
+};
+
+/** Выбор конструкции щелчком по холсту. */
 export interface IWorkspaceCadConstructionPicker {
   readonly camera: Camera;
   /** Размер листа у отрисовщика (pt при масштабе 1). */
   readonly page: { readonly width: number; readonly height: number };
   readonly index: IConstructionIndex;
-  /** Щелчок: конструкция под курсором или `null` (пустое место) и точка клика. */
-  readonly onPick: (id: string | null, anchor: { x: number; y: number }) => void;
-  /** Карточку закрыть (панорама, зум, щелчок вне, Esc); выделение остаётся. */
-  readonly onDismiss: () => void;
-  readonly popover: IWorkspaceCadConstructionPopover | null;
+  /** Щелчок: конструкция под курсором или `null` (пустое место). */
+  readonly onPick: (id: string | null) => void;
 }
 
 /** Левая панель вкладки CAD: листы и задания ревизии рабочей области. */
@@ -260,6 +265,31 @@ export interface IWorkspaceCadLeftProps {
   readonly onWideChange?: (wide: boolean) => void;
 }
 
+/** Решение по показанному виду в строке над чертежом. */
+export interface IWorkspaceSheetApproval {
+  /** Вид одобрен, и открытых замечаний на нём нет. */
+  readonly reviewed: boolean;
+  /** Следующий непроверенный: «вид 2» или «лист 7»; `null` - непроверенных больше нет. */
+  readonly nextLabel: string | null;
+  /** Почему одобрить нельзя; `null` - можно. */
+  readonly block: string | null;
+  /** Одобрение мешают дать открытые замечания: их можно открыть отсюда. */
+  readonly hasOpenRemarks: boolean;
+  readonly pending: boolean;
+  readonly error: string | null;
+  /** Что одобрено перед переходом сюда («Лист 6»); `null` - пометки нет. */
+  readonly justApproved: string | null;
+  readonly onApprove: () => void;
+  readonly onNext: () => void;
+  readonly onBack: () => void;
+  readonly onOpenRemarks: () => void;
+  /** Роль может одобрять; `false` - кнопки «Одобрить вид» нет, состояние вида видно. */
+  readonly canApprove?: boolean;
+}
+
+/** Что показывает холст: план, 3D или оба рядом (один выбор конструкций на двоих). */
+export type CanvasMode = 'plan' | 'split' | '3d';
+
 /** Строка над холстом: заголовок вида, переключатель видов, «Вписать» для камеры рабочей области. */
 export interface IWorkspaceCadBarProps {
   readonly diagnostics: CadViewDiagnosticsRead | null;
@@ -270,10 +300,18 @@ export interface IWorkspaceCadBarProps {
   /** Предупреждения о показанной геометрии (упрощена, предпросмотр не принят). */
   readonly notices: readonly { readonly tone: 'note' | 'alert'; readonly text: string }[];
   readonly loading: boolean;
-  /** Переключатель «План | 3D» (ADR-0039); нет - переключателя нет. */
+  /** Показанный вид одобрен человеком. */
+  readonly approved?: boolean;
+  /** DXF вида наложен на лист: одобряют то, что видно. */
+  readonly geometryShown?: boolean;
+  /** Одобрение вида и переход к следующему непроверенному; `null` - решать здесь нечего. */
+  readonly approval?: IWorkspaceSheetApproval | null;
+  /** Переключатель «Правка» / «Готово»; `null` - на листе нечего править или нет права. */
+  readonly editMode?: IEditModeToggleProps | null;
+  /** Переключатель «План | Рядом | 3D» (ADR-0039); нет - переключателя нет. */
   readonly floor3d?: {
-    readonly mode: 'plan' | '3d';
-    readonly onModeChange: (mode: 'plan' | '3d') => void;
+    readonly mode: CanvasMode;
+    readonly onModeChange: (mode: CanvasMode) => void;
     readonly source?: 'masks' | 'dxf';
     readonly onSourceChange?: (source: 'masks' | 'dxf') => void;
   } | null;
@@ -443,6 +481,15 @@ export interface IWorkspaceCadUpdate {
   readonly errorText: string | null;
 }
 
+/** Раздел «Кровля» (ADR-0064): ведомость вида листа и выбор участка на чертеже. */
+export interface IWorkspaceCadRoof {
+  readonly data: CadRoofSheetRead;
+  /** Родитель вида: по нему пишутся решения. */
+  readonly params: ICadViewParams;
+  readonly activeAreaId: string | null;
+  readonly onSelectArea: (id: string | null) => void;
+}
+
 export interface IWorkspaceCadSideProps {
   readonly state: WorkspaceCadState;
   /** Подпись листа для подсказок. */
@@ -465,6 +512,10 @@ export interface IWorkspaceCadSideProps {
   readonly zones?: IWorkspaceCadZones | null;
   /** Раздел «Конструкции»; `null` или нет - раздела нет. */
   readonly constructions?: IWorkspaceCadConstructions | null;
+  /** Раздел «Кровля» (только лист кровли); `null` или нет - раздела нет. */
+  readonly roof?: IWorkspaceCadRoof | null;
+  /** Карточка выбранной конструкции над разделами; `null` или нет - ничего не выбрано. */
+  readonly constructionCard?: IWorkspaceCadConstructionCard | null;
   /** Раздел «Отделка» (нужен и раздел «Зоны»: выбор зон идёт через него); `null` или нет - раздела нет. */
   readonly finishes?: IWorkspaceCadFinishes | null;
   /** Раздел «Разрезы»; `null` или нет - раздела нет. */
@@ -475,6 +526,8 @@ export interface IWorkspaceCadSideProps {
   readonly style?: IWorkspaceCadStyle | null;
   /** Маски монолита КР текущего листа (`cad_monolith_sheets`); `null` или нет - блока нет. */
   readonly monolith?: IWorkspaceCadMonolith | null;
+  /** Том КР, у открытого листа которого масок ещё нет: нужна только кнопка построения. */
+  readonly monolithVolume?: IWorkspaceMonolithVolume | null;
 }
 
 export interface IFrameIssue {
@@ -483,9 +536,17 @@ export interface IFrameIssue {
   readonly recheck?: () => void;
 }
 
+/** Том КР, которому принадлежит открытый лист. */
+export interface IWorkspaceMonolithVolume {
+  readonly projectId: string;
+  readonly revisionId: string;
+}
+
 /** Блок управления маской монолита КР текущего листа в боковой панели CAD. */
 export interface IWorkspaceCadMonolith {
   readonly sheet: CadMonolithSheetRead;
+  /** Том для кнопки построения масок и метки версии; нет — блок не показывается. */
+  readonly launch?: IWorkspaceMonolithVolume | null;
   /** Отрисовка маски поверх PDF включена. */
   readonly visible: boolean;
   readonly onVisibleChange: (visible: boolean) => void;
@@ -505,6 +566,8 @@ export interface IWorkspaceCadMonolith {
   /** Ошибка сохранения статуса проверки; `null` - нет. */
   readonly updateError: string | null;
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
+  /** Снять отметки человека с листа без масок: пока они есть, лист не уходит из тома. */
+  readonly onClearMarks?: () => void;
   readonly review?: {
     readonly href: string;
     readonly snapshotId?: string;
@@ -531,7 +594,8 @@ export interface IWorkspaceCadMonolith {
     readonly nextPage: () => void;
   };
   readonly focusId?: string;
-  readonly onFocusMask?: (id: string) => void;
+  /** `onSheet` - выбор щелчком по плану или в 3D: остальные маски остаются на плане. */
+  readonly onFocusMask?: (id: string, onSheet?: boolean) => void;
   readonly sourcePreview?: boolean;
   readonly onSourcePreview?: (enabled: boolean) => void;
   readonly onRelatedMask?: (target: MaskLink) => void;

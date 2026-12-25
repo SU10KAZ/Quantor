@@ -7,7 +7,7 @@ import { Button, Skeleton } from '@/components/ui';
 import { useCadSummary } from '@/lib/cad/queue-queries';
 
 /**
- * Сводка распознавания чертежей проекта: сколько листов готово, идёт, с ошибкой и не запускалось.
+ * Сводка распознавания чертежей проекта: сколько листов готово, идёт, с ошибкой и не обработано.
  * Данные - последние открываемые ревизии документов проекта (то же, что видит конвейер листов).
  */
 
@@ -27,14 +27,14 @@ const segmentsOf = (data: CadProjectSummaryRead): readonly ISegment[] => {
   const review = data.sheets_review ?? 0;
   return [
     { key: 'done', label: 'Готово', color: 'bg-success', count: data.sheets_done },
-    // Порог качества: конструкции листа требуют проверки, готовым лист не считается. Сегмент
-    // есть, только когда такие листы есть.
+    // Лист ждёт человека (качество, одобрение вида, принятие трасс) и готовым не считается.
+    // Сегмент есть, только когда такие листы есть.
     ...(review > 0
       ? [{ key: 'review', label: 'На проверку', color: 'bg-warning', count: review } as const]
       : []),
     { key: 'running', label: 'Идёт', color: 'bg-accent', count: data.sheets_running },
     { key: 'failed', label: 'Ошибки', color: 'bg-danger', count: data.sheets_failed },
-    { key: 'idle', label: 'Не запускались', color: 'bg-border-strong', count: data.sheets_idle },
+    { key: 'idle', label: 'Не обработаны', color: 'bg-border-strong', count: data.sheets_idle },
   ];
 };
 

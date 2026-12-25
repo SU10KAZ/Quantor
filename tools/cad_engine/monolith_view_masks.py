@@ -9,15 +9,17 @@ import math
 import re
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
+from functools import partial
 from itertools import combinations
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     import pymupdf
     from cad_monolith.dimension_ticks import Control
+    from cad_monolith.edge_bridges import Twin
     from cad_monolith.params import Params
     from cad_monolith.plan_evidence import Line
     from cad_monolith.plan_masks import Layers, MaskProfile
@@ -32,11 +34,22 @@ if TYPE_CHECKING:
 # такая же, поэтому зоны проверки ищутся и там; на векторе и одном растре — нет.
 STAIR_SOURCES: Final = frozenset({"tiles", "mixed"})
 
+type SheetMasks = tuple[
+    dict[str, object], SectionCandidate | None, dict[tuple[str, int], int]
+]
+
 
 class Grid(TypedDict):
     x_pt: dict[str, float]
     y_pt: dict[str, float]
     rotation_deg: int
+    # Наклон осей к рамке листа; координаты сетки тогда — в осях, повёрнутых на него.
+    tilt_deg: NotRequired[float]
+
+
+class MarkGrid(TypedDict):
+    loose_marks: list[str]
+    loose_pt: NotRequired[list[list[float]]]
 
 
 class View(TypedDict):
@@ -46,7 +59,22 @@ class View(TypedDict):
     primary_building: NotRequired[str]
     line_confirmed_marks: NotRequired[list[str]]
     axes: Grid | None
+    second_axes: NotRequired[list[Grid]]
     marker_warnings: NotRequired[list[str]]
+    mark_grid: NotRequired[MarkGrid]
+
+
+class TitleHints(TypedDict, total=False):
+    """Что лист говорит о виде с заголовком; у вида без заголовка пусто."""
+
+    titled: bool
+    twin: Twin
+
+
+class Ticks(NamedTuple):
+    bars: list[Control]
+    # Жирные засечки проверяют масштаб осей, но сами его не дают.
+    check_only: bool
 
 
 class ScaleError(ValueError):
@@ -64,6 +92,19 @@ class RasterLimit(ValueError):
         self.scales = scales
 
 
+def _lone_rivals(result: dict[str, Any], true: float) -> bool:
+    """Каждое несогласное прочтение держится на одной подписи."""
+    import monolith_axis_scale as engine
+
+    rows = [r["mm_per_pt"] for r in result["observations"]]
+    return all(
+        sum(engine._agree(value, row) for row in rows) == 1
+        for found in result["alternatives"].values()
+        for value in found
+        if not engine._agree(value, true)
+    )
+
+
 def fit(
     digits: list[float],
     letters: list[float],
@@ -75,6 +116,8 @@ def fit(
     view: str = "plan",
     grid: str = "primary",
     claimed: set[str] | None = None,
+    check_only: bool = False,
+    loose: MarkGrid | None = None,
 ) -> tuple[ScaleInfo, dict[str, object]]:
     import monolith_axis_scale as engine
     from cad_monolith.scale import ScaleInfo
@@ -109,13 +152,29 @@ def fit(
         printed_denominators=printed,
         view=view,
         grid=grid,
+        breaks=[(x, y) for x, y in loose.get("loose_pt", ())] if loose else (),
     )
     selected = [c for c in dimensions if engine.local_control(c, xs, ys)]
     source = "axis_grid"
     k = result.get("mm_per_pdf_point_fitted")
     check = engine.check_ticks(selected, labels, view, grid, k)
     evidence: dict[str, object] = {"axis_fit": result, "tick_check": check}
+    if result.get("reason") == "ambiguous_scale" and check["confirmed"]:
+        # Одинокая подпись попала к чужой паре осей: засечки обоих направлений показывают верное
+        # прочтение. Ряд из нескольких несогласных пролётов — настоящий спор, его не решаем.
+        true = check["mm_per_pdf_point_fitted"]
+        near = [
+            [v for v in row if engine._agree(v, true)]
+            for row in result["alternatives"].values()
+        ]
+        rivals = sum(len(row) for row in result["alternatives"].values()) - 2
+        lone = _lone_rivals(result, true)
+        if len(near) == 2 and all(len(row) == 1 for row in near) and rivals == 1 and lone:
+            k = round(sum(row[0] for row in near) / 2, 6)
+            evidence["ambiguity"] = "resolved_by_ticks"
     for diagnostic in (result, check):
+        if diagnostic is result and "ambiguity" in evidence:
+            continue
         if (
             not diagnostic["confirmed"]
             and diagnostic["reason"] not in engine.MISSING_EVIDENCE
@@ -128,7 +187,7 @@ def fit(
         match = engine._matches_printed(denom, printed)
         if match is False:
             raise ScaleError("scale_conflict", evidence)
-        if k is None and match is True:
+        if k is None and match is True and not check_only:
             if any(
                 not engine._agree(ratio, item["mm_per_pt"])
                 for item in result["observations"]
@@ -136,6 +195,14 @@ def fit(
                 raise ScaleError("scale_conflict", evidence)
             source = "dimension_chains"
             k = round(ratio, 6)
+    # Марка без своей линии: сетка неполная, пролёты осей без засечек её не доказывают.
+    if (
+        loose
+        and loose["loose_marks"]
+        and not check["confirmed"]
+        and (k is not None or loose.get("loose_pt"))
+    ):
+        raise ScaleError("loose_axis_marks", evidence)
     if k is None or not engine.MIN_K_MM_PER_PT <= k <= engine.MAX_K_MM_PER_PT:
         raise ScaleError(result.get("reason", "unconfirmed_scale"), evidence)
     if claimed is not None:
@@ -153,6 +220,19 @@ def fit(
     return scale, {**evidence, **scale.out()}
 
 
+def view_ticks(page: pymupdf.Page, win: Window) -> Ticks:
+    """Размеры вида с засечками: тонкие, а если их на виде нет совсем — жирные.
+
+    Жирные только добавляют проверку масштаба. Размер со второй засечкой вплотную к концу
+    контролем не становится: до какой из них он проставлен, по подписи не решить.
+    """
+    from cad_monolith.dimension_ticks import controls
+
+    if thin := controls(page, win):
+        return Ticks(thin, False)
+    return Ticks(controls(page, win, bold_ticks=True, sure_ends=True), True)
+
+
 def _plan_scale(
     grid: Grid,
     labels: list[Label],
@@ -162,6 +242,9 @@ def _plan_scale(
     view: str,
     building: str,
     claimed: set[str],
+    *,
+    check_only: bool = False,
+    loose: MarkGrid | None = None,
 ) -> tuple[ScaleInfo, dict[str, object]]:
     """Штамп и таблица не могут доказывать масштаб. Конфликты проверяем до отбора."""
     import monolith_axis_scale as engine
@@ -182,6 +265,8 @@ def _plan_scale(
             view=view,
             grid=building or "primary",
             claimed=used,
+            check_only=check_only,
+            loose=loose,
         )
 
     local = [word for word in labels if not inside(word.x, word.y)]
@@ -206,6 +291,139 @@ def _plan_scale(
     ):
         raise ScaleError("service_dimension", {"full": proof, "plan": result})
     return scale, {**result, "excluded_labels": len(omitted)}
+
+
+def _grid_box(grid: Grid) -> Window:
+    """Рамка сетки в пунктах листа; у наклонной сетки — рамка её повёрнутых углов."""
+    xs, ys = list(grid["x_pt"].values()), list(grid["y_pt"].values())
+    if grid["rotation_deg"] == 90:
+        xs, ys = ys, xs
+    corners = [(x, y) for x in (min(xs), max(xs)) for y in (min(ys), max(ys))]
+    if tilt := grid.get("tilt_deg", 0.0):
+        from cad_monolith.ray_grid import turn
+
+        corners = [turn(point, -tilt) for point in corners]
+    u, v = zip(*corners, strict=True)
+    return min(u), min(v), max(u), max(v)
+
+
+def _tilted_scale(
+    page: pymupdf.Page,
+    win: Window,
+    exclude: list[Window],
+    view: View,
+    grids: list[Grid],
+    printed: list[int],
+    straight: list[Label],
+) -> tuple[ScaleInfo, dict[str, object]]:
+    """Масштаб вида с наклонными осями: каждая сетка вида проверяется по своим размерам.
+
+    Засечки наклонных размеров не читаются, там довод один — пролёты осей. Сетка без
+    вывода масштаба ничего не портит, а противоречие двух сеток — отказ.
+
+    Марка без своей линии: какие пролёты полные, неизвестно, одного довода мало. Второй —
+    засечки прямой сетки или сетка другого наклона: у неё свои оси и свои размеры.
+    """
+    import monolith_axis_scale as engine
+    from cad_monolith.mark_grid import MIN_AXES
+    from cad_monolith.ray_grid import turn
+    from cad_monolith.scale import ScaleInfo
+
+    def short(grid: Grid) -> bool:
+        return min(len(grid["x_pt"]), len(grid["y_pt"])) < MIN_AXES
+
+    loose = view["mark_grid"].get("loose_pt", ())
+    first = grids[0].get("tilt_deg", 0.0)
+    proofs: dict[str, object] = {}
+    found: list[float] = []
+    proved: list[float] = []
+    ticked = False
+    unsure: list[list[float]] = []
+    for i, grid in enumerate(grids):
+        tilt = grid.get("tilt_deg", 0.0)
+        breaks = [
+            list(turn(turn((x, y), -first), tilt)) for x, y in loose
+        ]
+        key = f"grid_{i}"
+        if not tilt:
+            # У прямой сетки засечки видны: размер не от оси к оси в пролёты не попадёт.
+            ticks = view_ticks(page, win)
+            try:
+                scale, check = _plan_scale(
+                    grid,
+                    straight,
+                    printed,
+                    ticks.bars,
+                    exclude,
+                    str(view["roi"]),
+                    "",
+                    set(),
+                    check_only=ticks.check_only,
+                    loose={"loose_marks": [], "loose_pt": breaks},
+                )
+            except ScaleError as exc:
+                proofs[key] = exc.evidence
+                fitted = exc.evidence.get("axis_fit")
+                if str(exc) == "ambiguous_scale" and isinstance(fitted, dict):
+                    unsure += [row for row in fitted["alternatives"].values() if row]
+                elif str(exc) not in engine.MISSING_EVIDENCE:
+                    raise ScaleError(str(exc), proofs) from exc
+                continue
+            proofs[key] = check
+            if scale.mm_per_pt is not None:
+                found.append(scale.mm_per_pt)
+                proved.append(tilt)
+                bars = check.get("tick_check")
+                ticked = isinstance(bars, dict) and bars["confirmed"]
+            continue
+        labels = [
+            word
+            for word in engine.tilted_labels(page, win, tilt)
+            if not any(
+                a <= x <= u and b <= y <= v
+                for x, y in [turn((word.x, word.y), -tilt)]
+                for a, b, u, v in exclude
+            )
+        ]
+        result = engine.fit_axis_grid_scale(
+            digits_coords=list(grid["x_pt"].values()),
+            letters_coords=list(grid["y_pt"].values()),
+            numeric_labels=labels,
+            rotation_deg=0,
+            printed_denominators=printed,
+            view=str(view["roi"]),
+            grid=f"tilt:{tilt}",
+            breaks=breaks,
+        )
+        proofs[key] = {"axis_fit": result}
+        if result["confirmed"]:
+            found.append(result["mm_per_pdf_point_fitted"])
+            proved.append(tilt)
+        elif result["reason"] == "ambiguous_scale":
+            unsure += [row for row in result["alternatives"].values() if row]
+        elif result["reason"] == "direction_mismatch" and i and short(grid):
+            # Две оси — один пролёт: чужую подпись рядом с его серединой нечем опровергнуть.
+            # Доказывает другое направление, и оно обязано сойтись с основной сеткой.
+            side = "Y" if len(grid["x_pt"]) < MIN_AXES else "X"
+            unsure.append(result["alternatives"][side])
+        elif result["reason"] not in engine.MISSING_EVIDENCE:
+            raise ScaleError(result["reason"], proofs)
+    if not found:
+        raise ScaleError("unconfirmed_scale", proofs)
+    if not engine._agree(min(found), max(found)) or any(
+        not any(engine._agree(k, found[0]) for k in row) for row in unsure
+    ):
+        raise ScaleError("scale_conflict", proofs)
+    if marks := view["mark_grid"]["loose_marks"]:
+        second = any(engine.separate_tilts(a, b) for a, b in combinations(proved, 2))
+        if not ticked and not second:
+            raise ScaleError("loose_axis_marks", proofs)
+        by = "ticks" if ticked else "second_grid"
+        proofs["loose_marks"] = {"marks": marks, "proved_by": by}
+    scale = ScaleInfo(
+        "confirmed", found[0], "axis_grid", "dimension_checks_passed", None
+    )
+    return scale, {**proofs, **scale.out()}
 
 
 def _check_edges(
@@ -387,6 +605,11 @@ def slab_title(text: str) -> tuple[str, str] | None:
     return titles[title], title
 
 
+def only_review(elements: Sequence[dict[str, object]]) -> bool:
+    """Одни спорные контуры (например, снятые с компоновочной схемы) — листа ещё нет."""
+    return all(e["class"] == "review" for e in elements)
+
+
 def composite_marks(text: str) -> bool:
     """Повторяемые серии — подсказка о формате осей, не подтверждение сетки."""
     families: dict[tuple[str, str], set[str]] = {}
@@ -394,6 +617,75 @@ def composite_marks(text: str) -> bool:
         if match := re.fullmatch(r"([А-ЯA-Z]{1,3}/?)([0-9]{1,3})([₀-₉]{1,3})", word):
             families.setdefault((match[1], match[3]), set()).add(match[2])
     return sum(len(numbers) >= 3 for numbers in families.values()) >= 2
+
+
+# Рамки соседних видов заходят друг на друга на пустое поле: не больше этой доли вида.
+_MAX_STRIP = 0.12
+
+
+def split_overlaps(
+    windows: list[tuple[float, float, float, float]], grids: list[list[float]]
+) -> list[tuple[float, float, float, float]]:
+    """Узкое перекрытие рамок делится пополам, если сетки видов остаются внутри.
+
+    grids — охват осей каждого вида; [] означает, что вид делить нельзя.
+    """
+    cut = [list(w) for w in windows]
+    for i, j in combinations(range(len(windows)), 2):
+        a, b = cut[i], cut[j]
+        over = [min(a[k + 2], b[k + 2]) - max(a[k], b[k]) for k in (0, 1)]
+        if min(over) <= 0:
+            continue
+        if not grids[i] or not grids[j]:
+            raise ValueError("overlapping_views")
+        k = 0 if over[0] < over[1] else 1
+        first, second = (a, b) if a[k] <= b[k] else (b, a)
+        width = min(a[k + 2] - a[k], b[k + 2] - b[k])
+        if over[k] > _MAX_STRIP * width or first[k + 2] > second[k + 2]:
+            raise ValueError("overlapping_views")
+        first[k + 2] = second[k] = (first[k + 2] + second[k]) / 2
+    result = [(w[0], w[1], w[2], w[3]) for w in cut]
+    for win, grid in zip(result, grids, strict=True):
+        if grid and not (
+            win[0] <= grid[0]
+            and win[1] <= grid[1]
+            and grid[2] <= win[2]
+            and grid[3] <= win[3]
+        ):
+            raise ValueError("overlapping_views")
+    return result
+
+
+def _twin(
+    view: View, views: list[View], windows: list[Window], titles: dict[int, str]
+) -> Twin | None:
+    """План вертикалей того же листа, совмещённый с этим видом по общим осям."""
+    from cad_monolith.edge_bridges import Twin
+    from cad_monolith.twin_plan import plan_shift
+
+    def axes_of(item: View) -> list[tuple[dict[str, float], dict[str, float], float]]:
+        grids = [item["axes"], *item.get("second_axes", ())]
+        return [(g["x_pt"], g["y_pt"], g.get("tilt_deg", 0.0)) for g in grids if g]
+
+    found = [
+        Twin(win, *shift)
+        for other, win in zip(views, windows, strict=True)
+        if titles.get(other["roi"]) == "vertical"
+        and (shift := plan_shift(axes_of(view), axes_of(other))) is not None
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def by_view_titles(read: Callable[[], SheetMasks]) -> SheetMasks | None:
+    """Второй проход листа, которому прежний отказал: None — заголовки тоже не помогли."""
+    from shapely.errors import ShapelyError
+
+    try:
+        found = read()
+    except (ArithmeticError, ValueError, ShapelyError, RuntimeError):
+        return None
+    elements = found[0]["elements"]
+    return found if isinstance(elements, list) and not only_review(elements) else None
 
 
 def process(
@@ -408,11 +700,12 @@ def process(
     title: str = "",
     legacy: bool = False,
     protected_mode: str | None = None,
-) -> tuple[dict[str, object], SectionCandidate | None, dict[tuple[str, int], int]]:
+    by_titles: bool = False,
+) -> SheetMasks:
+    """by_titles — тип каждого вида берётся с его заголовка, вид без заголовка — отказ."""
     import cad_monolith
     import monolith_axis_scale as engine
     import pymupdf
-    from cad_monolith.dimension_ticks import controls
     from cad_monolith.geom import poly_rings
     from cad_monolith.plan_evidence import (
         ShapeEvidence,
@@ -423,6 +716,7 @@ def process(
     )
     from cad_monolith.plan_masks import extract, roof_pair
     from cad_monolith.slab_frames import slab_frames
+    from cad_monolith.titled_views import view_kind
     from monolith_axis_spans import axis_spans, shared_axis_lines
     from monolith_layers import coverage_outline, dimension_edges, dimensions
     from monolith_levels import section_candidate
@@ -436,8 +730,62 @@ def process(
         for view, win in zip(views, windows, strict=True)
         if view["axes"] is not None
     ]
+    # Заголовок задаёт тип, только если на листе несколько видов со своими заголовками и у
+    # вида сетка по местным маркам: лист с одним планом читается по штампу, как прежде.
+    titles: dict[int, str] = {}
+    if any("mark_grid" in view for view in views):
+        named = {
+            view["roi"]: view_kind(page, win)
+            for view, win in zip(views, windows, strict=True)
+        }
+        if by_titles or sum(found is not None for found in named.values()) >= 2:
+            titles = {
+                view["roi"]: found
+                for view in views
+                if view["axes"] is not None
+                and "mark_grid" in view
+                and (found := named[view["roi"]]) is not None
+            }
+    if by_titles and not titles:
+        raise ValueError("untitled_view")
     if any(box(*a).intersection(box(*b)).area > 0 for a, b in combinations(active, 2)):
-        raise ValueError("overlapping_views")
+        if len(titles) != len(active):
+            raise ValueError("overlapping_views")
+        reach = []
+        for view in views:
+            if (grid := view["axes"]) is not None:
+                boxes_of = [_grid_box(g) for g in (grid, *view.get("second_axes", ()))]
+                reach.append(
+                    [
+                        *(min(b[i] for b in boxes_of) for i in (0, 1)),
+                        *(max(b[i] for b in boxes_of) for i in (2, 3)),
+                    ]
+                )
+        parts = iter(split_overlaps(active, reach))
+        windows = [
+            win if view["axes"] is None else next(parts)
+            for view, win in zip(views, windows, strict=True)
+        ]
+    skipped: dict[str, str] = {}
+
+    def skip(view: View, win: tuple[float, float, float, float], reason: str) -> None:
+        """Соседний план листа с этим видом не связан: отказ остаётся за видом."""
+        skipped[str(view["roi"])] = reason
+        items.append(
+            {
+                "id": f"{view['roi']}-review-skipped",
+                "class": "review",
+                "polygons_pt": [poly_rings(box(*win))],
+                "details": {
+                    "index": 0,
+                    "roi": view["roi"],
+                    "reason": "view_skipped",
+                    "origin": "view",
+                },
+            }
+        )
+        counts["review"] += 1
+
     exclude = [window(page, bounds) for bounds in exclusions]
     text_page = None
     words: list[Label] = []
@@ -463,10 +811,17 @@ def process(
         if not active and empty_sheet and kind == "horizontal"
         else None
     )
+    sheet_kind = kind
     for view, win in zip(views, windows, strict=True):
         axes = view["axes"]
+        titled = titles.get(view["roi"])
+        kind = titled or sheet_kind
         bars: list[Dimension] = []
         view_scale_k: float | None = None
+        if by_titles and titled is None and axes is not None:
+            # Тип вида без своего заголовка неизвестен: штамп описывает весь лист.
+            skip(view, win, "untitled_view")
+            continue
         if axes is None:
             if (
                 active
@@ -497,7 +852,10 @@ def process(
         else:
             # У одиночной сетки без суффиксов нет ключа корпуса.
             grids = view["building_axes"] or {"": axes}
-            ticks: list[Control] | None = None
+            tilted = [axes, *view.get("second_axes", ())]
+            if not any(grid.get("tilt_deg") for grid in tilted):
+                tilted = []
+            ticks: Ticks | None = None
             claimed: set[str] = set()
             scales = []
             boxes = []
@@ -505,38 +863,63 @@ def process(
             grid_order = sorted(
                 grids, key=lambda key: key != view.get("primary_building")
             )
-            for building in grid_order:
-                grid = grids[building]
-                marks = grid["x_pt"].keys() | grid["y_pt"].keys()
-                if not marks.issubset(view.get("line_confirmed_marks", [])):
-                    raise ValueError("missing_axis_line")
-                # Не разбираем все штрихи тяжёлого PDF ради неполной сетки.
-                if ticks is None:
-                    if text_page is None:
-                        text_page = page.get_textpage(flags=0)
-                        words = engine._extract_numeric_labels(page, text_page)
-                    clip = pymupdf.Rect(win)
-                    labels = [word for word in words if (word.x, word.y) in clip]
-                    printed = engine.local_printed(page, win, params)
-                    ticks = controls(page, win)
-                x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
-                scale, check = _plan_scale(
-                    grid,
-                    labels,
-                    printed,
-                    ticks,
-                    exclude,
-                    str(view["roi"]),
-                    building,
-                    claimed,
-                )
-                key = f"{view['roi']}.{building}" if building else str(view["roi"])
-                evidence[key] = check
-                scales.append(scale)
-                if grid["rotation_deg"] == 90:
-                    x, y = y, x
-                boxes.append((min(x), min(y), max(x), max(y)))
-                axis_lines.append((x, y))
+            try:
+                for building in grid_order:
+                    grid = grids[building]
+                    marks = grid["x_pt"].keys() | grid["y_pt"].keys()
+                    if not marks.issubset(view.get("line_confirmed_marks", [])):
+                        raise ValueError("missing_axis_line")
+                    # Не разбираем все штрихи тяжёлого PDF ради неполной сетки.
+                    if ticks is None:
+                        if text_page is None:
+                            text_page = page.get_textpage(flags=0)
+                            words = engine._extract_numeric_labels(page, text_page)
+                        clip = pymupdf.Rect(win)
+                        labels = [word for word in words if (word.x, word.y) in clip]
+                        printed = engine.local_printed(page, win, params)
+                        ticks = Ticks([], True) if tilted else view_ticks(page, win)
+                    if tilted:
+                        scale, check = _tilted_scale(
+                            page, win, exclude, view, tilted, printed, labels
+                        )
+                        evidence[str(view["roi"])] = check
+                        scales.append(scale)
+                        parts_of = [_grid_box(g) for g in tilted]
+                        boxes.append(
+                            (
+                                min(b[0] for b in parts_of),
+                                min(b[1] for b in parts_of),
+                                max(b[2] for b in parts_of),
+                                max(b[3] for b in parts_of),
+                            )
+                        )
+                        continue
+                    x, y = list(grid["x_pt"].values()), list(grid["y_pt"].values())
+                    scale, check = _plan_scale(
+                        grid,
+                        labels,
+                        printed,
+                        ticks.bars,
+                        exclude,
+                        str(view["roi"]),
+                        building,
+                        claimed,
+                        check_only=ticks.check_only,
+                        loose=view.get("mark_grid"),
+                    )
+                    key = f"{view['roi']}.{building}" if building else str(view["roi"])
+                    evidence[key] = check
+                    scales.append(scale)
+                    if grid["rotation_deg"] == 90:
+                        x, y = y, x
+                    boxes.append((min(x), min(y), max(x), max(y)))
+                    axis_lines.append((x, y))
+            except ScaleError as exc:
+                # Чужой вид без масштаба не отменяет соседний план: отказ остаётся за ним.
+                if not titled or len(active) < 2:
+                    raise
+                skip(view, win, str(exc))
+                continue
             if len(grids) > 1:
                 shared = axis_spans(page, view["roi"], win, grids, tuple(exclude))
                 spans.extend(shared)
@@ -545,9 +928,14 @@ def process(
                 if (lines := shared_axis_lines(page, shared)) is not None:
                     axis_lines.append(lines)
             # Общую плиту над несколькими сетками обрабатываем ровно один раз.
-            if ticks and scales[0].mm_per_pt is not None:
-                bars = dimensions(ticks, scales[0].mm_per_pt)
+            if ticks and ticks.bars and scales[0].mm_per_pt is not None:
+                bars = dimensions(ticks.bars, scales[0].mm_per_pt)
             if protected_mode is None:
+                hints: TitleHints = {"titled": True} if titled else {}
+                if titled == "horizontal" and (
+                    twin := _twin(view, views, windows, titles)
+                ):
+                    hints["twin"] = twin
                 try:
                     layers = extract(
                         pdf,
@@ -560,6 +948,7 @@ def process(
                         params,
                         profile,
                         axis_lines=axis_lines,
+                        **hints,
                     )
                 except ValueError as exc:
                     if str(exc) not in {
@@ -619,6 +1008,13 @@ def process(
             "review_truncated": getattr(layers, "review_truncated", False),
         }
         profiles[str(view["roi"])] = view_profile
+        if getattr(layers, "capital_note", None):
+            # Отказ поиска капителей: маски вида от него не зависят.
+            view_profile["capital_note"] = layers.capital_note
+        if getattr(layers, "parts_log", None):
+            view_profile["parts"] = layers.parts_log
+        if getattr(layers, "mixed_hatch", False):
+            view_profile["mixed_hatch_step"] = True
         if (
             layers.source == "single_raster"
             and len(layers.slab) == 1
@@ -636,8 +1032,13 @@ def process(
             )
             if suggestion:
                 view_profile["coverage_outline"] = suggestion
+        if titled:
+            view_profile["view_kind"] = titled
         if layers.notes:
-            raise ValueError("incomplete_layers:" + ",".join(layers.notes))
+            if not titled or len(active) < 2:
+                raise ValueError("incomplete_layers:" + ",".join(layers.notes))
+            skip(view, win, ",".join(layers.notes))
+            continue
         if (
             union_all(layers.openings)
             .intersection(union_all(layers.slab + layers.vertical))
@@ -834,6 +1235,46 @@ def process(
                 }
             )
             counts[cls_name] += 1
+        # Капители — отдельный перечень движка: в плиту, проёмы и спорные участки плиты
+        # не входят. Принятая — class=capital, рамка без подтверждения — frame, подпись
+        # без рамки — review. Объём добавки считает движок; null — «не определено».
+        for index, cap in enumerate(getattr(layers, "capitals", ())):
+            if cap.shape.is_empty or not cap.shape.is_valid:
+                # Негодная рамка одной капители не отменяет маски вида.
+                view_profile["capital_note"] = f"capital_geometry: h={cap.h_mm}"
+                continue
+            key = "capital" if cap.accepted else "frame" if cap.framed else "review"
+            data = cap.out()
+            details = {
+                "index": index,
+                "roi": view["roi"],
+                "mm": cap.h_mm,
+                "evidence": {**data, "mm": cap.h_mm, "status": key},
+            }
+            if not cap.accepted:
+                details.update(reason=f"capital_{cap.reasons[0]}", origin="capital")
+            items.append(
+                {
+                    "id": f"{view['roi']}-capital-{index}",
+                    "class": key,
+                    **({"area_m2": data["area_m2"]} if cap.accepted else {}),
+                    "polygons_pt": [poly_rings(cap.shape)],
+                    "details": details,
+                }
+            )
+            counts[key] += 1
+        # Участки толщины и балки движок отдаёт готовыми элементами: они дополняют плиту
+        # вида и её контур не меняют.
+        for part in getattr(layers, "parts", ()):
+            items.append(
+                {
+                    "id": f"{view['roi']}-{part.id}",
+                    "class": part.cls,
+                    "polygons_pt": [poly_rings(part.geom)],
+                    "details": {"roi": view["roi"], **part.details},
+                }
+            )
+            counts[part.cls] += 1
     if raster_stairs and protected_mode is None and not sources <= STAIR_SOURCES:
         stair_holds.extend(stair_views)
         raster_stairs.clear()
@@ -844,7 +1285,7 @@ def process(
     }
     if protected_mode is not None:
         return {"review": overlay, "scales": evidence}, None, {}
-    if not items:
+    if not items or len(skipped) == len(items):
         raise ValueError("no_view_masks")
     cache_reads = getattr(getattr(cad_monolith, "page_cache", None), "reads", None)
     result: dict[str, object] = {
@@ -868,6 +1309,7 @@ def process(
             **({"plan_evidence": plan_evidence} if plan_evidence is not None else {}),
             "view_scales": evidence,
             "view_profiles": profiles,
+            **({"view_skipped": skipped} if skipped else {}),
             **overlay,
             **({"cache_reads": cache_reads(page)} if cache_reads else {}),
             "region_candidates": views,
@@ -918,6 +1360,9 @@ def main() -> None:
     parser.add_argument("--legacy-pages", type=int, nargs="*", default=[])
     parser.add_argument("--protected-masks", type=Path)
     parser.add_argument("--profile", type=Path)
+    # Решение владельца: неподтверждённый край в объём не входит. Без аргумента край,
+    # который подтвердили соседние листы, остаётся спорным, рядом пишется основание.
+    parser.add_argument("--accept-supported-edges", action="store_true")
     args = parser.parse_args()
     sys.path[:0] = [
         str(Path(__file__).resolve().parent),
@@ -929,11 +1374,15 @@ def main() -> None:
     from cad_monolith import line_plans, page_cache
     from cad_monolith.params import load_params
     from cad_monolith.profile import apply_profile
+    from monolith_edge_review import review
     from monolith_levels import check_sections
+    from monolith_line_sheets import build
     from monolith_line_views import bind, cached_frame, checked_axes
+    from monolith_plan_heights import add_plan_views
     from shapely.errors import ShapelyError
 
-    params, profile = apply_profile(load_params(args.params), args.profile)
+    base = load_params(args.params)
+    params, profile = apply_profile(base, args.profile)
     masks = json.loads(args.masks.read_bytes())
     axes = json.loads(args.axes.read_bytes()) if args.axes else {**masks, "pages": []}
     if masks.get("volume_profile") != (profile.out() if profile else None):
@@ -975,6 +1424,7 @@ def main() -> None:
     with pymupdf.open(args.pdf) as pdf:
         if set(args.line_pages).intersection(p["page"] for p in axes["pages"]):
             raise ValueError("ambiguous_line_scope")
+        review(pdf, params, pages, accepted=args.accept_supported_edges)
         for n in args.line_pages:
             page = pdf[n - 1]
             row = pages[n]
@@ -1012,6 +1462,11 @@ def main() -> None:
             if line_plans.is_line_plan(page):
                 if n in protected:
                     raise ValueError("different_protected_mode")
+                if diag.get("line_views"):
+                    # На листе несколько планов: масштаб и маски — по видам.
+                    pages[n] = build(
+                        page, params, base, record, pages[n], _lines_of(page)
+                    )
                 continue
             sheet = record["sheet"]
             original = pages[n]
@@ -1079,22 +1534,34 @@ def main() -> None:
                 fallback = slab_title(page_cache.text(page))
                 if fallback:
                     sheet = {**sheet, "kind": fallback[0], "title": fallback[1]}
+            read = partial(
+                process,
+                pdf,
+                page,
+                params,
+                diag["region_candidates"],
+                exclusions[str(n)],
+                sheet["kind"],
+                empty_sheet=fallback is not None
+                or (
+                    only_review(original["elements"])
+                    and original["status"] in ("no_plan", "scale_unconfirmed")
+                ),
+                title=str(sheet.get("title") or ""),
+                legacy=n in args.legacy_pages,
+            )
             try:
-                updated, candidate, known = process(
-                    pdf,
-                    page,
-                    params,
-                    diag["region_candidates"],
-                    exclusions[str(n)],
-                    sheet["kind"],
-                    empty_sheet=fallback is not None
-                    or (
-                        not original["elements"]
-                        and original["status"] in ("no_plan", "scale_unconfirmed")
-                    ),
-                    title=str(sheet.get("title") or ""),
-                    legacy=n in args.legacy_pages,
-                )
+                try:
+                    updated, candidate, known = read()
+                except ValueError as refused:
+                    # Лист с готовой маской остаётся при ней; без неё терять нечего.
+                    if (
+                        original["status"] == "ok"
+                        or not str(refused).startswith("incomplete_layers")
+                        or not (again := by_view_titles(partial(read, by_titles=True)))
+                    ):
+                        raise
+                    updated, candidate, known = again
             except (ArithmeticError, ValueError, ShapelyError, RuntimeError) as error:
                 reason = str(error)[:100]
                 if reason == "missing_axis_line":
@@ -1122,7 +1589,7 @@ def main() -> None:
                         )
                 if (
                     reason == "no_view_masks"
-                    and not original["elements"]
+                    and only_review(original["elements"])
                     and composite_marks(page_cache.text(page))
                 ):
                     reason = "composite_axis_marks"
@@ -1206,6 +1673,7 @@ def main() -> None:
             ev = pages[n]["diagnostics"]["plan_evidence"]
             ev["tops_mm"][str(c.floor)] = c.top
             ev.update(source="section", section=proof)
+        add_plan_views(pdf, list(pages.values()), _lines_of)
     masks["sections"] = sections
     masks["pages"] = list(pages.values())
     args.out.write_text(

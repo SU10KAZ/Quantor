@@ -258,7 +258,9 @@ export const AiPromptsBoard: FC = () => {
 
   return (
     <div className="flex flex-col gap-[var(--s-5)]">
-      <SegmentedControl label="Роль" value={role} options={ROLES} onChange={setRole} />
+      <div className="max-w-full overflow-x-auto overscroll-x-contain">
+        <SegmentedControl label="Роль" value={role} options={ROLES} onChange={setRole} />
+      </div>
       <RoleSection key={role} role={role} />
     </div>
   );

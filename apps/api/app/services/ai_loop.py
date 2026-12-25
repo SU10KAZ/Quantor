@@ -1197,7 +1197,14 @@ async def _after_corrector(
                     raw_remarks = await cad_remarks.list_remarks(
                         session, job=convert, attempt=attempt, page_index=page_index, view=view
                     )
-                    confirmed_remarks = filter_remarks_for_memory(raw_remarks)
+                    # Открытая копия с прежнего прогона - тот же урок, а не новое подтверждение.
+                    confirmed_remarks = filter_remarks_for_memory(
+                        [
+                            row
+                            for row in raw_remarks
+                            if row.status != "open" or not cad_remarks.is_carried(row, convert)
+                        ]
+                    )
                     if confirmed_remarks:
                         await cad_ai_memory.record_lessons_from_remarks(
                             session,

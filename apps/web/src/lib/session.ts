@@ -2,6 +2,7 @@ import { readSession, logout as logoutRequest } from '@quantor/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { unwrap } from '@/lib/queries';
+import { useHydrated } from '@/lib/use-hydrated';
 
 /**
  * Состояние сеанса на клиенте.
@@ -30,7 +31,9 @@ export const useSession = () =>
 /** Есть ли у текущего пользователя право. Неизвестный сеанс прав не даёт. */
 export const useHasPermission = (permission: string): boolean => {
   const { data } = useSession();
-  return data?.permissions?.includes(permission) ?? false;
+  // Сервер прав не знает, а сеанс к гидрации страницы бывает уже загружен: разметка разошлась бы.
+  const hydrated = useHydrated();
+  return hydrated && (data?.permissions?.includes(permission) ?? false);
 };
 
 export const useLogout = () => {

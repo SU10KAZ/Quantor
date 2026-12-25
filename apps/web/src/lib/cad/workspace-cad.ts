@@ -9,7 +9,7 @@ import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
 import type { ICadPaintData } from './cad-painter';
 import { overlayPaths, type ICadFrame, type INormalizedPath, type IPageSize } from './frame';
-import { assignLayerColors } from './layer-colors';
+import { assignLayerColors, type LayerPalette } from './layer-colors';
 import { bboxPtToNormalized, type BboxPt, type IRemark, type IRemarkBinding } from './remarks';
 import type { IRemarkMark } from './remarks-painter';
 import { READABLE_RESULTS } from './selection';
@@ -29,6 +29,7 @@ export const DIMMED_CAD_OPACITY = 0.35;
 
 /** Пустой набор путей: общий объект, чтобы кеш путей рисовальщика не плодил записи. */
 const NO_PATHS: readonly INormalizedPath[] = [];
+const NO_PALETTE: LayerPalette = new Map();
 
 /** Идентификатор несохранённого участка на листе. */
 export const WORKSPACE_DRAFT_ID = '__draft__';
@@ -164,7 +165,7 @@ export const overlayPaintData = (
   frame: ICadFrame | null,
   page: IPageSize | null,
   ink: string,
-  layerPalette: readonly string[] = [],
+  layerPalette: LayerPalette = NO_PALETTE,
   options: IOverlayPaintOptions = {},
 ): ICadPaintData | null => {
   const { dxfVisible = true, hiddenLayers, crop = null, paths, dimmed = false } = options;
@@ -180,7 +181,7 @@ export const overlayPaintData = (
       layers.map((_, index) => index).filter((index) => !hiddenLayers?.has(index)),
     ),
     opacity: dimmed ? DIMMED_CAD_OPACITY : WORKSPACE_CAD_OPACITY,
-    layerColors: assignLayerColors(layerPalette, layers.length),
+    layerColors: assignLayerColors(layerPalette, layers),
     ink,
     paper: null,
     crop,

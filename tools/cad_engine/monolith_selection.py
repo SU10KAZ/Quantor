@@ -18,12 +18,12 @@ Classifier = Callable[[pymupdf.Page, Params], tuple[str | None, str | None]]
 
 # Интерфейс страницы ограничен вызовами этих модулей. При новом пине
 # сначала повторить проверку эквивалентности, до неё использовать обычный Page.
-_REF = "c51f47d50790f4cd4d072a038a452cd0353ec9ca"
+_REF = "b32a68558d2eaae0fad6b37946c3d87726563b53"
 _SOURCES = {
     "axes": "f989bdac29b2acc2141b93bc527d0e77e97b7d640ff2e1abaeff8c9aabb07e23",
-    "line_plans": "687b892b47360e6e4f1a753f9e2eb85f4fcca322f4de91b486309ddd1516da97",
+    "line_plans": "ab86d05a74c2316b89953dde2b4acd6a353aabbbe410a4a8c96f7f54e59ed8a6",
     "page_cache": "999a46034e64d7b067bb07a396fa7fcb652b267e6f7f3d04eb0144a5bb66ebdd",
-    "pipeline": "4811ad9ba3d00b95746dc2b86630428ee8b149cb9dc3213fde8106265492d30f",
+    "pipeline": "930e03440f67ae1cb4eb13e1f608413d7beac54569700e814ed334b7694b708b",
 }
 
 
@@ -35,7 +35,7 @@ def _compatible(pins: Path) -> bool:
             and data["packages"]["PyMuPDF"] == pymupdf.VersionBind == "1.28.2"
             and data["generators"]["cad_monolith"]["generator_version"]
             == version.GENERATOR_VERSION
-            == "cad_monolith.v0.19"
+            == "cad_monolith.v0.24"
             and pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
             == pymupdf.TEXTFLAGS_TEXT
             == pymupdf.TEXTFLAGS_WORDS

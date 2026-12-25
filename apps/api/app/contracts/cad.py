@@ -673,6 +673,8 @@ class CadRemarkRead(BaseModel):
     bbox_pt: CadBboxPt
     created_at: datetime
     updated_at: datetime
+    # Перенесено с прежнего прогона листа: участок надо сверить с новым чертежом.
+    carried: bool = False
 
 
 class CadRemarkFileItem(BaseModel):

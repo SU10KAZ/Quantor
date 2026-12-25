@@ -1,7 +1,7 @@
 'use client';
 
 import type { CadConstructionProps, CadConstructionRead } from '@quantor/api-client';
-import { useMemo, useState, type FC, type ReactNode } from 'react';
+import type { Dispatch, FC, ReactNode, SetStateAction } from 'react';
 
 import { Button } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
@@ -23,11 +23,9 @@ import {
 import {
   NUMBER_LABELS,
   TEXT_MAX,
-  draftOf,
   isEmptyPatch,
   patchOfDraft,
   propsOfDraft,
-  samePropsDraft,
   type IPropsDraft,
   type NumberField,
   type SelectField,
@@ -36,12 +34,15 @@ import {
 
 interface IConstructionPropsFormProps {
   construction: CadConstructionRead;
+  /** Сохранённые параметры и черновик: ими владеет карточка, от них зависит «Принять». */
+  stored: IPropsDraft;
+  draft: IPropsDraft;
+  onDraft: Dispatch<SetStateAction<IPropsDraft>>;
   /** Конструкций того же вида и номинала на листе, включая эту. */
   groupCount: number;
   saving: boolean;
   onSave: (props: CadConstructionProps) => void;
   onBulk: (patch: CadConstructionProps) => void;
-  onAccept: (accepted: boolean) => void;
 }
 
 const LABEL = 'flex min-w-0 flex-col gap-[var(--s-2)] text-xs text-muted';
@@ -81,15 +82,14 @@ const options = <T extends string>(keys: readonly T[], labels: Readonly<Record<T
  */
 export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
   construction,
+  stored,
+  draft,
+  onDraft: setDraft,
   groupCount,
   saving,
   onSave,
   onBulk,
-  onAccept,
 }) => {
-  const stored = useMemo(() => draftOf(construction.props), [construction.props]);
-  const [draft, setDraft] = useState<IPropsDraft>(stored);
-
   const kind = construction.kind;
   const monolith = isMonolith(kind);
   const masonry = kind === 'masonry';
@@ -97,7 +97,6 @@ export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
   const fromDocument = construction.material;
   const material = draft.material === '' ? null : (draft.material as keyof typeof MATERIAL_LABELS);
   const { props, error } = propsOfDraft(draft);
-  const dirty = !samePropsDraft(draft, stored);
   const patch = patchOfDraft(draft, stored);
 
   const setSelect = (key: SelectField, value: string) =>
@@ -159,8 +158,6 @@ export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
         if (error === null) onSave(props);
       }}
     >
-      <h4 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">Параметры</h4>
-
       <Select
         label="Материал"
         value={draft.material}
@@ -250,7 +247,6 @@ export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
       <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
         <Button
           type="submit"
-          variant="primary"
           disabled={saving || error !== null}
           className="self-start max-md:h-[44px]"
         >
@@ -262,24 +258,12 @@ export const ConstructionPropsForm: FC<IConstructionPropsFormProps> = ({
             disabled={
               saving || patch.error !== null || isEmptyPatch(patch.props) || groupCount === 0
             }
-            className="h-auto min-h-[var(--h-ctl)] self-start py-[var(--s-2)] text-left whitespace-normal max-md:min-h-[44px]"
+            // `!` - у базового вида кнопки свои высота и запрет переноса.
+            className="h-auto! min-h-[var(--h-ctl)] max-w-full self-start py-[var(--s-2)] text-left whitespace-normal! [overflow-wrap:anywhere] max-md:min-h-[44px]"
             onClick={() => onBulk(patch.props)}
           >
             {bulkLabel}
           </Button>
-        )}
-        <Button
-          type="button"
-          disabled={saving || dirty}
-          className="self-start max-md:h-[44px]"
-          onClick={() => onAccept(!construction.accepted)}
-        >
-          {construction.accepted ? 'Снять принятие' : 'Принять'}
-        </Button>
-        {dirty && (
-          <p className="text-xs text-muted">
-            Чтобы принять конструкцию, сначала сохраните изменения.
-          </p>
         )}
       </div>
     </form>

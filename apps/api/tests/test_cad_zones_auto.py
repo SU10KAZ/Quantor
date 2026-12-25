@@ -599,6 +599,7 @@ async def test_pipeline_calibrated_page_without_jobs(
                 "scale_source": None,
                 "stale": [],
                 "views": [],
+                "state": "idle",
             }
         ]
         # Чужая ревизия - 404.
@@ -652,6 +653,7 @@ async def test_pipeline_converted_page_shows_walls_zones_and_decisions(
             "zones_count",
             "zones_recreatable",
             "approved",
+            "open_remarks",
             "routes",
             "routes_accepted",
             "floor3d",
@@ -677,6 +679,30 @@ async def test_pipeline_converted_page_shows_walls_zones_and_decisions(
         assert view["zones"]["result_status"] == "zones_ready"
         assert view["zones"]["finished_at"] is not None
         assert (view["zones_count"], view["approved"]) == (1, True)
+        assert view["open_remarks"] == 0
+
+        # Замечание после одобрения решение не снимает, но вид уже не «проверен»: число открытых
+        # видно в конвейере, закрытое замечание не считается.
+        parent = await db_session.get(Job, uuid.UUID(job_id))
+        assert parent is not None
+        dxf = cad_service.find_artifact(parent, f"{FOLDER}/plan_candidates.dxf")
+        assert dxf is not None
+        for status, expected in (("open", 1), ("resolved", 0)):
+            saved = await api.put(
+                f"{base}/{job_id}/remarks/after-approval?attempt=1&page_index=0&view=1",
+                json={
+                    "type": "missing_wall",
+                    "comment": "Нет стены у оси Б",
+                    "reviewer": "Проверяющий",
+                    "status": status,
+                    "bbox_pt": [10.0, 20.0, 110.0, 120.0],
+                    "dxf_sha256": dxf["sha256"],
+                },
+            )
+            assert saved.status_code == 200, saved.text
+            (sheet,) = (await api.get(_pipeline_url(project_id, revision_id))).json()["sheets"]
+            view = sheet["views"][0]
+            assert (view["approved"], view["open_remarks"]) == (True, expected)
 
 
 async def test_pipeline_shows_the_ready_convert_and_gives_the_newer_as_update(

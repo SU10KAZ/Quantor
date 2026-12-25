@@ -9,7 +9,7 @@ import pytest
 from cad_monolith import axes, line_plans
 from cad_monolith.dimension_ticks import Control
 from cad_monolith.params import load_params
-from monolith_view_masks import ScaleError, fit
+from monolith_view_masks import MarkGrid, ScaleError, fit
 
 S = 6000 * 72 / 2540
 AXES = [0.0, S, 2 * S]
@@ -265,3 +265,96 @@ def test_local_printed_ignores_section_captions_but_keeps_mixed_plan_scales() ->
     # Подпись, разбитая на соседние блоки, и сечение как единственный вид окна.
     assert engine._printed_from_blocks([blk("М"), blk("1 : 100")], rx) == [100]
     assert engine._printed_from_blocks([blk("Сечение 1-1\nМ 1 : 100")], rx) == [100]
+
+
+def _loose_grid() -> tuple[list[float], list[tuple[float, float, int]], MarkGrid]:
+    """Семь осей через 6000 мм; у двух марок из трёх нет своей линии."""
+    steps = [i * S for i in range(7)]
+    labels = [(t + S / 2, -20.0, 6000) for t in steps[:-1]]
+    labels += [(-20.0, t + S / 2, 6000) for t in steps[:-1]]
+    lost = [t for i, t in enumerate(steps) if i % 3]
+    return (
+        steps[::3],
+        labels,
+        {
+            "loose_marks": ["2п"],
+            "loose_pt": [[t + 3, -40.0] for t in lost] + [[-40.0, t + 3] for t in lost],
+        },
+    )
+
+
+def test_span_across_a_mark_without_a_line_is_not_a_control() -> None:
+    axes, labels, loose = _loose_grid()
+    # Без сведений о выброшенных марках ложный масштаб втрое мельче «подтверждён».
+    scale, _ = fit(axes, axes, 0, labels, [], [])
+    assert scale.mm_per_pt == pytest.approx(2000 / S, rel=1e-5)
+    points = [(x, y) for x, y in loose["loose_pt"]]
+    assert not engine.axis_pairs(axes, axes, engine.unique_labels(labels), points)
+    with pytest.raises(ScaleError, match="loose_axis_marks"):
+        fit(axes, axes, 0, labels, [], [], loose=loose)
+
+
+def test_span_across_a_loose_mark_does_not_argue_with_ticks() -> None:
+    axes = [0.0, S, 2 * S, 5 * S, 8 * S]
+    labels = [((i + 0.5) * S, -20.0, 6000) for i in range(8)]
+    labels += [(y, x, mm) for x, y, mm in labels]
+    ticks = [
+        Control(v, -20, i * S, (i + 1) * S, 6000)
+        for v in (False, True)
+        for i in range(2)
+    ]
+    loose: MarkGrid = {
+        "loose_marks": ["4п"],
+        "loose_pt": [[i * S, -40.0] for i in (3, 4, 6, 7)]
+        + [[-40.0, i * S] for i in (3, 4, 6, 7)],
+    }
+    scale, _ = fit(axes, axes, 0, labels, [], ticks, loose=loose)
+    assert scale.mm_per_pt == pytest.approx(6000 / S, rel=1e-5)
+    # Ложные пролёты через марки спорили бы с верными, и лист пропал бы зря.
+    with pytest.raises(ScaleError, match="ambiguous_scale"):
+        fit(axes, axes, 0, labels, [], ticks)
+
+
+def test_incomplete_mark_grid_needs_ticks() -> None:
+    labels = chain(20, 6000) + chain(-10, 6000)
+    ticks = [Control(v, 20, a, a + S, 6000) for v in (False, True) for a in AXES[:2]]
+    # Место марки другого размера неизвестно: одних пролётов всё равно мало.
+    loose: MarkGrid = {"loose_marks": ["7/А"]}
+    with pytest.raises(ScaleError, match="loose_axis_marks"):
+        fit(AXES, AXES, 0, labels, [], [], loose=loose)
+    scale, _ = fit(AXES, AXES, 0, labels, [], ticks, loose=loose)
+    assert scale.mm_per_pt == pytest.approx(6000 / S, rel=1e-5)
+
+
+def test_bold_ticks_check_the_scale_but_do_not_give_it() -> None:
+    ticks = [Control(v, 20, a, a + S, 6000) for v in (False, True) for a in AXES[:2]]
+    labels = chain(20, 6000)
+    assert fit(AXES, AXES, 0, labels, [100], ticks)[0].source == "dimension_chains"
+    with pytest.raises(ScaleError, match="no_span_candidates"):
+        fit(AXES, AXES, 0, labels, [100], ticks, check_only=True)
+    # Противоречие осям жирные засечки по-прежнему ловят.
+    wrong = [Control(False, 20, 0, 2 * S, 6000), *ticks[2:]]
+    with pytest.raises(ScaleError, match="scale_conflict"):
+        fit(
+            AXES,
+            AXES,
+            0,
+            [*chain(-10, 6000), (S, 20, 6000), *labels[2:]],
+            [100],
+            wrong,
+            check_only=True,
+        )
+
+
+def test_equal_captions_of_parallel_chains_link_to_the_nearer_one() -> None:
+    tick = Control(True, 100, 200, 300, 3650)
+
+    def caption(x: float) -> engine.Label:
+        return engine.Label(x, 250, 3650, True, 13)
+
+    near, far = caption(93), caption(113)
+    assert engine.own_label([far, near], tick) == near
+    assert engine.own_label([near], tick) == near
+    # Одинаково близкие подписи не разделить: связи нет, масштаб не подтверждается.
+    assert engine.own_label([near, caption(108)], tick) is None
+    assert engine.own_label([], tick) is None

@@ -7,6 +7,7 @@ import type {
 } from '@quantor/api-client';
 
 import { materialLabel, KIND_LABELS } from './construction-labels';
+import { groupThickness } from './constructions';
 import { formatNumber, NO_VALUE } from './view-format';
 
 /**
@@ -109,7 +110,7 @@ export const constructionVorStatus = (
 ): ConstructionVorStatus | null => {
   if (!coverage || !construction) return null;
   if (!coverage.has_vor) return { state: 'no-vor' };
-  const thickness = construction.computed.thickness_mm;
+  const thickness = groupThickness(construction);
   if (construction.computed.status !== 'ok' || thickness === null) return { state: 'not-counted' };
   const group = coverageGroupFor(coverage, {
     kind: construction.kind,

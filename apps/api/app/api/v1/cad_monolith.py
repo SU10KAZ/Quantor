@@ -108,14 +108,17 @@ async def read_cad_monolith_sheets(
     revision_id: uuid.UUID,
     session: SessionDep,
     context: AuthDep,
+    settings: SettingsDep,
 ) -> CadMonolithRevisionRead:
     await _scope(session, context, project_id, revision_id)
-    return await cad_monolith_service.list_revision_sheets(
+    result = await cad_monolith_service.list_revision_sheets(
         session,
         workspace_id=context.tenant,
         project_id=project_id,
         revision_id=revision_id,
     )
+    result.current_generator_version = cad_monolith_service.current_generator_version(settings)
+    return result
 
 
 @router.get(
@@ -132,9 +135,10 @@ async def read_cad_monolith_sheet_masks(
     session: SessionDep,
     storage: StorageDep,
     context: AuthDep,
+    settings: SettingsDep,
 ) -> CadMonolithSheetMasksRead:
     await _scope(session, context, project_id, revision_id)
-    return await cad_monolith_service.read_sheet_masks(
+    result = await cad_monolith_service.read_sheet_masks(
         session,
         storage,
         workspace_id=context.tenant,
@@ -142,6 +146,8 @@ async def read_cad_monolith_sheet_masks(
         revision_id=revision_id,
         page_index=page_index,
     )
+    result.current_generator_version = cad_monolith_service.current_generator_version(settings)
+    return result
 
 
 @router.get(

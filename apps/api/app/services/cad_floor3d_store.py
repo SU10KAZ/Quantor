@@ -8,13 +8,25 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_floor3d import CadProjectLevelsRead, CadProjectLevelsWrite
+from app.contracts.cad_floor3d import (
+    CadProjectLevelsRead,
+    CadProjectLevelsWrite,
+    WallsFloorExtras,
+    WallsSlabHole,
+)
 from app.models import CadProjectLevels, CadSlabHoleDecision
+from app.services.cad_floor3d import hole_keys, match_moved_holes
+
+# Плиты прежних результатов вида, от нового к старому; читаются лениво, по одной.
+OlderExtras = Callable[[], AsyncGenerator[WallsFloorExtras]]
 
 
 async def load_project_levels(
@@ -74,6 +86,71 @@ async def load_hole_decisions(
         .execution_options(populate_existing=True)
     )
     return {row.hole_key: row.enabled for row in rows}
+
+
+def _holes_by_key(extras: WallsFloorExtras) -> dict[str, WallsSlabHole]:
+    return dict(zip(hole_keys(extras), extras.slab_holes, strict=True))
+
+
+async def reconcile_hole_decisions(
+    session: AsyncSession,
+    *,
+    revision_id: uuid.UUID,
+    page_index: int,
+    view: int,
+    current: WallsFloorExtras,
+    older: OlderExtras,
+    persist: bool = False,
+) -> tuple[dict[str, bool], int]:
+    """Решения листа; осиротевшие после пересчёта переносятся на то же отверстие нового файла.
+
+    Ключ отверстия - хеш геометрии: сдвиг контура на миллиметры его меняет, и «не отверстие»
+    снова вычиталось. Возвращает решения и число перенесённых. Прежние файлы читаются, только
+    когда есть и решение без отверстия, и отверстие без решения. `persist` - записать перенос;
+    без него строки не блокируются (запрос, который не делает commit).
+    """
+    decisions = await load_hole_decisions(
+        session, revision_id=revision_id, page_index=page_index, view=view
+    )
+    holes = _holes_by_key(current)
+    undecided = {key for key in holes if key not in decisions}
+    wanted = {key for key in decisions if key not in holes}
+    if not wanted or not undecided:
+        return decisions, 0
+    orphans: dict[str, WallsSlabHole] = {}
+    async with aclosing(older()) as files:
+        async for extras in files:
+            for key, hole in _holes_by_key(extras).items():
+                if key in wanted:
+                    orphans.setdefault(key, hole)
+            if len(orphans) == len(wanted):
+                break
+    carried = 0
+    # Пара ищется среди всех отверстий: рядом с уже решённым сосед решение не получает.
+    for old_key, new_key in match_moved_holes(orphans, holes).items():
+        if new_key not in undecided:
+            continue
+        if not persist:
+            decisions[new_key] = decisions.pop(old_key)
+            continue
+        try:
+            # Гонка с решением на тот же ключ: сирота остаётся сиротой до следующего чтения.
+            async with session.begin_nested():
+                await session.execute(
+                    update(CadSlabHoleDecision)
+                    .where(
+                        CadSlabHoleDecision.revision_id == revision_id,
+                        CadSlabHoleDecision.page_index == page_index,
+                        CadSlabHoleDecision.view == view,
+                        CadSlabHoleDecision.hole_key == old_key,
+                    )
+                    .values(hole_key=new_key)
+                )
+        except IntegrityError:
+            continue
+        decisions[new_key] = decisions.pop(old_key)
+        carried += 1
+    return decisions, carried
 
 
 async def save_hole_decision(

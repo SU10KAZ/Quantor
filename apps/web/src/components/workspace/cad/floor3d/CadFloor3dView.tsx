@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
 import { ToolButton, ToolDivider } from '@/components/workspace/Toolbar';
@@ -48,6 +48,7 @@ import { CadFloor3dLegend } from './CadFloor3dLegend';
 import { CadFloor3dMepPopover } from './CadFloor3dMepPopover';
 import { CadFloor3dPopover } from './CadFloor3dPopover';
 import { CadFloor3dWarnings } from './CadFloor3dWarnings';
+import { ESC_OWNERS } from '../ConstructionCard';
 import { useFloor3dMepPick } from './useFloor3dMepPick';
 
 export interface ICadFloor3dViewProps {
@@ -57,6 +58,11 @@ export interface ICadFloor3dViewProps {
   readonly selectedIds?: ReadonlySet<string>;
   /** Клик по стене или плите - выбор этой конструкции; `null` - выбор снят (пустота, Esc, закрытие плашки). */
   readonly onSelectConstruction?: (id: string | null) => void;
+  /**
+   * Страж выбора: действие, снимающее конструкцию с карточки (`next` - что будет выбрано), ждёт
+   * ответа о несохранённых параметрах. `false` - действие отложено.
+   */
+  readonly guardSelection?: (next: string | null, action: () => void) => boolean;
   /** Скрытые категории вкладки «Слои». */
   readonly hiddenCategories?: ReadonlySet<CadLayerCategory>;
   /** Конструкции, скрытые вкладкой «Слои» (категория или все слои-источники). */
@@ -73,6 +79,12 @@ export interface ICadFloor3dViewProps {
    * Не задано (страница объекта) - читается из браузерного хранилища листа.
    */
   readonly hiddenLayerNames?: ReadonlySet<string>;
+  /** Конструкция, чья карточка сейчас видна в правой панели: плашка у курсора её не повторяет. */
+  readonly panelCardId?: string | null;
+  /** Режим «Рядом»: на плане рисуют или правят контур, Esc сейчас относится к плану. */
+  readonly planBusy?: boolean;
+  /** Режим «Рядом»: на плане начат обмер, Esc отменяет его, а не выбор конструкции. */
+  readonly measureDraft?: () => boolean;
 }
 
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
@@ -80,10 +92,14 @@ export type ICadFloor3dLink = Pick<
   ICadFloor3dViewProps,
   | 'selectedIds'
   | 'onSelectConstruction'
+  | 'guardSelection'
   | 'hiddenCategories'
   | 'hiddenConstructionIds'
   | 'routeJobId'
   | 'hiddenLayerNames'
+  | 'panelCardId'
+  | 'planBusy'
+  | 'measureDraft'
 >;
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -100,7 +116,7 @@ const notReadyText = (error: unknown): string => {
   const status = wallsJobStatus(error);
   return isWallsActive(status)
     ? 'Конструкции считаются. Вид появится сам.'
-    : 'Сначала постройте конструкции листа (раздел «Конструкции» справа).';
+    : 'Сначала постройте конструкции листа: «Правка», раздел «Конструкции».';
 };
 
 /**
@@ -112,11 +128,15 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   params,
   selectedIds = NO_IDS,
   onSelectConstruction,
+  guardSelection,
   hiddenCategories,
   hiddenConstructionIds,
   readOnly = false,
   routeJobId,
   hiddenLayerNames,
+  panelCardId = null,
+  planBusy = false,
+  measureDraft,
 }) => {
   const query = useCadFloor3d(params, true);
   const projectLevels = useCadProjectLevels(params.projectId, true);
@@ -230,10 +250,21 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     mep.clear();
     setPopoverError(null);
   };
+  // Смена общего выбора вместе с локальным: при несохранённых параметрах - после вопроса.
+  const changeSelection = useCallback(
+    (next: string | null, action: () => void): boolean => {
+      if (guardSelection) return guardSelection(next, action);
+      action();
+      return true;
+    },
+    [guardSelection],
+  );
   // Плашка закрыта или выбор снят: общий выбор конструкций тоже очищается.
   const closePick = () => {
-    closeLocal();
-    onSelectConstruction?.(null);
+    changeSelection(null, () => {
+      closeLocal();
+      onSelectConstruction?.(null);
+    });
   };
 
   const toggleMeasuring = () => {
@@ -252,21 +283,45 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Esc в поле карточки справа относится к полю: выбор и черновик параметров остаются.
+      if (event.target instanceof Element && event.target.closest(ESC_OWNERS)) return;
       if (measuring) {
         setMeasuring(false);
+        // Отменён замер, а не выбор: карточка справа этот Esc не берёт.
+        event.preventDefault();
         return;
       }
-      setPicked(null);
-      setSelected(null);
-      setChosenId(null);
-      clearMep();
-      setPopoverError(null);
-      onSelectConstruction?.(null);
+      if (planBusy || measureDraft?.()) return;
+      const done = changeSelection(null, () => {
+        setPicked(null);
+        setSelected(null);
+        setChosenId(null);
+        clearMep();
+        setPopoverError(null);
+        onSelectConstruction?.(null);
+      });
+      // Открылся вопрос: этот Esc не должен дойти до него самого и закрыть.
+      if (!done) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [picked, selected, mep.pick, clearMep, selectedIds, measuring, onSelectConstruction]);
+    // Перехват: 3D решает раньше карточки справа, чей обработчик стоит на документе.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [
+    picked,
+    selected,
+    mep.pick,
+    clearMep,
+    selectedIds,
+    measuring,
+    planBusy,
+    measureDraft,
+    onSelectConstruction,
+    changeSelection,
+  ]);
 
   const request = (kind: IFloor3dViewRequest['kind']) =>
     setViewRequest((current) => ({ kind, seq: (current?.seq ?? 0) + 1 }));
@@ -276,8 +331,6 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     if (measuring) return;
     // Решение по отверстию - запись: в режиме просмотра плашка отверстия не открывается.
     if (readOnly && pick?.kind === 'hole') return;
-    setPopoverError(null);
-    mep.clear();
     // Стена и плита выбираются общим выбором (его подсвечивает холст), остальное - локально. Без общего
     // выбора (страница объекта) и стена подсвечивается локально.
     const construction =
@@ -290,18 +343,26 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
         ? chosenId === pick.id && selectedIds.has(pick.id)
         : selected !== null && selected.kind === pick.kind && selected.id === pick.id);
     if (again) {
-      closePick();
+      if (construction) closePick();
+      else closeLocal();
       return;
     }
-    setSelected(pick !== null && !construction ? pick : null);
-    setChosenId(pick !== null && construction ? pick.id : null);
-    if (pick === null || construction) onSelectConstruction?.(pick === null ? null : pick.id);
     const rect = stage.current?.getBoundingClientRect();
-    setPicked(
-      pick === null || !rect
-        ? null
-        : { pick, anchor, bounds: { width: rect.width, height: rect.height } },
-    );
+    const apply = () => {
+      setPopoverError(null);
+      mep.clear();
+      setSelected(pick !== null && !construction ? pick : null);
+      setChosenId(pick !== null && construction ? pick.id : null);
+      if (pick === null || construction) onSelectConstruction?.(pick === null ? null : pick.id);
+      setPicked(
+        pick === null || !rect
+          ? null
+          : { pick, anchor, bounds: { width: rect.width, height: rect.height } },
+      );
+    };
+    // Локальный выбор (проём, перемычка) общий не трогает - спрашивать не о чем.
+    if (pick === null || construction) changeSelection(pick === null ? null : pick.id, apply);
+    else apply();
   };
 
   // Трасса или элемент ВИС: повторный клик по выбранному снимает выбор; иначе выбор заменяет
@@ -312,12 +373,14 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       closePick();
       return;
     }
-    setPicked(null);
-    setSelected(null);
-    setChosenId(null);
-    setPopoverError(null);
-    onSelectConstruction?.(null);
-    mep.select(pick, anchor);
+    changeSelection(null, () => {
+      setPicked(null);
+      setSelected(null);
+      setChosenId(null);
+      setPopoverError(null);
+      onSelectConstruction?.(null);
+      mep.select(pick, anchor);
+    });
   };
 
   // «Выбрать стену» в плашке проёма: локальный выбор снимается, стена уходит в общий выбор,
@@ -330,15 +393,17 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
         item.category !== 'door' &&
         !isWindowPart(item.category),
     );
-    setSelected(null);
-    setChosenId(prism === undefined ? null : id);
-    setPopoverError(null);
-    setPicked((current) =>
-      prism === undefined || current === null
-        ? null
-        : { ...current, pick: { kind: 'prism', category: prism.category, id } },
-    );
-    onSelectConstruction?.(id);
+    changeSelection(id, () => {
+      setSelected(null);
+      setChosenId(prism === undefined ? null : id);
+      setPopoverError(null);
+      setPicked((current) =>
+        prism === undefined || current === null
+          ? null
+          : { ...current, pick: { kind: 'prism', category: prism.category, id } },
+      );
+      onSelectConstruction?.(id);
+    });
   };
 
   // Плашка стены или плиты живёт, пока конструкция в общем выборе: выбор сняли в панели - плашка уходит.
@@ -447,7 +512,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
               );
             }}
             onSelectHost={selectHost}
-            onClose={closePick}
+            // Плашка перемычки, двери или отверстия выбор стены не трогает: её карточка остаётся справа.
+            onClose={isConstructionPick(popup.pick) ? closePick : closeLocal}
+            cardInPanel={panelCardId === popup.pick.id}
           />
         )}
       </>

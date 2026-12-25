@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { diagnostics, FRAME_NO, JOB_ID, preview } from '@/components/cad/viewer/fixtures';
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   diagnosticsPatch: { current: {} as Parameters<typeof diagnostics>[0] },
   sectionsData: { current: undefined as unknown },
   maskSheets: { current: undefined as unknown },
+  maskData: { current: undefined as unknown },
 }));
 
 vi.mock('@/lib/cad/queries', () => ({
@@ -87,6 +88,7 @@ vi.mock('@/lib/cad/facades-queries', () => ({
   }),
 }));
 vi.mock('@/lib/cad/useBuildingMasks', () => ({ useBuildingMasks: () => ({ data: undefined }) }));
+vi.mock('@/lib/cad/monolith-volumes', () => ({ useMonolithVolumes: () => ({ data: undefined }) }));
 vi.mock('@/lib/cad/monolith-queries', () => ({
   useCadFrameReview: () => ({ query: {}, start: {} }),
   useCadMonolithSheets: () => ({
@@ -96,7 +98,7 @@ vi.mock('@/lib/cad/monolith-queries', () => ({
     error: null,
   }),
   useCadMonolithSheetMasks: () => ({
-    data: undefined,
+    data: mocks.maskData.current,
     isPending: false,
     isError: false,
     error: null,
@@ -134,6 +136,11 @@ vi.mock('@/lib/cad/style-profile-queries', () => ({
     isError: false,
     error: null,
   }),
+}));
+// Кровля читает сервер; её состояние проверяет useWorkspaceCadRoof.test.tsx.
+vi.mock('@/lib/cad/roof-queries', () => ({
+  useCadRoofSheet: () => ({ data: undefined }),
+  useCadRoofRefresh: () => undefined,
 }));
 vi.mock('@/lib/cad/finishes-queries', () => ({
   useCadFinishTemplates: () => ({ data: undefined }),
@@ -252,6 +259,7 @@ const inputs = (patch: Partial<Inputs> = {}): Inputs => ({
   viewportSize: () => ({ width: 800, height: 600 }),
   enabled: true,
   active: true,
+  editing: true,
   tabParam: null,
   jobParam: null,
   viewParam: null,
@@ -275,6 +283,7 @@ beforeEach(() => {
   mocks.jobData.current = undefined;
   mocks.diagnosticsPatch.current = {};
   mocks.maskSheets.current = undefined;
+  mocks.maskData.current = undefined;
   useWorkspaceStore.setState({ leftTab: 'documents', mode: 'sheets', tool: 'pointer' });
 });
 
@@ -456,6 +465,21 @@ describe('useWorkspaceCad: задание и вид в адресе', () => {
     act(() => result.current.bar?.onViewChange(2));
     expect(navigate).toHaveBeenCalledWith({ job: JOB_ID, view: '2' });
   });
+
+  it('переключение вида идёт через стража несохранённого: до ответа адрес не меняется', () => {
+    recognized();
+    const deferred: (() => void)[] = [];
+    const { result } = mount({
+      guardDrafts: (action) => {
+        deferred.push(action);
+        return false;
+      },
+    });
+    act(() => result.current.bar?.onViewChange(2));
+    expect(navigate).not.toHaveBeenCalled();
+    act(() => deferred[0]?.());
+    expect(navigate).toHaveBeenCalledWith({ job: JOB_ID, view: '2' });
+  });
 });
 
 describe('useWorkspaceCad: переходы', () => {
@@ -563,6 +587,7 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
     expect(Object.keys(result.current.bar ?? {}).sort()).toEqual([
       'diagnostics',
       'floor3d',
+      'geometryShown',
       'loading',
       'notices',
       'onFit',
@@ -598,6 +623,7 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       id: 'm',
       page_index: 1,
       has_masks: true,
+      has_mask_3d: true,
       updated_at: 'v1',
       mask_status: 'ready',
       counts: { slab: 1 },
@@ -607,7 +633,14 @@ describe('useWorkspaceCad: наложение и непрозрачность PD
       latest_job: { stage_mode: 'auto_masks', job_id: 'm1', status: 'succeeded' },
       sheets: [sheet, { ...sheet, id: 'n', page_index: 2 }],
     };
+    // Рядом с 3D план уже виден: рамка начинается, а 3D остаётся на месте.
+    const beside = mount({ modeParam: 'split' });
+    act(() => beside.result.current.side.monolith?.review?.startFrame());
+    expect(beside.result.current.beside).toBe(true);
+    expect(beside.result.current.capture?.camera).toBe(camera);
+    beside.unmount();
     const { result, rerender } = mount({ modeParam: '3d' });
+    expect(result.current.mask3d).not.toBeNull();
     act(() => result.current.side.monolith?.review?.startFrame());
     expect(result.current.mask3d).toBeNull();
     expect(result.current.capture?.camera).toBe(camera);
@@ -818,6 +851,42 @@ describe('useWorkspaceCad: слои и область проверки масш�
     expect(result.current.floor3d?.link.hiddenCategories?.has('slab')).toBe(true);
   });
 
+  it('«Рядом»: 3D показан вместе с планом, слои плана не гаснут, режим запоминается', () => {
+    recognized();
+    const first = mount({ jobParam: JOB_ID, viewParam: 1 });
+    expect(first.result.current.beside).toBe(false);
+    act(() => first.result.current.bar?.floor3d?.onModeChange('split'));
+    expect(first.result.current.bar?.floor3d?.mode).toBe('split');
+    expect(first.result.current.beside).toBe(true);
+    expect(first.result.current.floor3d).not.toBeNull();
+    expect(first.result.current.side.view?.layers.mode3d).toBe(false);
+    first.unmount();
+    const second = mount({ jobParam: JOB_ID, viewParam: 1 });
+    expect(second.result.current.bar?.floor3d?.mode).toBe('split');
+    act(() => second.result.current.bar?.floor3d?.onModeChange('plan'));
+    expect(second.result.current.beside).toBe(false);
+    expect(second.result.current.floor3d).toBeNull();
+  });
+
+  it('«Рядом» из адреса; калибровка на плане забирает Esc у 3D', () => {
+    recognized();
+    const { result } = mount({ jobParam: JOB_ID, viewParam: 1, modeParam: 'split' });
+    expect(result.current.beside).toBe(true);
+    expect(result.current.floor3d?.link.planBusy).toBe(false);
+    act(() => useWorkspaceStore.getState().setTool('scale'));
+    expect(result.current.floor3d?.link.planBusy).toBe(true);
+    act(() => useWorkspaceStore.getState().setTool('pointer'));
+  });
+
+  it('«Рядом»: при отметке участка на плане 3D не берёт Esc', () => {
+    recognized();
+    const { result } = mount({ jobParam: JOB_ID, viewParam: 1 });
+    act(() => result.current.bar?.floor3d?.onModeChange('split'));
+    expect(result.current.floor3d?.link.planBusy).toBe(false);
+    act(() => result.current.side.view?.remarks?.onMarkingChange(true));
+    expect(result.current.floor3d?.link.planBusy).toBe(true);
+  });
+
   it('область проверки масштаба: доступна, рисуется на PDF и без DXF', () => {
     mocks.diagnosticsPatch.current = { frame: FRAME_NO };
     recognized();
@@ -880,5 +949,108 @@ describe('useWorkspaceCad: отметка участка', () => {
     act(() => hook.result.current.side.view?.remarks?.onMarkingChange(true));
     hook.rerender(inputs({ active: false }));
     expect(hook.result.current.capture).toBeNull();
+  });
+});
+
+describe('useWorkspaceCad: общий выбор масок КР', () => {
+  const square = (id: string, x0: number, x1: number) => ({
+    id,
+    element_class: 'wall',
+    details: { view: '1.1' },
+    polygons_pt: [
+      [
+        [
+          [x0, 100],
+          [x1, 100],
+          [x1, 200],
+          [x0, 200],
+          [x0, 100],
+        ],
+      ],
+    ],
+  });
+  const masks = () => {
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1', status: 'succeeded' },
+      sheets: [
+        {
+          id: 'm',
+          page_index: 1,
+          has_masks: true,
+          updated_at: 'v1',
+          mask_status: 'ready',
+          counts: {},
+          qa_notes: [],
+        },
+      ],
+    };
+    mocks.maskData.current = {
+      revision_id: 'r1',
+      page_index: 1,
+      page_size_pt: [842, 595],
+      rotation: 0,
+      elements: [square('a', 100, 200), square('far', 700, 800)],
+    };
+  };
+
+  it('план, 3D и очередь делят один выбор; Esc и пустое место снимают', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    const plan = () => result.current.constructionPicker!;
+    const focus = () => result.current.side.monolith?.focusId;
+
+    act(() => plan().onPick('a'));
+    expect(focus()).toBe('a');
+    expect(result.current.mask3d?.focusId).toBe('a');
+    act(() => result.current.mask3d?.onPickElement('far'));
+    expect(focus()).toBe('far');
+    act(() => result.current.side.monolith?.onFocusMask?.('a'));
+    expect(result.current.mask3d?.focusId).toBe('a');
+    act(() => plan().onPick(null));
+    expect(focus()).toBe('');
+
+    act(() => result.current.mask3d?.onPickElement('a'));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(focus()).toBe('');
+  });
+
+  it('выбор из 3D в «Рядом» подводит план к дальнему элементу без смены масштаба', () => {
+    masks();
+    const pan = vi.spyOn(camera, 'panBy');
+    const fit = vi.spyOn(camera, 'fitRect');
+    camera.fitPage({ width: 842, height: 595 }, { width: 800, height: 600 });
+    camera.zoomAt({ x: 0, y: 0 }, 3);
+    const { result } = mount({ modeParam: 'split' });
+    pan.mockClear();
+    act(() => result.current.mask3d?.onPickElement('far'));
+    expect(pan).toHaveBeenCalledTimes(1);
+    expect(fit).not.toHaveBeenCalled();
+    pan.mockRestore();
+    fit.mockRestore();
+  });
+
+  it('калибровка не даёт снять выбор и выбрать другой', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    act(() => result.current.constructionPicker?.onPick('a'));
+    act(() => useWorkspaceStore.setState({ tool: 'scale' }));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(result.current.side.monolith?.focusId).toBe('a');
+    expect(result.current.constructionPicker).toBeNull();
+  });
+
+  it('разметка замечания: щелчок по плану и из 3D выбор не меняет', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    act(() => result.current.constructionPicker?.onPick('a'));
+    act(() => result.current.side.monolith?.review?.startFrame());
+    expect(result.current.capture).not.toBeNull();
+    expect(result.current.constructionPicker).toBeNull();
+    act(() => result.current.capture?.onDrawn([421, 119, 842, 238]));
+    expect(result.current.side.monolith?.review?.draft).not.toBeNull();
+    act(() => result.current.constructionPicker?.onPick('far'));
+    act(() => result.current.mask3d?.onPickElement('far'));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(result.current.side.monolith?.focusId).toBe('a');
   });
 });

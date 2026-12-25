@@ -34,7 +34,7 @@ from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import AiPromptVersion, Job
-from app.services import ai_loop, cad, cad_views
+from app.services import ai_loop, cad, cad_views, calc_sheets
 from app.services import cad_axis_coordination as coordination
 from app.services import cad_building3d as b3d
 from app.services import jobs as jobs_service
@@ -78,6 +78,8 @@ async def resolve_reference(
     sheets, _, slab = await b3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
+    # Те же листы, что в сборке «Здания»: иначе эталоном стал бы лист, которого в здании нет.
+    sheets = calc_sheets.select_calc_sheets(sheets).sheets
     wanted = (revision_id, page_index, view)
     position = next(
         (i for i, s in enumerate(sheets) if (s.revision_id, s.page_index, s.view) == wanted), None

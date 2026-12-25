@@ -23,7 +23,7 @@ const makeSheet = (patch: Partial<CadMonolithSheetRead> = {}): CadMonolithSheetR
     wall: 5,
     core: 1,
     pillar: 2,
-    beam: 1,
+    ramp: 1,
     zero_class: 0,
   },
   areas_m2: {
@@ -96,7 +96,7 @@ describe('CadMonolithSheetSpec', () => {
       'Ядра',
       'Колонны',
       'Пилоны',
-      'beam',
+      'ramp',
       'Всего обводок',
     ]);
 
@@ -184,5 +184,34 @@ describe('CadMonolithSheetSpec', () => {
       <CadMonolithSheetSpec sheet={makeSheet()} masks={null} masksError="Сервер недоступен" />,
     );
     expect(screen.getByRole('alert')).toHaveTextContent('Сервер недоступен');
+  });
+
+  it('вместо осей схемы-ключа называет оси листа', () => {
+    const masks = makeMasks({
+      scale_confirmed: true,
+      mm_per_pt: 35.2778,
+      axes: { x_pt: { '5/1': 10, '5/2': 20 }, y_pt: { '5/А': 10 } },
+      region_grids: [
+        {
+          roi: 1,
+          building: null,
+          axes: { x_pt: { '3': 10, '4': 20, '5': 30 }, y_pt: { Е: 10, Ж: 20 } },
+          warnings: ['Без подтверждения линией: 3, 4, 5'],
+        },
+      ],
+    });
+    const { rerender } = render(<CadMonolithSheetSpec sheet={makeSheet()} masks={masks} />);
+    expect(screen.getByText('Оси листа').closest('p')).toHaveTextContent(
+      'Оси листа — X: 2, Y: 1 · 35,2778 мм/пт PDF',
+    );
+    expect(screen.queryByText('Оси по видам')).toBeNull();
+    expect(screen.queryByText(/Без подтверждения линией/)).toBeNull();
+
+    // Масштаб листа не подтверждён — показывается то, что прочитано в виде.
+    rerender(
+      <CadMonolithSheetSpec sheet={makeSheet()} masks={{ ...masks, scale_confirmed: false }} />,
+    );
+    expect(screen.getByText('Оси по видам').closest('section')).toHaveTextContent('X: 3, Y: 2');
+    expect(screen.queryByText('Оси листа')).toBeNull();
   });
 });

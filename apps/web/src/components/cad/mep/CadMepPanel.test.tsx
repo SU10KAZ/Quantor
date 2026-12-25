@@ -1,6 +1,7 @@
 import type { CadDecisionRead } from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { IWorkspaceCadMep } from '@/components/workspace/cad/types';
@@ -85,7 +86,7 @@ const mep = (patch: Partial<IWorkspaceCadMep> = {}): IWorkspaceCadMep => ({
   ...patch,
 });
 
-const mount = (value: IWorkspaceCadMep) => {
+const mount = (value: ComponentProps<typeof CadMepPanel>) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -1044,5 +1045,57 @@ describe('вкладка «Трассы»: пересчёт и история', 
     expect(values).toHaveTextContent('40000 мм · введено вручную');
     expect(values).toHaveTextContent('стр. 81 +47,600 → стр. 82 +50,900');
     expect(screen.getByText('elevation_mismatch').closest('li')).toHaveClass('border-danger');
+  });
+});
+
+describe('вкладка «Трассы»: одобрение и роль', () => {
+  it('без права на правку «Одобрить вид» нет, состояние вида сказано', () => {
+    mount({ ...mep(), canEdit: false } as IWorkspaceCadMep);
+    expect(screen.queryByRole('button', { name: 'Одобрить вид' })).toBeNull();
+    expect(screen.getByText('Вид не одобрен.')).toBeInTheDocument();
+  });
+
+  it('одобренный вид роль без права видит', () => {
+    mount({ ...mep({ approval: decision('view_approval') }), canEdit: false } as IWorkspaceCadMep);
+    expect(screen.getByTestId('mep-decision')).toHaveTextContent('Вид одобрен');
+  });
+
+  it('после одобрения фокус остаётся на блоке одобрения', async () => {
+    api.approveCadView.mockResolvedValue({ data: decision('view_approval') });
+    mount(mep());
+    const approve = screen.getByRole('button', { name: 'Одобрить вид' });
+    const block = approve.parentElement;
+    approve.focus();
+    fireEvent.click(approve);
+    expect(block).toHaveFocus();
+    await waitFor(() => expect(api.approveCadView).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('вкладка «Трассы» без права правки', () => {
+  const approved = decision('view_approval');
+
+  it('решения и трассы видны; отзыва, построения, пересчёта и принятия нет', () => {
+    mount({ ...mep({ approval: approved, route: routeState() }), canEdit: false });
+    expect(screen.getByTestId('mep-decision')).toHaveTextContent('Вид одобрен');
+    expect(screen.getByText(/Отметка пола: 10000 мм/)).toBeInTheDocument();
+    expect(screen.getByText('Трассы не приняты.')).toBeInTheDocument();
+    for (const name of [/Отозвать/, /Построить/, /Пересчитать/, /Принять/]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+  });
+
+  it('у принятых трасс скачивание остаётся, отзыва принятия нет', () => {
+    const route = routeState({ acceptance: decision('mep_acceptance') });
+    mount({ ...mep({ approval: approved, route }), canEdit: false });
+    expect(screen.getByRole('link', { name: 'Скачать 3D DXF' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Отозвать/ })).toBeNull();
+  });
+
+  it('с правом все действия есть', () => {
+    mount(mep({ approval: approved, route: routeState() }));
+    for (const name of [/Отозвать одобрение/, /Построить трассы/, /Пересчитать/, /Принять/]) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
   });
 });

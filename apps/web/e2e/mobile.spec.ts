@@ -96,10 +96,11 @@ test.describe('телефон', () => {
     for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16);
   });
 
-  test('рабочая область честно требует широкий экран', async ({ page }) => {
+  test('рабочая область открывается: свои кнопки снизу, общей навигации нет', async ({ page }) => {
     await page.goto('/projects/11111111-1111-4111-8111-111111111111/workspace');
 
-    await expect(page.getByRole('heading', { name: 'Нужен экран шире' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Листы', exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Разделы портала' })).toHaveCount(0);
     expect(await page.evaluate(horizontalOverflow)).toBeLessThanOrEqual(0);
   });
 

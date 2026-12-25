@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum, auto
+from typing import Protocol
 
 from app.auth.permissions import Permission
 from app.domain import Role, UserKind
@@ -50,6 +51,13 @@ class Principal:
     def label(self) -> str:
         """Как назвать актора в журнале, когда личности уже может не быть в базе."""
         return self.email or self.display_name or f"{self.issuer}:{self.subject}"
+
+
+class TenantScope(Protocol):
+    """Всё, что от контекста нужно чтению данных вне запроса: пространство, без личности."""
+
+    @property
+    def tenant(self) -> uuid.UUID: ...
 
 
 @dataclass(frozen=True, slots=True)

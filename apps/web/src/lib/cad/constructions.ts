@@ -169,10 +169,10 @@ export interface IConstructionIndex {
 }
 
 export const buildConstructionIndex = (
-  shapes: readonly IConstructionShape[],
+  shapes: readonly Pick<IConstructionShape, 'id' | 'kind' | 'rings' | 'bounds'>[],
 ): IConstructionIndex => {
   const grid = new GridIndex<string>();
-  const byId = new Map<string, IConstructionShape>();
+  const byId = new Map<string, (typeof shapes)[number]>();
   for (const shape of shapes) {
     byId.set(shape.id, shape);
     grid.set(shape.id, shape.bounds);
@@ -188,9 +188,9 @@ export const buildConstructionIndex = (
         maxX: point.x + reach,
         maxY: point.y + reach,
       });
-      let inside: IConstructionShape | null = null;
-      let insideSlab: IConstructionShape | null = null;
-      let near: { shape: IConstructionShape; distance: number } | null = null;
+      let inside: (typeof shapes)[number] | null = null;
+      let insideSlab: (typeof shapes)[number] | null = null;
+      let near: { shape: (typeof shapes)[number]; distance: number } | null = null;
       for (const id of candidates) {
         const shape = byId.get(id);
         if (!shape) continue;
@@ -223,6 +223,8 @@ export const buildConstructionIndex = (
 export const CLICK_SLOP_PX = 4;
 /** Допуск попадания в конструкцию, пиксели экрана. */
 export const HIT_TOLERANCE_PX = 6;
+/** То же для пальца: он закрывает место, в которое целится. */
+export const TOUCH_HIT_TOLERANCE_PX = 14;
 
 export const isClick = (
   down: { readonly x: number; readonly y: number },
@@ -274,6 +276,10 @@ export const sameGroupIds = (
     .filter((item) => item.kind === target.kind && nominalOf(item) === nominalOf(target))
     .map((item) => item.id);
 
+/** Толщина группы итогов и ВОР: у монолита без номинала сервер округляет измеренную до 10 мм. */
+export const groupThickness = (construction: CadConstructionRead): number | null =>
+  construction.computed.group_thickness_mm ?? construction.computed.thickness_mm;
+
 /** Конструкции группы итогов: вид, номинал, материал; в итог входят только посчитанные. */
 export const groupIds = (
   constructions: readonly CadConstructionRead[],
@@ -288,7 +294,7 @@ export const groupIds = (
       (item) =>
         item.computed.status === 'ok' &&
         item.kind === group.kind &&
-        item.computed.thickness_mm === group.thickness_mm &&
+        groupThickness(item) === group.thickness_mm &&
         (item.material.value ?? null) === group.material,
     )
     .map((item) => item.id);
@@ -343,6 +349,18 @@ export const sumGroups = (
 /** Ключ строки свода: вид, номинал, материал. */
 export const groupKeyOf = (group: ConstructionGroup): string =>
   `${group.kind}|${group.thickness_mm}|${group.material ?? ''}`;
+
+/**
+ * Ключ группы ВОР - тот же, что `group_key` сервера: `вид|толщина|материал`, у перемычек `|lintel`.
+ * `groupKeyOf` - ключ строки свода на листе, он без суффикса и с толщиной как есть.
+ */
+export const vorGroupKeyOf = (
+  group: Pick<ConstructionGroup, 'kind' | 'thickness_mm' | 'material' | 'element'>,
+): string => {
+  const thickness = Number((Math.round(group.thickness_mm * 1000) / 1000).toPrecision(6));
+  const suffix = group.element === 'lintel' ? '|lintel' : '';
+  return `${group.kind}|${thickness}|${group.material ?? ''}${suffix}`;
+};
 
 export const STATUS_GROUP_PREFIX = 'status:';
 

@@ -775,3 +775,21 @@ def test_axis_supplement_cannot_move_a_grid() -> None:
     checked.bounds_norm[0] += 0.1
     with pytest.raises(CadError):
         worker._check_view_scales(page, local)
+
+
+@pytest.mark.parametrize("building", [None, "9"])
+def test_skipped_view_keeps_the_neighbour_and_carries_no_masks(building: str | None) -> None:
+    local = _fresh(1, 1, 1)
+    second = local.diagnostics.region_candidates[0].model_copy(deep=True, update={"roi": 2})
+    second.building_axes = {building: second.axes} if building and second.axes else {}
+    local.diagnostics.region_candidates.append(second)
+    page = local.model_copy(deep=True, update={"scale": None})
+    with pytest.raises(CadError):
+        worker._check_view_scales(page, local)
+    page.diagnostics.view_skipped = {"2": "ambiguous_scale"}
+    worker._check_view_scales(page, local)
+    notes = " ".join(check_plan_masks(page, None)[1])
+    assert "Вид 1.2 не построен: есть несколько несовместимых масштабов" in notes
+    page.elements[0].details["roi"] = 2
+    with pytest.raises(CadError):
+        worker._check_view_scales(page, local)

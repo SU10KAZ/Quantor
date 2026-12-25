@@ -52,9 +52,11 @@ describe('путь проекта', () => {
     expect(projectExtraLinks('p1', ALL).map((link) => link.label)).toEqual([
       'Каркас здания',
       'Версии тендера',
+      'Замечания',
       'ВОР',
     ]);
     expect(projectExtraLinks('p1', { 'cad.export': true })).toEqual([
+      { label: 'Замечания', href: '/projects/p1/remarks' },
       { label: 'ВОР', href: '/projects/p1/vor' },
     ]);
     expect(projectExtraLinks('p1', {})).toEqual([]);

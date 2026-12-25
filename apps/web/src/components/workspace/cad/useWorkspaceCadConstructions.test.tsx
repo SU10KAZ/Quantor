@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { construction, constructionsRead } from '@/lib/cad/constructions-fixtures';
+import { vorGroupKeyOf, type ConstructionGroup } from '@/lib/cad/constructions';
 import { coverage, vorDocument } from '@/lib/cad/vor-fixtures';
 import { resetStoredNumbers } from '@/lib/cad/useStoredNumber';
 import { Camera } from '@/lib/viewer/camera';
@@ -29,6 +30,8 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   listCadVorDocuments: mocks.vorDocs,
   readCadVorCoverage: mocks.vorCoverage,
 }));
+
+import { useWorkspaceStore } from '@/store/workspace';
 
 import { useWorkspaceCadConstructions } from './useWorkspaceCadConstructions';
 
@@ -125,10 +128,9 @@ describe('useWorkspaceCadConstructions', () => {
     mocks.bulk.mockResolvedValue({ data: { changed: 2 } });
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 10, y: 20 }));
-    expect(result.current.picker?.popover?.groupCount).toBe(2);
-    expect(result.current.picker?.popover?.anchor).toEqual({ x: 10, y: 20 });
-    act(() => result.current.picker?.popover?.onBulk({ purpose: 'interior' }));
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card?.groupCount).toBe(2);
+    act(() => result.current.card?.onBulk({ purpose: 'interior' }));
     await waitFor(() => expect(mocks.bulk).toHaveBeenCalled());
     expect(mocks.bulk.mock.calls[0]?.[0]).toMatchObject({
       path: { project_id: 'p1', job_id: 'j1', page_index: 0, view: 1 },
@@ -140,60 +142,86 @@ describe('useWorkspaceCadConstructions', () => {
     mocks.put.mockResolvedValue({ data: A });
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    act(() => result.current.picker?.popover?.onSave({ material: 'aerated_concrete' }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.card?.onSave({ material: 'aerated_concrete' }));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1));
     expect(mocks.put.mock.calls[0]?.[0]).toMatchObject({
       path: { construction_key: 'a' },
       body: { props: { material: 'aerated_concrete' } },
     });
-    act(() => result.current.picker?.popover?.onAccept(true));
+    act(() => result.current.card?.onAccept(true));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
-    expect(mocks.put.mock.calls[1]?.[0]).toMatchObject({ body: { props: {}, accepted: true } });
+    expect(mocks.put.mock.calls[1]?.[0]).toMatchObject({
+      body: { props: {}, accepted: true, walls_sha256: 'w' },
+    });
   });
 
-  it('клик по пустому месту снимает выделение, закрытие карточки выделение оставляет', async () => {
+  it('закрытие карточки и клик по пустому месту снимают выделение', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
     expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    act(() => result.current.picker?.onDismiss());
-    expect(result.current.picker?.popover).toBeNull();
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    act(() => result.current.picker?.onPick(null, { x: 0, y: 0 }));
+    act(() => result.current.card?.onClose());
+    expect(result.current.card).toBeNull();
+    expect(result.current.paintData?.selected.size).toBe(0);
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick(null));
+    expect(result.current.card).toBeNull();
     expect(result.current.paintData?.selected.size).toBe(0);
   });
 
-  it('повторный щелчок по выбранной конструкции снимает выбор, даже если карточка уже закрыта', async () => {
+  it('карточка переживает панораму и зум', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect(result.current.picker?.popover).not.toBeNull();
-    // Нажатие по холсту закрывает карточку раньше, чем дойдёт щелчок.
-    act(() => result.current.picker?.onDismiss());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.camera.panBy(40, 40));
+    expect(result.current.card?.construction.id).toBe('a');
+  });
+
+  it('повторный щелчок по выбранной конструкции снимает выбор, третий выбирает снова', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick('a'));
     expect(result.current.paintData?.selected.size).toBe(0);
-    expect(result.current.picker?.popover).toBeNull();
-    // Третий щелчок выбирает снова.
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
+    expect(result.current.card).toBeNull();
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card?.construction.id).toBe('a');
+  });
+
+  it('скрытая правая панель открывается при выборе: иначе карточки не видно', async () => {
+    useWorkspaceStore.setState({ rightCollapsed: true });
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick(null));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(true);
+    act(() => result.current.picker?.onPick('a'));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
   });
 
   it('щелчок по другой конструкции переключает выбор', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    act(() => result.current.picker?.onPick('b', { x: 0, y: 0 }));
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.picker?.onPick('b'));
     expect([...(result.current.paintData?.selected ?? [])]).toEqual(['b']);
   });
 
-  it('конструкция, выбранная в 3D или сводом: первый щелчок на плане открывает карточку', async () => {
+  it('выбор в 3D открывает ту же карточку, щелчок по ней на плане снимает выбор', async () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.picker).not.toBeNull());
     act(() => result.current.selection.onSelectConstruction('a'));
-    act(() => result.current.picker?.onPick('a', { x: 0, y: 0 }));
-    expect([...(result.current.paintData?.selected ?? [])]).toEqual(['a']);
-    expect(result.current.picker?.popover?.construction.id).toBe('a');
+    expect(result.current.card?.construction.id).toBe('a');
+    act(() => result.current.picker?.onPick('a'));
+    expect(result.current.card).toBeNull();
+  });
+
+  it('у группы из свода карточки нет', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.picker).not.toBeNull());
+    act(() => result.current.picker?.onPick('a'));
+    act(() => result.current.side?.onSelectGroup('masonry|120|', ['a', 'b']));
+    expect(result.current.card).toBeNull();
   });
 
   it('строка свода выделяет набор, повторный выбор той же строки снимает его', async () => {
@@ -352,5 +380,75 @@ describe('useWorkspaceCadConstructions: нет результата и пере�
     act(() => result.current.side?.onSaveLevels({ floor_height_mm: 3200 }));
     await waitFor(() => expect(mocks.levels).toHaveBeenCalled());
     expect(mocks.levels.mock.calls[0]?.[0]).toMatchObject({ body: { floor_height_mm: 3200 } });
+  });
+});
+
+describe('группа ВОР из адреса (?group=)', () => {
+  const group = (patch: Partial<ConstructionGroup> = {}): ConstructionGroup => ({
+    kind: 'masonry',
+    element: 'construction',
+    thickness_mm: 200,
+    material: null,
+    count: 1,
+    length_m: 1,
+    wall_area_m2: 1,
+    volume_m3: 1,
+    area_m2: null,
+    ...patch,
+  });
+  const read = constructionsRead({
+    constructions: [A, B, OTHER],
+    totals: [group({ kind: A.kind, material: A.material.value })],
+  });
+  const key = vorGroupKeyOf(group({ kind: A.kind, material: A.material.value }));
+  const viewportSize = () => ({ width: 800, height: 600 });
+
+  beforeEach(() => {
+    resetStoredNumbers();
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    mocks.read.mockResolvedValue({ data: read });
+    mocks.vorDocs.mockResolvedValue({ data: [] });
+    mocks.vorCoverage.mockResolvedValue({ data: coverage({ has_vor: false }) });
+    useWorkspaceStore.setState({ rightCollapsed: true });
+  });
+
+  it('ключ совпадает с серверным: дробная толщина, материал, перемычки', () => {
+    expect(vorGroupKeyOf(group({ thickness_mm: 200.0 }))).toBe('masonry|200|');
+    expect(vorGroupKeyOf(group({ thickness_mm: 137.5, material: 'aerated_concrete' }))).toBe(
+      'masonry|137.5|aerated_concrete',
+    );
+    expect(
+      vorGroupKeyOf(
+        group({
+          kind: 'monolith_wall',
+          element: 'lintel',
+          thickness_mm: 200,
+          material: 'monolith_concrete',
+        }),
+      ),
+    ).toBe('monolith_wall|200|monolith_concrete|lintel');
+  });
+
+  it('выбирает конструкции группы, раскрывает панель и вписывает их в план один раз', async () => {
+    const set = vi.spyOn(camera, 'set');
+    const onFocus = vi.fn();
+    const { result, rerender } = mount({ focusGroup: key, viewportSize, onFocus });
+    await waitFor(() => expect([...result.current.selection.selectedIds]).toEqual(['o']));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    act(() => result.current.selection.onSelectConstruction(null));
+    rerender(input({ focusGroup: key, viewportSize, onFocus }));
+    expect(result.current.selection.selectedIds.size).toBe(0);
+    set.mockRestore();
+  });
+
+  it('группы нет на листе - лист просто открыт', async () => {
+    const set = vi.spyOn(camera, 'set');
+    const { result } = mount({ focusGroup: 'masonry|999|', viewportSize });
+    await waitFor(() => expect(result.current.side?.status).toBe('ready'));
+    expect(result.current.selection.selectedIds.size).toBe(0);
+    expect(set).not.toHaveBeenCalled();
+    set.mockRestore();
   });
 });

@@ -11,6 +11,8 @@ import { cadErrorText } from '@/lib/cad/errors';
 import { env } from '@/lib/env';
 import { unwrap } from '@/lib/queries';
 
+import { useCadReviewAccess } from './useCadEditMode';
+
 const sourceLabel = {
   project: 'Проект',
   explanatory_note: 'Пояснительная записка',
@@ -39,9 +41,11 @@ const isActive = (review: OutlineReviewRead | undefined): boolean =>
 
 export const CadOutlineReviewPanel = ({ wallsJobId }: { readonly wallsJobId: string }) => {
   const client = useQueryClient();
+  const { canRead, canStart } = useCadReviewAccess();
   const queryKey = ['cad-outline-review', wallsJobId];
   const query = useQuery({
     queryKey,
+    enabled: canRead,
     queryFn: async () =>
       unwrap(await readCadOutlineReviews({ path: { job_id: wallsJobId }, throwOnError: true })),
     retry: false,
@@ -52,7 +56,8 @@ export const CadOutlineReviewPanel = ({ wallsJobId }: { readonly wallsJobId: str
       unwrap(await startCadOutlineReview({ path: { job_id: wallsJobId }, throwOnError: true })),
     onSuccess: () => client.invalidateQueries({ queryKey }),
   });
-  const available = query.data?.available ?? false;
+  // Без права запуска доступность не важна: остаются только готовые проверки.
+  const available = canStart && (query.data?.available ?? false);
   const review = query.data?.reviews[0];
   if (!available && !review) return null;
   const result = review?.result;

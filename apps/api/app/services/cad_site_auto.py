@@ -180,6 +180,7 @@ def _line_basis(page: MonolithPageFile, snapshot: str) -> tuple[MonolithPageFile
         e.element_class in {"zone", "unresolved_zone", "review", "foundation"}
         or e.details.get("outside")
         for e in page.elements
+        if not e.engine_part
     ):
         raise ValueError("Проверьте локальные зоны, марки и спорные контуры")
     return frame

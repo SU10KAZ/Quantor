@@ -25,6 +25,8 @@ interface ICadMepRecomputeProps {
   job: CadJobRead;
   /** Трассы этого задания приняты: пересчёт закрыт до отзыва принятия. */
   accepted: boolean;
+  /** `false` - только отметка и высота этой попытки. */
+  canEdit?: boolean;
 }
 
 const requestedOf = (job: CadJobRead): { elevation: number | null; height: number | null } => {
@@ -44,7 +46,12 @@ const valueText = (value: number | null, source: string | null): string =>
  * (пустое поле - по документации). Открытые замечания переходят в новую попытку, прошлые
  * попытки остаются в истории расчётов.
  */
-export const CadMepRecompute: FC<ICadMepRecomputeProps> = ({ target, job, accepted }) => {
+export const CadMepRecompute: FC<ICadMepRecomputeProps> = ({
+  target,
+  job,
+  accepted,
+  canEdit = true,
+}) => {
   const recompute = useRecomputeMepRoutes(target);
   const manualNeeded = job.status === 'failed' && needsManualFloor(job.error_code);
   const requested = requestedOf(job);
@@ -86,12 +93,17 @@ export const CadMepRecompute: FC<ICadMepRecomputeProps> = ({ target, job, accept
     );
   };
 
+  const levels = (
+    <p className="text-xs text-muted [overflow-wrap:anywhere]">
+      Отметка пола: {valueText(job.floor_elevation_mm, job.floor_elevation_source ?? null)}. Высота
+      этажа: {valueText(job.floor_height_mm, job.floor_height_source ?? null)}.
+    </p>
+  );
+  if (!canEdit) return levels;
+
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-3)]" data-testid="mep-recompute">
-      <p className="text-xs text-muted [overflow-wrap:anywhere]">
-        Отметка пола: {valueText(job.floor_elevation_mm, job.floor_elevation_source ?? null)}.
-        Высота этажа: {valueText(job.floor_height_mm, job.floor_height_source ?? null)}.
-      </p>
+      {levels}
       {manualNeeded && block === null && (
         <p role="note" className="text-xs text-danger">
           Не найдено в документации: задайте отметку и высоту вручную.

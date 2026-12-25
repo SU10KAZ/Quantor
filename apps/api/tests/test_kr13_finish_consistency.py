@@ -232,10 +232,16 @@ async def test_opening_decision_in_finish_sheet(
                 await local()
             known = await read()
             assert "gap_unknown_height" not in {w.code for w in known.warnings}
-            assert known.zones[0] == row
             assert detail.gap_m == pytest.approx(0.9)
             assert detail.door_over_area_m2 == detail.reveal_m == 0
-            assert row.wall_area_m2 == pytest.approx(42.228)
+            # Известная высота разрыва добавляет стену над ним: 0,9 м x (2,76 - высота).
+            opening_m = {"gap_own": 2.35, "gap_answer": 2.4, "gap_zone": 2.3}[mode]
+            over = 0.9 * (2.76 - opening_m)
+            assert detail.gap_over_area_m2 == pytest.approx(over if mode == "gap_own" else 0.0)
+            assert row.wall_area_m2 == pytest.approx(42.228 + (over if mode == "gap_own" else 0.0))
+            after = known.zones[0]
+            assert after.walls_breakdown.gap_over_area_m2 == pytest.approx(over)
+            assert after.wall_area_m2 == pytest.approx(42.228 + over)
         elif mode == "duplicate":
             assert detail.door_m == pytest.approx(0.9)
             assert detail.reveal_m == pytest.approx(5.1)

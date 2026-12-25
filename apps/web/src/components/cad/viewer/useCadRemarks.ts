@@ -19,6 +19,7 @@ import {
   type RemarkStatus,
   type RemarkType,
 } from '@/lib/cad/remarks';
+import { useSession } from '@/lib/session';
 import type { CadRemarksFile, CadRemarksImportRead, CadRemarkWrite } from '@quantor/api-client';
 
 /**
@@ -81,7 +82,10 @@ export const useCadRemarks = (binding: IRemarkBinding, enabled = true): ICadRema
   const { mutateAsync: saveRemark, isPending: saveBusy } = useSaveCadRemark(binding);
   const { mutateAsync: deleteRemark, isPending: deleteBusy } = useDeleteCadRemark(binding);
   const { mutateAsync: importRemarks } = useImportCadRemarks(binding);
-  const [reviewer, setReviewerState] = useState(readReviewer);
+  const [typedReviewer, setReviewerState] = useState<string | null>(() => readReviewer() || null);
+  // Имя проверяющего - из входа; введённое вручную на этом устройстве важнее.
+  const session = useSession();
+  const reviewer = typedReviewer ?? session.data?.user?.display_name ?? '';
   const [error, setError] = useState<string | null>(null);
 
   const remarks: readonly IRemark[] = list.data ?? NO_REMARKS;

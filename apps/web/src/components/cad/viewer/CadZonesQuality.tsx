@@ -32,6 +32,8 @@ export interface ICadZonesQualityProps {
   readonly onActivate: (id: string | null) => void;
   /** Запуск авторазметки (пересоздание авто-зон); `null` - запускать нечего. */
   readonly recreate: { readonly onStart: () => void; readonly starting: boolean } | null;
+  /** Роль может принимать и удалять зоны; `false` - только сверка. */
+  readonly canEdit?: boolean;
 }
 
 type Confirm = ZonesDeleteScope | 'recreate';
@@ -71,6 +73,7 @@ export const CadZonesQuality: FC<ICadZonesQualityProps> = ({
   activeId,
   onActivate,
   recreate,
+  canEdit = true,
 }) => {
   const summary = useCadZonesSummary(projectId, revisionId, pageIndex, load && zones.length > 0);
   const accept = useAcceptCadZone(projectId);
@@ -186,53 +189,57 @@ export const CadZonesQuality: FC<ICadZonesQualityProps> = ({
                   </span>
                 )}
               </button>
-              <Button
-                compact
-                disabled={busy}
-                className={TAP}
-                aria-label={`Принять зону: ${zoneTitle(zone)}`}
-                onClick={() => accept.mutate(zone.id)}
-              >
-                Принять
-              </Button>
+              {canEdit && (
+                <Button
+                  compact
+                  disabled={busy}
+                  className={TAP}
+                  aria-label={`Принять зону: ${zoneTitle(zone)}`}
+                  onClick={() => accept.mutate(zone.id)}
+                >
+                  Принять
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
 
-      <div className="flex min-w-0 flex-wrap gap-[var(--s-2)]">
-        {recreate !== null && data?.recreate_allowed === true && (
-          <Button
-            compact
-            loading={recreate.starting}
-            disabled={busy}
-            className={TAP}
-            onClick={() => setConfirming('recreate')}
-          >
-            Разметить заново
-          </Button>
-        )}
-        {(data?.auto ?? 0) > 0 && (
+      {canEdit && (
+        <div className="flex min-w-0 flex-wrap gap-[var(--s-2)]">
+          {recreate !== null && data?.recreate_allowed === true && (
+            <Button
+              compact
+              loading={recreate.starting}
+              disabled={busy}
+              className={TAP}
+              onClick={() => setConfirming('recreate')}
+            >
+              Разметить заново
+            </Button>
+          )}
+          {(data?.auto ?? 0) > 0 && (
+            <Button
+              compact
+              variant="ghost"
+              disabled={busy}
+              className={TAP}
+              onClick={() => setConfirming('auto')}
+            >
+              Удалить авто-зоны
+            </Button>
+          )}
           <Button
             compact
             variant="ghost"
             disabled={busy}
             className={TAP}
-            onClick={() => setConfirming('auto')}
+            onClick={() => setConfirming('all')}
           >
-            Удалить авто-зоны
+            Удалить все зоны
           </Button>
-        )}
-        <Button
-          compact
-          variant="ghost"
-          disabled={busy}
-          className={TAP}
-          onClick={() => setConfirming('all')}
-        >
-          Удалить все зоны
-        </Button>
-      </div>
+        </div>
+      )}
       {failure != null && (
         <p role="alert" className="m-0 text-xs text-danger [overflow-wrap:anywhere]">
           {cadErrorText(failure)}

@@ -3,6 +3,7 @@
 import { useMemo, useState, type FC } from 'react';
 
 import { Button, SegmentedControl, type ISegmentedOption } from '@/components/ui';
+import { formatScaleDenominator } from '@/lib/cad/view-format';
 import type { NormalizedPoint } from '@/lib/viewer/coordinates';
 import {
   distancePdfPoints,
@@ -122,7 +123,10 @@ export const ScaleDialog: FC<IScaleDialogProps> = ({
         </div>
         <div className="flex justify-between">
           <dt>Масштаб</dt>
-          <dd className="tabular">{preview === null ? '—' : `${preview.toFixed(3)} мм/pt`}</dd>
+          <dd className="tabular">
+            {/* С десятой долей: 1:99,6 вместо 1:100 выдаёт неточный щелчок. */}
+            {formatScaleDenominator(preview === null ? null : (preview * 72) / 25.4)}
+          </dd>
         </div>
       </dl>
 

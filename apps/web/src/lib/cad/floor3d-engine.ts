@@ -123,6 +123,16 @@ const markerTexture = (kind: SnapKind): THREE.CanvasTexture | null => {
   return new THREE.CanvasTexture(canvas);
 };
 
+/**
+ * Расстояние, с которого шар радиуса `radius` виден целиком. Угол обзора задан по высоте; в узкой
+ * области (режим «Рядом») ширина обрезает раньше, поэтому берётся меньший из двух углов.
+ */
+export const fitDistance = (radius: number, aspect: number): number => {
+  const vertical = THREE.MathUtils.degToRad(FOV_DEG) / 2;
+  const horizontal = Math.atan(Math.tan(vertical) * aspect);
+  return (radius / Math.sin(Math.min(vertical, horizontal))) * 1.05;
+};
+
 export const createFloor3dEngine = (
   host: HTMLElement,
   options: IFloor3dEngineOptions,
@@ -276,7 +286,7 @@ export const createFloor3dEngine = (
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 0.1);
-    const distance = (radius / Math.sin(THREE.MathUtils.degToRad(FOV_DEG) / 2)) * 1.05;
+    const distance = fitDistance(radius, camera.aspect);
     camera.near = Math.max(0.01, distance * 0.01);
     camera.far = (distance + radius) * 10;
     camera.updateProjectionMatrix();
@@ -288,12 +298,23 @@ export const createFloor3dEngine = (
     controls.update();
     requestRender();
   };
+  /** Вписать этаж, не меняя направления взгляда. */
+  const refit = (): void => {
+    const direction = camera.position.clone().sub(controls.target);
+    place(direction.lengthSq() > 0 ? direction.normalize() : ISO_DIRECTION);
+  };
 
   const resize = (): void => {
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
     renderer.setSize(width, height, false);
+    const previous = camera.aspect;
     camera.aspect = width / height;
+    if (model !== null && previous !== camera.aspect) {
+      // Область стала другой формы (план рядом): ракурс и относительный зум прежние, края не срезаны.
+      const ratio = fitDistance(1, camera.aspect) / fitDistance(1, previous);
+      camera.position.sub(controls.target).multiplyScalar(ratio).add(controls.target);
+    }
     camera.updateProjectionMatrix();
     requestRender();
   };
@@ -596,11 +617,7 @@ export const createFloor3dEngine = (
       requestRender();
     },
     setView: (kind) => place(kind === 'top' ? TOP_DIRECTION : ISO_DIRECTION),
-    fit: () => {
-      // Вписать - с тем же направлением, с которого сейчас смотрит камера.
-      const direction = camera.position.clone().sub(controls.target);
-      place(direction.lengthSq() > 0 ? direction.normalize() : ISO_DIRECTION);
-    },
+    fit: refit,
     dispose: () => {
       disposed = true;
       if (frame !== 0) cancelAnimationFrame(frame);

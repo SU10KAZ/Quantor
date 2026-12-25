@@ -21,6 +21,8 @@ interface ICadMepAcceptProps {
   approvalRevoked?: boolean;
   /** Отозванные принятия этого вида, старые сверху. */
   revoked?: readonly CadDecisionRead[];
+  /** Роль может принимать и отзывать; `false` - только состояние и скачивание. */
+  canEdit?: boolean;
 }
 
 const DOWNLOAD =
@@ -36,6 +38,7 @@ export const CadMepAccept: FC<ICadMepAcceptProps> = ({
   openRemarks,
   approvalRevoked = false,
   revoked = [],
+  canEdit = true,
 }) => {
   const accept = useAcceptMepRoutes(params);
   const [problem, setProblem] = useState<string | null>(null);
@@ -44,17 +47,28 @@ export const CadMepAccept: FC<ICadMepAcceptProps> = ({
     return (
       <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
         <CadMepDecision title="Трассы приняты (этаж целиком)" decision={acceptance}>
-          <CadMepRevoke
-            params={params}
-            decision={acceptance}
-            label="Отозвать принятие"
-            consequence="Скачивание 3D DXF закроется до нового принятия. Запись о принятии сохранится; после отзыва трассы можно пересчитать."
-          />
+          {canEdit && (
+            <CadMepRevoke
+              params={params}
+              decision={acceptance}
+              label="Отозвать принятие"
+              consequence="Скачивание 3D DXF закроется до нового принятия. Запись о принятии сохранится; после отзыва трассы можно пересчитать."
+            />
+          )}
         </CadMepDecision>
         <a href={routesDxfUrl(params)} download className={DOWNLOAD}>
           Скачать 3D DXF
         </a>
         <CadMepRevoked decisions={revoked} />
+      </div>
+    );
+  }
+
+  if (!canEdit) {
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)]">
+        <CadMepRevoked decisions={revoked} />
+        <p className="text-xs text-muted">Трассы не приняты.</p>
       </div>
     );
   }

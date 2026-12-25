@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cad_worker.handler import _geometry_fingerprints, _page_summary, _scale_hashes
 from app.core.workspace import DEV_WORKSPACE_ID
 from app.domain import JobStatus, JobType
-from app.models import CadDecision, Job
+from app.models import CadDecision, CadRemark, Job
 from app.models.cad_decision import DECISION_MEP_ACCEPTANCE, DECISION_VIEW_APPROVAL
 from app.services import cad as cad_service
 from app.services import cad_decisions_carry
@@ -485,3 +485,89 @@ async def test_carry_failure_does_not_break_convert(
         monkeypatch.setattr(cad_service, "current_result", crash)
         await cad_decisions_carry.carry_after_convert(db_session, fresh, settings)
         assert await _decisions(db_session, new_id, DECISION_VIEW_APPROVAL) == []
+
+
+async def _remarks(api: AsyncClient, base: str, job_id: uuid.UUID) -> list[dict[str, Any]]:
+    listed = await api.get(f"{base}/{job_id}/remarks?attempt=1&page_index=0&view=1")
+    assert listed.status_code == 200, listed.text
+    rows: list[dict[str, Any]] = listed.json()
+    return rows
+
+
+async def test_open_human_remarks_follow_the_view_to_the_new_run(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    tools: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """Новый прогон не обнуляет замечания: вид с ними не одобрить, закрытое не возвращается."""
+    settings = mep_settings(tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        _, _, job_id, base = await _parent(api, db_session, fake_storage)
+        old = await db_session.get(Job, uuid.UUID(job_id))
+        assert old is not None
+        query = "?attempt=1&page_index=0&view=1"
+        opened, closed = uuid.uuid4(), uuid.uuid4()
+        body = _remark(_sha(PARENT_DXF))
+        for key, status in ((opened, "open"), (closed, "resolved")):
+            put = await api.put(
+                f"{base}/{job_id}/remarks/{key}{query}", json={**body, "status": status}
+            )
+            assert put.status_code == 200, put.text
+        # Геометрия другая: одобрение не переносится, а замечание - переносится.
+        second = await _new_convert(db_session, fake_storage, old, fingerprint="b" * 64)
+        second_id = second.id
+        await cad_decisions_carry.carry_after_convert(db_session, second, settings)
+        await cad_decisions_carry.carry_after_convert(db_session, second, settings)
+        await db_session.commit()
+
+        (carried,) = await _remarks(api, base, second_id)
+        assert (carried["status"], carried["carried"]) == ("open", True)
+        assert carried["comment"] == body["comment"] and carried["bbox_pt"] == body["bbox_pt"]
+        old_id = uuid.UUID(job_id)
+        kept = await _remarks(api, base, old_id)
+        assert [row["carried"] for row in kept] == [False, False]
+        denied = await api.post(f"{base}/{second_id}/views/0/1/approval", json=APPROVAL)
+        assert denied.status_code == 409, denied.text
+
+        # Человек сверил и закрыл: третий прогон замечание с первого не поднимает.
+        done = await api.put(
+            f"{base}/{second_id}/remarks/{carried['id']}{query}",
+            json={**body, "status": "resolved"},
+        )
+        assert done.status_code == 200, done.text
+        db_session.expire_all()
+        source = await db_session.get(Job, old_id)
+        assert source is not None
+        third = await _new_convert(db_session, fake_storage, source, fingerprint="c" * 64)
+        third_id = third.id
+        await cad_decisions_carry.carry_after_convert(db_session, third, settings)
+        await db_session.commit()
+        assert await _remarks(api, base, third_id) == []
+
+
+async def test_ai_remarks_are_left_to_the_ai_loop(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    tools: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    settings = mep_settings(tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        _, _, job_id, base = await _parent(api, db_session, fake_storage)
+        remark = f"{base}/{job_id}/remarks/{uuid.uuid4()}?attempt=1&page_index=0&view=1"
+        assert (await api.put(remark, json=_remark(_sha(PARENT_DXF)))).status_code == 200
+        await db_session.execute(
+            update(CadRemark).values(created_by=cad_decisions_carry.SYSTEM_USER)
+        )
+        await db_session.commit()
+        db_session.expire_all()
+        old = await db_session.get(Job, uuid.UUID(job_id))
+        assert old is not None
+        new = await _new_convert(db_session, fake_storage, old, fingerprint=FINGERPRINT)
+        new_id = new.id
+        await cad_decisions_carry.carry_after_convert(db_session, new, settings)
+        await db_session.commit()
+        assert await _remarks(api, base, new_id) == []

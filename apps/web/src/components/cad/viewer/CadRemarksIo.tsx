@@ -27,6 +27,8 @@ interface ICadRemarksIoProps {
   onReviewerChange: (value: string) => void;
   /** Отправка файла на сервер: слияние делает он. */
   onImport: (file: CadRemarksFile) => Promise<CadRemarksImportRead>;
+  /** Роль может импортировать; `false` - только экспорт. */
+  canImport?: boolean;
 }
 
 type Message = { readonly tone: 'ok' | 'error'; readonly text: string };
@@ -51,6 +53,7 @@ export const CadRemarksIo: FC<ICadRemarksIoProps> = ({
   reviewer,
   onReviewerChange,
   onImport,
+  canImport = true,
 }) => {
   const [message, setMessage] = useState<Message | null>(null);
   const [importing, setImporting] = useState(false);
@@ -124,22 +127,26 @@ export const CadRemarksIo: FC<ICadRemarksIoProps> = ({
         <Button onClick={exportFile} disabled={remarks.length === 0} className="max-md:flex-1">
           Экспорт JSON
         </Button>
-        <Button
-          onClick={() => picker.current?.click()}
-          disabled={importing}
-          className="max-md:flex-1"
-        >
-          Импорт JSON
-        </Button>
-        <input
-          ref={picker}
-          type="file"
-          accept="application/json,.json"
-          aria-label="Файл замечаний для импорта"
-          data-testid="remarks-import"
-          className="hidden"
-          onChange={(event) => void importFile(event)}
-        />
+        {canImport && (
+          <>
+            <Button
+              onClick={() => picker.current?.click()}
+              disabled={importing}
+              className="max-md:flex-1"
+            >
+              Импорт JSON
+            </Button>
+            <input
+              ref={picker}
+              type="file"
+              accept="application/json,.json"
+              aria-label="Файл замечаний для импорта"
+              data-testid="remarks-import"
+              className="hidden"
+              onChange={(event) => void importFile(event)}
+            />
+          </>
+        )}
       </div>
 
       {message && (

@@ -25,7 +25,7 @@ from app.api.v1.deps import (
     require,
     require_feature,
 )
-from app.auth.context import AuthContext
+from app.auth.context import AuthContext, TenantScope
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad import (
@@ -49,8 +49,16 @@ from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, http_error, not_found
 from app.models import CadRemark, DocumentRevision, Job, Project
 from app.services import cad as cad_service
-from app.services import cad_convert_hints, cad_preview_cache, cad_progress, cad_remarks, cad_views
+from app.services import (
+    cad_convert_hints,
+    cad_preview_cache,
+    cad_progress,
+    cad_remark_list,
+    cad_remarks,
+    cad_views,
+)
 from app.services import cad_mep as cad_mep_service
+from app.services import cad_remark_threads as cad_remark_threads_service
 from app.services import jobs as jobs_service
 from app.services import projects as projects_service
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
@@ -63,7 +71,7 @@ router = APIRouter(
 
 
 async def _scope(
-    session: SessionDep, context: AuthContext, project_id: uuid.UUID, revision_id: uuid.UUID
+    session: SessionDep, context: TenantScope, project_id: uuid.UUID, revision_id: uuid.UUID
 ) -> tuple[Project, DocumentRevision]:
     project = await projects_service.get_project(
         session, workspace_id=context.tenant, project_id=project_id
@@ -80,7 +88,7 @@ async def _scope(
 
 async def _job(
     session: SessionDep,
-    context: AuthContext,
+    context: TenantScope,
     project_id: uuid.UUID,
     revision_id: uuid.UUID,
     job_id: uuid.UUID,
@@ -611,7 +619,7 @@ async def read_cad_preview(
 RemarkKey = Path(min_length=1, max_length=64)
 
 
-def _remark_read(row: CadRemark) -> CadRemarkRead:
+def _remark_read(row: CadRemark, job: Job) -> CadRemarkRead:
     # Через разбор словаря: тип и статус из базы проверяются по тем же Literal, что в контракте.
     return CadRemarkRead.model_validate(
         {
@@ -623,6 +631,7 @@ def _remark_read(row: CadRemark) -> CadRemarkRead:
             "bbox_pt": (row.bbox_x0, row.bbox_y0, row.bbox_x1, row.bbox_y1),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
+            "carried": cad_remarks.is_carried(row, job),
         }
     )
 
@@ -653,7 +662,7 @@ async def list_cad_remarks(
     rows = await cad_remarks.list_remarks(
         session, job=job, attempt=attempt, page_index=page_index, view=view
     )
-    return [_remark_read(row) for row in rows]
+    return [_remark_read(row, job) for row in rows]
 
 
 @router.post(
@@ -691,7 +700,7 @@ async def import_cad_remarks(
     "/{job_id}/remarks/{remark_key}",
     response_model=CadRemarkRead,
     summary="Создать или изменить замечание к виду результата (QA)",
-    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+    dependencies=[require(Permission.CAD_REMARK)],
 )
 async def put_cad_remark(
     project_id: uuid.UUID,
@@ -707,6 +716,14 @@ async def put_cad_remark(
 ) -> CadRemarkRead:
     job = await _job(session, context, project_id, revision_id, job_id)
     _require_attempt(job, attempt)
+    previous = await cad_remark_threads_service.lock_status(
+        session,
+        job=job,
+        attempt=attempt,
+        page_index=page_index,
+        view=view,
+        remark_key=remark_key,
+    )
     row = await cad_remarks.upsert_remark(
         session,
         job=job,
@@ -717,7 +734,17 @@ async def put_cad_remark(
         body=body,
         user_id=context.principal.user_id,
     )
-    result = _remark_read(row)
+    if previous is not None and previous != row.status:
+        # Переписка и отметка «Исправлено» следуют за статусом в той же транзакции (ADR-0066).
+        await cad_remark_threads_service.record_status_change(
+            session,
+            row,
+            cad_remark_threads_service.Actor(
+                context.principal.user_id,
+                cad_remark_list.person_name(context.principal.display_name),
+            ),
+        )
+    result = _remark_read(row, job)
     await session.commit()
     return result
 
@@ -726,7 +753,7 @@ async def put_cad_remark(
     "/{job_id}/remarks/{remark_key}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Удалить замечание к виду результата (QA)",
-    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+    dependencies=[require(Permission.CAD_REMARK)],
 )
 async def delete_cad_remark(
     project_id: uuid.UUID,
