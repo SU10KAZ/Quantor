@@ -42,7 +42,7 @@ export const reviewSteps: readonly {
   {
     title: 'Плиты и вырезы',
     hint: 'Обойдите края плит. Найдите на PDF отверстия, которые остались без обводки.',
-    layers: ['slab', 'slab_hole', 'shaft_review', 'zone', 'capital', 'depth_label'],
+    layers: ['slab', 'slab_hole', 'shaft_review', 'zone', 'capital', 'beam', 'depth_label'],
   },
   {
     title: 'Стены и колонны',

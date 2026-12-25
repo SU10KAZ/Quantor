@@ -9,7 +9,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import (
@@ -52,8 +52,8 @@ from app.services import cad as cad_service
 from app.services import cad_pins
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
-    RECOMPUTED_NOTE_PREFIXES,
     SheetRegionContext,
+    is_recomputed_note,
     load_revision_region_contexts,
     normalize_point_from_mediabox,
 )
@@ -289,12 +289,14 @@ def _row_versions(rows: list[CadMonolithSheet]) -> dict[str, str]:
     return {str(row.page_index): row.updated_at.isoformat() for row in rows}
 
 
-def _edited_pages(published: Job, rows: list[CadMonolithSheet]) -> set[int]:
+def edited_pages(published: Job, rows: Sequence[CadMonolithSheet]) -> set[int]:
     """Листы, где после публикации меняли замечания, рамки или статус. Контуры здесь не правят."""
-    return _int_pages(published.payload.get("edited_pages")) | {
+    before = _int_pages(published.payload.get("edited_pages"))
+    return {
         row.page_index
         for row in rows
-        if published.finished_at and row.updated_at > published.finished_at
+        if row.page_index in before
+        or (published.finished_at and row.updated_at > published.finished_at)
     }
 
 
@@ -349,7 +351,7 @@ async def schedule(
             refresh = {
                 "previous_job_id": str(published.id),
                 "row_versions": _row_versions(rows),
-                "edited_pages": sorted(_edited_pages(published, rows)),
+                "edited_pages": sorted(edited_pages(published, rows)),
                 # Явный повтор обводит том заново: прежние контуры не защищаются и не переносятся.
                 "replace_masks": True,
                 "legacy_view_pages": [],
@@ -487,6 +489,7 @@ def _extract_axes_read(axes: MonolithAxesMeta | None) -> CadMonolithAxesRead | N
         origin_x_axis=origin_x,
         origin_y_axis=origin_y,
         rotation_deg=axes.rotation_deg,
+        tilt_deg=axes.tilt_deg,
     )
 
 
@@ -508,7 +511,10 @@ def _region_grids(page: MonolithPageFile) -> list[CadMonolithRegionGridRead]:
                 if missing:
                     warnings.append("Без подтверждения линией: " + ", ".join(sorted(missing)))
                 axes = CadMonolithAxesRead(
-                    x_pt=grid.x_pt, y_pt=grid.y_pt, rotation_deg=grid.rotation_deg
+                    x_pt=grid.x_pt,
+                    y_pt=grid.y_pt,
+                    rotation_deg=grid.rotation_deg,
+                    tilt_deg=grid.tilt_deg,
                 )
             result.append(
                 CadMonolithRegionGridRead(
@@ -567,6 +573,7 @@ class MaskProtection:
     previous_openings: dict[str, str] = field(default_factory=dict)
     plan_reviews: dict[str, str] = field(default_factory=dict)
     previous_plan_reviews: dict[str, str] = field(default_factory=dict)
+    dropped: set[int] = field(default_factory=set)
 
 
 def _previous_layout(
@@ -607,6 +614,37 @@ def _has_outlines(row: CadMonolithSheet) -> bool:
     return bool(row.polygons_storage_key) and (any(counts.values()) or bool(row.areas_m2))
 
 
+_MARK_STATUSES: Final = {"ready": "Маска готова", "approved": "Принято"}
+
+
+def _human_notes(result: Mapping[str, object], row: CadMonolithSheet) -> list[str]:
+    """Заметки листа, кроме пометок сборки: пересчитываемых и записанных при публикации.
+
+    У публикаций без `auto_notes` пометки сборки от слов человека не отличить: остаются все.
+    """
+    stored = result.get("auto_notes")
+    auto = stored.get(str(row.page_index)) if isinstance(stored, dict) else None
+    known = auto if isinstance(auto, list) else []
+    return [v for v in row.qa_notes if v not in known and not is_recomputed_note(v)]
+
+
+def _marks(result: Mapping[str, object], row: CadMonolithSheet, edited: set[int]) -> list[str]:
+    """Неснятые отметки человека на листе без контуров.
+
+    Важно нынешнее содержимое листа, а не факт правки: убрал человек своё — держать нечего.
+    """
+    if _has_outlines(row):
+        return []
+    touched = row.page_index in edited
+    marks = _human_notes(result, row) if touched else []
+    for i, frame in enumerate(row.review_frames or [], 1):
+        if not frame.get("resolved"):
+            marks.append(f"Рамка №{i}: {frame.get('comment') or 'без текста'}")
+    if touched and row.mask_status in _MARK_STATUSES:
+        marks.append(f"Статус «{_MARK_STATUSES[row.mask_status]}»")
+    return marks
+
+
 def _check_replacement(
     job: Job,
     result: Mapping[str, object],
@@ -615,7 +653,11 @@ def _check_replacement(
     rows: list[CadMonolithSheet],
     notes: dict[int, list[str]],
 ) -> MaskProtection:
-    """Замена комплекта по правилам ADR-0059: тот же PDF и маски на каждом прежнем листе."""
+    """Замена комплекта по правилам ADR-0059: тот же PDF и маски на каждом прежнем листе.
+
+    Лист без контуров, который новый движок планом не считает, из реестра уходит. Если на нём
+    есть неснятая отметка человека, действует прежний комплект: молча терять её нельзя.
+    """
     if result.get("input_sha256") != revision.source_sha256 or result.get("processed_pages") != [
         row.page_index for row in rows
     ]:
@@ -623,25 +665,31 @@ def _check_replacement(
     found = {p.page for p in document.pages}
     built = {p.page for p in document.pages if any(el.polygons_pt for el in p.elements)}
     outlined = {row.page_index for row in rows if _has_outlines(row)}
-    for title, missing in (
-        ("Нет новых масок на страницах", outlined - built),
-        ("Не найдены прежние листы на страницах", {row.page_index for row in rows} - found),
+    edited = _int_pages(job.payload.get("edited_pages"))
+    marked = {row.page_index for row in rows if _marks(result, row, edited)}
+    gone = {row.page_index for row in rows} - found
+    for title, missing, advice in (
+        ("Нет новых масок на страницах", outlined - built, ""),
+        (
+            "Не найдены прежние листы с замечаниями на страницах",
+            gone & marked,
+            ". Откройте лист, нажмите «Снять отметки» и постройте маски тома заново",
+        ),
     ):
         if missing:
             raise DomainError(
                 ErrorCode.CAD_RESULT_NOT_READY,
-                f"{title} {', '.join(map(str, sorted(missing)))}. Сохранён прежний комплект",
+                f"{title} {', '.join(map(str, sorted(missing)))}. "
+                f"Сохранён прежний комплект{advice}",
             )
-    edited = _int_pages(job.payload.get("edited_pages"))
     for row in rows:
         n = row.page_index
         if n in outlined or n in edited:
-            # Замечания людей и прежней сборки не различить: сохраняются все.
-            kept = [v for v in row.qa_notes if not v.startswith(RECOMPUTED_NOTE_PREFIXES)]
+            kept = _human_notes(result, row)
             notes[n] = list(dict.fromkeys([*kept, *notes.get(n, [])]))
         else:
             notes.setdefault(n, [])
-    return MaskProtection({}, edited)
+    return MaskProtection({}, edited, dropped=gone)
 
 
 async def check_auto_publication(
@@ -708,7 +756,7 @@ async def check_auto_publication(
     for row in rows:
         n = row.page_index
         if n in protected or n in edited:
-            kept = [v for v in row.qa_notes if not v.startswith(RECOMPUTED_NOTE_PREFIXES)]
+            kept = [v for v in row.qa_notes if not is_recomputed_note(v)]
             notes[n] = list(dict.fromkeys([*kept, *notes.get(n, [])]))
         elif n not in notes:
             notes[n] = []
@@ -1131,6 +1179,13 @@ async def publish_pages(
 
         now = datetime.now(UTC)
         async with session.begin_nested():
+            if protected_masks and protected_masks.dropped:
+                await session.execute(
+                    delete(CadMonolithSheet).where(
+                        CadMonolithSheet.revision_id == revision_id,
+                        CadMonolithSheet.page_index.in_(protected_masks.dropped),
+                    )
+                )
             for item in prepared:
                 storage_key = stored_keys.get(item.page_index)
                 page_force_review = bool(
@@ -1320,6 +1375,7 @@ def sheet_to_read(
     scale_confirmed: bool = False,
     has_plan_region: bool = False,
     ai_reviewed: bool = False,
+    marks: Sequence[str] = (),
 ) -> CadMonolithSheetRead:
     """Преобразовать ORM-запись листа монолита в контракт ответа."""
     return CadMonolithSheetRead(
@@ -1342,6 +1398,7 @@ def sheet_to_read(
         ai_reviewed=ai_reviewed,
         qa_notes=list(row.qa_notes),
         review_frames=[CadMonolithFrameRead.model_validate(f) for f in row.review_frames or []],
+        marks=list(marks),
         updated_at=row.updated_at,
     )
 
@@ -1685,6 +1742,9 @@ async def list_revision_sheets(
         ],
     )
 
+    edited = edited_pages(published, rows) if published else set()
+    publication = cad_service.current_result(published) if published else {}
+    marks = {row.page_index: _marks(publication, row, edited) for row in rows if published}
     return CadMonolithRevisionRead(
         revision_id=revision_id,
         total_sheets=len(rows),
@@ -1700,6 +1760,7 @@ async def list_revision_sheets(
                 scale_confirmed=row.page_index in scaled_pages_set,
                 has_plan_region=row.page_index in plan_region_pages,
                 ai_reviewed=row.page_index in ai_reviewed_pages_set,
+                marks=marks.get(row.page_index, []),
             )
             for row in rows
         ],
@@ -1710,11 +1771,13 @@ async def list_revision_sheets(
         published_stage_mode=str(shown_mode) if published else None,
         # Том с перенесёнными без пересчёта листами одной версией не описывается.
         generator_version=recorded_version(published.payload.get("generator_version"))
-        if published
-        and not _int_pages(cad_service.current_result(published).get("legacy_view_pages"))
+        if published and not _int_pages(publication.get("legacy_view_pages"))
         else None,
         masks_built_at=published.finished_at if published else None,
-        edited_sheets=len(_edited_pages(published, rows)) if published else 0,
+        edited_sheets=sum(
+            row.page_index in edited and (_has_outlines(row) or bool(marks.get(row.page_index)))
+            for row in rows
+        ),
     )
 
 
@@ -2046,6 +2109,18 @@ async def update_sheet(
             ErrorCode.VALIDATION_FAILED,
             "Нельзя принять маску листа без готовых полигонов или при ошибке распознавания",
         )
+    if body.clear_marks:
+        current = await latest_job(
+            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+        )
+        publication = await published_masks(session, current)
+        if publication is None or _has_outlines(sheet):
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY, "Отметки снимаются только с листа, где нет масок"
+            )
+        human = _human_notes(cad_service.current_result(publication), sheet)
+        sheet.qa_notes = [note for note in sheet.qa_notes if note not in human]
+        sheet.review_frames = [dict(f, resolved=True) for f in sheet.review_frames or []]
     if frame := body.add_frame:
         if not _row_has_masks(sheet) or sheet.mask_status == "approved":
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте маску для проверки")

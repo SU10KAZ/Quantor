@@ -566,6 +566,8 @@ export interface IWorkspaceCadMonolith {
   /** Ошибка сохранения статуса проверки; `null` - нет. */
   readonly updateError: string | null;
   readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
+  /** Снять отметки человека с листа без масок: пока они есть, лист не уходит из тома. */
+  readonly onClearMarks?: () => void;
   readonly review?: {
     readonly href: string;
     readonly snapshotId?: string;

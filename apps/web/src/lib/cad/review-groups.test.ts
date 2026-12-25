@@ -195,6 +195,20 @@ describe('Узлы листа', () => {
     expect(result.kind).toBe('edge');
     expect(result.point.x).toBe(0.9);
     expect(result.label).toContain('1:10:0:0');
+    // Сетка вида взята со схемы-ключа: размер считается по подтверждённому масштабу листа.
+    const key = {
+      ...masks,
+      scale_confirmed: true,
+      mm_per_pt: 10,
+      axes: { x_pt: { '5/1': 10 }, y_pt: { '5/А': 10 } },
+      elements: masks.elements.map((el) => ({ ...el, details: { ...el.details, roi: 1 } })),
+      region_grids: [
+        { roi: 1, building: null, axes: { x_pt: { '3': 10 } }, warnings: [], mm_per_pt: 50 },
+      ],
+    };
+    expect(sourceContour(key, 'hole')?.snap.mm).toEqual({ x: 1000, y: 2000 });
+    const own = [{ ...key.region_grids[0]!, axes: { x_pt: { '5/1': 10 } } }];
+    expect(sourceContour({ ...key, region_grids: own }, 'hole')?.snap.mm?.x).toBe(5000);
     expect(sourceContour({ ...masks, page_index: 2 }, 'hole')).toBeNull();
     const [original] = masks.elements;
     if (!original) throw new Error('Нет исходной маски');
@@ -247,6 +261,21 @@ describe('Узлы листа', () => {
     });
     expect(groups).toHaveLength(2);
     expect(groups[0]?.sample.item.place).toBe('A–B / 1–2');
+  });
+  it('называет причину движка словами, а не кодом', () => {
+    const causes = ['view_skipped', 'upright_unmarked', 'no_region', 'no_height'].map((reason) => {
+      const [group] = maskReviewGroups({
+        ...sheet,
+        elements: [{ ...mask('e', 1), details: { reason } }],
+      });
+      return group?.sample.cause;
+    });
+    expect(causes).toEqual([
+      'Вид не построен · причина в замечаниях листа',
+      'Закраска без марки вертикали · стена или парапет',
+      'Участок другой толщины без границы',
+      'Балка: высота не прочитана',
+    ]);
   });
   it('сначала показывает сетку, затем проёмы, фрагменты и выборочную сверку', () => {
     const base = mask('e', 1);

@@ -251,6 +251,12 @@ const ELEMENT_CLASS_LABELS: Readonly<Record<string, string>> = {
   pillar: 'Пилоны',
   wall: 'Стены',
   core: 'Ядра',
+  vertical: 'Вертикали',
+  beam: 'Балки',
+  capital: 'Капители',
+  zone: 'Зоны толщины',
+  unresolved_zone: 'Зоны без толщины',
+  review: 'Спорные',
 };
 
 const formatArea = (area: number): string => (area >= 100 ? area.toFixed(1) : area.toFixed(2));

@@ -288,11 +288,77 @@ describe('classifyMonolithLayer', () => {
     expect(classifyMonolithLayer('pillar')).toBe('column');
     expect(classifyMonolithLayer('wall')).toBe('wall');
     expect(classifyMonolithLayer('core')).toBe('wall');
-    expect(classifyMonolithLayer('beam')).toBe('other');
+    expect(classifyMonolithLayer('beam')).toBe('beam');
   });
 });
 
 describe('monolithAxisLines', () => {
+  it('рисует наклонную сетку под её углом и обрезает по рамке вида', () => {
+    const base = sampleMasks(0);
+    const [width = 0, height = 0] = base.page_size_pt;
+    const masks: CadMonolithSheetMasksRead = {
+      ...base,
+      window_pt: null,
+      plan_regions_norm: [[0.1, 0.1, 0.9, 0.9]],
+      region_grids: [
+        {
+          roi: 1,
+          building: null,
+          axes: {
+            x_pt: { '7/1': 0.4 * width, '7/2': 0.6 * width },
+            y_pt: { А: 0.3 * height, Б: 0.5 * height },
+            tilt_deg: 12,
+          },
+          warnings: [],
+        },
+      ],
+    };
+    const lines = monolithAxisLines(masks);
+    expect(lines.map(({ label }) => label)).toEqual(['7/1', '7/2', 'А', 'Б']);
+    const angle = (12 * Math.PI) / 180;
+    for (const { label, u0, v0, u1, v1 } of lines) {
+      for (const [u, v] of [
+        [u0, v0],
+        [u1, v1],
+      ] as const) {
+        const [x, y] = [u * width, v * height];
+        const place = label.startsWith('7')
+          ? x * Math.cos(angle) + y * Math.sin(angle)
+          : y * Math.cos(angle) - x * Math.sin(angle);
+        const axes = masks.region_grids?.[0]?.axes;
+        expect(place).toBeCloseTo({ ...axes?.x_pt, ...axes?.y_pt }[label] ?? NaN, 6);
+        expect(Math.min(u, v)).toBeGreaterThanOrEqual(0.1 - 1e-9);
+        expect(Math.max(u, v)).toBeLessThanOrEqual(0.9 + 1e-9);
+      }
+    }
+  });
+
+  it('берёт сетку листа, если сетка единственного вида прочитана по схеме-ключу', () => {
+    const base = sampleMasks(0);
+    const [width = 0, height = 0] = base.page_size_pt;
+    const masks: CadMonolithSheetMasksRead = {
+      ...base,
+      scale_confirmed: true,
+      axes: { x_pt: { '5/1': 0.2 * width, '5/2': 0.5 * width }, y_pt: { '5/А': 0.4 * height } },
+      plan_regions_norm: [[0.1, 0.1, 0.9, 0.9]],
+      region_grids: [
+        { roi: 1, building: null, axes: { x_pt: { '3': 0.8 * width }, y_pt: {} }, warnings: [] },
+      ],
+    };
+    const labels = (view: CadMonolithSheetMasksRead) =>
+      monolithAxisLines(view).map(({ label }) => label);
+    expect(labels(masks)).toEqual(['5/1', '5/2', '5/А']);
+    expect(labels({ ...masks, scale_confirmed: false })).toEqual(['3']);
+    expect(
+      labels({
+        ...masks,
+        region_grids: [
+          { roi: 1, building: null, axes: { x_pt: { '5/1': 0.2 * width } }, warnings: [] },
+        ],
+      }),
+    ).toEqual(['5/1']);
+  });
+
   it('показывает общую ось и выносы до марок только своего вида без повторного поворота', () => {
     const masks: CadMonolithSheetMasksRead = {
       ...sampleMasks(90),

@@ -6,7 +6,7 @@
     "version": "2026.12.02+5012f26fcbf0",
     "archive_name": "Quantor_CAD_source_2026.12.02_5012f26fcbf0.zip",
     "repo": "baldmaxim/CAD_engine",
-    "repo_ref": "9c13693e6da8f9b137c1822c3afc8a8ce96055f8",
+    "repo_ref": "b4d9e0bec09dc0d45706db09cfccd67184aa74fe",
     "archive_path": "engine/dist/Quantor_CAD_source_2026.12.02_5012f26fcbf0.zip",
     "archive_sha256": "9dc27ff1868caa7304ecb978c58702e2f97a5b4aa1c32f0360a2c6853654383a",
     "manifest_sha256": "05201827aa2efdbe9635e4225b165c4ea6cf132a2d126d6eed892b30734ad2b6",
@@ -55,7 +55,7 @@
       "params_canonical_sha256": "ea103961485296a1072cc677941b25270cd7b8bb8afefe2bcb79c7fdc4b11b06"
     },
     "cad_monolith": {
-      "generator_version": "cad_monolith.v0.21",
+      "generator_version": "cad_monolith.v0.24",
       "params_path": "generators/cad_monolith/params/v1.json",
       "params_sha256": "f5008facd1ad81be0116d2bc4d7bc8838a9dfe1fd86e3689d8d643e6a429df06",
       "params_canonical_sha256": "b59674b29942b384c132262f519093d11d9428e68011315c0fbacf1e685a4a04",

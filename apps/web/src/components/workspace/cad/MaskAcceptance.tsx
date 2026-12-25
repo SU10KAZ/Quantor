@@ -26,6 +26,7 @@ export function MaskAcceptance({
   visible,
   onVisibleChange,
   onSetStatus,
+  onClearMarks,
   focusId,
   sourcePreview,
   layerCounts,
@@ -40,6 +41,7 @@ export function MaskAcceptance({
   const ready = step === reviewSteps.length;
   const draft = review.drawing || !!review.draft;
   const frames = sheet.review_frames ?? [];
+  const marks = sheet.marks ?? [];
   const open = frames.flatMap((frame, i) => (frame.resolved ? [] : [i]));
   const selected = review.selectedFrame ?? -1;
   const at = open.indexOf(selected);
@@ -63,6 +65,29 @@ export function MaskAcceptance({
           Принято в томе: {review.accepted} из {review.total}
         </span>
       </div>
+      {marks.length > 0 && onClearMarks && (
+        <div
+          role="group"
+          aria-label="Отметки на листе без масок"
+          className="grid min-w-0 gap-2 rounded border border-border bg-surface p-3"
+        >
+          <strong className="text-warning">Отметки на листе без масок · {marks.length}</strong>
+          <ul className="grid gap-1 [overflow-wrap:anywhere]">
+            {marks.map((mark, i) => (
+              <li key={i}>{mark}</li>
+            ))}
+          </ul>
+          <p>
+            Если новое построение не сочтёт этот лист планом, оно остановится, чтобы отметки не
+            пропали. Перенесите нужное и снимите их: замечания удалятся, рамки закроются.
+          </p>
+          {canEdit && (
+            <Button disabled={busy || draft} onClick={onClearMarks}>
+              Снять отметки
+            </Button>
+          )}
+        </div>
+      )}
       {status === 'approved' ? (
         canEdit && (
           <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>

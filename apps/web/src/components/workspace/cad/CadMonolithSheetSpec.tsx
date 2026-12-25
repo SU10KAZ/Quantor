@@ -12,6 +12,7 @@ import {
   classifyMonolithLayer,
   MONOLITH_LAYERS,
   type MonolithLayerKey,
+  viewGrids,
 } from '@/lib/cad/monolith-painter';
 import { formatNumber, NO_VALUE } from '@/lib/cad/view-format';
 
@@ -47,6 +48,7 @@ const CLASS_LABELS: Readonly<Record<string, string>> = {
   core: 'Ядра',
   column: 'Колонны',
   pillar: 'Пилоны',
+  beam: 'Балки',
   vertical: 'Вертикали без классификации',
   vertical_review: 'Вертикали на проверку',
   stair_review: 'Лестницы на проверку',
@@ -283,6 +285,9 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
   metaParts.push(`режим: ${monolithModeLabel(sheet.extraction_mode)}`);
 
   const elementGroups = masks && masks.elements.length > 0 ? groupElements(masks.elements) : [];
+  const grids = masks ? viewGrids(masks) : [];
+  // Вид прочитан по схеме-ключу: на чертеже действуют оси листа, их и называем.
+  const sheetAxes = masks?.region_grids?.length && !grids.length ? masks.axes : null;
 
   return (
     <section
@@ -340,10 +345,17 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
         </div>
       )}
 
-      {masks?.region_grids?.length ? (
+      {sheetAxes && (
+        <p className="m-0 text-xs">
+          <strong>Оси листа</strong> — X: {Object.keys(sheetAxes.x_pt ?? {}).length}, Y:{' '}
+          {Object.keys(sheetAxes.y_pt ?? {}).length}
+          {masks?.mm_per_pt != null && ` · ${formatNumber(masks.mm_per_pt, 4)} мм/пт PDF`}
+        </p>
+      )}
+      {grids.length > 0 && (
         <section className="text-xs">
           <strong>Оси по видам</strong>
-          {masks.region_grids.map(({ roi, building, axes, warnings, mm_per_pt, scale_source }) => (
+          {grids.map(({ roi, building, axes, warnings, mm_per_pt, scale_source }) => (
             <div key={`${roi}:${building}`}>
               Вид {roi}
               {building ? ` · корпус ${building}` : ''} —{' '}
@@ -360,9 +372,9 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
               {warnings.length > 0 && <p>{warnings.join('; ')}</p>}
             </div>
           ))}
-          {masks.region_grids.length > 1 && <p>Масштаб проверяется отдельно для каждой сетки.</p>}
+          {grids.length > 1 && <p>Масштаб проверяется отдельно для каждой сетки.</p>}
         </section>
-      ) : null}
+      )}
       {masksLoading && (
         <p className="m-0 text-xs text-muted" role="status">
           Загрузка поэлементного списка…

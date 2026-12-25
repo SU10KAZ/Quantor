@@ -12021,6 +12021,11 @@
             "title": "Rotation Deg",
             "type": "integer"
           },
+          "tilt_deg": {
+            "default": 0.0,
+            "title": "Tilt Deg",
+            "type": "number"
+          },
           "x_mm": {
             "additionalProperties": {
               "type": "number"
@@ -12701,7 +12706,7 @@
           },
           "edited_sheets": {
             "default": 0,
-            "description": "Листы, где меняли замечания, рамки или статус проверки",
+            "description": "Листы с действующими замечаниями или отметками проверки людей",
             "title": "Edited Sheets",
             "type": "integer"
           },
@@ -13119,6 +13124,14 @@
             "title": "Id",
             "type": "string"
           },
+          "marks": {
+            "description": "Неснятые отметки человека на листе без масок: держат лист в томе",
+            "items": {
+              "type": "string"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
           "mask_status": {
             "title": "Mask Status",
             "type": "string"
@@ -13203,6 +13216,12 @@
                 "type": "null"
               }
             ]
+          },
+          "clear_marks": {
+            "default": false,
+            "description": "Снять отметки человека с листа, на котором нет масок",
+            "title": "Clear Marks",
+            "type": "boolean"
           },
           "expected_updated_at": {
             "anyOf": [
@@ -18140,6 +18159,454 @@
         "title": "CadSheetRisersPut",
         "type": "object"
       },
+      "CadSheetVolumeGapRead": {
+        "description": "Не посчитано. Справочный объём в сумму не входит.",
+        "properties": {
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "candidate_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate M3"
+          },
+          "candidate_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Mm"
+          },
+          "elements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slab",
+                  "zone",
+                  "beam",
+                  "capital",
+                  "upright"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "sheet",
+                  "stairs",
+                  "review"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "Kind"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "view",
+          "kind",
+          "elements",
+          "reason"
+        ],
+        "title": "CadSheetVolumeGapRead",
+        "type": "object"
+      },
+      "CadSheetVolumeRowRead": {
+        "description": "Маски одного вида с общим размером: плита, участок, балки, капители, вертикали.",
+        "properties": {
+          "above": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Лист, до плиты которого взята высота",
+            "title": "Above"
+          },
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "base_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Толщина плиты под участком: в объём идёт разница",
+            "title": "Base Mm"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "elements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "slab",
+              "zone",
+              "beam",
+              "capital",
+              "upright"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label_pt": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Pt"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "plates": {
+            "description": "Сколько плит посчитано строкой; высота пачки — уже сумма",
+            "title": "Plates",
+            "type": "integer"
+          },
+          "repeated_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь, посчитанная на другом листе и вычтенная здесь",
+            "title": "Repeated M2"
+          },
+          "repeated_sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Лист, где она посчитана",
+            "title": "Repeated Sheet"
+          },
+          "size_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Толщина плиты или высота вертикалей; иначе null",
+            "title": "Size Mm"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volume_m3": {
+            "title": "Volume M3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "generator_version",
+          "masks_sha256",
+          "page",
+          "view",
+          "kind",
+          "elements",
+          "area_m2",
+          "size_mm",
+          "plates",
+          "volume_m3",
+          "basis"
+        ],
+        "title": "CadSheetVolumeRowRead",
+        "type": "object"
+      },
+      "CadSheetVolumeSheetRead": {
+        "description": "Итог вида. Нет ключа в `volumes_m3` — не посчитано, а не ноль.",
+        "properties": {
+          "floors": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "gaps": {
+            "title": "Gaps",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tops_mm": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tops Mm",
+            "type": "array"
+          },
+          "total_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total M3"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volumes_m3": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "slab",
+                "zone",
+                "beam",
+                "capital",
+                "upright"
+              ]
+            },
+            "title": "Volumes M3",
+            "type": "object"
+          }
+        },
+        "required": [
+          "page",
+          "view",
+          "title",
+          "floors",
+          "tops_mm",
+          "note",
+          "volumes_m3",
+          "total_m3",
+          "gaps"
+        ],
+        "title": "CadSheetVolumeSheetRead",
+        "type": "object"
+      },
+      "CadSheetVolumesRead": {
+        "description": "Черновик тома по маскам движка: не проверен человеком и не принят.",
+        "properties": {
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "not_counted": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeGapRead"
+            },
+            "title": "Not Counted",
+            "type": "array"
+          },
+          "other_pages": {
+            "description": "Листы без плана: разрезы, узлы, общие данные",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Other Pages",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeRowRead"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeSheetRead"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "total_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total M3"
+          },
+          "unmasked_pages": {
+            "description": "Планы без единой опубликованной маски; причина — в `not_counted`",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unmasked Pages",
+            "type": "array"
+          },
+          "volumes_m3": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "slab",
+                "zone",
+                "beam",
+                "capital",
+                "upright"
+              ]
+            },
+            "title": "Volumes M3",
+            "type": "object"
+          }
+        },
+        "required": [
+          "generator_version",
+          "masks_sha256",
+          "hold",
+          "sheets",
+          "rows",
+          "not_counted",
+          "unmasked_pages",
+          "other_pages",
+          "volumes_m3",
+          "total_m3"
+        ],
+        "title": "CadSheetVolumesRead",
+        "type": "object"
+      },
       "CadSiteDraftRead": {
         "description": "Независимая сетка или набор видов без общей привязки.",
         "properties": {
@@ -18911,6 +19378,16 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "sheet_volumes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSheetVolumesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_sha256": {
             "title": "Source Sha256",

@@ -344,3 +344,17 @@ def test_bold_ticks_check_the_scale_but_do_not_give_it() -> None:
             wrong,
             check_only=True,
         )
+
+
+def test_equal_captions_of_parallel_chains_link_to_the_nearer_one() -> None:
+    tick = Control(True, 100, 200, 300, 3650)
+
+    def caption(x: float) -> engine.Label:
+        return engine.Label(x, 250, 3650, True, 13)
+
+    near, far = caption(93), caption(113)
+    assert engine.own_label([far, near], tick) == near
+    assert engine.own_label([near], tick) == near
+    # Одинаково близкие подписи не разделить: связи нет, масштаб не подтверждается.
+    assert engine.own_label([near, caption(108)], tick) is None
+    assert engine.own_label([], tick) is None

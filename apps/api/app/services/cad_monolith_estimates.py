@@ -34,6 +34,7 @@ from app.services import (
     cad_mask_import,
     cad_mask_site,
     cad_monolith,
+    cad_sheet_volumes,
     cad_slab_preview,
     sheet_passports,
 )
@@ -141,6 +142,7 @@ def _single(page: MonolithPageFile) -> CadBaseSlabRead | str:
         return "Несколько частей плиты: проверьте стыки и зоны"
     if any(
         e.element_class != "slab"
+        and not e.engine_part
         and not (e.element_class == "review" and e.details.get("reason") == "small_ring")
         for e in page.elements
     ):
@@ -448,6 +450,7 @@ def _label_in_slab(
         _part_interior(x, y, part) is False
         for element in page.elements
         if element.element_class in {"slab_hole", "stairs", "review", "zone", "unresolved_zone"}
+        and not element.engine_part
         for part in element.polygons_pt
     )
 
@@ -545,6 +548,7 @@ def _grid_plan(
                 or e.element_class
                 not in cad_mask_site.VERTICAL_CLASSES | {"slab", "slab_hole", "stairs"}
                 for e in page.elements
+                if not e.engine_part
             )
         ):
             return [], [], "Проверьте сетку и полноту линейного плана"
@@ -754,6 +758,7 @@ async def estimate(
     rows: list[CadBaseSlabRead] = []
     review_plans: list[CadBaseSlabRead] = []
     joints = None
+    sheet_volumes = None
     excluded: dict[str, str] = {}
     bundle = None
     if not auto:
@@ -783,6 +788,13 @@ async def estimate(
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
             document = await asyncio.to_thread(_document, raw, sha, pages)
             rows, excluded, review_plans = await asyncio.to_thread(plan_rows, document, models)
+            sheet_volumes = await asyncio.to_thread(
+                cad_sheet_volumes.calculate,
+                document,
+                sha,
+                {s.page_index for s in sheets.sheets if s.has_masks},
+                {s.page_index for s in sheets.sheets if s.has_plan_region},
+            )
             if any(row.floor and row.level_source for row in rows):
                 projected = await asyncio.to_thread(
                     cad_mask_site.project_floors, document, revision, sha, rows, excluded
@@ -855,4 +867,5 @@ async def estimate(
         subtotal_m3=math.fsum(r.volume_m3 for r in rows) if rows else None,
         joints=joints,
         review_plans=review_plans,
+        sheet_volumes=sheet_volumes,
     )

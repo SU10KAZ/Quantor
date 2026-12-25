@@ -12,7 +12,7 @@ import math
 import re
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -619,6 +619,9 @@ _VIEW_REASONS = {
     "incompatible_scales": "разные масштабы общей конструкции",
     "incomplete_layers": "неполные слои конструкций",
     "no_view_masks": "нет масок по локальным сеткам",
+    "missing_slab": "край плиты не замкнут",
+    "missing_vertical": "вертикальные конструкции не выделены",
+    "untitled_view": "не прочитан заголовок вида",
     "ambiguous_legend": "неоднозначные образцы заливки в легенде",
     "ambiguous_roof": "не разделены план покрытия и схема парапетов",
     "missing_legend": "нет образца заливки вертикальных конструкций",
@@ -633,8 +636,10 @@ _VIEW_REASONS = {
 }
 
 
-# Начала пометок, которые check_plan_masks вычисляет заново при каждом разборе:
-# прежние строки с этими началами при повторной публикации не переносятся.
+# Запасные причины: код отказа в _VIEW_REASONS ещё не описан.
+_NO_SCALE_REASON: Final = "подтверждений масштаба недостаточно"
+_NO_VIEW_REASON: Final = "не подтверждены контуры видов"
+_UNREAD_VIEW_REASON: Final = "вид не прочитан"
 _SCALE_RECHECK_NOTE: Final = "Масштаб не подтверждён при повторной проверке"
 _OFF_GRID_NOTE: Final = "Вне сетки корпуса"
 _TRUNCATED_REVIEW_NOTE: Final = "Список спорных участков неполный"
@@ -643,17 +648,57 @@ _MIXED_HATCH_NOTE: Final = "Два шага штриховки на листе"
 _LOOSE_MARKS_NOTE: Final = "Марки осей без своей линии"
 _MARKER_NOTE: Final = "Проверьте марки осей"
 _MULTI_BUILDING_NOTE: Final = "На виде марки нескольких корпусов"
-RECOMPUTED_NOTE_PREFIXES: Final = (
-    _SCALE_RECHECK_NOTE,
-    _OFF_GRID_NOTE,
-    _TRUNCATED_REVIEW_NOTE,
-    _CAPITAL_NOTE,
-    _MIXED_HATCH_NOTE,
-    _LOOSE_MARKS_NOTE,
-    _MARKER_NOTE,
-    _MULTI_BUILDING_NOTE,
-)
+VIEW_AXES_NOTE: Final = "Проверьте оси отдельных видов"
+_PERIMETER_NOTE: Final = "Не найден устойчивый замкнутый периметр плиты"
+_NO_VIEW_NOTE: Final = "Вид не построен"
 _NOTE_ITEMS: Final = 10
+
+
+def _one_of(texts: Iterable[str]) -> str:
+    return "(?:" + "|".join(re.escape(text) for text in texts) + ")"
+
+
+_PLACE: Final = r"вид \d+\.\d+"
+_MORE: Final = r"(?: и ещё \d+)?"
+# Замечания движка к маркам (axis_markers.py): иной текст после места — слова человека.
+_MARKER_WARNING: Final = (
+    r"\S+: (?:повтор подписи, выбран ряд у края плана|разные центры одноимённых марок"
+    r"|вынос без подтверждающей линии, марка исключена"
+    r"|линия и центр расходятся на \d+\.\d+ pt)"
+)
+# Пометки, которые check_plan_masks вычисляет заново при каждом разборе: начало и точная форма
+# остатка. Совпавшая целиком строка при повторной публикации не переносится; дописанное
+# человеком пояснение делает её его заметкой.
+_RECOMPUTED_FORMS: Final = {
+    _SCALE_RECHECK_NOTE: rf": {_one_of([*_VIEW_REASONS.values(), _NO_SCALE_REASON])}"
+    r"\. Оставлена прежняя маска",
+    _OFF_GRID_NOTE: r": \d+, в сборку не включены",
+    _TRUNCATED_REVIEW_NOTE: rf": {_PLACE}\. Сверьте контур плиты с исходным PDF",
+    _CAPITAL_NOTE: rf": {_PLACE}\. Сверьте подписи «h=…» с исходным PDF",
+    _MIXED_HATCH_NOTE: ": проверьте, где стены, а где зоны плиты",
+    _LOOSE_MARKS_NOTE: rf": {_PLACE}: \S+(?:, \S+)*{_MORE}\. В сетку не вошли",
+    _MARKER_NOTE: rf": {_PLACE}: {_MARKER_WARNING}(?:, {_MARKER_WARNING})*{_MORE}",
+    _MULTI_BUILDING_NOTE: rf": {_PLACE}\. Проверьте, чьи оси вошли в сетку",
+    VIEW_AXES_NOTE: "",
+    _PERIMETER_NOTE: "",
+    _NO_VIEW_NOTE: rf": {_one_of([*_VIEW_REASONS.values(), _NO_VIEW_REASON])}",
+}
+RECOMPUTED_NOTE_PREFIXES: Final = tuple(_RECOMPUTED_FORMS)
+_REASONS: Final = _one_of([*_VIEW_REASONS.values(), _UNREAD_VIEW_REASON])
+_RECOMPUTED_NOTE: Final = re.compile(
+    "|".join(
+        [
+            *(re.escape(head) + tail for head, tail in _RECOMPUTED_FORMS.items()),
+            r"Вид \d+\.\d+: не найден(?:а плита|ы вертикали)",
+            rf"Вид \d+\.\d+ не построен: {_REASONS}(?:, {_REASONS})*\. Остальные планы готовы",
+        ]
+    )
+)
+
+
+def is_recomputed_note(note: str) -> bool:
+    """Пометка прошлого разбора: новый разбор поставит её сам, если причина осталась."""
+    return _RECOMPUTED_NOTE.fullmatch(note) is not None
 
 
 def _listed(items: list[str]) -> str:
@@ -684,7 +729,7 @@ def check_plan_masks(
     notes: list[str] = []
     plans = ctx.plan_regions_norm if ctx else []
     if rejected := page.diagnostics.protected_scale_rejection:
-        cause = _VIEW_REASONS.get(rejected, "подтверждений масштаба недостаточно")
+        cause = _VIEW_REASONS.get(rejected, _NO_SCALE_REASON)
         notes.append(f"{_SCALE_RECHECK_NOTE}: {cause}. Оставлена прежняя маска")
     if page.status == "error":
         notes.append("Ошибка разбора листа. Проверьте исходную страницу PDF")
@@ -697,8 +742,10 @@ def check_plan_masks(
         "roof_floor_conflict": "Конфликт названий: кровля и этаж. Уточните назначение плиты",
         "weak_hatch": "Штриховка листа не соответствует другим планам",
         "fragment_plan": "Фрагмент плана: проверьте границы, стыки, проёмы и соседние захватки",
-        "unstable_perimeter": "Не найден устойчивый замкнутый периметр плиты",
+        "unstable_perimeter": _PERIMETER_NOTE,
         "contact_perimeter": "Проверьте периметр плиты по контакту линий и опирание вертикалей",
+        "labelled_plates": "Плиты найдены по подписям толщины: проверьте края и части без подписи",
+        "supported_perimeter": "Край плиты подтверждён соседними листами: проверьте его разрывы",
         "underlay_perimeter": "Проверьте периметр плиты: короткий участок взят с подложки",
         "slab_holes_conflict": "Плита не построена: вырезы противоречат её контуру",
         "mixed_hatch_step": "Редкая штриховка отдана на проверку: стена или зона плиты",
@@ -729,7 +776,7 @@ def check_plan_masks(
     notes.extend(_grid_notes(page))
     if page.diagnostics.view_fallback:
         reason = _VIEW_REASONS.get(
-            page.diagnostics.view_fallback.partition(":")[0], "не подтверждены контуры видов"
+            page.diagnostics.view_fallback.partition(":")[0], _NO_VIEW_REASON
         )
         failed_roi = page.diagnostics.raster_limit_roi
         if failed_roi and page.diagnostics.view_fallback.startswith("raster_"):
@@ -739,8 +786,12 @@ def check_plan_masks(
                 "Сверьте контуры и узкие вырезы с исходным PDF"
             )
         else:
-            status = "Использован разбор целого листа" if page.elements else "Вид не построен"
+            status = "Использован разбор целого листа" if page.elements else _NO_VIEW_NOTE
             notes.append(f"{status}: {reason}")
+    for roi_key, why in page.diagnostics.view_skipped.items():
+        known = [_VIEW_REASONS[k] for k in why.replace(":", ",").split(",") if k in _VIEW_REASONS]
+        reason = ", ".join(known) or _UNREAD_VIEW_REASON
+        notes.append(f"Вид {page.page}.{roi_key} не построен: {reason}. Остальные планы готовы")
     if page.diagnostics.directed_roi is not None:
         notes.append(
             "Масштаб по размерам в двух направлениях. Проверьте границы фрагмента, "

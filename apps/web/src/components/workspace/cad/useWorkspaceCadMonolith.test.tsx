@@ -1258,3 +1258,75 @@ it.each([
     step === 4,
   );
 });
+
+it('снимает отметки человека с листа без масок и не показывает кнопку, когда их нет', async () => {
+  const client = new QueryClient();
+  const sheet = {
+    id: 's',
+    revision_id: 'r',
+    page_index: 1,
+    mask_status: 'needs_review',
+    has_masks: false,
+    updated_at: 'v1',
+    qa_notes: ['Обработка целого листа', 'Это не план'],
+    counts: {},
+    review_frames: [],
+    marks: ['Это не план'],
+  };
+  const cleared = { ...sheet, updated_at: 'v2', qa_notes: ['Обработка целого листа'], marks: [] };
+  const report = (row: typeof sheet) => ({
+    data: {
+      revision_id: 'r',
+      sheets: [row],
+      published_job_id: 'p',
+      latest_job: {
+        stage_mode: 'auto_masks',
+        job_id: 'p',
+        status: 'succeeded',
+        page_indexes: null,
+      },
+    },
+  });
+  api.sheets.mockResolvedValue(report(sheet));
+  api.update.mockReset().mockImplementation(async () => {
+    api.sheets.mockResolvedValue(report(cleared));
+    return { data: cleared };
+  });
+  function Panel() {
+    const { side } = useWorkspaceCadMonolith({
+      projectId: 'p',
+      revisionId: 'r',
+      pageIndex: 0,
+      load: true,
+      onOpenPage: vi.fn(),
+      onFit: vi.fn(),
+    });
+    return side && <CadMonolithPanel {...side} launch={null} />;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Panel />
+    </QueryClientProvider>,
+  );
+  const group = await screen.findByRole('group', { name: 'Отметки на листе без масок' });
+  expect(group).toHaveTextContent('Это не план');
+  expect(group).not.toHaveTextContent('Обработка целого листа');
+  fireEvent.click(screen.getByRole('button', { name: 'Снять отметки' }));
+  await waitFor(() =>
+    expect(api.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: expect.objectContaining({ page_index: 1 }),
+        body: { mask_status: 'needs_review', expected_updated_at: 'v1', clear_marks: true },
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Снять отметки' })).toBeNull());
+});
+
+it('читатель видит отметки на листе без масок, но не кнопку снятия', () => {
+  const props = rightsPanel('needs_review', null);
+  const sheet = { ...props.sheet, marks: ['Это не план'] };
+  render(<CadMonolithPanel {...props} sheet={sheet} onClearMarks={vi.fn()} canEdit={false} />);
+  expect(screen.getByRole('group', { name: 'Отметки на листе без масок' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Снять отметки' })).toBeNull();
+});

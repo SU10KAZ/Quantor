@@ -380,6 +380,7 @@ def _verticals(row: _Row, region: Polygon) -> tuple[BaseGeometry, BaseGeometry]:
                         "unhatched_gap",
                         "unhatched_strip",
                         "sparse_hatch",
+                        "crossed_by_leader",
                         "edge_cut",
                         "opening_unconfirmed",
                         "pit_or_opening",

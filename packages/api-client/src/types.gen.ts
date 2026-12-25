@@ -5838,6 +5838,10 @@ export type CadMonolithAxesRead = {
      */
     rotation_deg?: number;
     /**
+     * Tilt Deg
+     */
+    tilt_deg?: number;
+    /**
      * X Mm
      */
     x_mm?: {
@@ -6193,7 +6197,7 @@ export type CadMonolithRevisionRead = {
     /**
      * Edited Sheets
      *
-     * Листы, где меняли замечания, рамки или статус проверки
+     * Листы с действующими замечаниями или отметками проверки людей
      */
     edited_sheets?: number;
     /**
@@ -6410,6 +6414,12 @@ export type CadMonolithSheetRead = {
      */
     id: string;
     /**
+     * Marks
+     *
+     * Неснятые отметки человека на листе без масок: держат лист в томе
+     */
+    marks?: Array<string>;
+    /**
      * Mask Status
      */
     mask_status: string;
@@ -6454,6 +6464,12 @@ export type CadMonolithSheetRead = {
  */
 export type CadMonolithSheetUpdate = {
     add_frame?: CadMonolithFrame | null;
+    /**
+     * Clear Marks
+     *
+     * Снять отметки человека с листа, на котором нет масок
+     */
+    clear_marks?: boolean;
     /**
      * Expected Updated At
      */
@@ -8977,6 +8993,238 @@ export type CadSheetRisersPut = {
 };
 
 /**
+ * CadSheetVolumeGapRead
+ *
+ * Не посчитано. Справочный объём в сумму не входит.
+ */
+export type CadSheetVolumeGapRead = {
+    /**
+     * Area M2
+     */
+    area_m2?: number | null;
+    /**
+     * Candidate M3
+     */
+    candidate_m3?: number | null;
+    /**
+     * Candidate Mm
+     */
+    candidate_mm?: number | null;
+    /**
+     * Elements
+     */
+    elements: Array<string>;
+    /**
+     * Kind
+     */
+    kind: 'slab' | 'zone' | 'beam' | 'capital' | 'upright' | 'sheet' | 'stairs' | 'review';
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * View
+     */
+    view: string;
+};
+
+/**
+ * CadSheetVolumeRowRead
+ *
+ * Маски одного вида с общим размером: плита, участок, балки, капители, вертикали.
+ */
+export type CadSheetVolumeRowRead = {
+    /**
+     * Above
+     *
+     * Лист, до плиты которого взята высота
+     */
+    above?: string | null;
+    /**
+     * Accepted
+     */
+    accepted?: false;
+    /**
+     * Area M2
+     */
+    area_m2: number | null;
+    /**
+     * Base Mm
+     *
+     * Толщина плиты под участком: в объём идёт разница
+     */
+    base_mm?: number | null;
+    /**
+     * Basis
+     */
+    basis: string;
+    /**
+     * Elements
+     */
+    elements: Array<string>;
+    /**
+     * Generator Version
+     */
+    generator_version: string;
+    /**
+     * Kind
+     */
+    kind: 'slab' | 'zone' | 'beam' | 'capital' | 'upright';
+    /**
+     * Label Pt
+     */
+    label_pt?: Array<number> | null;
+    /**
+     * Masks Sha256
+     */
+    masks_sha256: string;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Plates
+     *
+     * Сколько плит посчитано строкой; высота пачки — уже сумма
+     */
+    plates: number;
+    /**
+     * Repeated M2
+     *
+     * Площадь, посчитанная на другом листе и вычтенная здесь
+     */
+    repeated_m2?: number | null;
+    /**
+     * Repeated Sheet
+     *
+     * Лист, где она посчитана
+     */
+    repeated_sheet?: string | null;
+    /**
+     * Size Mm
+     *
+     * Толщина плиты или высота вертикалей; иначе null
+     */
+    size_mm: number | null;
+    /**
+     * View
+     */
+    view: string;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+};
+
+/**
+ * CadSheetVolumeSheetRead
+ *
+ * Итог вида. Нет ключа в `volumes_m3` — не посчитано, а не ноль.
+ */
+export type CadSheetVolumeSheetRead = {
+    /**
+     * Floors
+     */
+    floors: Array<number>;
+    /**
+     * Gaps
+     */
+    gaps: number;
+    /**
+     * Note
+     */
+    note: string | null;
+    /**
+     * Page
+     */
+    page: number;
+    /**
+     * Title
+     */
+    title: string | null;
+    /**
+     * Tops Mm
+     */
+    tops_mm: Array<number>;
+    /**
+     * Total M3
+     */
+    total_m3: number | null;
+    /**
+     * View
+     */
+    view: string;
+    /**
+     * Volumes M3
+     */
+    volumes_m3: {
+        [key: string]: number;
+    };
+};
+
+/**
+ * CadSheetVolumesRead
+ *
+ * Черновик тома по маскам движка: не проверен человеком и не принят.
+ */
+export type CadSheetVolumesRead = {
+    /**
+     * Accepted
+     */
+    accepted?: false;
+    /**
+     * Generator Version
+     */
+    generator_version: string;
+    /**
+     * Hold
+     */
+    hold: string | null;
+    /**
+     * Masks Sha256
+     */
+    masks_sha256: string;
+    /**
+     * Not Counted
+     */
+    not_counted: Array<CadSheetVolumeGapRead>;
+    /**
+     * Other Pages
+     *
+     * Листы без плана: разрезы, узлы, общие данные
+     */
+    other_pages: Array<number>;
+    /**
+     * Rows
+     */
+    rows: Array<CadSheetVolumeRowRead>;
+    /**
+     * Sheets
+     */
+    sheets: Array<CadSheetVolumeSheetRead>;
+    /**
+     * Total M3
+     */
+    total_m3: number | null;
+    /**
+     * Unmasked Pages
+     *
+     * Планы без единой опубликованной маски; причина — в `not_counted`
+     */
+    unmasked_pages: Array<number>;
+    /**
+     * Volumes M3
+     */
+    volumes_m3: {
+        [key: string]: number;
+    };
+};
+
+/**
  * CadSiteDraftRead
  *
  * Независимая сетка или набор видов без общей привязки.
@@ -9378,6 +9626,7 @@ export type CadSlabEstimateRead = {
      * Rows
      */
     rows: Array<CadBaseSlabRead>;
+    sheet_volumes?: CadSheetVolumesRead | null;
     /**
      * Source Sha256
      */

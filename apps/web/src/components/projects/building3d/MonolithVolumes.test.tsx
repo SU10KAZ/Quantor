@@ -181,3 +181,55 @@ it('открывает причины по исходному листу, в Exc
     expect.objectContaining({ body: { publications: { КР2: 'j2' } } }),
   );
 });
+
+it('рядом с объёмом по листам пустой прежний расчёт не показан, а непустой назван другим', async () => {
+  api.listCadMonolithVolumes.mockResolvedValue({
+    data: [volume('КР', { can_start: false, published_job_id: 'j' })],
+  });
+  const estimate = {
+    revision_id: 'КР',
+    job_id: 'j',
+    source_sha256: 'КР',
+    rows: [],
+    excluded: { '7': 'Нет плиты' },
+    subtotal_m3: null as number | null,
+    mode: 'single_plan',
+    sheet_volumes: {
+      generator_version: 'cad_monolith.test',
+      masks_sha256: 'abcdef0123456789',
+      accepted: false,
+      hold: null,
+      sheets: [],
+      rows: [],
+      not_counted: [],
+      unmasked_pages: [],
+      other_pages: [],
+      volumes_m3: { slab: 280 },
+      total_m3: 280 as number | null,
+    },
+  };
+  const show = (data: object) => {
+    api.readCadSlabEstimate.mockResolvedValue({ data });
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MonolithVolumes projectId="p" onOpen={vi.fn()} />
+      </QueryClientProvider>,
+    );
+  };
+  let view = show(estimate);
+  expect(await screen.findByText(/Монолит по листам: 280,0/)).toBeInTheDocument();
+  expect(screen.queryByText(/Объём не определён/)).toBeNull();
+  expect(screen.queryByText(/Вне расчёта/)).toBeNull();
+  view.unmount();
+
+  view = show({ ...estimate, subtotal_m3: 20 });
+  expect(await screen.findByText(/Базовые плиты: 20,00 м³/)).toHaveTextContent(
+    'Другой расчёт, с объёмом по листам не складывать. Базовые плиты: 20,00 м³ · По отдельным планам',
+  );
+  view.unmount();
+
+  // Объёма по листам нет — причины прежнего расчёта остаются.
+  show({ ...estimate, sheet_volumes: { ...estimate.sheet_volumes, total_m3: null } });
+  expect(await screen.findByText(/^Объём не определён/)).toBeInTheDocument();
+  expect(screen.getByText(/Вне расчёта: 1/)).toBeInTheDocument();
+});

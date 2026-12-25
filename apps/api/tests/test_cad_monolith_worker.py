@@ -1488,6 +1488,11 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert estimate.status_code == 200, estimate.text
         assert estimate.json()["subtotal_m3"] is None
         assert "1" in estimate.json()["excluded"]
+        # Маски без сведений об отметках и толщинах: объём не посчитан, а не ноль.
+        volumes = estimate.json()["sheet_volumes"]
+        assert volumes["masks_sha256"] == result["monolith_pages_sha256"]
+        assert (volumes["rows"], volumes["total_m3"], volumes["accepted"]) == ([], None, False)
+        assert 1 in {gap["page"] for gap in volumes["not_counted"]}
         if mode == "directed":
             fake_storage.objects[artifact["key"]] = raw + b" "
             assert (await api.get(estimate_url)).status_code == 409

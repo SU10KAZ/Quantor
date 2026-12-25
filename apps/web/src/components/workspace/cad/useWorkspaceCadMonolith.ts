@@ -1,6 +1,10 @@
 'use client';
 
-import type { CadMonolithFrame, CadMonolithSheetRead, CadZoneMaskRef } from '@quantor/api-client';
+import type {
+  CadMonolithSheetRead,
+  CadMonolithSheetUpdate,
+  CadZoneMaskRef,
+} from '@quantor/api-client';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
@@ -186,6 +190,7 @@ export const useWorkspaceCadMonolith = ({
       shaft_review: 0,
       wall: 0,
       column: 0,
+      beam: 0,
       vertical: 0,
       vertical_review: 0,
       stair_review: 0,
@@ -424,9 +429,10 @@ export const useWorkspaceCadMonolith = ({
 
   const save = (
     status: 'approved' | 'needs_review',
-    addition?: CadMonolithFrame,
+    extra: Pick<CadMonolithSheetUpdate, 'add_frame' | 'clear_marks'> = {},
     advance = false,
   ) => {
+    const addition = extra.add_frame;
     if (
       !currentSheet ||
       active.current.reviewKey !== reviewKey ||
@@ -451,7 +457,7 @@ export const useWorkspaceCadMonolith = ({
         body: {
           mask_status: status,
           expected_updated_at: currentSheet.updated_at,
-          ...(addition && { add_frame: addition }),
+          ...extra,
         },
       },
       {
@@ -521,8 +527,7 @@ export const useWorkspaceCadMonolith = ({
               onFit(null);
           },
           accept: () => {
-            if (step === reviewSteps.length && visible && !focusId)
-              save('approved', undefined, true);
+            if (step === reviewSteps.length && visible && !focusId) save('approved', {}, true);
           },
           drawing,
           draft: frame?.rect ?? null,
@@ -554,10 +559,12 @@ export const useWorkspaceCadMonolith = ({
             )
               return;
             save('needs_review', {
-              bbox_norm: [...frame.rect],
-              comment: text.trim(),
-              snapshot_id: snapshotId,
-              edge_ids: frame.edges,
+              add_frame: {
+                bbox_norm: [...frame.rect],
+                comment: text.trim(),
+                snapshot_id: snapshotId,
+                edge_ids: frame.edges,
+              },
             });
           },
           selectedFrame: selectedFrame?.index,
@@ -663,6 +670,7 @@ export const useWorkspaceCadMonolith = ({
         ? cadErrorText(updateMutation.error)
         : null,
     onSetStatus: (status) => save(status),
+    onClearMarks: () => save('needs_review', { clear_marks: true }),
     jobActive,
     latestJob,
     launching: createJobMutation.isPending,

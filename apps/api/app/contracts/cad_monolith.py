@@ -9,7 +9,15 @@ from itertools import pairwise
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 
 MONOLITH_PAGES_SCHEMA = "cad_monolith.pages.v1"
 MAX_REQUEST_PAGES = 1000
@@ -157,6 +165,8 @@ class MonolithAxesMeta(BaseModel):
     y_mm: dict[str, float] = Field(default_factory=dict)
     origin: dict[str, str] | None = None
     rotation_deg: int = 0
+    # Наклон сетки: координаты осей заданы в пунктах, повёрнутых на этот угол.
+    tilt_deg: float = Field(default=0.0, ge=-45.0, le=45.0, exclude_if=lambda v: not v)
     coord_base: MonolithAxesCoordBase | None = None
 
 
@@ -198,6 +208,11 @@ class MonolithElementFile(BaseModel):
         """Вертикаль вне сетки осей: корпус и этаж вида ей не назначаются."""
         return self.details.get("outside_grid") is True
 
+    @property
+    def engine_part(self) -> bool:
+        """Балка или участок толщины движка: дополняет плиту и её обводку не оспаривает."""
+        return self.element_class == "beam" or "plate_mm" in self.details
+
 
 class MonolithTotalFile(BaseModel):
     """Агрегированные счётчики по классу элементов на странице."""
@@ -224,6 +239,10 @@ class MonolithRegionCandidateFile(BaseModel):
     roi: int = Field(strict=True, ge=1, le=64)
     bounds_norm: list[float] = Field(min_length=4, max_length=4)
     axes: MonolithAxesMeta | None
+    # Остальные сетки того же вида с другим наклоном.
+    second_axes: list[MonolithAxesMeta] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda v: not v
+    )
     building_axes: dict[str, MonolithAxesMeta]
     primary_building: str | None = None
     reason: str | None = None
@@ -492,6 +511,79 @@ class MonolithViewProfile(BaseModel):
     mixed_hatch_step: bool = False
 
 
+class MonolithPlanPlate(BaseModel):
+    """Толщина и верх плиты вида с основанием движка. Нет толщины — есть причина."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    mm: int | None = Field(default=None, strict=True, gt=0)
+    top_mm: int | None = Field(default=None, strict=True)
+    source: Literal["region", "label"] | None = None
+    label_pt: list[float] | None = None
+    labels_mm: list[int] = Field(default_factory=list)
+    zones: list[int] = Field(default_factory=list)
+    unresolved: list[int] = Field(default_factory=list)
+    reason: str | None = None
+    confirmed: bool = True
+    candidate_mm: int | None = Field(default=None, strict=True, gt=0)
+
+
+class MonolithPlanUpright(BaseModel):
+    """Высота части вертикали за все плиты вида или причина; `above` — лист основания."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    # Доля площади: над стеной бывают плиты разных уровней.
+    share: float = Field(default=1.0, gt=0, le=1)
+    height_mm: int | None = Field(default=None, strict=True, gt=0)
+    above: str | None = None
+    continues: bool = False
+    above_unconfirmed: bool = False
+    reason: str | None = None
+    candidate_mm: int | None = Field(default=None, strict=True, gt=0)
+
+
+class MonolithPlanRepeat(BaseModel):
+    """Место элемента на одной отметке, посчитанное на более раннем листе."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    top_mm: int = Field(strict=True)
+    sheet: str
+    area_m2: float = Field(gt=0)
+
+
+class MonolithPlanView(BaseModel):
+    """Вид листа для счёта: заголовок, этажи, отметка каждой плиты вида."""
+
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    roi: int | None = Field(default=None, strict=True, ge=1)
+    title: str | None = None
+    floors: list[int] = Field(default_factory=list)
+    tops_mm: list[int] = Field(default_factory=list)
+    source: Literal["title", "label", "label_column"] | None = None
+    reason: str | None = None
+    note: str | None = None
+    # Лист без корпуса или общий для корпусов сопоставлен с листами разных корпусов.
+    part_note: str | None = None
+    plates: dict[str, MonolithPlanPlate] = Field(default_factory=dict)
+    # Повтор из высоты и доли вертикали уже вычтен; пустой список — вертикаль повторена вся.
+    uprights: dict[str, list[MonolithPlanUpright]] = Field(default_factory=dict)
+    # По одной записи на отметку: у пачки этажей повторяется отдельный этаж.
+    repeats: dict[str, list[MonolithPlanRepeat]] = Field(default_factory=dict)
+
+
+class MonolithPlanViews(BaseModel):
+    """Сведения движка для счёта объёма. Маски от них не зависят."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    views: list[MonolithPlanView] = Field(default_factory=list)
+    without_masks: list[str] = Field(default_factory=list)
+    failed: str | None = None
+
+
 class MonolithDiagnosticsFile(BaseModel):
     """Диагностика геометрии страницы из `monolith_pages.json`."""
 
@@ -535,12 +627,29 @@ class MonolithDiagnosticsFile(BaseModel):
     )
     vertical_classes: dict[str, dict[str, object]] = Field(default_factory=dict)
     view_scales: dict[str, MonolithScaleMeta] = Field(default_factory=dict)
+    # Виды с отказом: соседние планы листа построены, причина осталась за видом.
+    view_skipped: dict[str, str] = Field(
+        default_factory=dict, max_length=64, exclude_if=lambda v: not v
+    )
     # Только чтение: дамп страницы и его SHA у старых листов не меняются.
     view_profiles: dict[str, MonolithViewProfile] = Field(default_factory=dict, exclude=True)
+    plan_views: MonolithPlanViews | None = Field(default=None, exclude=True)
     window_pt: list[float] | None = None
     region_candidates: list[MonolithRegionCandidateFile] = Field(
         default_factory=list, max_length=64
     )
+
+    @field_validator("plan_views", mode="wrap")
+    @classmethod
+    def _plan_views_apart(
+        cls, value: object, handler: ValidatorFunctionWrapHandler
+    ) -> MonolithPlanViews | None:
+        """Негодное поле счёта отменяет счёт своего листа, а не маски тома."""
+        try:
+            read: MonolithPlanViews | None = handler(value)
+        except ValidationError:
+            return MonolithPlanViews(failed="contract")
+        return read
 
 
 class MonolithPageFile(BaseModel):
@@ -680,6 +789,10 @@ class CadMonolithSheetRead(BaseModel):
     ai_reviewed: bool = False
     qa_notes: list[str]
     review_frames: list[CadMonolithFrameRead] = Field(default_factory=list)
+    marks: list[str] = Field(
+        default_factory=list,
+        description="Неснятые отметки человека на листе без масок: держат лист в томе",
+    )
     updated_at: datetime
 
 
@@ -736,7 +849,7 @@ class CadMonolithRevisionRead(BaseModel):
     pipeline_stages: CadMonolithPipelineStagesRead | None = None
     published_stage_mode: str | None = None
     edited_sheets: int = Field(
-        default=0, description="Листы, где меняли замечания, рамки или статус проверки"
+        default=0, description="Листы с действующими замечаниями или отметками проверки людей"
     )
     generator_version: str | None = Field(
         default=None, description="Версия движка действующей публикации; null — неизвестна"
@@ -757,6 +870,8 @@ class CadMonolithAxesRead(BaseModel):
     origin_x_axis: str | None = None
     origin_y_axis: str | None = None
     rotation_deg: int = 0
+    # Наклонная сетка: координаты осей заданы в пунктах, повёрнутых на этот угол.
+    tilt_deg: float = Field(default=0.0, exclude_if=lambda v: not v)
 
 
 class CadMonolithRegionGridRead(BaseModel):
@@ -816,9 +931,19 @@ class CadMonolithSheetUpdate(BaseModel):
     expected_updated_at: datetime | None = None
     qa_notes: list[str] | None = None
     add_frame: CadMonolithFrame | None = None
+    clear_marks: bool = Field(
+        default=False, description="Снять отметки человека с листа, на котором нет масок"
+    )
 
     @model_validator(mode="after")
     def check_comment(self) -> CadMonolithSheetUpdate:
+        if self.clear_marks and (
+            self.mask_status != "needs_review"
+            or self.expected_updated_at is None
+            or self.qa_notes is not None
+            or self.add_frame is not None
+        ):
+            raise ValueError("Снятие отметок: укажите версию листа и только статус «На проверке»")
         if self.add_frame and (
             self.mask_status != "needs_review"
             or self.expected_updated_at is None

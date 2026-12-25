@@ -22,6 +22,7 @@ from app.models import DocumentRevision, Job, Region, Sheet
 from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad, cad_mask_import, cad_monolith
 from app.services import cad_frame_review as frame_review
+from app.services.cad_monolith_regions import is_recomputed_note
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_monolith_worker import (
     _base_url,
@@ -580,3 +581,251 @@ async def test_auto_volume_stays_when_new_masks_are_incomplete(
         if failure == "closed":
             assert "Нет новых масок на страницах 2." in (failed.error_message or "")
         assert await _shown(api, project_id, base, job) == before
+
+
+@pytest.mark.parametrize("mark", [None, "undone", "legacy", "note", "frame", "status"])
+async def test_empty_sheet_outside_the_new_selection_leaves_unless_a_person_marked_it(
+    mark: str | None,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    """Прежний движок взял лист без контуров, новый его планом не считает."""
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, base, job = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        empty = (await api.get(f"{base}/sheets")).json()["sheets"][1]
+        assert (empty["page_index"], empty["has_masks"]) == (2, False)
+        row = await db_session.scalar(
+            select(CadMonolithSheet).where(CadMonolithSheet.page_index == 2)
+        )
+        assert row is not None
+        engine = empty["qa_notes"]
+        assert engine and empty["marks"] == []
+        shown_marks = {
+            "note": ["Это не план"],
+            "frame": ["Рамка №1: Узел"],
+            "status": ["Статус «Маска готова»"],
+            # Пометки прежних публикаций не записаны отдельно: решает человек.
+            "legacy": [note for note in engine if not is_recomputed_note(note)],
+        }.get(mark or "", [])
+        if mark in ("undone", "legacy", "note"):
+            # Человек дописывает к пометкам движка своё, а потом может и убрать.
+            for notes in [[*engine, "Это не план"], engine][: 1 if mark == "note" else 2]:
+                body = {
+                    "mask_status": "needs_review",
+                    "expected_updated_at": empty["updated_at"],
+                    "qa_notes": notes,
+                }
+                edit = await api.patch(f"{base}/sheets/2", json=body)
+                assert edit.status_code == 200, edit.text
+                empty = edit.json()
+        elif mark == "status":
+            body = {"mask_status": "ready", "expected_updated_at": empty["updated_at"]}
+            assert (await api.patch(f"{base}/sheets/2", json=body)).status_code == 200
+        elif mark == "frame":
+            row.review_frames = [{"bbox_norm": [0.1, 0.1, 0.2, 0.2], "comment": "Узел"}]
+            await db_session.commit()
+        if mark == "legacy":
+            result = {k: v for k, v in cad.result_of(job).items() if k != "auto_notes"}
+            job.payload = {**job.payload, "cad_result": result}
+            await db_session.commit()
+        before = await _shown(api, project_id, base, job)
+        assert before["sheets"][1]["marks"] == shown_marks
+        # Убранное замечание — не отметка: предупреждать о нём перед повтором незачем.
+        report = (await api.get(f"{base}/sheets")).json()
+        assert report["edited_sheets"] == int(bool(shown_marks))
+
+        script = monolith_tools / "run_monolith.py"
+        text = script.read_text(encoding="utf-8")
+        script.write_text(
+            text.replace("if args.pages:\n", "pages = pages[:1]\nif args.pages:\n", 1),
+            encoding="utf-8",
+        )
+        body = {**AUTO, "previous_job_id": str(job.id)}
+        queued = await api.post(f"{base}/jobs", json=body)
+        rebuilt = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        if shown_marks:
+            assert rebuilt.status is JobStatus.FAILED
+            assert "листы с замечаниями на страницах 2." in (rebuilt.error_message or "")
+            assert "«Снять отметки»" in (rebuilt.error_message or "")
+            assert await _shown(api, project_id, base, job) == before
+
+            body = {
+                "mask_status": "needs_review",
+                "expected_updated_at": before["sheets"][1]["updated_at"],
+                "clear_marks": True,
+            }
+            cleared = await api.patch(f"{base}/sheets/2", json=body)
+            assert cleared.status_code == 200, cleared.text
+            assert cleared.json()["marks"] == []
+            # Пометки движка остаются до следующего построения.
+            left = [note for note in engine if note not in shown_marks]
+            assert cleared.json()["qa_notes"] == left
+            body = {**AUTO, "previous_job_id": str(job.id)}
+            queued = await api.post(f"{base}/jobs", json=body)
+            rebuilt = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert rebuilt.status is JobStatus.SUCCEEDED, rebuilt.error_message
+        after = await _shown(api, project_id, base, rebuilt)
+        assert [s["page_index"] for s in after["sheets"]] == [1]
+
+        # Реестр и публикация снова об одних листах: следующий повтор не блокируется.
+        body = {**AUTO, "previous_job_id": str(rebuilt.id)}
+        queued = await api.post(f"{base}/jobs", json=body)
+        again = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert again.status is JobStatus.SUCCEEDED, again.error_message
+
+
+async def test_rebuild_drops_outdated_notes_of_the_engine_and_keeps_human_ones(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        _, base, job = await _auto_volume(db_session, fake_storage, api, settings, monolith_tools)
+        sheet = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        stale = [
+            "Проверьте оси отдельных видов",
+            "Не найден устойчивый замкнутый периметр плиты",
+            "Вид не построен: нет масок по локальным сеткам",
+            "Вид 1.1: не найдена плита",
+        ]
+        human = ["Вид 1.1: не найдена плита у лифта, дорисовать", "Оси сверены"]
+        body = {
+            "mask_status": "needs_review",
+            "expected_updated_at": sheet["updated_at"],
+            "qa_notes": [*stale, *human],
+        }
+        assert (await api.patch(f"{base}/sheets/1", json=body)).status_code == 200
+        queued = await api.post(f"{base}/jobs", json={**AUTO, "previous_job_id": str(job.id)})
+        rebuilt = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert rebuilt.status is JobStatus.SUCCEEDED, rebuilt.error_message
+        notes = (await api.get(f"{base}/sheets")).json()["sheets"][0]["qa_notes"]
+        assert not set(stale) & set(notes) and set(human) <= set(notes)
+
+
+async def test_snapshot_import_remembers_sheets_a_person_marked(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    """Авторазбор, замечание человека, снимок команды CAD, снова авторазбор."""
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, base, job = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools, "extended"
+        )
+        sheet = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        body = {
+            "mask_status": "ready",
+            "expected_updated_at": sheet["updated_at"],
+            "qa_notes": ["Проверить узел"],
+        }
+        assert (await api.patch(f"{base}/sheets/1", json=body)).status_code == 200
+
+        revision = await db_session.get(DocumentRevision, uuid.UUID(job.payload["revision_id"]))
+        assert revision is not None
+        db_session.add_all([Sheet(revision_id=revision.id, page_index=n) for n in range(2)])
+        await db_session.flush()
+        await cad_mask_import.publish(
+            db_session,
+            fake_storage,
+            settings,
+            uuid.UUID(project_id),
+            revision.id,
+            _bundle(revision.source_sha256, 2, "cad_monolith.v0.1"),
+            cad.result_of(job)["monolith_pages_sha256"],
+        )
+        await db_session.commit()
+        report = (await api.get(f"{base}/sheets")).json()
+        assert report["published_stage_mode"] == "mask_snapshot"
+        assert report["edited_sheets"] == 1
+        assert "Проверить узел" in report["sheets"][0]["qa_notes"]
+
+        body = {**AUTO, "previous_job_id": report["published_job_id"]}
+        queued = await api.post(f"{base}/jobs", json=body)
+        rebuilt = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        assert rebuilt.status is JobStatus.SUCCEEDED, rebuilt.error_message
+        assert rebuilt.payload["edited_pages"] == [1]
+        report = (await api.get(f"{base}/sheets")).json()
+        assert report["edited_sheets"] == 1
+        assert "Проверить узел" in report["sheets"][0]["qa_notes"]
+
+
+async def test_first_snapshot_of_a_volume_has_no_marked_sheets(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, snapshot = await _snapshot_volume(
+            db_session, fake_storage, api, settings
+        )
+        assert snapshot.payload["edited_pages"] == []
+        base = _base_url(project_id, revision_id)
+        assert (await api.get(f"{base}/sheets")).json()["edited_sheets"] == 0
+
+
+async def test_marks_are_cleared_only_on_a_sheet_without_outlines(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        _, base, _ = await _auto_volume(db_session, fake_storage, api, settings, monolith_tools)
+        built, empty = (await api.get(f"{base}/sheets")).json()["sheets"]
+        body = {"mask_status": "needs_review", "clear_marks": True}
+        shown = {**body, "expected_updated_at": built["updated_at"]}
+        assert (await api.patch(f"{base}/sheets/1", json=shown)).status_code == 409
+        for bad in (
+            body,
+            {**body, "expected_updated_at": empty["updated_at"], "qa_notes": []},
+            {**body, "expected_updated_at": empty["updated_at"], "mask_status": "ready"},
+        ):
+            assert (await api.patch(f"{base}/sheets/2", json=bad)).status_code == 422
+
+
+@pytest.mark.parametrize("recognized", [False, True])
+async def test_volume_names_a_recognized_plan_without_masks(
+    recognized: bool,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    """Движок вид листа не определил: план это или разрез, говорит распознавание."""
+    settings = _settings(monolith_tools, tmp_path)
+    script = monolith_tools / "run_monolith.py"
+    text = script.read_text(encoding="utf-8")
+    unknown = 'pages[1].update(sheet={}, status="sheet_kind_unknown")\n'
+    script.write_text(
+        text.replace("if args.pages:\n", f"{unknown}if args.pages:\n", 1), encoding="utf-8"
+    )
+    async with build_api(make_context(), settings=settings) as api:
+        _, base, job = await _auto_volume(db_session, fake_storage, api, settings, monolith_tools)
+        if recognized:
+            result = {**cad.result_of(job), "region_axis_pages": [2]}
+            job.payload = {**job.payload, "cad_result": result}
+            await db_session.commit()
+        estimate = (await api.get(f"{base}/slab-estimate?job_id={job.id}")).json()
+        volumes = estimate["sheet_volumes"]
+        assert volumes["unmasked_pages"] == ([2] if recognized else [])
+        assert volumes["other_pages"] == ([] if recognized else [2])
+        named = [gap["reason"] for gap in volumes["not_counted"] if gap["page"] == 2]
+        assert len(named) == int(recognized)
