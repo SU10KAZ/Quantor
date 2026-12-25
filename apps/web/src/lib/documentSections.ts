@@ -108,6 +108,8 @@ const CODE_SECTIONS: Readonly<Record<string, SectionId>> = {
   КМ: 'kr',
   ЭОМ: 'ios1',
   ЭС: 'ios1',
+  ЭО: 'ios1',
+  ЭМ: 'ios1',
   ВК: 'ios2',
   В: 'ios2',
   К: 'ios3',
@@ -203,6 +205,12 @@ const tokenSection = ({ letters, number }: IToken): SectionId | null => {
   return CODE_SECTIONS[letters] ?? null;
 };
 
+/**
+ * «К1», «К5» — почти всегда номер корпуса («К1_1_этаж», «РД-ЭО-К5»), а не канализация.
+ * Шифром раздела «К» с номером считается только сразу после знака стадии: «Дом-РД-К1».
+ */
+const isBuildingMark = ({ letters, number }: IToken): boolean => letters === 'К' && number !== '';
+
 export interface ISectionInfo {
   readonly section: SectionId;
   /** Шифр с подразделом («ИОС2.1»); `null`, когда раздел определён не по шифру. */
@@ -228,7 +236,11 @@ export const documentSection = (name: string, kind: DocumentKind): ISectionInfo 
 
   const found = tokens(name);
   const stage = found.findIndex((token) => token.number === '' && STAGE_MARKS.has(token.letters));
-  const candidates = stage >= 0 ? [...found.slice(stage + 1), ...found] : found;
+  const codes = found.filter(
+    (token, index) => !isBuildingMark(token) || (stage >= 0 && index === stage + 1),
+  );
+  const afterStage = codes.filter((token) => stage >= 0 && found.indexOf(token) > stage);
+  const candidates = [...afterStage, ...codes];
 
   for (const token of candidates) {
     const section = tokenSection(token);

@@ -60,6 +60,8 @@ _CODE_SECTIONS: Final[dict[str, SectionId]] = {
     "КМ": "kr",
     "ЭОМ": "ios1",
     "ЭС": "ios1",
+    "ЭО": "ios1",
+    "ЭМ": "ios1",
     "ВК": "ios2",
     "В": "ios2",
     "К": "ios3",
@@ -170,9 +172,16 @@ def document_section(name: str, kind: DocumentKind) -> SectionId:
         ),
         -1,
     )
-    candidates = [*found[stage + 1 :], *found] if stage >= 0 else found
+    # «К1», «К5» — номер корпуса, а не канализация; шифром «К» с номером считается только
+    # сразу после знака стадии («Дом-РД-К1»).
+    codes = [
+        (idx, letters, number)
+        for idx, (letters, number) in enumerate(found)
+        if letters != "К" or number == "" or (stage >= 0 and idx == stage + 1)
+    ]
+    after_stage = [code for code in codes if stage >= 0 and code[0] > stage]
 
-    for letters, number in candidates:
+    for _, letters, number in [*after_stage, *codes]:
         section = _token_section(letters, number)
         if section is not None:
             return section
