@@ -114,6 +114,8 @@ interface IUseWorkspaceCadInput {
   modeParam?: string | null;
   /** `?remark=`: замечание из общего списка, к участку которого подвести план. */
   remarkParam?: string | null;
+  /** `?group=`: группа ВОР из ссылки на лист, конструкции которой выбрать. */
+  groupParam?: string | null;
   /** Изменить адрес рабочей области: `null` убирает параметр. */
   navigate: (changes: Record<string, string | null>) => void;
 }
@@ -196,6 +198,7 @@ export const useWorkspaceCad = ({
   tenderParam = null,
   modeParam = null,
   remarkParam = null,
+  groupParam = null,
   navigate,
 }: IUseWorkspaceCadInput): IWorkspaceCad => {
   const theme = useTheme();
@@ -515,6 +518,12 @@ export const useWorkspaceCad = ({
     hiddenLayerNames: visibility.hiddenLayerNames,
     remarkBinding: wallsBinding,
     guardDrafts,
+    focusGroup: groupParam,
+    viewportSize,
+    // 3D на весь экран закрывает план: группу не было бы видно.
+    onFocus: () => {
+      if (canvasMode === '3d') setView3d(false);
+    },
   });
   // Выбрана конструкция - подложка DXF приглушается, чтобы чужие линии не читались как выделение.
   const dimmed = constructionsState.selection.selectedIds.size > 0;

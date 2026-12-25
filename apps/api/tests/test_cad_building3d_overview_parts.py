@@ -14,7 +14,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1 import cad_vor_fill
+from app.api.v1 import cad_vor_collect
 from app.contracts.cad_building3d import CadBuilding3dReducedSheetRead, CadBuilding3dWarningRead
 from app.contracts.cad_constructions import (
     CadConstructionProps,
@@ -148,7 +148,7 @@ def test_accepted_slab_with_manual_thickness_is_reduced_consistently() -> None:
     assert read.computed.volume_m3 == pytest.approx(48.75)
     (total,) = [t for t in result.totals if t.kind == "floor_slab"]
     assert total.area_m2 == 195.0 and total.volume_m3 == pytest.approx(48.75)
-    source = vor_fill.SheetSource("лист", uuid.uuid4(), 0, 0)
+    source = vor_fill.SheetSource("лист", uuid.uuid4(), 0, 0, revision_id=uuid.uuid4())
     objects = vor_fill.build_objects([vor_fill.SheetObjects.from_result(source, result)], [])
     (row,) = [o for o in objects if o.group_key.startswith("floor_slab")]
     values = {q.unit: q.value for q in row.quantities}
@@ -202,7 +202,7 @@ async def test_vor_takes_only_the_uncovered_part_of_the_slab(
         assert values(before)["m2"] == 100.0
         for unit, value in values(after).items():
             assert value == pytest.approx(values(before)[unit] * 0.25), unit
-        assert after["sources"][0]["note"] == cad_vor_fill.SLAB_NOTE
+        assert after["sources"][0]["note"] == cad_vor_collect.SLAB_NOTE
 
 
 # ------------------------------------------------------------------ место по стенам

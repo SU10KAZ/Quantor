@@ -4,16 +4,25 @@ import type { FC } from 'react';
 import { Button } from '@/components/ui';
 import { OBJECT_KIND_LABELS, objectQuantitiesText } from '@/lib/vor-fill/format';
 
+import { SheetLinks } from './SheetLinks';
+
 /** Объекты Quantor: «нет в ВОР» (без связи) или все объекты проекта; «Связать» открывает выбор строк. */
 
 interface IObjectsProps {
+  readonly projectId: string;
   readonly objects: readonly VorObjectRead[];
   readonly canLink: boolean;
   readonly emptyText: string;
   readonly onLink: (object: VorObjectRead) => void;
 }
 
-export const VorFillObjects: FC<IObjectsProps> = ({ objects, canLink, emptyText, onLink }) => {
+export const VorFillObjects: FC<IObjectsProps> = ({
+  projectId,
+  objects,
+  canLink,
+  emptyText,
+  onLink,
+}) => {
   if (objects.length === 0) return <p className="text-xs text-muted">{emptyText}</p>;
   return (
     <ul className="m-0 flex list-none flex-col p-0">
@@ -28,6 +37,11 @@ export const VorFillObjects: FC<IObjectsProps> = ({ objects, canLink, emptyText,
               {OBJECT_KIND_LABELS[object.kind]} · {objectQuantitiesText(object)} · листов:{' '}
               {object.sources.length}
             </span>
+            <SheetLinks
+              projectId={projectId}
+              sources={object.sources}
+              groupFor={() => object.group_key}
+            />
           </span>
           {canLink && (
             <Button compact onClick={() => onLink(object)}>

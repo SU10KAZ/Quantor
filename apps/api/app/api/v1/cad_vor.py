@@ -20,6 +20,7 @@ from typing import IO, Annotated, Final
 from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile, status
 
 from app.api.v1.cad_constructions import _load_walls, _sheet, _totals
+from app.api.v1.cad_volumes import router as volumes_router
 from app.api.v1.cad_vor_fill import router as fill_router
 from app.api.v1.deps import AuthDep, SessionDep, StorageDep, require, require_feature
 from app.auth.permissions import Permission
@@ -52,6 +53,8 @@ XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spread
 router = APIRouter(tags=["cad-vor"], dependencies=[require_feature("cad.export")])
 # Заполнение ВОР (ADR-0055 п. 7): тот же флаг и тот же `qa_router`.
 router.include_router(fill_router)
+# «Объёмы» на главной проекта (ADR-0067): тот же расчёт, что у заполнения ВОР.
+router.include_router(volumes_router)
 
 GroupKeyPath = Annotated[str, Path(pattern=GROUP_KEY_PATTERN)]
 GroupKeyQuery = Annotated[str, Query(pattern=GROUP_KEY_PATTERN)]

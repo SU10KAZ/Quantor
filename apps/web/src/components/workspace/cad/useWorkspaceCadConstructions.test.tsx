@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { construction, constructionsRead } from '@/lib/cad/constructions-fixtures';
+import { vorGroupKeyOf, type ConstructionGroup } from '@/lib/cad/constructions';
 import { coverage, vorDocument } from '@/lib/cad/vor-fixtures';
 import { resetStoredNumbers } from '@/lib/cad/useStoredNumber';
 import { Camera } from '@/lib/viewer/camera';
@@ -379,5 +380,75 @@ describe('useWorkspaceCadConstructions: нет результата и пере�
     act(() => result.current.side?.onSaveLevels({ floor_height_mm: 3200 }));
     await waitFor(() => expect(mocks.levels).toHaveBeenCalled());
     expect(mocks.levels.mock.calls[0]?.[0]).toMatchObject({ body: { floor_height_mm: 3200 } });
+  });
+});
+
+describe('группа ВОР из адреса (?group=)', () => {
+  const group = (patch: Partial<ConstructionGroup> = {}): ConstructionGroup => ({
+    kind: 'masonry',
+    element: 'construction',
+    thickness_mm: 200,
+    material: null,
+    count: 1,
+    length_m: 1,
+    wall_area_m2: 1,
+    volume_m3: 1,
+    area_m2: null,
+    ...patch,
+  });
+  const read = constructionsRead({
+    constructions: [A, B, OTHER],
+    totals: [group({ kind: A.kind, material: A.material.value })],
+  });
+  const key = vorGroupKeyOf(group({ kind: A.kind, material: A.material.value }));
+  const viewportSize = () => ({ width: 800, height: 600 });
+
+  beforeEach(() => {
+    resetStoredNumbers();
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    mocks.read.mockResolvedValue({ data: read });
+    mocks.vorDocs.mockResolvedValue({ data: [] });
+    mocks.vorCoverage.mockResolvedValue({ data: coverage({ has_vor: false }) });
+    useWorkspaceStore.setState({ rightCollapsed: true });
+  });
+
+  it('ключ совпадает с серверным: дробная толщина, материал, перемычки', () => {
+    expect(vorGroupKeyOf(group({ thickness_mm: 200.0 }))).toBe('masonry|200|');
+    expect(vorGroupKeyOf(group({ thickness_mm: 137.5, material: 'aerated_concrete' }))).toBe(
+      'masonry|137.5|aerated_concrete',
+    );
+    expect(
+      vorGroupKeyOf(
+        group({
+          kind: 'monolith_wall',
+          element: 'lintel',
+          thickness_mm: 200,
+          material: 'monolith_concrete',
+        }),
+      ),
+    ).toBe('monolith_wall|200|monolith_concrete|lintel');
+  });
+
+  it('выбирает конструкции группы, раскрывает панель и вписывает их в план один раз', async () => {
+    const set = vi.spyOn(camera, 'set');
+    const onFocus = vi.fn();
+    const { result, rerender } = mount({ focusGroup: key, viewportSize, onFocus });
+    await waitFor(() => expect([...result.current.selection.selectedIds]).toEqual(['o']));
+    expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    act(() => result.current.selection.onSelectConstruction(null));
+    rerender(input({ focusGroup: key, viewportSize, onFocus }));
+    expect(result.current.selection.selectedIds.size).toBe(0);
+    set.mockRestore();
+  });
+
+  it('группы нет на листе - лист просто открыт', async () => {
+    const set = vi.spyOn(camera, 'set');
+    const { result } = mount({ focusGroup: 'masonry|999|', viewportSize });
+    await waitFor(() => expect(result.current.side?.status).toBe('ready'));
+    expect(result.current.selection.selectedIds.size).toBe(0);
+    expect(set).not.toHaveBeenCalled();
+    set.mockRestore();
   });
 });

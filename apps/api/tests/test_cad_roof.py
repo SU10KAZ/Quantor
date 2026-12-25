@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.api.v1 import cad_vor_fill
+from app.api.v1 import cad_vor_collect
 from app.contracts.cad_constructions import WallsDocument
 from app.contracts.cad_roof import (
     CadRoofDecisionWrite,
@@ -370,7 +370,9 @@ def test_roof_sheet_sign(status: str | None, view_kind: str | None, expected: bo
 
 
 def roof_objects(sheet: CadRoofSheetRead, floors: int = 1) -> vor_fill.RoofObjects:
-    source = vor_fill.SheetSource("Кровля · лист 1", uuid.uuid4(), 0, 1, floors=floors)
+    source = vor_fill.SheetSource(
+        "Кровля · лист 1", uuid.uuid4(), 0, 1, floors=floors, revision_id=uuid.uuid4()
+    )
     return vor_fill.RoofObjects(source, sheet)
 
 
@@ -765,10 +767,10 @@ async def test_vor_fill_takes_accepted_roof_and_keeps_other_objects(
         monkeypatch.undo()
 
         # Повторный план кровлю не прибавляет, но и не теряет молча.
-        async def repeats(*_args: object) -> cad_vor_fill._Repeats:
-            return cad_vor_fill._Repeats({(uuid.UUID(_rev), 0, 1): "дубль плана."}, {}, {}, [])
+        async def repeats(*_args: object) -> cad_vor_collect._Repeats:
+            return cad_vor_collect._Repeats({(uuid.UUID(_rev), 0, 1): "дубль плана."}, {}, {}, [])
 
-        monkeypatch.setattr(cad_vor_fill, "_repeated_plans", repeats)
+        monkeypatch.setattr(cad_vor_collect, "_repeated_plans", repeats)
         repeated = (await api.get(base)).json()
         assert repeated["objects"] == []
         assert any("Принятая кровля" in text for text in repeated["skipped_sheets"])
@@ -1179,7 +1181,7 @@ def test_the_same_area_accepted_on_two_sheets_is_reported(
     def roof(label: str, size: float, low: int | None, high: int | None) -> vor_fill.RoofObjects:
         item = area("r1", rect(1000, -6000, 11000, -1000), size, low_mm=low, high_mm=high)
         sheet = sheet_of(block(item), [decision((2000, -2000), of=item)])
-        source = vor_fill.SheetSource(label, uuid.uuid4(), 0, 1)
+        source = vor_fill.SheetSource(label, uuid.uuid4(), 0, 1, revision_id=uuid.uuid4())
         return vor_fill.RoofObjects(source, sheet)
 
     first_marks = (None, None) if marks == (None, None) else (99000, 99200)

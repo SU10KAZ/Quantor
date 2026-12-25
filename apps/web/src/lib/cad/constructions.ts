@@ -348,6 +348,18 @@ export const sumGroups = (
 export const groupKeyOf = (group: ConstructionGroup): string =>
   `${group.kind}|${group.thickness_mm}|${group.material ?? ''}`;
 
+/**
+ * Ключ группы ВОР - тот же, что `group_key` сервера: `вид|толщина|материал`, у перемычек `|lintel`.
+ * `groupKeyOf` - ключ строки свода на листе, он без суффикса и с толщиной как есть.
+ */
+export const vorGroupKeyOf = (
+  group: Pick<ConstructionGroup, 'kind' | 'thickness_mm' | 'material' | 'element'>,
+): string => {
+  const thickness = Number((Math.round(group.thickness_mm * 1000) / 1000).toPrecision(6));
+  const suffix = group.element === 'lintel' ? '|lintel' : '';
+  return `${group.kind}|${thickness}|${group.material ?? ''}${suffix}`;
+};
+
 export const STATUS_GROUP_PREFIX = 'status:';
 
 /** Конструкции листа с таким статусом расчёта (строки «Толщина не определена», «Нет высоты»). */
