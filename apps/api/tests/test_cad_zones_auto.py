@@ -599,6 +599,7 @@ async def test_pipeline_calibrated_page_without_jobs(
                 "scale_source": None,
                 "stale": [],
                 "views": [],
+                "state": "idle",
             }
         ]
         # Чужая ревизия - 404.

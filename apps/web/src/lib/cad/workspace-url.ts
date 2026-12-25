@@ -30,6 +30,8 @@ export interface IWorkspaceCadTarget {
   readonly side?: string | null;
   /** Ключ замечания: лист сделает его активным и подведёт план к участку. */
   readonly remark?: string | null;
+  /** Ключ группы ВОР (`group_key` сервера): лист выберет её конструкции и впишет их в план. */
+  readonly group?: string | null;
   readonly mode?: 'plan' | '3d';
   readonly control?: Omit<ReadCadFloorCheckData['query'], 'revision_id'> & { view: string };
 }
@@ -51,6 +53,7 @@ export const workspaceCadHref = (projectId: string, target: IWorkspaceCadTarget)
   }
   if (target.side) params.set('side', target.side);
   if (target.remark) params.set('remark', target.remark);
+  if (target.group) params.set('group', target.group);
   if (target.mode) params.set('mode', target.mode);
   if (target.control && target.revision) {
     const { grid, floor, view, inputs_sha256, direction } = target.control;

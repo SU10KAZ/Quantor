@@ -18,7 +18,7 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1 import cad_vor_fill
+from app.api.v1 import cad_vor_collect
 from app.contracts.cad_building3d import (
     CadBuilding3dReducedSheetRead,
     CadBuilding3dServiceSheetRead,
@@ -43,8 +43,11 @@ from tests.test_cad_vor_api import _upload, walls_tools  # noqa: F401
 from tests.test_cad_vor_import import workbook_bytes
 
 JOB = uuid.uuid4()
-SOURCE = vor_fill.SheetSource("План 1 · лист 1", JOB, 0, 1)
-TYPICAL = vor_fill.SheetSource("План 2 · лист 2", JOB, 1, 1, "типовой лист: этажи 2–5, ×4", 4)
+REVISION = uuid.uuid4()
+SOURCE = vor_fill.SheetSource("План 1 · лист 1", JOB, 0, 1, revision_id=REVISION)
+TYPICAL = vor_fill.SheetSource(
+    "План 2 · лист 2", JOB, 1, 1, "типовой лист: этажи 2–5, ×4", 4, revision_id=REVISION
+)
 
 
 def group(
@@ -260,13 +263,13 @@ def test_typical_sheet_multiplies_constructions_doors_and_finish() -> None:
 def test_floors_from_passport_range(
     floor_from: int | None, floor_to: int | None, floors: int, note: str | None
 ) -> None:
-    from app.api.v1.cad_vor_fill import _floors_count, _floors_note
+    from app.api.v1.cad_vor_collect import _floors_count, _floors_note
 
     assert _floors_count(floor_from, floor_to) == floors
     assert _floors_note(floor_from, floor_to) == note
     sheets = [
         vor_fill.SheetObjects(
-            vor_fill.SheetSource("Лист", JOB, 0, 1, note, floors),
+            vor_fill.SheetSource("Лист", JOB, 0, 1, note, floors, revision_id=REVISION),
             [group(volume=5.0, wall_area=20.0)],
             [],
             None,
@@ -295,7 +298,7 @@ def test_floors_of_a_list_are_not_a_range(
     note: str | None,
     conflict: bool,
 ) -> None:
-    from app.api.v1.cad_vor_fill import _sheet_floors
+    from app.api.v1.cad_vor_collect import _sheet_floors
 
     floors = _sheet_floors(title, *passport)
     assert (floors.count, floors.note, floors.conflict is not None) == (count, note, conflict)
@@ -707,10 +710,12 @@ async def test_fill_api_end_to_end(
 def test_repeated_typical_sheet_keeps_floors_that_cannot_be_checked() -> None:
     """Отметок у этажей нет - повторяется один этаж, остальные этажи типового листа считаются."""
     walls = document([])
-    many = cad_vor_fill._Floors(16, "типовой лист: этажи 2-17, ×16")
-    left = cad_vor_fill._without_repeated_floor(walls, many)
+    many = cad_vor_collect._Floors(16, "типовой лист: этажи 2-17, ×16")
+    left = cad_vor_collect._without_repeated_floor(walls, many)
     assert left.count == 15 and "сложено ×15" in (left.note or "")
-    assert cad_vor_fill._without_repeated_floor(walls, cad_vor_fill._Floors(1, None)).count == 0
+    assert (
+        cad_vor_collect._without_repeated_floor(walls, cad_vor_collect._Floors(1, None)).count == 0
+    )
 
 
 async def test_removed_document_and_repeated_plan_do_not_enter_volumes(
@@ -807,7 +812,7 @@ async def test_general_plan_adds_only_what_its_parts_do_not_have(
         assert set(before) - set(after) == {"masonry|200|", "door||1000x2100"}
         for key in after:
             assert after[key]["quantities"] == before[key]["quantities"], key
-            assert after[key]["sources"][0]["note"] == cad_vor_fill.OVERVIEW_NOTE
+            assert after[key]["sources"][0]["note"] == cad_vor_collect.OVERVIEW_NOTE
         assert "остаток" in body["warnings"]
         # Параметры конструкций сверены по полному файлу: без вычета всё возвращается.
         assert {o["group_key"]: o for o in (await api.get(fill)).json()["objects"]} == before

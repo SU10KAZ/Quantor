@@ -9,6 +9,7 @@ import { DocumentPipelinePanel } from '@/components/projects/DocumentPipelinePan
 import { DocumentSections } from '@/components/projects/DocumentSections';
 import { ProjectBaseStatus } from '@/components/projects/ProjectBaseStatus';
 import { ProjectSteps } from '@/components/projects/ProjectSteps';
+import { ProjectVolumes } from '@/components/projects/ProjectVolumes';
 import { UploadFilesDialog } from '@/components/projects/UploadFilesDialog';
 import { TopBar } from '@/components/shell/TopBar';
 import {
@@ -321,40 +322,48 @@ const ProjectPage = ({ params }: IPageProps) => {
             </div>
           </section>
 
-          <div
-            ref={panelRef}
-            className="min-w-0 scroll-mt-[var(--s-6)] lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:[&>section]:flex-1"
-          >
-            <ProjectBaseStatus projectId={projectId} />
-            {selected ? (
-              <DocumentPipelinePanel
-                key={selected.id}
-                projectId={projectId}
-                document={selected}
-                revisions={revisions.byDocument.get(selected.id)?.items ?? null}
-                cadEnabled={cadOn}
-                importJob={project.data?.last_job ?? null}
-                onToggleCalc={canEdit ? handleToggleCalc : undefined}
-                toggling={togglingId === selected.id}
-              />
-            ) : (
-              <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">
-                <header className="flex shrink-0 flex-wrap items-center gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
-                  <h2 className="flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
-                    Обработка
-                  </h2>
-                </header>
-                <div className="px-[var(--s-6)] py-[var(--s-5)]">
-                  {documents.isPending ? (
-                    <Skeleton className="h-[96px] w-full" />
-                  ) : (
-                    <p className="text-sm text-muted">
-                      Выберите документ, чтобы увидеть обработку.
-                    </p>
-                  )}
-                </div>
-              </section>
+          <div className="min-w-0 lg:col-start-2 lg:row-start-1 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:overflow-y-auto lg:overscroll-contain">
+            {cadOn && (
+              <div className="mb-[var(--s-5)] shrink-0">
+                <ProjectVolumes projectId={projectId} />
+              </div>
             )}
+            {/* Обработке остаётся высота под объёмами, но не меньше рабочей: дальше листается колонка. */}
+            <div
+              ref={panelRef}
+              className="scroll-mt-[var(--s-6)] lg:flex lg:min-h-[420px] lg:flex-1 lg:shrink-0 lg:flex-col lg:[&>section]:min-h-0 lg:[&>section]:flex-1"
+            >
+              <ProjectBaseStatus projectId={projectId} />
+              {selected ? (
+                <DocumentPipelinePanel
+                  key={selected.id}
+                  projectId={projectId}
+                  document={selected}
+                  revisions={revisions.byDocument.get(selected.id)?.items ?? null}
+                  cadEnabled={cadOn}
+                  importJob={project.data?.last_job ?? null}
+                  onToggleCalc={canEdit ? handleToggleCalc : undefined}
+                  toggling={togglingId === selected.id}
+                />
+              ) : (
+                <section className="overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">
+                  <header className="flex shrink-0 flex-wrap items-center gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
+                    <h2 className="flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
+                      Обработка
+                    </h2>
+                  </header>
+                  <div className="px-[var(--s-6)] py-[var(--s-5)]">
+                    {documents.isPending ? (
+                      <Skeleton className="h-[96px] w-full" />
+                    ) : (
+                      <p className="text-sm text-muted">
+                        Выберите документ, чтобы увидеть обработку.
+                      </p>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
           </div>
         </div>
       </main>

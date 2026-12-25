@@ -67,6 +67,7 @@ describe('useWorkspaceCadPipeline', () => {
     const updating = pipelineSheet({
       convert: stage({ job_id: 'c1' }),
       update: stage({ job_id: 'c2', status: 'running', progress: 0.1, finished_at: null }),
+      state: 'running',
     });
     mocks.pipeline.mockResolvedValueOnce({ data: read([updating]) });
     const { hook, invalidate } = setup();

@@ -677,6 +677,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     tenderParam: searchParams.get('tender'),
     modeParam: searchParams.get('mode'),
     remarkParam: searchParams.get('remark'),
+    groupParam: searchParams.get('group'),
     navigate: setQuery,
   });
 

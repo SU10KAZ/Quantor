@@ -50,6 +50,7 @@ export const pipelineSheet = (
   calibrated: true,
   convert: stage(),
   views: [pipelineView()],
+  state: 'review',
   ...overrides,
 });
 

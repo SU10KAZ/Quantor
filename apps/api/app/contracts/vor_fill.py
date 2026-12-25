@@ -33,6 +33,7 @@ class VorObjectSourceRead(BaseModel):
     """Откуда количество: лист (вид), его задание и примечание (типовые этажи листа)."""
 
     label: str
+    revision_id: UUID
     job_id: UUID
     page_index: int
     view: int
@@ -74,7 +75,8 @@ class VorFillItemRead(BaseModel):
     group_keys: list[str]
     # Связанные ключи, которых нет в текущем результате проекта.
     missing_group_keys: list[str]
-    sources: list[str]
+    # Листы связанных объектов без повторов.
+    sources: list[VorObjectSourceRead]
 
 
 class VorFillRead(BaseModel):

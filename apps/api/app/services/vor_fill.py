@@ -121,10 +121,12 @@ class SheetSource:
     view: int
     note: str | None = None
     floors: int = 1  # число этажей листа: количества типового листа умножаются на него
+    revision_id: uuid.UUID = field(kw_only=True)
 
     def read(self) -> VorObjectSourceRead:
         return VorObjectSourceRead(
             label=self.label,
+            revision_id=self.revision_id,
             job_id=self.job_id,
             page_index=self.page_index,
             view=self.view,
@@ -551,6 +553,15 @@ def _status(customer: float | None, quantor: float) -> VorFillStatus:
     return "differs"
 
 
+def _unique_sources(objects: Sequence[VorObjectRead]) -> list[VorObjectSourceRead]:
+    """Листы объектов без повторов: лист - ревизия, страница и вид."""
+    found: dict[tuple[uuid.UUID, int, int], VorObjectSourceRead] = {}
+    for obj in objects:
+        for source in obj.sources:
+            found.setdefault((source.revision_id, source.page_index, source.view), source)
+    return list(found.values())
+
+
 def compare(
     links: Sequence[CadVorLinkRead], objects: Mapping[str, VorObjectRead]
 ) -> list[VorFillItemRead]:
@@ -605,7 +616,7 @@ def compare(
                 difference_percent=percent,
                 group_keys=keys,
                 missing_group_keys=missing,
-                sources=list(dict.fromkeys(s.label for obj in present for s in obj.sources)),
+                sources=_unique_sources(present),
             )
         )
     rows.sort(key=lambda row: (row.item.sheet, row.item.row_no))

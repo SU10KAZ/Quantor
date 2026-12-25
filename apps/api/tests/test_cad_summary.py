@@ -11,12 +11,11 @@ from typing import Any
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_pipeline import CadPipelineSheetRead
 from app.domain import DocumentKind, GeometryStatus, JobStatus, JobType
 from app.models import Document, DocumentRevision, Job, Project, Sheet, Workspace
+from app.models.cad_decision import DECISION_VIEW_APPROVAL, CadDecision
 from app.models.cad_monolith import CadMonolithSheet
-from app.services.cad_summary import sheet_state
-from tests.conftest import FakeObjectStorage, make_context
+from tests.conftest import DEV_USER_ID, FakeObjectStorage, make_context
 from tests.doc_questions_support import add_pdf, make_project
 from tests.test_cad_queue import BASE, add_job, queue_settings
 
@@ -40,12 +39,15 @@ def convert_job(
     status: JobStatus,
     minutes: int = 0,
 ) -> Job:
-    """Конвертация страниц: у успешной в итоге по одному виду на страницу."""
+    """Конвертация страниц: у успешной в итоге по одному виду с DXF на страницу."""
     payload: dict[str, Any] = {"revision_id": str(revision_id), "params": {"pages": pages}}
     if status is JobStatus.SUCCEEDED:
         payload["cad_result"] = {
             "attempt": 1,
             "pages": [{"index": page, "views": [{"view": 0}]} for page in pages],
+            "artifacts": [
+                {"name": f"views/p{page + 1:03d}_v00/plan_candidates.dxf"} for page in pages
+            ],
         }
     return add_job(
         session,
@@ -85,57 +87,6 @@ def child_job(
         },
         attempt=1,
     )
-
-
-def test_sheet_state_ignores_the_optional_floor3d_stage() -> None:
-    def sheet(**stages: Any) -> CadPipelineSheetRead:
-        return CadPipelineSheetRead.model_validate(
-            {
-                "page_index": 0,
-                "page_label": None,
-                "title": None,
-                "is_plan": True,
-                "calibrated": False,
-                "convert": None,
-                "scale_source": None,
-                "views": [
-                    {
-                        "page": 0,
-                        "view": 0,
-                        "has_dxf": True,
-                        "walls": None,
-                        "zones": None,
-                        "zones_count": 0,
-                        "approved": False,
-                        "routes": None,
-                        "routes_accepted": False,
-                        "floor3d": None,
-                        **stages,
-                    }
-                ],
-            }
-        )
-
-    def stage(status: str, result_status: str | None = None) -> dict[str, Any]:
-        return {
-            "job_id": str(uuid.uuid4()),
-            "job_type": "cad_walls",
-            "status": status,
-            "progress": None,
-            "stage": None,
-            "result_status": result_status,
-            "error_code": None,
-            "created_at": BASE.isoformat(),
-            "finished_at": None,
-        }
-
-    assert sheet_state(sheet()) == "idle"
-    assert sheet_state(sheet(walls=stage("succeeded"))) == "done"
-    assert sheet_state(sheet(walls=stage("succeeded", "failed"))) == "failed"
-    assert sheet_state(sheet(walls=stage("cancelled"))) == "failed"
-    assert sheet_state(sheet(walls=stage("failed"), zones=stage("running"))) == "running"
-    assert sheet_state(sheet(walls=stage("succeeded"), floor3d=stage("failed"))) == "done"
-    assert sheet_state(sheet(floor3d=stage("running"))) == "idle"
 
 
 async def test_summary_is_closed_when_the_flag_is_off(
@@ -243,6 +194,26 @@ async def test_summary_counts_sheets_of_the_latest_openable_revisions(
             page_index=0,
             status=JobStatus.SUCCEEDED,
         )
+        child_job(
+            db_session,
+            parent=jobs[0],
+            job_type=JobType.CAD_ZONES,
+            page_index=0,
+            status=JobStatus.SUCCEEDED,
+        )
+        approval = CadDecision(
+            workspace_id=workspace_id,
+            project_id=pid,
+            revision_id=latest.id,
+            kind=DECISION_VIEW_APPROVAL,
+            job_id=jobs[0].id,
+            attempt=1,
+            page_index=0,
+            view=0,
+            artifact_sha256="a" * 64,
+            decided_by=DEV_USER_ID,
+        )
+        db_session.add(approval)
         # Необязательный 3D DXF с отказом листа не портит.
         child_job(
             db_session,
@@ -311,6 +282,32 @@ async def test_summary_counts_sheets_of_the_latest_openable_revisions(
         assert body["sheets_total"] == sum(
             body[key] for key in ("sheets_done", "sheets_running", "sheets_failed", "sheets_idle")
         )
+        await _assert_summary_matches_pipelines(api, project_id, [latest.id, other.id])
+
+        # Без одобрения человеком лист не готов: и в конвейере, и в сводке он «на проверку».
+        approval.revoked_at = BASE
+        approval.revoked_by = DEV_USER_ID
+        await db_session.commit()
+        body = (await api.get(summary_url(project_id))).json()
+        assert (body["sheets_done"], body["sheets_review"]) == (0, 1)
+        await _assert_summary_matches_pipelines(api, project_id, [latest.id, other.id])
+
+
+async def _assert_summary_matches_pipelines(
+    api: AsyncClient, project_id: str, revision_ids: list[uuid.UUID]
+) -> None:
+    """Счётчики сводки - это подсчёт `state` листов тех же ревизий."""
+    states: list[str] = []
+    for revision_id in revision_ids:
+        response = await api.get(
+            f"/api/v1/projects/{project_id}/revisions/{revision_id}/cad/pipeline"
+        )
+        assert response.status_code == 200, response.text
+        states.extend(sheet["state"] for sheet in response.json()["sheets"])
+    body = (await api.get(summary_url(project_id))).json()
+    assert body["sheets_total"] == len(states)
+    for state in ("done", "review", "running", "failed", "idle"):
+        assert body[f"sheets_{state}"] == states.count(state), state
 
 
 async def _pipeline_sheet(

@@ -53,6 +53,7 @@ const sheet = (overrides: Partial<CadPipelineSheetRead> = {}): CadPipelineSheetR
   calibrated: true,
   convert: stage(),
   views: [view()],
+  state: 'idle',
   ...overrides,
 });
 
@@ -91,7 +92,7 @@ describe('шаги листа', () => {
   });
 
   it('масштаб авто: калибровка выполнена с подписью «Масштаб: авто»', () => {
-    const s = sheet({ calibrated: false, scale_source: 'auto', views: [] });
+    const s = sheet({ calibrated: false, scale_source: 'auto', views: [], state: 'failed' });
     expect(state(s, 'calibration')).toMatchObject({ state: 'done', detail: 'Масштаб: авто' });
     expect(state(s, 'convert')?.state).toBe('done');
     expect(sheetSummary(s).label).not.toContain('откалибровать');
@@ -107,6 +108,7 @@ describe('шаги листа', () => {
         error_code: 'CAD_AUTO_SCALE_UNCONFIRMED',
       }),
       views: [],
+      state: 'failed',
     });
     expect(state(s, 'calibration')).toMatchObject({
       state: 'todo',
@@ -124,18 +126,26 @@ describe('шаги листа', () => {
     expect(state(s, 'calibration')?.state).toBe('done');
     expect(state(s, 'convert')?.state).toBe('todo');
     expect(state(s, 'walls')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Не запущено: Вектор CAD' });
+    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не запущено: Вектор CAD' });
   });
 
   it('преобразование идёт: процент в подписи, дальше заблокировано', () => {
-    const s = sheet({ convert: stage({ status: 'running', progress: 0.4 }), views: [] });
+    const s = sheet({
+      convert: stage({ status: 'running', progress: 0.4 }),
+      views: [],
+      state: 'running',
+    });
     expect(state(s, 'convert')).toMatchObject({ state: 'running', detail: '40 %' });
     expect(state(s, 'walls')?.state).toBe('blocked');
     expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Вектор CAD · 40 %' });
   });
 
   it('преобразование без хода: идёт, но без процента', () => {
-    const s = sheet({ convert: stage({ status: 'running', progress: null }), views: [] });
+    const s = sheet({
+      convert: stage({ status: 'running', progress: null }),
+      views: [],
+      state: 'running',
+    });
     expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Вектор CAD' });
   });
 
@@ -143,6 +153,7 @@ describe('шаги листа', () => {
     const s = sheet({
       convert: stage({ job_id: 'job-q', status: 'queued', progress: null }),
       views: [],
+      state: 'running',
     });
     expect(state(s, 'convert')).toMatchObject({ state: 'queued', detail: null, jobId: 'job-q' });
     expect(state(s, 'walls')?.state).toBe('blocked');
@@ -152,6 +163,7 @@ describe('шаги листа', () => {
   it('этап вида в очереди: шаг «в очереди», идущий этап важнее в итоге', () => {
     const queued = sheet({
       views: [view({ walls: stage({ job_type: 'cad_walls', job_id: 'w-q', status: 'queued' }) })],
+      state: 'running',
     });
     expect(state(queued, 'walls')).toMatchObject({ state: 'queued', jobId: 'w-q' });
     expect(sheetSummary(queued)).toEqual({ tone: 'accent', label: 'В очереди' });
@@ -162,6 +174,7 @@ describe('шаги листа', () => {
           zones: stage({ job_type: 'cad_zones', status: 'running', progress: null }),
         }),
       ],
+      state: 'running',
     });
     expect(sheetSummary(mixed)).toEqual({ tone: 'accent', label: 'Идёт: Зоны' });
   });
@@ -170,6 +183,7 @@ describe('шаги листа', () => {
     const s = sheet({
       convert: stage({ status: 'failed', error_code: 'CAD_ENGINE_FAILED', result_status: null }),
       views: [],
+      state: 'failed',
     });
     expect(state(s, 'convert')).toMatchObject({
       state: 'failed',
@@ -188,6 +202,7 @@ describe('шаги листа', () => {
     const s = sheet({
       convert: stage({ result_status: 'no_cad_review_required' }),
       views: [view({ has_dxf: false })],
+      state: 'failed',
     });
     expect(state(s, 'convert')).toMatchObject({ state: 'done', detail: 'DXF не выпущен' });
     expect(
@@ -195,7 +210,7 @@ describe('шаги листа', () => {
         .slice(2)
         .map((step) => step.state),
     ).toEqual(['skipped', 'skipped', 'skipped', 'skipped', 'skipped']);
-    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'CAD: DXF не выпущен' });
+    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'CAD: DXF не выпущен' });
   });
 
   it('CAD готов, видов нет: шаги пропущены', () => {
@@ -207,12 +222,13 @@ describe('шаги листа', () => {
     expect(state(sheet(), 'walls')?.state).toBe('todo');
     expect(state(sheet(), 'zones')?.state).toBe('todo');
     expect(state(sheet(), 'approval')?.state).toBe('blocked');
-    expect(sheetSummary(sheet())).toEqual({ tone: 'warning', label: 'Не запущено: Конструкции' });
+    expect(sheetSummary(sheet())).toEqual({ tone: 'neutral', label: 'Не запущено: Конструкции' });
   });
 
   it('конструкции идут: «Идёт» с процентом', () => {
     const running = sheet({
       views: [view({ walls: stage({ status: 'running', progress: 0.5 }), zones: zonesReady })],
+      state: 'running',
     });
     expect(state(running, 'walls')).toMatchObject({ state: 'running', detail: '50 %' });
     expect(sheetSummary(running)).toEqual({ tone: 'accent', label: 'Идёт: Конструкции · 50 %' });
@@ -222,7 +238,7 @@ describe('шаги листа', () => {
     const s = sheet({ views: [view({ walls, zones: null, zones_count: 0 })] });
     expect(state(s, 'walls')?.state).toBe('done');
     expect(state(s, 'zones')?.state).toBe('todo');
-    expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Не запущено: Зоны' });
+    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не запущено: Зоны' });
   });
 
   it('зоны идут, трассы ждут принятия: «Идёт» важнее «Нужно»', () => {
@@ -235,6 +251,7 @@ describe('шаги листа', () => {
           routes: stage({ job_type: 'cad_mep_route' }),
         }),
       ],
+      state: 'running',
     });
     expect(state(s, 'routes')?.state).toBe('review');
     expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Зоны' });
@@ -253,6 +270,7 @@ describe('шаги листа', () => {
           zones_count: 5,
         }),
       ],
+      state: 'failed',
     });
     expect(state(s, 'walls')?.state).toBe('failed');
     expect(state(s, 'zones')?.state).toBe('done');
@@ -288,17 +306,23 @@ describe('шаги листа', () => {
   });
 
   it('конструкции и зоны готовы: ждёт одобрения человеком', () => {
-    const s = sheet({ views: [view({ walls, zones: zonesReady, zones_count: 3 })] });
+    const s = sheet({
+      views: [view({ walls, zones: zonesReady, zones_count: 3 })],
+      state: 'review',
+    });
     expect(state(s, 'approval')?.state).toBe('review');
     expect(state(s, 'routes')?.state).toBe('blocked');
     expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Нужно: одобрить вид' });
   });
 
-  it('одобрен, трасс нет: трассы можно строить', () => {
-    const s = sheet({ views: [view({ walls, zones: zonesReady, approved: true })] });
+  it('одобрен, трасс нет: лист готов, трассы можно строить', () => {
+    const s = sheet({
+      views: [view({ walls, zones: zonesReady, approved: true })],
+      state: 'done',
+    });
     expect(state(s, 'approval')?.state).toBe('done');
     expect(state(s, 'routes')?.state).toBe('todo');
-    expect(sheetSummary(s).label).toBe('Не запущено: Трассы');
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
   });
 
   it('трассы идут: процент', () => {
@@ -311,6 +335,7 @@ describe('шаги листа', () => {
           routes: stage({ job_type: 'cad_mep_route', status: 'running', progress: 0.6 }),
         }),
       ],
+      state: 'running',
     });
     expect(state(s, 'routes')).toMatchObject({ state: 'running', detail: '60 %' });
     expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Трассы · 60 %' });
@@ -326,6 +351,7 @@ describe('шаги листа', () => {
           routes: stage({ job_type: 'cad_mep_route' }),
         }),
       ],
+      state: 'review',
     });
     expect(state(s, 'routes')?.state).toBe('review');
     expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Нужно: принять трассы' });
@@ -342,6 +368,7 @@ describe('шаги листа', () => {
           routes_accepted: true,
         }),
       ],
+      state: 'done',
     });
     expect(state(s, 'routes')).toMatchObject({ state: 'done', detail: 'приняты' });
     expect(state(s, 'floor3d')?.state).toBe('todo');
@@ -363,12 +390,14 @@ describe('шаги листа', () => {
           floor3d: stage({ job_type: 'cad_floor3d_dxf', status: 'running', progress: 0.2 }),
         }),
       ],
+      state: 'done',
     });
     expect(state(running, 'floor3d')).toMatchObject({ state: 'running', detail: '20 %' });
     expect(sheetSummary(running)).toEqual({ tone: 'success', label: 'Готово' });
 
     const done = sheet({
       views: [view({ ...base, floor3d: stage({ job_type: 'cad_floor3d_dxf' }) })],
+      state: 'done',
     });
     expect(state(done, 'floor3d')?.state).toBe('done');
     expect(sheetSummary(done).label).toBe('Готово');
@@ -390,6 +419,7 @@ describe('шаги листа', () => {
           }),
         }),
       ],
+      state: 'done',
     });
     expect(state(s, 'floor3d')?.state).toBe('failed');
     expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
@@ -412,6 +442,39 @@ describe('шаги листа', () => {
     const done = sheet({ views: [ready, { ...ready, view: 2 }, noDxf] });
     expect(state(done, 'walls')?.state).toBe('done');
     expect(state(done, 'approval')?.state).toBe('done');
+  });
+});
+
+describe('итог листа: состояние определяет сервер', () => {
+  const ready = view({ walls, zones: zonesReady, zones_count: 2, approved: true });
+
+  it('тон берётся из состояния, а не выводится из шагов', () => {
+    const tones = (['done', 'failed', 'running', 'review', 'idle'] as const).map(
+      (value) => sheetSummary(sheet({ views: [ready], state: value })).tone,
+    );
+    expect(tones).toEqual(['success', 'danger', 'accent', 'warning', 'neutral']);
+  });
+
+  it('обновление в очереди: «CAD обновляется»', () => {
+    const s = sheet({
+      views: [ready],
+      update: stage({ status: 'queued', progress: null, result_status: null }),
+      state: 'running',
+    });
+    expect(sheetSummary(s).label).toBe('CAD обновляется');
+  });
+
+  it('идущий 3D DXF и незапущенные трассы готовому листу не мешают', () => {
+    const s = sheet({
+      views: [{ ...ready, floor3d: stage({ status: 'running' }) }],
+      state: 'done',
+    });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+  });
+
+  it('второй вид не одобрен: «Нужно: одобрить вид»', () => {
+    const s = sheet({ views: [ready, { ...ready, view: 2, approved: false }], state: 'review' });
+    expect(sheetSummary(s).label).toBe('Нужно: одобрить вид');
   });
 });
 
@@ -484,12 +547,13 @@ describe('обновление CAD листа', () => {
     error_code: 'CAD_AUTO_SCALE_UNCONFIRMED',
   });
 
-  it('лист остаётся готовым по показанному прогону, метка - «обновляется»', () => {
+  it('идущее обновление: лист в работе, шаги прежнего прогона, метка - «обновляется»', () => {
     const s = sheet({
       update: running,
+      state: 'running',
       views: [view({ walls, zones: zonesReady, approved: true })],
     });
-    expect(sheetSummary(s)).not.toMatchObject({ tone: 'danger' });
+    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'CAD обновляется' });
     expect(sheetUpdateBadge(s)).toMatchObject({ tone: 'accent', label: 'обновляется' });
     expect(isUpdateActive(s)).toBe(true);
   });
@@ -555,7 +619,10 @@ describe('отказы этапов словами этого этапа', () =>
   });
 
   it('одобрение не ждёт зон, которые авторазметка не нашла; итог листа остаётся ошибкой зон', () => {
-    const s = sheet({ views: [view({ walls, zones: zonesFailed('CAD_MEP_NOT_BUILT') })] });
+    const s = sheet({
+      views: [view({ walls, zones: zonesFailed('CAD_MEP_NOT_BUILT') })],
+      state: 'failed',
+    });
     expect(state(s, 'approval')).toMatchObject({
       state: 'review',
       detail: 'нужно решение человека',

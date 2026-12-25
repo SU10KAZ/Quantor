@@ -35,7 +35,7 @@ from app.models.cad_decision import DECISION_MEP_ACCEPTANCE, DECISION_VIEW_APPRO
 from app.models.cad_remark import CadRemark
 from app.services import cad as cad_service
 from app.services import cad_mep as cad_mep_service
-from app.services import cad_quality, cad_walls
+from app.services import cad_quality, cad_sheet_state, cad_walls
 from app.services import documents as documents_service
 from app.services.cad_pins import PinnedVersions
 from app.services.cad_plan_sheets import is_plan_sheet
@@ -355,6 +355,8 @@ def _pipeline_of(
                     floor3d=None if floor3d is None else stage_of(floor3d),
                 )
             )
+        convert_stage = None if convert is None else stage_of(convert)
+        update_stage = None if update is None else stage_of(update)
         sheets.append(
             CadPipelineSheetRead(
                 page_index=page_index,
@@ -363,11 +365,14 @@ def _pipeline_of(
                 is_plan=page_index in plan_pages,
                 calibrated=page_index in calibrated,
                 floor_title=titles[page_index][1] if page_index in titles else None,
-                convert=None if convert is None else stage_of(convert),
-                update=None if update is None else stage_of(update),
+                convert=convert_stage,
+                update=update_stage,
                 scale_source=_scale_source(convert, page_index),
                 stale=_stale(convert, children.get(JobType.CAD_WALLS, {}), zone_info, pinned),
                 views=views,
+                state=cad_sheet_state.state_of(
+                    convert=convert_stage, update=update_stage, views=views
+                ),
             )
         )
     return CadPipelineRead(revision_id=revision_id, server_time=datetime.now(UTC), sheets=sheets)

@@ -42,7 +42,14 @@ def _object(key: str, kind: str, title: str, quantities: list[dict[str, Any]]) -
             "quantities": quantities,
             "incomplete": False,
             "sources": [
-                {"label": "План 1", "job_id": str(JOB), "page_index": 0, "view": 1, "note": None}
+                {
+                    "label": "План 1",
+                    "revision_id": str(JOB),
+                    "job_id": str(JOB),
+                    "page_index": 0,
+                    "view": 1,
+                    "note": None,
+                }
             ],
         }
     )

@@ -32,6 +32,7 @@ const fresh = (pageIndex: number): CadPipelineSheetRead => ({
   calibrated: false,
   convert: null,
   views: [],
+  state: 'idle',
 });
 
 /** Лист с готовым преобразованием и одним видом без других шагов. */

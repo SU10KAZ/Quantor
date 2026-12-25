@@ -307,70 +307,77 @@ const mainSteps = (sheet: CadPipelineSheetRead): IPipelineStep[] =>
 
 /** Сколько из шести основных шагов закончено (готово или не требуется). */
 export const sheetProgress = (sheet: CadPipelineSheetRead): { done: number; total: 6 } => ({
-  done: mainSteps(sheet).filter((step) => step.state === 'done' || step.state === 'skipped').length,
+  // Готовому листу необязательные шаги (незапущенные трассы) не недостача.
+  done:
+    sheet.state === 'done'
+      ? MAIN_STEP_TOTAL
+      : mainSteps(sheet).filter((step) => step.state === 'done' || step.state === 'skipped').length,
   total: MAIN_STEP_TOTAL,
 });
 
-/** Что должен сделать человек на шаге, ждущем его. */
-const HUMAN_ACTIONS: Readonly<Partial<Record<PipelineStepKey, string>>> = {
-  approval: 'одобрить вид',
-  routes: 'принять трассы',
+const STATE_TONES: Readonly<Record<CadPipelineSheetRead['state'], PipelineTone>> = {
+  done: 'success',
+  failed: 'danger',
+  running: 'accent',
+  review: 'warning',
+  idle: 'neutral',
 };
 
-const needsHuman = (step: IPipelineStep): boolean =>
-  step.state === 'review' || (step.state === 'todo' && step.key === 'approval');
+const runningLabel = (sheet: CadPipelineSheetRead, steps: readonly IPipelineStep[]): string => {
+  // Новый прогон CAD поверх готового результата: шаги показывают прежний прогон.
+  if (isUpdateActive(sheet)) return 'CAD обновляется';
+  const running = steps.find((step) => step.state === 'running');
+  if (!running) return 'В очереди';
+  const percent = running.detail?.endsWith('%') ? ` · ${running.detail}` : '';
+  return `Идёт: ${running.label}${percent}`;
+};
+
+const failedLabel = (steps: readonly IPipelineStep[]): string => {
+  const failed = steps.find((step) => step.state === 'failed');
+  if (failed) return `Ошибка: ${failed.label}`;
+  // DXF не выпущен: все шаги после CAD пропущены, считать нечего.
+  return steps.some((step) => step.state === 'skipped') ? 'CAD: DXF не выпущен' : 'Ошибка';
+};
+
+const reviewLabel = (steps: readonly IPipelineStep[]): string => {
+  const waiting = steps.find((step) => step.state === 'review');
+  if (waiting?.key === 'approval') return 'Нужно: одобрить вид';
+  if (waiting?.key === 'routes') return 'Нужно: принять трассы';
+  const quality = steps.find((step) => (step.review ?? []).length > 0);
+  return quality ? `На проверку: ${quality.label}` : 'На проверку';
+};
+
+const idleLabel = (sheet: CadPipelineSheetRead, steps: readonly IPipelineStep[]): string => {
+  // Нетронутый лист: ни калибровки, ни задания.
+  if (sheet.convert === null && !sheet.calibrated) return 'Не запущено';
+  // Калибровка - необязательный шаг: масштаб определяется автоматически.
+  const todo = steps.find((step) => step.state === 'todo' && step.key !== 'calibration');
+  return todo ? `Не запущено: ${todo.label}` : 'Не запущено';
+};
+
+const summaryLabel = (sheet: CadPipelineSheetRead, steps: readonly IPipelineStep[]): string => {
+  switch (sheet.state) {
+    case 'running':
+      return runningLabel(sheet, steps);
+    case 'failed':
+      return failedLabel(steps);
+    case 'review':
+      return reviewLabel(steps);
+    case 'idle':
+      return idleLabel(sheet, steps);
+    case 'done':
+      return 'Готово';
+  }
+};
 
 /**
- * Одна строка о состоянии листа. Порядок: ошибка, идёт, нужен человек, не запущено, готово.
- * Необязательный 3D DXF в итог не входит: его состояние показывается отдельно.
+ * Одна строка о состоянии листа. Само состояние определяет сервер (`sheet.state`), здесь только тон
+ * и подробность подписи по шагам. Необязательный 3D DXF в подпись не входит.
  */
-export const sheetSummary = (sheet: CadPipelineSheetRead): IPipelineSummary => {
-  const steps = mainSteps(sheet);
-
-  const failed = steps.find((step) => step.state === 'failed');
-  if (failed) return { tone: 'danger', label: `Ошибка: ${failed.label}` };
-
-  const running = steps.find((step) => step.state === 'running');
-  if (running) {
-    const percent =
-      running.detail !== null && running.detail.endsWith('%') ? ` · ${running.detail}` : '';
-    return { tone: 'accent', label: `Идёт: ${running.label}${percent}` };
-  }
-
-  if (steps.some((step) => step.state === 'queued')) return { tone: 'accent', label: 'В очереди' };
-
-  const human = steps.find(needsHuman);
-  if (human) {
-    return { tone: 'warning', label: `Нужно: ${HUMAN_ACTIONS[human.key] ?? human.label}` };
-  }
-
-  // Нетронутый лист: ни калибровки, ни задания. Ждёт запуска, решения человека не требует.
-  if (sheet.convert === null && !sheet.calibrated) {
-    return { tone: 'neutral', label: 'Не запущено' };
-  }
-
-  // Калибровка - необязательный шаг (масштаб определяется автоматически): сама по себе «не запущено» не даёт.
-  const idle = steps.find((step) => step.state === 'todo' && step.key !== 'calibration');
-  if (idle) return { tone: 'warning', label: `Не запущено: ${idle.label}` };
-
-  // DXF не выпущен: все шаги после CAD пропущены - это не «готово», а конечная точка.
-  if (steps.find((step) => step.key === 'walls')?.state === 'skipped') {
-    return { tone: 'neutral', label: 'CAD: DXF не выпущен' };
-  }
-
-  if (
-    steps.every(
-      (step) => step.key === 'calibration' || step.state === 'done' || step.state === 'skipped',
-    )
-  ) {
-    // Порог качества: лист с замечаниями к конструкциям готовым не показывается.
-    const review = steps.find((step) => (step.review ?? []).length > 0);
-    if (review) return { tone: 'warning', label: `На проверку: ${review.label}` };
-    return { tone: 'success', label: 'Готово' };
-  }
-
-  return { tone: 'neutral', label: 'В работе' };
-};
+export const sheetSummary = (sheet: CadPipelineSheetRead): IPipelineSummary => ({
+  tone: STATE_TONES[sheet.state],
+  label: summaryLabel(sheet, mainSteps(sheet)),
+});
 
 /**
  * Метка «на проверку» листа: причины порога качества конструкций. Показывается на любой стадии
@@ -417,8 +424,9 @@ export const isUpdateActive = (sheet: CadPipelineSheetRead): boolean =>
   isActive(sheet.update ?? null);
 
 /**
- * Метка обновления CAD листа: новый прогон идёт или упал, а лист остаётся готовым по прежнему.
- * Нет обновления - `null`. Итог листа (`sheetSummary`) от обновления не зависит.
+ * Метка обновления CAD листа: новый прогон идёт или упал, а показан прежний результат. Нет
+ * обновления - `null`. Идущее обновление сервер считает работой по листу (`running`), упавшее
+ * состояние листа не меняет.
  */
 export const sheetUpdateBadge = (
   sheet: CadPipelineSheetRead,

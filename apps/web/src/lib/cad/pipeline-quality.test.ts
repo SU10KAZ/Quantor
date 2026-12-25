@@ -77,6 +77,7 @@ const sheet = (overrides: Partial<CadPipelineSheetRead> = {}): CadPipelineSheetR
   calibrated: true,
   convert: stage({ job_id: 'c-1' }),
   views: [view()],
+  state: 'done',
   ...overrides,
 });
 
@@ -90,7 +91,7 @@ describe('порог качества конструкций', () => {
   });
 
   it('результат с замечаниями: шаг готов и доступен, но лист не «Готово»', () => {
-    const s = sheet({ views: [view({ walls: wallsReview })] });
+    const s = sheet({ views: [view({ walls: wallsReview })], state: 'review' });
     const walls = sheetSteps(s).find((step) => step.key === 'walls');
     expect(walls?.state).toBe('done');
     expect(walls?.review).toEqual(['на плане нет конструкций', 'высота этажа не определена']);
@@ -104,6 +105,7 @@ describe('порог качества конструкций', () => {
   it('замечания не блокируют одобрение вида и видны до конца конвейера', () => {
     const s = sheet({
       views: [view({ walls: wallsReview, approved: false, routes: null, routes_accepted: false })],
+      state: 'review',
     });
     expect(sheetSteps(s).find((step) => step.key === 'approval')?.state).toBe('review');
     expect(sheetSummary(s).label).toBe('Нужно: одобрить вид');

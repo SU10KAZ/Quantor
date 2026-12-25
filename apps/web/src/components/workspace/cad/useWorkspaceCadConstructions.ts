@@ -9,7 +9,10 @@ import {
   buildConstructionIndex,
   buildShapes,
   doorsOf,
+  groupIds,
+  groupKeyOf,
   sameGroupIds,
+  vorGroupKeyOf,
 } from '@/lib/cad/constructions';
 import {
   isWallsActive,
@@ -37,13 +40,18 @@ import {
   type CadLayerCategory,
 } from '@/lib/cad/layer-categories';
 import { useCadRemarksList } from '@/lib/cad/queries';
-import { countRebuildRemarks, countReconvertRemarks, type IRemarkBinding } from '@/lib/cad/remarks';
+import {
+  cameraForBbox,
+  countRebuildRemarks,
+  countReconvertRemarks,
+  type IRemarkBinding,
+} from '@/lib/cad/remarks';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 import { extractCode } from '@/lib/errors';
 import { useWorkspaceStore } from '@/store/workspace';
 import { useTheme } from '@/lib/theme';
-import type { Camera } from '@/lib/viewer/camera';
+import type { Camera, Viewport } from '@/lib/viewer/camera';
 import type { NormalizedBounds } from '@/lib/viewer/spatial-index';
 
 import { CARD_DRAFT, runUnguarded, type GuardDrafts } from './cad-drafts';
@@ -53,6 +61,7 @@ import type {
   IWorkspaceCadConstructionPicker,
   IWorkspaceCadConstructions,
 } from './types';
+import { useCadGroupFocus } from './useCadGroupFocus';
 import { useWorkspaceCadVor } from './useWorkspaceCadVor';
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -88,6 +97,11 @@ interface IInput {
   remarkBinding?: IRemarkBinding | null;
   /** Страж несохранённого: смена выбора и закрытие карточки губят её черновик. */
   guardDrafts?: GuardDrafts;
+  /** `?group=` из адреса: ключ группы ВОР, конструкции которой выбрать и вписать в план. */
+  focusGroup?: string | null;
+  viewportSize?: () => Viewport;
+  /** Перед подводом: убрать то, что закрывает план. */
+  onFocus?: () => void;
 }
 
 export interface IWorkspaceCadConstructionsState {
@@ -137,6 +151,9 @@ export const useWorkspaceCadConstructions = ({
   hiddenLayerNames,
   remarkBinding = null,
   guardDrafts = runUnguarded,
+  focusGroup = null,
+  viewportSize,
+  onFocus,
 }: IInput): IWorkspaceCadConstructionsState => {
   const theme = useTheme();
   const colors = useMemo(() => {
@@ -266,6 +283,38 @@ export const useWorkspaceCadConstructions = ({
       after?.();
     });
   };
+  // Ссылка «лист …» из ВОР и «Объёмов»: группы на листе нет - просто открытый лист. У перемычек
+  // своих конструкций нет: выделять стены под ними было бы обманом.
+  useCadGroupFocus(
+    focusGroup,
+    active && data !== null && frame !== null && pageSize !== null,
+    (key) => {
+      const group = data?.totals.find((total) => vorGroupKeyOf(total) === key);
+      if (!data || !pageSize || !group || group.element === 'lintel') return;
+      const ids = new Set(groupIds(data.constructions, group));
+      if (ids.size === 0) return;
+      guardSelection(null, () => {
+        setCardError(null);
+        setChosenId(null);
+        setGroupKey(groupKeyOf(group));
+        setSelected(ids);
+        onFocus?.();
+        const found = shapes.filter((shape) => ids.has(shape.id));
+        if (found.length === 0 || !viewportSize) return;
+        const state = cameraForBbox(
+          [
+            Math.min(...found.map((shape) => shape.bounds.minX)) * pageSize.width,
+            Math.min(...found.map((shape) => shape.bounds.minY)) * pageSize.height,
+            Math.max(...found.map((shape) => shape.bounds.maxX)) * pageSize.width,
+            Math.max(...found.map((shape) => shape.bounds.maxY)) * pageSize.height,
+          ],
+          viewportSize(),
+        );
+        if (state) camera.set(state);
+      });
+    },
+  );
+
   const failure = (setError: (text: string) => void) => (error: unknown) =>
     setError(cadErrorText(error));
 

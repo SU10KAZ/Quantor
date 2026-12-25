@@ -88,7 +88,8 @@ def fill_workbook(
             if item.difference is not None:
                 sheet.cell(row=row_no, column=first + 1, value=item.difference)
             note = _STATUS_NOTES.get(item.status)
-            text = _sources_text(item.sources) if item.sources else (note or "")
+            labels = list(dict.fromkeys(source.label for source in item.sources))
+            text = _sources_text(labels) if labels else (note or "")
             if item.sources and note is not None:
                 text = f"{note}. {text}"
             if item.incomplete:

@@ -6725,6 +6725,10 @@ export type CadPipelineSheetRead = {
      */
     stale?: Array<CadPipelineStaleRead>;
     /**
+     * State
+     */
+    state: 'done' | 'review' | 'running' | 'failed' | 'idle';
+    /**
      * Title
      */
     title: string | null;
@@ -21789,6 +21793,98 @@ export type ProjectUpdate = {
 };
 
 /**
+ * ProjectVolumeGroupRead
+ */
+export type ProjectVolumeGroupRead = {
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Incomplete Reason
+     */
+    incomplete_reason: string | null;
+    /**
+     * Kind
+     */
+    kind: 'concrete' | 'masonry' | 'partition' | 'door' | 'finish' | 'roof';
+    /**
+     * Objects
+     */
+    objects: Array<ProjectVolumeObjectRead>;
+    /**
+     * Quantities
+     */
+    quantities: Array<VorQuantityRead>;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Unavailable
+     */
+    unavailable: string | null;
+};
+
+/**
+ * ProjectVolumeObjectRead
+ *
+ * Объект вида: группа конструкций, тип двери, слой отделки или кровли.
+ */
+export type ProjectVolumeObjectRead = {
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Quantities
+     */
+    quantities: Array<VorQuantityRead>;
+    /**
+     * Sources
+     */
+    sources: Array<VorObjectSourceRead>;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * ProjectVolumesRead
+ */
+export type ProjectVolumesRead = {
+    /**
+     * Computed At
+     */
+    computed_at: string | null;
+    /**
+     * Groups
+     */
+    groups: Array<ProjectVolumeGroupRead>;
+    /**
+     * Sheets Counted
+     */
+    sheets_counted: number;
+    /**
+     * Skipped Sheets
+     */
+    skipped_sheets: Array<string>;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+};
+
+/**
  * ProvenanceCount
  */
 export type ProvenanceCount = {
@@ -25471,7 +25567,7 @@ export type VorFillItemRead = {
     /**
      * Sources
      */
-    sources: Array<string>;
+    sources: Array<VorObjectSourceRead>;
     /**
      * Status
      */
@@ -25590,6 +25686,10 @@ export type VorObjectSourceRead = {
      * Page Index
      */
     page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
     /**
      * View
      */
@@ -36353,6 +36453,66 @@ export type UploadFileResponses = {
 };
 
 export type UploadFileResponse = UploadFileResponses[keyof UploadFileResponses];
+
+export type ReadProjectVolumesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/volumes';
+};
+
+export type ReadProjectVolumesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadProjectVolumesError = ReadProjectVolumesErrors[keyof ReadProjectVolumesErrors];
+
+export type ReadProjectVolumesResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectVolumesRead;
+};
+
+export type ReadProjectVolumesResponse = ReadProjectVolumesResponses[keyof ReadProjectVolumesResponses];
+
+export type ComputeProjectVolumesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/volumes';
+};
+
+export type ComputeProjectVolumesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ComputeProjectVolumesError = ComputeProjectVolumesErrors[keyof ComputeProjectVolumesErrors];
+
+export type ComputeProjectVolumesResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProjectVolumesRead;
+};
+
+export type ComputeProjectVolumesResponse = ComputeProjectVolumesResponses[keyof ComputeProjectVolumesResponses];
 
 export type ReadVorAiMapData = {
     body?: never;

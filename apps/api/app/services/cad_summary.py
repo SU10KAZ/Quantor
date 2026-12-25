@@ -1,56 +1,28 @@
 """Сводка распознавания CAD по проекту: листы последних открываемых ревизий по состоянию.
 
-Источник истины - общий вид конвейера (`cad_pipeline.build_pipelines`): те же листы и те же
-последние задания этапов, что видит страница ревизии, одним набором запросов на весь проект.
-Состояние листа считается по этапам конвертации, конструкций, зон и трасс; необязательный
-3D DXF в итог не входит (как в `sheetSummary` веб-клиента). Этап отказал, если его последнее
-задание не `succeeded` (в том числе отменено) или итог попытки - `failed`.
+Источник истины - общий вид конвейера (`cad_pipeline.build_pipelines`): те же листы, что видит
+страница ревизии, и то же их состояние (`CadPipelineSheetRead.state`, правило - в
+`cad_sheet_state`), одним набором запросов на весь проект. Листы КР с масками монолита считаются
+по статусу маски.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Final, Literal
+from typing import Final
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_pipeline import CadPipelineSheetRead, CadPipelineStageRead
 from app.contracts.cad_summary import CadDocumentSummaryRead, CadProjectSummaryRead
-from app.domain import DocumentKind, GeometryStatus, JobStatus
+from app.domain import DocumentKind, GeometryStatus
 from app.models import Document, DocumentRevision, Sheet
 from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad_pipeline
+from app.services.cad_sheet_state import SheetState
 from app.services.document_sections import effective_include_in_calc
 
-SheetState = Literal["done", "review", "running", "failed", "idle"]
-
 _NOT_READY: Final = (GeometryStatus.PENDING, GeometryStatus.EXTRACTING, GeometryStatus.FAILED)
-_ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
-
-
-def _stages(sheet: CadPipelineSheetRead) -> list[CadPipelineStageRead]:
-    """Последние задания основных этапов листа; необязательный 3D DXF не входит."""
-    stages = [sheet.convert] if sheet.convert is not None else []
-    for view in sheet.views:
-        stages.extend(stage for stage in (view.walls, view.zones, view.routes) if stage is not None)
-    return stages
-
-
-def _is_failed(stage: CadPipelineStageRead) -> bool:
-    return stage.status is not JobStatus.SUCCEEDED or stage.result_status == "failed"
-
-
-def sheet_state(sheet: CadPipelineSheetRead) -> SheetState:
-    stages = _stages(sheet)
-    if any(stage.status in _ACTIVE for stage in stages):
-        return "running"
-    if any(_is_failed(stage) for stage in stages):
-        return "failed"
-    # Порог качества конструкций: лист с замечаниями готовым не считается.
-    if any(stage.quality_status == "review" for stage in stages):
-        return "review"
-    return "done" if stages else "idle"
 
 
 def _monolith_sheet_state(mask_status: str) -> SheetState:
@@ -141,7 +113,7 @@ async def build_summary(
     for doc_id, rev_id in by_document.items():
         pipeline = pipelines.get(rev_id)
         page_states: dict[int, SheetState] = (
-            {sheet.page_index: sheet_state(sheet) for sheet in pipeline.sheets}
+            {sheet.page_index: sheet.state for sheet in pipeline.sheets}
             if pipeline is not None
             else {}
         )

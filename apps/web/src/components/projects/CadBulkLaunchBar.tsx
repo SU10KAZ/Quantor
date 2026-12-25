@@ -112,8 +112,8 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-[var(--s-2)]">
           <p className="m-0 text-sm text-muted">
             {withoutCadCount > 0
-              ? `Планов: ${plansCount} · отработано: ${processedPlans} · без обработки: ${withoutCadCount}`
-              : `Планов: ${plansCount} · отработаны все`}
+              ? `Планов: ${plansCount} · запускались: ${processedPlans} · без обработки: ${withoutCadCount}`
+              : `Планов: ${plansCount} · запускались все`}
             {staleCount > 0 && ` · устарело: ${staleCount}`}
           </p>
           <div className="flex flex-wrap items-center gap-[var(--s-2)]">
@@ -124,7 +124,7 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
             {failedCount > 0 && <StatusBadge tone="danger">{`Ошибки: ${failedCount}`}</StatusBadge>}
             {plansCount > 0 && (
               <span className="font-mono text-xs text-muted tabular">
-                {`${processedPlans} / ${plansCount} отработано`}
+                {`${processedPlans} / ${plansCount} запускались`}
               </span>
             )}
           </div>
@@ -244,8 +244,8 @@ export const CadBulkLaunchBar: FC<ICadBulkLaunchBarProps> = ({
         <div className="flex flex-col gap-[var(--s-1)]">
           <p role="status" className="m-0 font-mono text-xs text-muted tabular">
             {running
-              ? `Листов: готово ${finished} из ${total}, идёт ${total - finished}`
-              : `Листов: готово ${finished} из ${total}`}
+              ? `Листов: закончено ${finished} из ${total}, идёт ${total - finished}`
+              : `Листов: закончено ${finished} из ${total}`}
           </p>
           {running && (
             <div

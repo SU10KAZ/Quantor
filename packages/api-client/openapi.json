@@ -13728,6 +13728,17 @@
             "title": "Stale",
             "type": "array"
           },
+          "state": {
+            "enum": [
+              "done",
+              "review",
+              "running",
+              "failed",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "title": {
             "anyOf": [
               {
@@ -13765,7 +13776,8 @@
           "calibrated",
           "convert",
           "scale_source",
-          "views"
+          "views",
+          "state"
         ],
         "title": "CadPipelineSheetRead",
         "type": "object"
@@ -42693,6 +42705,172 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "ProjectVolumeGroupRead": {
+        "properties": {
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "incomplete_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incomplete Reason"
+          },
+          "kind": {
+            "enum": [
+              "concrete",
+              "masonry",
+              "partition",
+              "door",
+              "finish",
+              "roof"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectVolumeObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "quantities": {
+            "items": {
+              "$ref": "#/components/schemas/VorQuantityRead"
+            },
+            "title": "Quantities",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "quantities",
+          "incomplete",
+          "incomplete_reason",
+          "objects",
+          "unavailable"
+        ],
+        "title": "ProjectVolumeGroupRead",
+        "type": "object"
+      },
+      "ProjectVolumeObjectRead": {
+        "description": "Объект вида: группа конструкций, тип двери, слой отделки или кровли.",
+        "properties": {
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "quantities": {
+            "items": {
+              "$ref": "#/components/schemas/VorQuantityRead"
+            },
+            "title": "Quantities",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/VorObjectSourceRead"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_key",
+          "title",
+          "quantities",
+          "incomplete",
+          "sources"
+        ],
+        "title": "ProjectVolumeObjectRead",
+        "type": "object"
+      },
+      "ProjectVolumesRead": {
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectVolumeGroupRead"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "sheets_counted": {
+            "title": "Sheets Counted",
+            "type": "integer"
+          },
+          "skipped_sheets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Sheets",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "computed_at",
+          "stale",
+          "sheets_counted",
+          "groups",
+          "warnings",
+          "skipped_sheets"
+        ],
+        "title": "ProjectVolumesRead",
+        "type": "object"
+      },
       "ProvenanceCount": {
         "additionalProperties": false,
         "properties": {
@@ -49617,7 +49795,7 @@
           },
           "sources": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/VorObjectSourceRead"
             },
             "title": "Sources",
             "type": "array"
@@ -49844,6 +50022,11 @@
             "title": "Page Index",
             "type": "integer"
           },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
           "view": {
             "title": "View",
             "type": "integer"
@@ -49851,6 +50034,7 @@
         },
         "required": [
           "label",
+          "revision_id",
           "job_id",
           "page_index",
           "view",
@@ -67908,6 +68092,92 @@
         "summary": "Загрузить файл в проект",
         "tags": [
           "uploads"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/volumes": {
+      "get": {
+        "operationId": "read_project_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVolumesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Последний сохранённый итог объёмов проекта; ничего не считает",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
+        ]
+      },
+      "post": {
+        "operationId": "compute_project_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVolumesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Посчитать объёмы проекта по листам и сохранить итог",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
         ]
       }
     },
