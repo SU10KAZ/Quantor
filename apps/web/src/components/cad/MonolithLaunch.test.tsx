@@ -33,7 +33,7 @@ const job = (over: Partial<CadMonolithJobRead> = {}): CadMonolithJobRead => ({
   ...over,
 });
 
-const show = (over: Partial<CadMonolithRevisionRead> = {}) => {
+const show = (over: Partial<CadMonolithRevisionRead> = {}, canEdit?: boolean) => {
   mocks.sheets.mockResolvedValue({
     data: {
       revision_id: 'rev',
@@ -50,7 +50,7 @@ const show = (over: Partial<CadMonolithRevisionRead> = {}) => {
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MonolithLaunch projectId="p" revisionId="rev" />
+      <MonolithLaunch projectId="p" revisionId="rev" canEdit={canEdit} />
     </QueryClientProvider>,
   );
 };
@@ -69,6 +69,14 @@ describe('MonolithLaunch', () => {
     mocks.sheets.mockReset();
     mocks.create.mockReset().mockResolvedValue({ data: job({ status: 'queued' }) });
     mocks.allowed = true;
+  });
+
+  it('без права правки: версия и ход видны, кнопки и причины запрета нет', async () => {
+    mocks.allowed = false;
+    show(snapshot, false);
+    expect(await screen.findByText('Готово')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/Нет права/)).toBeNull();
   });
 
   it('новый том: кнопка запускает построение сразу, рядом версия движка', async () => {

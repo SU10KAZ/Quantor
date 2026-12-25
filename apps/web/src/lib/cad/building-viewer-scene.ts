@@ -252,7 +252,7 @@ export const createBuildingViewer = (
 
   let elementId: string | null = null;
   const highlight = createElementHighlight();
-  const drawElement = (): void => highlight.draw(entries, elementId, colors.accent);
+  const drawElement = (): void => highlight.draw(entries, elementId, colors.picked);
 
   const applyStyle = (): void => {
     accentColor.set(colors.accent);

@@ -158,6 +158,21 @@ describe('сцена: выбор элемента', () => {
     vi.unstubAllGlobals();
   });
 
+  it('выбор рисуется своим цветом, а не акцентом; смена темы перекрашивает его', () => {
+    const colors = readBuildingViewerColors();
+    viewer.setPlan(PLAN, { ...colors, accent: '#0000ff', picked: '#ff0000' });
+    viewer.setElement('a');
+    const painted = () =>
+      meshes().marks.map((mark) =>
+        (mark as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHex(),
+      );
+    expect(painted()).toEqual([0xff0000, 0xff0000]);
+    viewer.setColors({ ...colors, accent: '#0000ff', picked: '#00ff00' });
+    viewer.setElement(null);
+    viewer.setElement('a');
+    expect(painted()).toEqual([0x00ff00, 0x00ff00]);
+  });
+
   it('щелчок отдаёт id элемента, в пустоту - null; этаж не выбирается', () => {
     click(400, 300);
     expect(onSelectElement).toHaveBeenLastCalledWith('a');

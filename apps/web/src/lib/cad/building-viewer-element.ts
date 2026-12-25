@@ -25,7 +25,10 @@ export const elementAtHits = (hits: readonly THREE.Intersection[]): string | nul
   return null;
 };
 
-/** Подсветка как в 3D этажа: заливка и рёбра акцентом поверх своих граней. */
+/**
+ * Заливка и рёбра выбора поверх своих граней. Цвет выбора отличен от акцента: выбранный этаж
+ * целиком красится акцентом.
+ */
 export const createElementHighlight = () => {
   const marks: (THREE.Mesh | THREE.LineSegments)[] = [];
   const clear = (): void => {
@@ -57,7 +60,7 @@ export const createElementHighlight = () => {
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.45,
+          opacity: 0.85,
           side: mesh.material.side,
           depthWrite: false,
           polygonOffset: true,

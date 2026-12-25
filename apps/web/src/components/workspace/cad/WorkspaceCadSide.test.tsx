@@ -44,10 +44,14 @@ vi.mock('@/components/cad/risers/CadRisersPanel', () => ({
   ),
 }));
 vi.mock('@/components/cad/MonolithLaunch', () => ({
-  MonolithLaunch: (props: { sheetVersion?: { built?: string | null } | null }) => (
+  MonolithLaunch: (props: {
+    sheetVersion?: { built?: string | null } | null;
+    canEdit?: boolean;
+  }) => (
     <p>
       запуск КР,{' '}
       {props.sheetVersion === undefined ? 'версия тома' : `лист ${props.sheetVersion?.built}`}
+      {props.canEdit === false ? ', без кнопки' : ''}
     </p>
   ),
 }));
@@ -430,6 +434,36 @@ describe('WorkspaceCadSide', () => {
     expect(tabNames()).toEqual(['Зоны']);
     expect(screen.getByText('панель зон')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+  });
+
+  it('читатель: на листе КР нет вкладки «Зоны» и кнопок записи, на листе АР зоны есть', () => {
+    const reader = { ...REVIEW, available: false, reader: true };
+    const monolith = {
+      ...MONOLITH,
+      sheet: { ...MONOLITH_SHEET, mask_status: 'needs_review' as const },
+      launch: { projectId: 'p1', revisionId: 'r1' },
+      onRefineWithAi: vi.fn(),
+    };
+    const base = { state: 'none' as const, job: null, view: null, zones: ZONES, edit: reader };
+    // Открытым разделом при заданном режиме владеет страница.
+    for (const [sideTab, name] of [
+      ['review', 'Проверка'],
+      ['job', 'Просмотр'],
+    ] as const) {
+      const kr = mount({ ...base, monolith, sideTab });
+      expect(tabNames()).toEqual(['Проверка', 'Просмотр']);
+      expect(screen.getByRole('tabpanel', { name })).toHaveTextContent('без кнопки');
+      expect(screen.queryByRole('button', { name: /Принять|Доработать|На проверку/ })).toBeNull();
+      kr.unmount();
+    }
+    // Лист без масок: в «Просмотре» стоит та же панель проверки.
+    const empty = { ...monolith.sheet, has_masks: false };
+    const second = mount({ ...base, monolith: { ...monolith, sheet: empty } });
+    expect(screen.getByText(/без кнопки/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Доработать/ })).toBeNull();
+    second.unmount();
+    mount(base);
+    expect(tabNames()).toContain('Зоны');
   });
 
   it('версия и построение масок КР видны на листе один раз и без раскрытия блоков', () => {

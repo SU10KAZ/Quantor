@@ -8,7 +8,11 @@ import { reviewSteps, reviewState } from '@/lib/cad/manual-mask-review';
 import { FrameReview } from './FrameReview';
 import type { IWorkspaceCadMonolith } from './types';
 
-type Props = IWorkspaceCadMonolith & { review: NonNullable<IWorkspaceCadMonolith['review']> };
+type Props = IWorkspaceCadMonolith & {
+  review: NonNullable<IWorkspaceCadMonolith['review']>;
+  /** Роль без права на запись листает замечания и слои, но не решает по листу. */
+  canEdit?: boolean;
+};
 
 /** Указатель отмечает только переход к месту на PDF, не решение инженера. */
 export function MaskAcceptance({
@@ -25,6 +29,7 @@ export function MaskAcceptance({
   focusId,
   sourcePreview,
   layerCounts,
+  canEdit = true,
 }: Props) {
   const { step, next, show, comparison } = review;
   const current = step === null ? undefined : reviewSteps[step];
@@ -59,9 +64,11 @@ export function MaskAcceptance({
         </span>
       </div>
       {status === 'approved' ? (
-        <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>
-          Вернуть на проверку
-        </Button>
+        canEdit && (
+          <Button disabled={busy || draft} onClick={() => onSetStatus('needs_review')}>
+            Вернуть на проверку
+          </Button>
+        )
       ) : status === 'blocked' ? (
         <p>Нет готовой маски для приёмки. Проверьте исходный PDF.</p>
       ) : (
@@ -73,7 +80,7 @@ export function MaskAcceptance({
               </strong>
               <Button onClick={review.cancelFrame}>Отмена · Esc</Button>
             </div>
-          ) : !review.draft ? (
+          ) : canEdit && !review.draft ? (
             <Button
               disabled={busy || (!review.snapshotId && !!masksError)}
               onClick={review.startFrame}
@@ -145,7 +152,11 @@ export function MaskAcceptance({
                 </div>
               )}
             {comparison && !draft && at >= 0 && (
-              <FrameReview comparison={comparison} number={selected + 1} />
+              <FrameReview
+                // Повторная обводка - запись: без права остаётся только сравнение.
+                comparison={canEdit ? comparison : { ...comparison, launch: undefined }}
+                number={selected + 1}
+              />
             )}
             {step === null ? (
               <>
@@ -268,6 +279,8 @@ export function MaskAcceptance({
                   <Button disabled={busy || draft} onClick={() => show(step)}>
                     Вернуться к сверке слоя
                   </Button>
+                ) : ready && !canEdit ? (
+                  <p className="text-muted">Решение по листу принимает инженер с правом правки.</p>
                 ) : (
                   <Button
                     variant="primary"

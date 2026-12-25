@@ -25,7 +25,10 @@ type IWorkspaceCadSheetTabProps = Pick<
   | 'view'
   | 'monolith'
   | 'monolithVolume'
->;
+> & {
+  /** Роль без права на запись не видит запуск и пересчёт масок КР. */
+  readonly canEdit?: boolean;
+};
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
 
@@ -58,12 +61,15 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   view,
   monolith = null,
   monolithVolume = null,
+  canEdit = true,
 }) => {
   const volumeLaunch =
-    !monolith && monolithVolume ? <MonolithLaunch {...monolithVolume} title="Маски КР" /> : null;
+    !monolith && monolithVolume ? (
+      <MonolithLaunch {...monolithVolume} title="Маски КР" canEdit={canEdit} />
+    ) : null;
   const monolithSpec = monolith ? (
     <>
-      <CadMonolithLayers {...monolith} />
+      <CadMonolithLayers {...monolith} canEdit={canEdit} />
       {monolith.sheet.has_masks ? (
         <CadMonolithSheetSpec
           sheet={monolith.sheet}
@@ -76,6 +82,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
         <CadMonolithPanel
           {...monolith}
           launch={hasMonolithLayers(monolith.sheet) ? null : monolith.launch}
+          canEdit={canEdit}
         />
       )}
     </>

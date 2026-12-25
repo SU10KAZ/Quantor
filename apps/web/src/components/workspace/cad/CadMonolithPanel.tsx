@@ -35,14 +35,13 @@ export const hasMonolithLayers = (sheet: IWorkspaceCadMonolith['sheet']): boolea
   sheet.has_masks || !!sheet.has_axes || !!sheet.has_plan_region;
 
 /** Версия контуров этого листа и построение всего тома. */
-const SheetMasksOrigin: FC<Pick<IWorkspaceCadMonolith, 'launch' | 'sheet' | 'masks'>> = ({
-  launch,
-  sheet,
-  masks,
-}) =>
+const SheetMasksOrigin: FC<
+  Pick<IWorkspaceCadMonolith, 'launch' | 'sheet' | 'masks'> & { canEdit: boolean }
+> = ({ launch, sheet, masks, canEdit }) =>
   launch ? (
     <MonolithLaunch
       {...launch}
+      canEdit={canEdit}
       sheetVersion={
         !sheet.has_masks
           ? undefined
@@ -54,7 +53,8 @@ const SheetMasksOrigin: FC<Pick<IWorkspaceCadMonolith, 'launch' | 'sheet' | 'mas
   ) : null;
 
 /** В просмотре доступна только настройка отображения, без действий со статусом. */
-export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
+export const CadMonolithLayers: FC<IWorkspaceCadMonolith & { canEdit?: boolean }> = ({
+  canEdit = true,
   sheet,
   visible,
   onVisibleChange,
@@ -101,7 +101,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
           )}
         </div>
       </div>
-      <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} />
+      <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} canEdit={canEdit} />
 
       {visible && focusId && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -149,10 +149,11 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith> = ({
 };
 
 /** Проверка: замечания, обход контуров и решение по листу. */
-export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string | null }> = (
-  props,
-) => {
+export const CadMonolithPanel: FC<
+  IWorkspaceCadMonolith & { sheetLabel?: string | null; canEdit?: boolean }
+> = (props) => {
   const {
+    canEdit = true,
     review,
     launch,
     sheet,
@@ -214,10 +215,15 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
           <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
         </div>
         {sheet.title && <p className="text-muted [overflow-wrap:anywhere]">{sheet.title}</p>}
-        <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} />
+        <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} canEdit={canEdit} />
       </header>
       {review && (
-        <MaskAcceptance key={`${sheet.id}:${sheet.updated_at}`} {...props} review={review} />
+        <MaskAcceptance
+          key={`${sheet.id}:${sheet.updated_at}`}
+          {...props}
+          review={review}
+          canEdit={canEdit}
+        />
       )}
 
       {!review &&
@@ -329,7 +335,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </p>
       )}
 
-      {!review && sheet.has_masks && sheet.mask_status !== 'pending' && (
+      {canEdit && !review && sheet.has_masks && sheet.mask_status !== 'pending' && (
         <div className="flex flex-col gap-[var(--s-3)] border-t border-border pt-[var(--s-4)]">
           <div className="flex flex-wrap gap-[var(--s-3)]">
             {sheet.mask_status !== 'approved' && sheet.mask_status !== 'failed' && (
@@ -350,7 +356,7 @@ export const CadMonolithPanel: FC<IWorkspaceCadMonolith & { sheetLabel?: string 
         </div>
       )}
 
-      {!snapshot && (onRefineWithAi || onRecomputeSheet) && (
+      {canEdit && !snapshot && (onRefineWithAi || onRecomputeSheet) && (
         <div className="flex flex-wrap items-center gap-[var(--s-2)]">
           {onRefineWithAi && (
             <Button

@@ -4,11 +4,13 @@ import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { cadMonolithSheetsKey } from '@/lib/cad/monolith-queries';
+import { MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 import { Camera } from '@/lib/viewer/camera';
 
 import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
 import { MaskAcceptance } from './MaskAcceptance';
 import { MaskFramePopover } from './MaskFramePopover';
+import type { IWorkspaceCadMonolith } from './types';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 
 const api = vi.hoisted(() => ({
@@ -1150,4 +1152,109 @@ it('приближает марку со всеми отметками и ном
   expect(screen.getByText('Показать контур')).toBeEnabled();
   expect(screen.getByRole('link', { name: /Приёмка КР/ })).toBeVisible();
   expect(api.update).not.toHaveBeenCalled();
+});
+
+/** Кнопки, после которых сервер меняет лист: без права правки их быть не должно. */
+const WRITE =
+  /^(Отметить на PDF|Принять .+|Вернуть на проверку|На проверку|Доработать \(ИИ\)|Пересчитать|Запустить обводку замечаний листа)$/;
+const writeButtons = () =>
+  screen
+    .queryAllByRole('button')
+    .map((button) => button.textContent ?? '')
+    .filter((text) => WRITE.test(text));
+
+const flags = <T,>(value: T) =>
+  Object.fromEntries(MONOLITH_LAYERS.map(({ key }) => [key, value])) as Record<
+    (typeof MONOLITH_LAYERS)[number]['key'],
+    T
+  >;
+
+const rightsPanel = (
+  status: string,
+  step: number | null | 'без обхода',
+): IWorkspaceCadMonolith => ({
+  sheet: {
+    id: 's',
+    revision_id: 'r',
+    page_index: 1,
+    title: null,
+    sheet_kind: 'horizontal',
+    elevation_m: null,
+    building_keys: [],
+    extraction_mode: 'vector',
+    mask_status: status,
+    has_masks: true,
+    counts: { slab: 1 },
+    areas_m2: {},
+    qa_notes: [],
+    review_frames: [{ comment: 'Край', bbox_norm: [0, 0, 0.5, 0.5] }],
+    updated_at: 'v1',
+  },
+  visible: true,
+  onVisibleChange: vi.fn(),
+  layers: flags(true),
+  onToggleLayer: vi.fn(),
+  layerCounts: flags(1),
+  masks: {
+    revision_id: 'r',
+    page_index: 1,
+    elements: [{ id: 'p', element_class: 'slab', polygons_pt: [] }],
+  } as unknown as IWorkspaceCadMonolith['masks'],
+  masksLoading: false,
+  masksError: null,
+  updating: false,
+  updateError: null,
+  onSetStatus: vi.fn(),
+  onRefineWithAi: vi.fn(),
+  onRecomputeSheet: vi.fn(),
+  review:
+    step === 'без обхода'
+      ? undefined
+      : {
+          href: '/review',
+          accepted: 0,
+          total: 1,
+          step,
+          show: vi.fn(),
+          accept: vi.fn(),
+          drawing: false,
+          draft: null,
+          startFrame: vi.fn(),
+          cancelFrame: vi.fn(),
+          drawFrame: vi.fn(),
+          saveFrame: vi.fn(),
+          selectedFrame: 0,
+          comparison: {
+            mode: 'before',
+            pending: false,
+            local: false,
+            stopped: false,
+            launch: vi.fn(),
+            open: vi.fn(),
+            show: vi.fn(),
+          },
+          locateFrame: vi.fn(),
+          nextPage: vi.fn(),
+        },
+});
+
+const MARK = ['Отметить на PDF', 'Запустить обводку замечаний листа'];
+// Задание монолита не снимок: ИИ-доработка и пересчёт есть на листе в любом состоянии.
+const RERUN = ['Доработать (ИИ)', 'Пересчитать'];
+
+it.each([
+  ['обход не начат', 'needs_review', null, [...MARK, ...RERUN]],
+  ['решение по листу', 'needs_review', 4, [...MARK, 'Принять весь лист', ...RERUN]],
+  ['принятый лист', 'approved', null, ['Вернуть на проверку', ...RERUN]],
+  ['без обхода', 'ready', 'без обхода', ['Принять маску', 'На проверку', ...RERUN]],
+] as const)('кнопки записи КР только с правом правки: %s', (_, status, step, expected) => {
+  const props = rightsPanel(status, step);
+  const { unmount } = render(<CadMonolithPanel {...props} />);
+  expect(writeButtons()).toEqual(expected);
+  unmount();
+  render(<CadMonolithPanel {...props} canEdit={false} />);
+  expect(writeButtons()).toEqual([]);
+  expect(screen.queryByText('Решение по листу принимает инженер с правом правки.') !== null).toBe(
+    step === 4,
+  );
 });

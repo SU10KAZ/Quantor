@@ -192,7 +192,8 @@ export const WorkspaceCadSide: FC<
     review: monolith?.sheet.has_masks === true,
     job: true,
     layers: shownView !== null,
-    zones: zones !== null && (edit.available || edit.reader),
+    // У листа КР зон нет: читателю раздел был бы пустым.
+    zones: zones !== null && (edit.available || (edit.reader && !monolith)),
     constructions: shownView !== null && constructions !== null,
     roof: shownView !== null && roof !== null,
     mep: shownView?.mep != null && (edit.available || edit.reader),
@@ -257,6 +258,7 @@ export const WorkspaceCadSide: FC<
         view={shownView}
         monolith={monolith}
         monolithVolume={monolithVolume}
+        canEdit={!edit.reader}
       />
     ),
   };
@@ -287,7 +289,7 @@ export const WorkspaceCadSide: FC<
     monolith && {
       id: 'review',
       label: 'Проверка',
-      content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} />,
+      content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} canEdit={!edit.reader} />,
     },
     sheetTab,
     shownView && {

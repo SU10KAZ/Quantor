@@ -16,6 +16,8 @@ export interface IMonolithLaunchProps {
   /** Версия контуров открытого листа; нет — версия всего тома. `null` — ещё не загружена. */
   readonly sheetVersion?: Pick<IEngineVersionInput, 'built' | 'builtAt'> | null;
   readonly className?: string;
+  /** Нет - только версия и ход обработки, без запуска. */
+  readonly canEdit?: boolean;
 }
 
 const TONES: Readonly<Record<MonolithLaunchStatus, BadgeTone>> = {
@@ -33,6 +35,7 @@ export const MonolithLaunch: FC<IMonolithLaunchProps> = ({
   title,
   sheetVersion,
   className,
+  canEdit = true,
 }) => {
   const { launch, report, loading, failed, refetch, start, pending, error } = useMonolithLaunch(
     projectId,
@@ -77,14 +80,16 @@ export const MonolithLaunch: FC<IMonolithLaunchProps> = ({
                 Движок {shortEngineVersion(current)}
               </StatusBadge>
             )}
-        <Button
-          compact
-          variant={launch.rebuild ? 'default' : 'primary'}
-          disabled={launch.blocked !== null || pending}
-          onClick={launch.rebuild ? () => setConfirming(true) : run}
-        >
-          {pending ? 'Запускаем…' : launch.label}
-        </Button>
+        {canEdit && (
+          <Button
+            compact
+            variant={launch.rebuild ? 'default' : 'primary'}
+            disabled={launch.blocked !== null || pending}
+            onClick={launch.rebuild ? () => setConfirming(true) : run}
+          >
+            {pending ? 'Запускаем…' : launch.label}
+          </Button>
+        )}
       </div>
       {launch.statusText && (
         <div role="status" className="min-w-0">
@@ -93,7 +98,7 @@ export const MonolithLaunch: FC<IMonolithLaunchProps> = ({
           </StatusBadge>
         </div>
       )}
-      {launch.blocked && (
+      {canEdit && launch.blocked && (
         <p className="m-0 text-muted [overflow-wrap:anywhere]">{launch.blocked}</p>
       )}
       {error && (
