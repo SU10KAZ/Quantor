@@ -6,7 +6,8 @@
 1. `running` - задание convert, конструкций, зон или трасс в очереди или идёт, в том числе более
    новое задание-обновление (`update`);
 2. `failed` - последнее задание запущенного этапа не `succeeded` (в том числе отменено) или итог
-   попытки - `failed`; DXF листа не выпущен - считать нечего;
+   попытки - `failed`; DXF листа не выпущен - считать нечего. Отказ авторазметки зон не держит лист,
+   если зоны разметил человек или их на чертеже не нашлось;
 3. `idle` - преобразования нет, у вида с DXF нет задания конструкций или зон (зоны, размеченные
    человеком без задания, считаются сделанными);
 4. `review` - конструкции ниже порога качества, вид с DXF не одобрен человеком или построенные
@@ -35,10 +36,19 @@ from app.services.cad import RESULT_NO_CAD
 SheetState = CadSheetState
 
 _ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
+# Авторазметка зон не нашла; те же коды в веб-клиенте (`isZonesNotFound`).
+_ZONES_NOT_FOUND: Final = frozenset({"CAD_MEP_NOT_BUILT", "CAD_INPUT_INVALID"})
 
 
 def _is_failed(stage: CadPipelineStageRead) -> bool:
     return stage.status is not JobStatus.SUCCEEDED or stage.result_status == "failed"
+
+
+def _zones_failed(view: CadPipelineViewRead) -> bool:
+    zones = view.zones
+    if zones is None or not _is_failed(zones) or view.zones_count:
+        return False
+    return zones.error_code not in _ZONES_NOT_FOUND
 
 
 def state_of(
@@ -60,7 +70,10 @@ def state_of(
         update is not None and update.status in _ACTIVE
     ):
         return "running"
-    if any(_is_failed(stage) for stage in stages):
+    zones = {id(view.zones) for view in views}
+    if any(_is_failed(stage) for stage in stages if id(stage) not in zones) or any(
+        _zones_failed(view) for view in views
+    ):
         return "failed"
     if convert is None:
         return "idle"

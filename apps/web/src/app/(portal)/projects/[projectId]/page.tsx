@@ -138,8 +138,10 @@ const ProjectPage = ({ params }: IPageProps) => {
     params.set('doc', documentId);
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
 
-    // Узкий экран: панель под списком, к ней нужно подвести. Широкий - она рядом.
-    if (!window.matchMedia('(min-width: 1024px)').matches) {
+    // Узкий экран: панель под списком. Широкий: рядом, но под объёмами - они могли её вытеснить.
+    const top = panelRef.current?.getBoundingClientRect().top ?? 0;
+    const wide = window.matchMedia('(min-width: 1024px)').matches;
+    if (!wide || top > window.innerHeight * 0.75) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       requestAnimationFrame(() =>
         panelRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }),

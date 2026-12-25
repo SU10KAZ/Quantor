@@ -96,9 +96,19 @@ CASES: list[tuple[str, CadPipelineSheetRead, SheetState]] = [
     ("преобразование отказало", sheet(convert=stage("failed"), views=[]), "failed"),
     ("конструкции отменены", sheet(view(walls=stage("cancelled"))), "failed"),
     ("итог конструкций failed", sheet(view(walls=stage(result_status="failed"))), "failed"),
-    ("зоны отказали", sheet(view(zones=stage("failed"))), "failed"),
+    ("зоны отказали", sheet(view(zones=stage("failed"), zones_count=0)), "failed"),
+    (
+        "зон на чертеже не нашлось",
+        sheet(view(zones=stage("failed", error_code="CAD_MEP_NOT_BUILT"), zones_count=0)),
+        "done",
+    ),
+    ("зоны отказали, разметил человек", sheet(view(zones=stage("failed"))), "done"),
     ("трассы отказали", sheet(view(routes=stage("failed"))), "failed"),
-    ("отказ важнее нехватки", sheet(view(walls=None, zones=stage("failed"))), "failed"),
+    (
+        "отказ важнее нехватки",
+        sheet(view(walls=None, zones=stage("failed"), zones_count=0)),
+        "failed",
+    ),
     (
         "DXF не выпущен (no_cad)",
         sheet(

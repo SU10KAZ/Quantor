@@ -13,7 +13,7 @@ import { sheetHref, sheetKey } from '@/lib/vor-fill/sheet-links';
 const SHOWN = 5;
 
 const TAP =
-  'inline-flex min-h-[44px] items-center [-webkit-tap-highlight-color:transparent] [touch-action:manipulation] md:min-h-0';
+  'inline-flex min-h-[44px] items-center [-webkit-tap-highlight-color:transparent] [touch-action:manipulation] md:min-h-[24px]';
 
 interface ISheetLinkProps {
   readonly projectId: string;
@@ -63,7 +63,7 @@ export const SheetLinks: FC<ISheetLinksProps> = ({ projectId, sources, groupFor 
           type="button"
           aria-expanded={all}
           onClick={() => setAll((value) => !value)}
-          className={`${TAP} cursor-pointer text-muted hover:text-text`}
+          className={`${TAP} min-w-[44px] cursor-pointer text-muted hover:text-text`}
         >
           {all ? 'свернуть' : `ещё ${hidden}`}
         </button>
