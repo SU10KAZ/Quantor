@@ -104,6 +104,19 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
   // При переходе между контурами меняется выбор, состав списков остаётся прежним.
   const { filters, activeFilter, byClass, causeOptions, group, entries, items, maskOptions } =
     useMemo(() => queueOptions(groups, filter, sampleId), [groups, filter, sampleId]);
+  // Выбор пришёл с плана или из 3D мимо фильтра: показываем все группы, чтобы он был в списке.
+  const [seenFocus, setSeenFocus] = useState(focusId);
+  if (seenFocus !== focusId) {
+    setSeenFocus(focusId);
+    if (
+      focusId &&
+      !items.some((el) => el.id === focusId) &&
+      masks.elements.some((el) => el.id === focusId)
+    ) {
+      setFilter('');
+      setSampleId('');
+    }
+  }
   const firstItem = items[0];
   const at = items.findIndex((el) => el.id === focusId);
   const selected = items[at];

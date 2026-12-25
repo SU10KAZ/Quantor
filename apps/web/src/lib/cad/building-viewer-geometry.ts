@@ -57,6 +57,8 @@ export interface IViewerWindow {
 
 /** Участок плиты на своей отметке; контуры, м, от общего центра; верх плиты, м, по высоте. */
 export interface IViewerLevel {
+  /** Элемент маски КР: по нему щелчок в 3D находит контур плана. */
+  readonly id?: string;
   readonly shell: readonly Point2[];
   readonly holes: readonly (readonly Point2[])[];
   readonly top: number;
@@ -514,6 +516,8 @@ export const extrudeLevels = (
 ): THREE.BufferGeometry | null => {
   if (thickness !== null && !(thickness > 0)) return null;
   const parts: THREE.BufferGeometry[] = [];
+  const ranges: IWallRange[] = [];
+  let triangles = 0;
   for (const level of levels) {
     const depth = level.depth === undefined ? thickness : level.depth;
     if (depth !== null && !(depth > 0)) continue;
@@ -528,15 +532,18 @@ export const extrudeLevels = (
     geometry.translate(0, level.top - (depth ?? 0), 0);
     // Атрибуты как у слитых призм (позиция и нормали): без UV слияние не спотыкается о разный состав.
     geometry.deleteAttribute('uv');
-    if (geometry.index === null) parts.push(geometry);
-    else {
-      parts.push(geometry.toNonIndexed());
-      geometry.dispose();
-    }
+    const part = geometry.index === null ? geometry : geometry.toNonIndexed();
+    if (part !== geometry) geometry.dispose();
+    const count = part.getAttribute('position').count / 3;
+    ranges.push({ id: level.id ?? '', start: triangles, end: triangles + count });
+    triangles += count;
+    parts.push(part);
   }
   if (parts.length === 0) return null;
   const merged = mergeGeometries(parts, false);
   for (const part of parts) part.dispose();
+  // Диапазоны лежат в самой геометрии: она общая у копий одинаковых этажей.
+  if (merged && ranges.some((range) => range.id)) merged.userData.ranges = ranges;
   return merged;
 };
 

@@ -80,6 +80,8 @@ export const useWorkspaceCadMonolith = ({
   const [focus, setFocus] = useState<{
     version: string;
     id: string;
+    /** Выбран щелчком по плану или в 3D: остальные маски не прячутся. */
+    picked?: boolean;
     target?: MaskLink;
     sourceVersion?: string;
     depthIndex?: number;
@@ -274,6 +276,7 @@ export const useWorkspaceCadMonolith = ({
   const linked =
     target && masksQuery.data ? resolveMaskLink(masksQuery.data.elements, target) : undefined;
   const focusId = linked?.id ?? (focus.version === version ? focus.id : '');
+  const picked = focus.version === version && !!focus.picked;
   const depthIndex = focus.version === version ? focus.depthIndex : undefined;
   const frameArea = focus.version === version && !!focus.frameArea;
   const contour = useMemo(() => {
@@ -336,6 +339,8 @@ export const useWorkspaceCadMonolith = ({
       return null;
     }
     const target = focusId ? masksQuery.data.elements.find((el) => el.id === focusId) : null;
+    if (target && picked && !preview)
+      return { masks: masksQuery.data, visibleLayers: reviewLayers, highlight: target };
     if (target)
       return {
         original: preview ? target : undefined,
@@ -362,6 +367,7 @@ export const useWorkspaceCadMonolith = ({
     reviewLayers,
     layerCounts.axes,
     focusId,
+    picked,
     preview,
     frameTrial,
   ]);
@@ -592,10 +598,10 @@ export const useWorkspaceCadMonolith = ({
             setFocus({ version, id: focusId, sourceVersion: enabled ? sourceVersion : undefined });
           }
         : undefined,
-    onFocusMask: (id) => {
+    onFocusMask: (id, onSheet = false) => {
       if (active.current.frame || active.current.reviewKey !== reviewKey) return;
       setSelectedFrame(null);
-      setFocus({ version, id });
+      setFocus({ version, id, picked: onSheet });
     },
     depthIndex,
     onFitDepth: (index) => {

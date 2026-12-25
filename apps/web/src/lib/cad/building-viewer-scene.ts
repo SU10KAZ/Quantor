@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+import { createElementHighlight, elementAtHits } from './building-viewer-element';
 import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import type { IFloorEntry } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
@@ -15,8 +16,9 @@ import { attachPivotOrbit } from './pivot-orbit';
  * Все ресурсы освобождаются в `dispose`. Модуль грузится вместе с просмотрщиком: `three` не попадает
  * в чанк страницы.
  *
- * Выбор - только этаж целиком: щелчок по другому этажу выбирает его, по уже выбранному или в пустоту -
- * снимает выбор. Конструкции выбираются в детальном 3D этажа.
+ * Выбор - этаж целиком: щелчок по другому этажу выбирает его, по уже выбранному или в пустоту -
+ * снимает выбор. Конструкции выбираются в детальном 3D этажа. С `onSelectElement` (маски КР листа)
+ * щелчок вместо этажа отдаёт элемент.
  */
 
 export interface IBuildingViewerOptions {
@@ -30,6 +32,8 @@ export interface IBuildingViewerOptions {
   readonly onSelect: (key: string | null) => void;
   /** Двойной щелчок или двойное касание по этажу. */
   readonly onOpenDetail: (key: string) => void;
+  /** Выбор элемента вместо этажа: id под щелчком или `null` (пустота, элемент без id). */
+  readonly onSelectElement?: (id: string | null) => void;
 }
 
 export interface IBuildingViewer {
@@ -40,6 +44,8 @@ export interface IBuildingViewer {
   /** Выбранный этаж (акцент) и наведённый (подсветка); остальные этажи при выборе приглушаются. */
   setStyle: (selectedKey: string | null, hoverKey: string | null) => void;
   setExploded: (exploded: boolean) => void;
+  /** Подсветить элемент по id без пересборки модели; нет в модели или `null` - без подсветки. */
+  setElement: (id: string | null) => void;
   /**
    * Группы расчётов TENDER по ключу этажа (ADR-0051): становятся дочерними группе этажа и двигаются с ним
    * при разнесении; владелец групп освобождает их сам. `null` - слоя нет.
@@ -244,6 +250,10 @@ export const createBuildingViewer = (
 
   const reconcile = createFloorReconciler(root);
 
+  let elementId: string | null = null;
+  const highlight = createElementHighlight();
+  const drawElement = (): void => highlight.draw(entries, elementId, colors.accent);
+
   const applyStyle = (): void => {
     accentColor.set(colors.accent);
     const dimOthers = selectedKey !== null;
@@ -301,17 +311,19 @@ export const createBuildingViewer = (
   // Выбор мышью: луч по мешам этажей -> ключ этажа.
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  const rayHit = (clientX: number, clientY: number): THREE.Intersection | null => {
+  const rayHits = (clientX: number, clientY: number): THREE.Intersection[] => {
     const rect = dom.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0 || pickTargets.length === 0) return null;
+    if (rect.width === 0 || rect.height === 0 || pickTargets.length === 0) return [];
     ndc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     root.updateMatrixWorld(true);
     raycaster.setFromCamera(ndc, camera);
-    return raycaster.intersectObjects(pickTargets, false)[0] ?? null;
+    return raycaster.intersectObjects(pickTargets, false);
   };
+  const rayHit = (clientX: number, clientY: number): THREE.Intersection | null =>
+    rayHits(clientX, clientY)[0] ?? null;
   const pivotOrbit = attachPivotOrbit({
     camera,
     controls,
@@ -356,6 +368,10 @@ export const createBuildingViewer = (
     const start = down;
     down = null;
     if (start === null || start.moved) return;
+    if (options.onSelectElement) {
+      options.onSelectElement(elementAtHits(rayHits(event.clientX, event.clientY)));
+      return;
+    }
     const key = pickAt(event.clientX, event.clientY);
     if (key === null) {
       // Щелчок в пустоту снимает выбор этажа.
@@ -389,6 +405,7 @@ export const createBuildingViewer = (
   return {
     setPlan: (nextPlan, nextColors) => {
       if (disposed) return;
+      highlight.clear();
       entries = reconcile(nextPlan);
       pickTargets = entries.flatMap((entry) => [...entry.meshes.values()]);
       colors = nextColors;
@@ -411,6 +428,7 @@ export const createBuildingViewer = (
       groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
       attachCalc();
       applyOffsets();
+      drawElement();
       applyStyle();
       // Камера вписывается только при смене набора этажей: обновление данных вид не сбрасывает.
       if (next !== signature) {
@@ -422,7 +440,14 @@ export const createBuildingViewer = (
     },
     setColors: (nextColors) => {
       colors = nextColors;
+      drawElement();
       applyStyle();
+    },
+    setElement: (id) => {
+      if (disposed || id === elementId) return;
+      elementId = id;
+      drawElement();
+      requestRender();
     },
     setStyle: (nextSelected, nextHover) => {
       selectedKey = nextSelected;
@@ -473,6 +498,7 @@ export const createBuildingViewer = (
       dom.removeEventListener('pointerleave', onLeave);
       pivotOrbit.dispose();
       controls.dispose();
+      highlight.clear();
       entries = reconcile(null);
       pickTargets = [];
       plan = null;
