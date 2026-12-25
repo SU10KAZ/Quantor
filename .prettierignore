@@ -28,3 +28,6 @@ apps/api/app/services/calc/rules/data/legacy_catalog.json
 .claude/worktrees
 .quantor-run
 private
+# справочник ЭОМ и СС: файлы пишут скрипты (eom_rules.py approve, сборщик реестра)
+docs/eom-ss/documents.json
+docs/eom-ss/rules/*.json

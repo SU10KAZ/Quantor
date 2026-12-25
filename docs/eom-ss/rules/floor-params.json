@@ -1,0 +1,598 @@
+{
+ "generator": "cad_eom",
+ "params": [
+  {
+   "param": "panel_floor_bottom_mm",
+   "basis": "проект",
+   "card_ids": [
+    "eom.floor.panel_device_height",
+    "eom.floor.meter_height",
+    "eom.floor.panel_cabinet",
+    "eom.floor.corridor_protrusion"
+   ],
+   "finding": "расходится",
+   "comment": "1200 мм — из П (ИОС1.1, прим. 3). С 29.01.2024 аппараты управления — 700–1900, шкалы — 1000–1800 мм от пола (СП 256 п. 14.6); крышки счётчиков — 1300–1700 мм (ГОСТ 32395 п. 6.6.10). Предлагаю низ 500 мм."
+  },
+  {
+   "param": "panel_floor_h_mm",
+   "basis": "проект",
+   "card_ids": [
+    "eom.floor.panel_device_height",
+    "eom.floor.meter_height",
+    "eom.floor.panel_cabinet",
+    "eom.floor.panel_fire_suppression",
+    "eom.floor.panel_fire_suppression_highrise",
+    "eom.floor.corridor_protrusion"
+   ],
+   "finding": "расходится",
+   "comment": "1400 мм — из П. При низе 1200 верхние 700 мм для аппаратов управления непригодны; при низе 500 высота подходит."
+  },
+  {
+   "param": "panel_floor_d_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.floor.corridor_protrusion",
+    "eom.floor.panel_cabinet",
+    "eom.floor.panel_fire_suppression",
+    "eom.floor.panel_fire_suppression_highrise",
+    "eom.floor.panel_shaft"
+   ],
+   "finding": "расходится",
+   "comment": "Глубину задаёт изделие. Щит стоит на стене коридора и выступает на 160 мм; ниже 2 м это, как правило, не допускается (СП 1.13130 п. 4.3.7)."
+  },
+  {
+   "param": "panel_floor_width_by_apts",
+   "basis": "проект",
+   "card_ids": [
+    "eom.floor.apartments_per_panel",
+    "eom.floor.panel_cabinet",
+    "eom.floor.panel_fire_suppression",
+    "eom.floor.panel_fire_suppression_highrise"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Диапазон 2–6 квартир на щит есть в ГОСТ 32395; ширины — из ИОС1.1."
+  },
+  {
+   "param": "panel_floor_name",
+   "basis": "проект",
+   "card_ids": [
+    "eom.floor.panel_cabinet"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Обозначение проекта."
+  },
+  {
+   "param": "panel_shell_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.apt.panel_not_in_wet"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Габарит по выбранному изделию. ГОСТ 32395 даёт минимум аппаратов (eom.apt.panel_min_group_devices), не размер."
+  },
+  {
+   "param": "panel_shell_z_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.floor.panel_device_height",
+    "eom.apt.panel_not_in_wet"
+   ],
+   "finding": "совпадает",
+   "comment": "Щит занимает 1550–1850 мм: в пределах 700–1900 мм для аппаратов управления (СП 256 п. 14.6)."
+  },
+  {
+   "param": "panel_shell_max_from_door_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.apt.panel_not_in_wet"
+   ],
+   "finding": "расходится",
+   "comment": "Расстояния от двери норма не даёт, но в этих пределах запасное место может попасть в санузел: такие помещения надо исключить."
+  },
+  {
+   "param": "switch_z_mm",
+   "basis": "норма",
+   "card_ids": [
+    "eom.apt.switch_position"
+   ],
+   "finding": "совпадает",
+   "comment": "900 мм: в обязательных пределах 800–1700 (ПУЭ 6.6.31) и не выше рекомендованного 1 м (СП 256 п. 15.34)."
+  },
+  {
+   "param": "switch_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.apt.switch_position",
+    "eom.apt.socket_places"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Изделие."
+  },
+  {
+   "param": "feeder_cable",
+   "basis": "проект",
+   "card_ids": [
+    "eom.cable.min_section",
+    "eom.apt.input_phase",
+    "eom.apt.input_design_power"
+   ],
+   "finding": "совпадает",
+   "comment": "Сечение 6 мм² не меньше 2,5. Трёхфазный ввод — решение П; по ГОСТ 32395 он нужен при мощности больше 12 кВт или трёхфазных приёмниках."
+  },
+  {
+   "param": "lt_cable",
+   "basis": "заказчик",
+   "card_ids": [
+    "eom.cable.min_section",
+    "eom.apt.rcd_lighting",
+    "eom.net.fault_current_10in",
+    "eom.apt.two_part_lighting"
+   ],
+   "finding": "совпадает",
+   "comment": "1,5 мм² — минимум для освещения. На группе нужны УЗО 30 мА и, в домах выше 50 м, УЗДП."
+  },
+  {
+   "param": "light_temp_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.shell.terminal_blocks",
+    "eom.shell.luminaire_possibility"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Норма требует колодку и патрон, а не светильник такого габарита."
+  },
+  {
+   "param": "lt_storage_min_m2",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.shell.luminaire_possibility",
+    "eom.shell.storage_room"
+   ],
+   "finding": "расходится",
+   "comment": "Порога площади СП 256 п. 5.4.17 не знает: вывод освещения — во всех помещениях, кроме лоджий. В кладовых — требования П-IIа."
+  },
+  {
+   "param": "lt_unnamed_min_m2",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.shell.luminaire_possibility"
+   ],
+   "finding": "расходится",
+   "comment": "То же; порог годится только как эвристика распознавания с замечанием инженеру."
+  },
+  {
+   "param": "kup_z_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.pe.bath_supplementary",
+    "eom.apt.wet_zone_boxes"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Высота нормой не задана. Место — как можно ближе к вводу труб (ГОСТ Р 50571.7.701 п. 701.4.2) и вне зон 0–2 ванной (ПУЭ 7.1.47)."
+  },
+  {
+   "param": "kup_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.pe.bath_supplementary"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Изделие."
+  },
+  {
+   "param": "pe_cable",
+   "basis": "заказчик",
+   "card_ids": [
+    "eom.pe.conductor_section"
+   ],
+   "finding": "совпадает",
+   "comment": "6 мм² меди ≥ 4 мм² без механической защиты."
+  },
+  {
+   "param": "wet_room_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.pe.bath_supplementary",
+    "eom.shell.toilet_holder",
+    "eom.shell.bath_luminaire",
+    "eom.apt.panel_not_in_wet",
+    "eom.shell.luminaire_possibility"
+   ],
+   "finding": "расходится",
+   "comment": "Слова для чтения экспликации. Расходится применение: патрон в уборной и светильник в ванной по СП 256 п. 5.4.17 не ставятся."
+  },
+  {
+   "param": "storage_room_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.shell.storage_room",
+    "eom.shell.luminaire_possibility"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Слова для чтения экспликации. В кладовых розетки запрещены."
+  },
+  {
+   "param": "outdoor_room_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.shell.luminaire_possibility"
+   ],
+   "finding": "расходится",
+   "comment": "Исключать по норме можно только лоджии; балкон после Изменения N 6 не исключён."
+  },
+  {
+   "param": "reference_per_apt",
+   "basis": "практика",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Удельные количества другой ведомости — только проверка правдоподобия."
+  },
+  {
+   "param": "mop_light_step_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.light.corridor_illuminance",
+    "eom.light.em_uniformity"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Шаг светильников нормой не задан: нормируются люксы и равномерность. 6 м — запасное значение; брать из проекта или из расчёта."
+  },
+  {
+   "param": "mop_light_size_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Габарит корпуса задаёт изделие (проект, ведомость)."
+  },
+  {
+   "param": "exit_sign_z_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.light.sign_height"
+   ],
+   "finding": "совпадает",
+   "comment": "Само 2200 (центр) — не из нормы; низ 2125 мм укладывается в 2,0–3,0 м (СП 3.13130.2026, 9.3.6). Для проекта по редакции 2009 высота «Выход» не задана."
+  },
+  {
+   "param": "exit_sign_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.light.sign_size",
+    "eom.light.sign_height"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Норма задаёт высоту пиктограммы — расстояние распознавания, делённое на 200. 150 мм — высота корпуса, по ней пиктограмму не проверить."
+  },
+  {
+   "param": "mop_corridor_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.light.em_required",
+    "eom.light.corridor_illuminance",
+    "eom.light.exit_sign_places"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Слова для чтения экспликации; «вестибюль» не входит — вестибюли не получат светильников."
+  },
+  {
+   "param": "mop_stair_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.light.exit_sign_places",
+    "eom.light.vestibule_stair_illuminance",
+    "eom.light.em_required"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Слова для чтения экспликации; на лестницах генератор не ставит светильников, хотя норма требует."
+  },
+  {
+   "param": "mop_airlock_words",
+   "basis": "распознавание",
+   "card_ids": [
+    "eom.light.exit_sign_places",
+    "eom.light.vestibule_stair_illuminance",
+    "eom.light.em_required"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Слова для чтения экспликации; в тамбурах светильников нет."
+  },
+  {
+   "param": "eo_below_slab_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Отметка трассы за потолком нормой не задана. Зазоры до труб (eom.route.pipes_crossing, eom.route.pipes_parallel) не проверяются."
+  },
+  {
+   "param": "ss_tray_below_slab_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.trace.tray_clearance"
+   ],
+   "finding": "расходится",
+   "comment": "170 мм до центра лотка высотой 50: над лотком 145 мм против 150 по СП 134 п. 7.3.5. Нужно не меньше 175, предлагаю 180."
+  },
+  {
+   "param": "apt_feeder_below_slab_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Труба по плите; зазор нормой не задан."
+  },
+  {
+   "param": "apt_conduit_below_slab_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Нормой не задано."
+  },
+  {
+   "param": "apt_ss_tube_below_slab_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.apt.radio_hidden"
+   ],
+   "finding": "расходится",
+   "comment": "Труба идёт открыто под плитой, а линию проводного радио в квартире прокладывают скрыто (СП 133 п. 4.41)."
+  },
+  {
+   "param": "feeder_pipe",
+   "basis": "проект",
+   "card_ids": [
+    "eom.route.behind_ceiling_ng",
+    "eom.route.group_replaceable"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Труба ПВХ Ø40 — решение ИОС1.1; за потолком допустима при НГ/Г1."
+  },
+  {
+   "param": "feeder_pipe_od_mm",
+   "basis": "проект",
+   "card_ids": [
+    "eom.fix.corrugated_pipes",
+    "eom.mutual.power_data_bundle"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Диаметр — П; шаг крепления: гофра 800, гладкая 1600 мм."
+  },
+  {
+   "param": "conduit_p16",
+   "basis": "практика",
+   "card_ids": [
+    "eom.route.behind_ceiling_ng",
+    "eom.route.group_replaceable"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Норма не задаёт типоразмер; заполнение труб в источниках не найдено (1,15×Ø — приём)."
+  },
+  {
+   "param": "conduit_p16_od_mm",
+   "basis": "практика",
+   "card_ids": [
+    "eom.fix.corrugated_pipes"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Типоразмер изделия."
+  },
+  {
+   "param": "holders_per_m",
+   "basis": "практика",
+   "card_ids": [
+    "eom.fix.corrugated_pipes"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "СП 76 табл. 3 начинается с Ø20: гофра — шаг 500 мм (2 шт/м). 3 шт/м (~333 мм) для Ø16 чаще и норме не противоречит."
+  },
+  {
+   "param": "jbox_merge_mm",
+   "basis": "практика",
+   "card_ids": [
+    "eom.junction.accessible"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Числа и мест распаечных коробок норма не задаёт."
+  },
+  {
+   "param": "jbox_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.junction.accessible"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Нормой не задано."
+  },
+  {
+   "param": "cable_reserve",
+   "basis": "практика",
+   "card_ids": [
+    "eom.cable.reserve_percent"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "СП 76 п. 6.4.1.10 даёт 1–2 % на укладку кабельных линий; 7 % — сметный запас, основание — практика."
+  },
+  {
+   "param": "cable_termination_mm",
+   "basis": "практика",
+   "card_ids": [
+    "eom.junction.cable_slack",
+    "eom.junction.branch_length"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Норма требует запас, длину 1,5 м на конец не задаёт."
+  },
+  {
+   "param": "mep_default_envelope_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "eom.route.pipes_crossing"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Габарит механики. Зазоры ПУЭ 2.1.56 и 2.1.57 (50 и 100 мм) к нему не прибавлены."
+  },
+  {
+   "param": "ss_tray",
+   "basis": "проект",
+   "card_ids": [
+    "ss.trace.common_closed",
+    "ss.trace.exclusive",
+    "ss.entry.corridor_route"
+   ],
+   "finding": "расходится",
+   "comment": "Из П (ИОС5.1). П. 8.5.10 требует закрытых трасс, п. 8.7.5 за потолком рекомендует открытые лотки; предлагаю закрытый короб или трубы."
+  },
+  {
+   "param": "ss_tray_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.trace.tray_fill",
+    "ss.entry.corridor_route",
+    "eom.mutual.power_data_bundle",
+    "ss.trace.tray_clearance",
+    "ss.trace.tray_height"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Для трассы от отсека до квартир задан только короб шириной не меньше 50 мм (СП 134 п. 8.7.3). Заполнение не больше 50 % генератор не считает."
+  },
+  {
+   "param": "ss_sleeve_od_mm",
+   "basis": "проект",
+   "card_ids": [
+    "ss.entry.three_channels",
+    "ss.trace.embedded_fill"
+   ],
+   "finding": "расходится",
+   "comment": "ПД ИОС5.1: гильза Ø32; СП 134 п. 8.7.4 — три канала по 20 мм"
+  },
+  {
+   "param": "ss_sleeve_default_len_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.entry.three_channels"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Запасная длина, если толщина стены не измерена"
+  },
+  {
+   "param": "ss_tube",
+   "basis": "проект",
+   "card_ids": [
+    "ss.apt.radio_hidden"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Отдельную трубу на каждую систему источники не требуют; это решение ПД ИОС5.1"
+  },
+  {
+   "param": "ss_tube_od_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Для трубы внутри квартиры диаметр не задан; 25 мм по СП 134 п. 8.7.3 относится к участку от отсека до ввода."
+  },
+  {
+   "param": "ss_cables",
+   "basis": "проект",
+   "card_ids": [
+    "ss.cable.standard",
+    "ss.apt.data_point",
+    "ss.apt.radio_point",
+    "ss.compartment.size",
+    "ss.trace.coax_separate",
+    "ss.mop.emergency_phone",
+    "ss.intercom.functions"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Марки и нг(А)-HF нормой СП 134 не заданы. Кабелей телефона и ТВ нет; п. 8.4.7 считает отсек на четыре линии"
+  },
+  {
+   "param": "ss_riser_sleeves",
+   "basis": "норма",
+   "card_ids": [
+    "ss.riser.floor_sleeves",
+    "ss.riser.straight",
+    "ss.trace.embedded_fill"
+   ],
+   "finding": "совпадает",
+   "comment": "Не менее 5 шт (п. 8.6.7); при большем объёме кабелей число растёт по запасу 40 %"
+  },
+  {
+   "param": "ss_riser_sleeve_od_mm",
+   "basis": "норма",
+   "card_ids": [
+    "ss.riser.floor_sleeves",
+    "ss.trace.embedded_fill"
+   ],
+   "finding": "совпадает",
+   "comment": "Наружный 50 мм допущен для FTTB; внутренний не менее 40 мм проверить по материалу трубы"
+  },
+  {
+   "param": "speaker_z_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.alert.speaker_height",
+    "ss.alert.floor_speaker"
+   ],
+   "finding": "расходится",
+   "comment": "Низ корпуса 2275 мм; по аналогии с СП 3.13130.2026 нужен не ниже 2300. Предлагаю центр 2425."
+  },
+  {
+   "param": "ss_cabinet_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.compartment.size",
+    "eom.floor.corridor_protrusion",
+    "eom.floor.panel_fire_suppression",
+    "eom.floor.panel_fire_suppression_highrise"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Размер считают по линиям и квартирам (СП 134 п. 8.4.7); числа норма не даёт."
+  },
+  {
+   "param": "ss_cabinet_z_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.compartment.access",
+    "eom.floor.corridor_protrusion"
+   ],
+   "finding": "расходится",
+   "comment": "Высоты отсека норма не задаёт, но на стене эвакуационного коридора ниже 2 м выступать ничего не должно (СП 1.13130 п. 4.3.7)."
+  },
+  {
+   "param": "ss_cabinet_max_from_panel_mm",
+   "basis": "допущение",
+   "card_ids": [],
+   "finding": "норма не задаёт",
+   "comment": "Расстояние до электрощита не найдено"
+  },
+  {
+   "param": "ss_heights_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.apt.radio_socket_place",
+    "ss.intercom.height_mgn",
+    "ss.apt.doorbell",
+    "ss.apt.radio_point",
+    "ss.intercom.functions"
+   ],
+   "finding": "расходится",
+   "comment": "Радиорозетка — не далее 1 м от розетки 220 В. Высота 0,85–1,1 м по СП 59 обязательна для устройств, которыми пользуются инвалиды."
+  },
+  {
+   "param": "ss_intercom_from_jamb_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.intercom.height_mgn"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "От откоса норма не задаёт; СП 59: не менее 0,6 м от боковой стены для устройств МГН"
+  },
+  {
+   "param": "ss_device_size_mm",
+   "basis": "допущение",
+   "card_ids": [
+    "ss.alert.speaker_height"
+   ],
+   "finding": "норма не задаёт",
+   "comment": "Габариты по каталогу; высота корпуса громкоговорителя влияет на проверку 2300 мм"
+  }
+ ]
+}

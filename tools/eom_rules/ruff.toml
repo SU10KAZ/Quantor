@@ -1,0 +1,5 @@
+# Правила apps/api при любом каталоге запуска.
+extend = "../../apps/api/pyproject.toml"
+
+[lint]
+extend-select = ["ISC004"]
