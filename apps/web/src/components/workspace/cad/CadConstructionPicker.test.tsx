@@ -56,6 +56,27 @@ describe('CadConstructionPicker: выбор щелчком', () => {
     expect(onPick).toHaveBeenCalledWith('wall');
   });
 
+  it('касание: дрожание пальца - ещё щелчок, второй палец отменяет выбор', () => {
+    const { viewport, onPick } = mount();
+    const touch = (type: 'pointerDown' | 'pointerUp', x: number, y: number, pointerId = 1) => {
+      // jsdom не передаёт `isPrimary` из параметров события.
+      const event = new Event(type.toLowerCase(), { bubbles: true });
+      Object.assign(event, { pointerId, clientX: x, clientY: y, button: 0 });
+      Object.assign(event, { pointerType: 'touch', isPrimary: pointerId === 1 });
+      viewport.dispatchEvent(event);
+    };
+    touch('pointerDown', 300, 494);
+    touch('pointerUp', 306, 496);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith('wall');
+
+    onPick.mockClear();
+    touch('pointerDown', 300, 494);
+    touch('pointerDown', 400, 494, 2);
+    touch('pointerUp', 400, 494, 2);
+    touch('pointerUp', 300, 494);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   it('щелчок по пустому месту снимает выбор (id = null)', () => {
     const { viewport, onPick } = mount();
     press(viewport, 800, 800, 'pointerDown');

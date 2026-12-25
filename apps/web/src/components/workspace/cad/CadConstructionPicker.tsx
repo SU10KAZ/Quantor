@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, type FC } from 'react';
 
-import { HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
+import { HIT_TOLERANCE_PX, TOUCH_HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
 import { placeViewportPage, toNormalizedPoint } from '@/lib/viewer/coordinates';
 import type { ToolController } from '@/lib/viewer/tool-controller';
-import { DRAWING_MODES } from '@/lib/viewer/tool-machine';
+import { TOUCH_SLOP, isDirectPointer } from '@/lib/viewer/touch-gesture';
 
 import type { IWorkspaceCadConstructionPicker } from './types';
 
@@ -59,10 +59,15 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
       event.target instanceof Element ? event.target.closest(VIEWPORT) : null;
 
     const onPointerDown = (event: PointerEvent) => {
+      // Второй палец - это щипок: щелчка в этом жесте уже не будет.
+      if (event.pointerType === 'touch' && !event.isPrimary) {
+        down = null;
+        return;
+      }
       if (event.button !== 0 || viewportOf(event) === null) return;
       // Щелчок отдан обмеру: выбор и карточка конструкции остаются как были.
       const measure = latest.current.tools;
-      if (measure && DRAWING_MODES.includes(measure.getState().mode)) return;
+      if (measure?.isDrawing()) return;
       down = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     };
 
@@ -73,14 +78,16 @@ export const CadConstructionPicker: FC<ICadConstructionPickerProps> = ({
       if (start === null || start.pointerId !== event.pointerId || view === null) return;
       const current = latest.current;
       if (current.disabled) return;
-      if (!isClick(start, { x: event.clientX, y: event.clientY })) return;
+      const slop = isDirectPointer(event) ? TOUCH_SLOP : undefined;
+      if (!isClick(start, { x: event.clientX, y: event.clientY }, slop)) return;
       const bounds = view.getBoundingClientRect();
       const placement = placeViewportPage(current.page, camera.getState());
       const point = toNormalizedPoint(
         { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
         placement,
       );
-      const tolerance = placement.width > 0 ? HIT_TOLERANCE_PX / placement.width : 0;
+      const reach = isDirectPointer(event) ? TOUCH_HIT_TOLERANCE_PX : HIT_TOLERANCE_PX;
+      const tolerance = placement.width > 0 ? reach / placement.width : 0;
       current.onPick(current.index.hit(point, tolerance));
     };
 

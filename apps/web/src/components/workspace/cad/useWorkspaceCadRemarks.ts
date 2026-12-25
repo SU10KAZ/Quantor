@@ -10,6 +10,8 @@ import { IDLE_REMARK_BINDING, WORKSPACE_DRAFT_ID, workspaceMarks } from '@/lib/c
 import type { Camera, Viewport } from '@/lib/viewer/camera';
 import { useWorkspaceStore } from '@/store/workspace';
 
+import { useRightHidden } from '../useRightHidden';
+
 import type { IWorkspaceCadRemarks } from './types';
 
 const REMARKS_VISIBLE_KEY = 'quantor.cad.remarks-visible';
@@ -83,20 +85,20 @@ export const useWorkspaceCadRemarks = ({
     }
   }
 
-  const rightCollapsed = useWorkspaceStore((state) => state.rightCollapsed);
+  const rightHidden = useRightHidden();
   const applied = useRef<typeof focus>(null);
   useEffect(() => {
     if (focus === null || applied.current === focus) return;
     // Сначала раскрыть панель: область листа сузится, и середину надо считать уже по ней.
-    if (rightCollapsed) {
-      useWorkspaceStore.setState({ rightCollapsed: false });
+    if (rightHidden) {
+      useWorkspaceStore.getState().openRight();
       return;
     }
     applied.current = focus;
     onFocus?.();
     const state = cameraForBbox(focus.bbox, viewportSize());
     if (state) camera.set(state);
-  }, [focus, rightCollapsed, onFocus, viewportSize, camera]);
+  }, [focus, rightHidden, onFocus, viewportSize, camera]);
 
   const markDisabledReason =
     pageSize === null ? 'Отметка станет доступна, когда загрузится страница PDF.' : null;

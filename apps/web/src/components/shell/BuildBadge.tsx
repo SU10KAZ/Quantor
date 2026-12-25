@@ -1,4 +1,9 @@
+'use client';
+
+import { usePathname } from 'next/navigation';
+
 import { cx } from '@/components/ui';
+import { isWorkspacePath } from '@/lib/workspace-path';
 
 /**
  * Ярлычок выкаченной версии: короткий sha коммита, из которого собран портал.
@@ -25,6 +30,7 @@ interface IBuildBadgeProps {
 }
 
 export const BuildBadge = ({ placement }: IBuildBadgeProps) => {
+  const pathname = usePathname();
   const full = process.env.NEXT_PUBLIC_BUILD_VERSION?.trim() || 'dev';
   const short = shortBuildVersion(full);
   const title = full === 'dev' ? 'Локальная сборка' : `Выкачен коммит ${full}`;
@@ -41,6 +47,9 @@ export const BuildBadge = ({ placement }: IBuildBadgeProps) => {
       </p>
     );
   }
+
+  // Над чертежом плашка закрывала бы масштаб листа.
+  if (isWorkspacePath(pathname)) return null;
 
   return (
     <p

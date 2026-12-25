@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isUpdateActive,
   pipelineHasActive,
+  shortStateLabel,
   sheetProgress,
   sheetStaleHint,
   sheetSteps,
@@ -650,5 +651,18 @@ describe('устаревший лист словами', () => {
     );
     expect(hint).not.toMatch(/f80883e8ef80/);
     expect(sheetStaleHint(sheet())).toBeNull();
+  });
+});
+
+describe('shortStateLabel', () => {
+  it.each([
+    ['Не запущено: Конструкции', 'Не запущено'],
+    ['Нужно: одобрить вид', 'Одобрить'],
+    ['Нужно: принять трассы', 'Принять'],
+    ['На проверку: Конструкции', 'На проверку'],
+    ['CAD: DXF не выпущен', 'Нет DXF'],
+    ['Готово', 'Готово'],
+  ])('%s - %s', (label, short) => {
+    expect(shortStateLabel(label)).toBe(short);
   });
 });

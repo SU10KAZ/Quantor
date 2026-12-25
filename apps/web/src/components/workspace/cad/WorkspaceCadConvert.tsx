@@ -13,6 +13,7 @@ import {
   type SheetCalibrationState,
 } from '@/lib/cad/sheets';
 import { useFeatures } from '@/lib/queries';
+import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import type { IWorkspaceCadConvert } from './types';
@@ -42,6 +43,7 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert & { readonly canEdit?:
   currentJobId = null,
   canEdit = true,
 }) => {
+  const compact = useCompact();
   const manualEnabled = takeoffAccess(useFeatures()).enabled;
   const scaleToolActive = useWorkspaceStore((state) => state.tool === 'scale');
   const create = useCreateCadJob(projectId, revisionId);
@@ -148,7 +150,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert & { readonly canEdit?:
             Масштаб определит движок по размерам чертежа; если не подтвердится — откалибруйте
             вручную.
           </p>
-          {manualEnabled ? (
+          {manualEnabled && compact ? (
+            <span className="text-xs text-muted">Калибровка — на экране от 1024 px.</span>
+          ) : manualEnabled ? (
             scaleToolActive ? (
               <span role="status" className="text-xs text-muted">
                 Щёлкните две точки на листе с известным расстоянием

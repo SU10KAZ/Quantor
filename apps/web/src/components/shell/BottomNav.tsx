@@ -10,6 +10,7 @@ import { IconProjects, IconQueue, IconSettings } from '@/components/ui/icons';
 import { QUEUE_ACCESS_PERMISSION } from '@/lib/jobs/permissions';
 import { useFeatures } from '@/lib/queries';
 import { useHasPermission } from '@/lib/session';
+import { isWorkspacePath } from '@/lib/workspace-path';
 
 /**
  * Навигация на телефоне.
@@ -40,6 +41,9 @@ export const BottomNav = () => {
   const pathname = usePathname();
   const features = useFeatures();
   const canSeeQueue = useHasPermission(QUEUE_ACCESS_PERMISSION);
+
+  // У рабочей области внизу свои кнопки, а высота нужна чертежу; выход - «К проекту» в её шапке.
+  if (isWorkspacePath(pathname)) return null;
 
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
   // Очередь — перед настройками.

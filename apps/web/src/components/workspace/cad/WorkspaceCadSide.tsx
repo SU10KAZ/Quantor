@@ -47,8 +47,10 @@ export interface IWorkspaceCadSideEdit {
   readonly editing: boolean;
   /** На листе есть что править, и роль это может. */
   readonly available: boolean;
-  /** Роль без права на правку: зоны и трассы видны в проверке. */
+  /** Роль без права на правку: действий проверки и одобрения у неё нет. */
   readonly reader: boolean;
+  /** Править здесь нельзя - нет права или узкий экран: зоны и трассы видны в проверке без правки. */
+  readonly viewing: boolean;
   /** Режим сейчас не сменить: причина написана у переключателя над чертежом. */
   readonly blocked: boolean;
   /** Конструкция, у которой нажали «Править»: форма параметров открыта сразу. */
@@ -69,6 +71,7 @@ const REVIEW_ONLY: IWorkspaceCadSideEdit = {
   editing: false,
   available: false,
   reader: false,
+  viewing: false,
   blocked: false,
   formFor: null,
   session: 0,
@@ -193,14 +196,14 @@ export const WorkspaceCadSide: FC<
     job: true,
     layers: shownView !== null,
     // У листа КР зон нет: читателю раздел был бы пустым.
-    zones: zones !== null && (edit.available || (edit.reader && !monolith)),
+    zones: zones !== null && (edit.available || (edit.viewing && !monolith)),
     constructions: shownView !== null && constructions !== null,
     roof: shownView !== null && roof !== null,
-    mep: shownView?.mep != null && (edit.available || edit.reader),
+    mep: shownView?.mep != null && (edit.available || edit.viewing),
     remarks: shownView !== null && !monolith?.review,
   };
   const idsOf = (mode: 'review' | 'edit') =>
-    sideTabOrder(mode, monolith !== null, edit.reader).filter((id) => present[id]);
+    sideTabOrder(mode, monolith !== null, edit.viewing).filter((id) => present[id]);
   const shownIds = idsOf(editing ? 'edit' : 'review');
   const needsReview = present.review && maskSheet?.mask_status !== 'approved';
   const reviewDefault = present.sections
@@ -218,7 +221,7 @@ export const WorkspaceCadSide: FC<
         : reviewDefault;
 
   // Авторазметка - запись: роли без права на правку её не предлагаем.
-  const autoZones = edit.reader ? null : (zones?.autoZones ?? null);
+  const autoZones = edit.viewing ? null : (zones?.autoZones ?? null);
   const zonesTab: ICadSideTab | null = zones
     ? {
         id: 'zones',
@@ -235,11 +238,11 @@ export const WorkspaceCadSide: FC<
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
                 recreate={autoZones}
-                canEdit={!edit.reader}
+                canEdit={!edit.viewing}
               />
             )}
-            {!edit.reader && <ZoneContourTools zones={zones} />}
-            <CadZonesPanel key={session} {...zones} autoZones={autoZones} canEdit={!edit.reader} />
+            {!edit.viewing && <ZoneContourTools zones={zones} />}
+            <CadZonesPanel key={session} {...zones} autoZones={autoZones} canEdit={!edit.viewing} />
           </div>
         ),
       }
@@ -327,7 +330,7 @@ export const WorkspaceCadSide: FC<
       content: (
         <CadMepPanel
           {...shownView.mep}
-          canEdit={!edit.reader}
+          canEdit={!edit.viewing}
           // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
           risers={<CadRisersPanel key={session} parent={shownView.mep.parent} />}
         />

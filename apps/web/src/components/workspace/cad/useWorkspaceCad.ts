@@ -42,7 +42,11 @@ import type { Camera, Viewport } from '@/lib/viewer/camera';
 import { maskElementBounds } from '@/lib/cad/mask-pick';
 import { revealBox } from '@/lib/viewer/reframe';
 import type { LayerPainter } from '@/lib/viewer/viewport-layer';
+import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
+
+import { useRevealBesidePane } from '../useRevealBesidePane';
+import { useRightHidden } from '../useRightHidden';
 
 import { runUnguarded, type GuardDrafts } from './cad-drafts';
 import type { ICadFloor3dLink } from './floor3d/CadFloor3dView';
@@ -210,8 +214,10 @@ export const useWorkspaceCad = ({
   }, [theme]);
 
   const setLeftTab = useWorkspaceStore((state) => state.setLeftTab);
-  const rightCollapsed = useWorkspaceStore((state) => state.rightCollapsed);
-  const calibrating = useWorkspaceStore((state) => state.tool === 'scale');
+  const rightHidden = useRightHidden();
+  const compact = useCompact();
+  // На узком экране точек калибровки не ставят: оставшийся с широкого инструмент ничего не держит.
+  const calibrating = useWorkspaceStore((state) => state.tool === 'scale') && !compact;
   const [sliderOpacity, setSliderOpacity] = useStoredNumber(PDF_OPACITY_KEY, DEFAULT_PDF_OPACITY);
   const [view3d, setView3d] = useStoredBoolean(FLOOR3D_MODE_KEY, false);
   // «Рядом»: 3D включено, план остаётся на экране. Без 3D признак ничего не значит.
@@ -1023,11 +1029,25 @@ export const useWorkspaceCad = ({
     hiddenConstructionIds,
     hiddenLayerNames: visibility.hiddenLayerNames,
     routeJobId: shownRoute?.job_id ?? null,
-    panelCardId: rightCollapsed ? null : (constructionsState.card?.construction.id ?? null),
+    panelCardId: rightHidden ? null : (constructionsState.card?.construction.id ?? null),
   };
   const floor3d =
     bar !== null && view3d && !mask3d && !sectionSheet && params !== null ? { params, link } : null;
   const maskState = enabled ? monolithState.side : null;
+  const shownMask = maskState?.review?.draft ? null : maskState?.focusId || null;
+  useRevealBesidePane({
+    // Отмечают участок: панель возвращается с формой, и план от рамки не уезжает.
+    id: remarks.remarks?.draft
+      ? null
+      : (shownMask ?? constructionsState.card?.construction.id ?? null),
+    boundsOf: (id) =>
+      shownMask !== null && maskState?.masks
+        ? maskElementBounds(maskState.masks, id)
+        : constructionsState.boundsOf(id),
+    camera,
+    page,
+    viewportSize,
+  });
   const maskPicker = useMaskPick({
     state: maskState,
     painted:

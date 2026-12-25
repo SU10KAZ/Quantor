@@ -85,7 +85,9 @@ import {
   IconZoomOut,
 } from '@/components/ui/icons';
 import { ToolButton, ToolDivider, ToolField } from '@/components/workspace/Toolbar';
+import { CaptureHint, CompactBar, CompactHeader } from '@/components/workspace/CompactChrome';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
+import { useCaptureOnPlan } from '@/components/workspace/useCaptureOnPlan';
 import { useHasPermission } from '@/lib/session';
 import { env } from '@/lib/env';
 import { cadEnabled } from '@/lib/cad/access';
@@ -95,6 +97,7 @@ import { formatCadScale, formatScaleFromMmPerPt, NO_VALUE } from '@/lib/cad/view
 import { approvedPages, isViewApproved, readyDxfPages } from '@/lib/cad/sheet-results';
 import { parseWorkspaceJob, sheetPosition } from '@/lib/cad/workspace-url';
 import { errorMessage } from '@/lib/errors';
+import { useCompact } from '@/lib/use-compact';
 import { GEOMETRY_ISSUE_LABELS, geometryIssueOf } from '@/lib/geometry-issues';
 import { REGIONS_FORMS, blockType, countOf, revisionTitle } from '@/lib/format';
 import {
@@ -186,9 +189,15 @@ const WorkspacePage = ({ params }: IPageProps) => {
   // Режим (Листы | CAD) не зависит от левой вкладки: в CAD доступны те же вкладки, что в «Листах».
   const mode = resolveMode(storedMode, cadOn);
   // Без права на запись инструментов обмера нет; строки, измерения и их свойства видны.
-  const canMeasure = useHasPermission(TAKEOFF_EDIT_PERMISSION);
-  const canCalibrate = useHasPermission(SCALE_CALIBRATE_PERMISSION);
-  const activeTool = tool === 'scale' && (!takeoff.enabled || !canCalibrate) ? 'pointer' : tool;
+  // Обмер и калибровка требуют точного указателя и клавиатуры: на узком экране только чтение (ADR-0069).
+  const compact = useCompact();
+  const canMeasure = useHasPermission(TAKEOFF_EDIT_PERMISSION) && !compact;
+  const canCalibrate = useHasPermission(SCALE_CALIBRATE_PERMISSION) && !compact;
+  const compactPane = useWorkspaceStore((state) => state.compactPane);
+  const setCompactPane = useWorkspaceStore((state) => state.setCompactPane);
+  // На узком экране инструментов нет: лист двигают пальцем, касание выбирает.
+  const activeTool =
+    compact || (tool === 'scale' && (!takeoff.enabled || !canCalibrate)) ? 'pointer' : tool;
 
   const camera = useMemo(() => new Camera(), []);
   useEffect(() => () => camera.dispose(), [camera]);
@@ -697,14 +706,16 @@ const WorkspacePage = ({ params }: IPageProps) => {
       ),
     onOpenRemarks: () => {
       cadMode.setState((current) => openTab(current, 'remarks', 'review'));
-      const panels = useWorkspaceStore.getState();
-      if (panels.rightCollapsed) panels.toggleRight();
+      useWorkspaceStore.getState().openRight();
     },
   });
 
   // Кнопка «Разметить автоматически» в разделе «Зоны» - из того же конвейера, второго хука нет.
   const sideZones = cad.side.zones ?? null;
   const mask = cad.side.monolith;
+  const remarks = cad.side.view?.remarks;
+  const marking = mode === 'cad' && !control && (!!remarks?.marking || !!mask?.review?.drawing);
+  useCaptureOnPlan(marking, !!remarks?.draft || !!mask?.review?.draft);
   const { sheet: pipelineSheet, startAutoZones, startingZones, zonesError } = pipeline;
   const autoZones = useMemo(
     () => autoZonesOf({ sheet: pipelineSheet, startAutoZones, startingZones, zonesError }),
@@ -729,7 +740,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
   // Черновик обмера виден, пока план не закрыт 3D: только тогда Esc относится сначала к нему.
   const planCovered =
     mode === 'cad' && !cad.beside && !!(cad.mask3d || cad.floor3d || cad.floor3dPending);
-  useMeasureDraftEscape(tools, !control && activeTab === 'takeoff' && !planCovered);
+  // Esc в открытом поверх чертежа списке листов закрывает список, а не отменяет черновик под ним.
+  const listOpen = compact && compactPane === 'left';
+  useMeasureDraftEscape(tools, !control && activeTab === 'takeoff' && !planCovered && !listOpen);
 
   const failure = renderError ?? errorCode ?? null;
 
@@ -773,260 +786,277 @@ const WorkspacePage = ({ params }: IPageProps) => {
         }
       : { text: null, source: null, zoomPercent };
 
+  const documentTitle = openedDocument.data?.display_name ?? revision.data?.source_filename ?? '…';
+  const sheetCaption = sheet ? `Лист ${sheet.page_label ?? sheet.page_index + 1}` : '…';
+  const modeSwitch = cadOn ? (
+    <WorkspaceModeSwitch mode={mode} onChange={(next) => guardDrafts(() => setMode(next))} />
+  ) : null;
+  const pipelineBadge = (
+    <WorkspacePipelineBadge
+      pipeline={pipeline}
+      cadOn={cadOn}
+      convert={cad.side.convert}
+      openablePanels={openablePanels(cad)}
+      onOpenPanel={editControls.openPanel}
+      canEdit={cadMode.canEdit}
+      monolith={cad.side.monolith?.sheet ?? null}
+    />
+  );
+
   return (
     <>
-      <div className="flex flex-1 flex-col items-center justify-center gap-[var(--s-5)] px-[var(--s-7)] text-center lg:hidden">
-        <h1 className="text-lg font-medium">Нужен экран шире</h1>
-        <p className="max-w-[42ch] text-sm text-muted">
-          Рабочая область с чертежом рассчитана на десктоп от 1024 px. Список проектов и карточка
-          проекта работают и на узком экране.
-        </p>
-        <Link
-          href={`/projects/${projectId}`}
-          className="text-sm text-accent underline underline-offset-4"
-        >
-          Вернуться к проекту
-        </Link>
-      </div>
-
-      <div className="hidden min-h-0 flex-1 lg:flex lg:flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <WorkspaceShell
           tabs={
-            <>
-              <div className="flex min-w-0 items-center gap-[var(--s-3)] border-r border-border px-[var(--s-5)] text-xs text-muted">
-                <Link href="/projects" className="transition-colors hover:text-text">
-                  Проекты
-                </Link>
-                <span aria-hidden="true" className="opacity-60">
-                  /
-                </span>
-                <Link
-                  href={`/projects/${projectId}`}
-                  className="max-w-[180px] truncate text-text transition-colors hover:text-accent"
-                >
-                  {project.data?.name ?? '…'}
-                </Link>
-                <span aria-hidden="true" className="opacity-60">
-                  /
-                </span>
-                <span
-                  className="max-w-[240px] truncate text-text"
-                  title={
-                    revision.data
-                      ? `${openedDocument.data?.display_name ?? revision.data.source_filename} · ревизия ${revisionTitle(revision.data)}`
-                      : undefined
-                  }
-                >
-                  {openedDocument.data?.display_name ?? revision.data?.source_filename ?? '…'}
-                </span>
-                {revision.data && (
-                  <span className="flex-none text-muted">
-                    ревизия {revisionTitle(revision.data)}
+            compact ? (
+              <CompactHeader
+                projectId={projectId}
+                title={
+                  sheetTabs.find((tab) => tab.position === activePosition)?.floorTitle ||
+                  sheetCaption
+                }
+                documentTitle={documentTitle}
+              >
+                {modeSwitch}
+                {pipelineBadge}
+              </CompactHeader>
+            ) : (
+              <>
+                <div className="flex min-w-0 items-center gap-[var(--s-3)] border-r border-border px-[var(--s-5)] text-xs text-muted">
+                  <Link href="/projects" className="transition-colors hover:text-text">
+                    Проекты
+                  </Link>
+                  <span aria-hidden="true" className="opacity-60">
+                    /
                   </span>
-                )}
-              </div>
-
-              <SheetTabs
-                tabs={sheetTabs}
-                active={activePosition}
-                onActivate={activateTab}
-                onClose={closeTab}
-              />
-
-              {/* CAD без флага `cad.export` не показывается вовсе (ADR-0036). */}
-              {cadOn && (
-                <div className="flex shrink-0 items-center px-[var(--s-4)]">
-                  <WorkspaceModeSwitch
-                    mode={mode}
-                    onChange={(next) => guardDrafts(() => setMode(next))}
-                  />
+                  <Link
+                    href={`/projects/${projectId}`}
+                    className="max-w-[180px] truncate text-text transition-colors hover:text-accent"
+                  >
+                    {project.data?.name ?? '…'}
+                  </Link>
+                  <span aria-hidden="true" className="opacity-60">
+                    /
+                  </span>
+                  <span
+                    className="max-w-[240px] truncate text-text"
+                    title={
+                      revision.data
+                        ? `${openedDocument.data?.display_name ?? revision.data.source_filename} · ревизия ${revisionTitle(revision.data)}`
+                        : undefined
+                    }
+                  >
+                    {openedDocument.data?.display_name ?? revision.data?.source_filename ?? '…'}
+                  </span>
+                  {revision.data && (
+                    <span className="flex-none text-muted">
+                      ревизия {revisionTitle(revision.data)}
+                    </span>
+                  )}
                 </div>
-              )}
 
-              <div className="flex items-center px-[var(--s-5)]">
-                <WorkspacePipelineBadge
-                  pipeline={pipeline}
-                  cadOn={cadOn}
-                  convert={cad.side.convert}
-                  openablePanels={openablePanels(cad)}
-                  onOpenPanel={editControls.openPanel}
-                  canEdit={cadMode.allowed}
-                  monolith={cad.side.monolith?.sheet ?? null}
+                <SheetTabs
+                  tabs={sheetTabs}
+                  active={activePosition}
+                  onActivate={activateTab}
+                  onClose={closeTab}
                 />
-              </div>
-            </>
+
+                {/* CAD без флага `cad.export` не показывается вовсе (ADR-0036). */}
+                {modeSwitch && (
+                  <div className="flex shrink-0 items-center px-[var(--s-4)]">{modeSwitch}</div>
+                )}
+                <div className="flex items-center px-[var(--s-5)]">{pipelineBadge}</div>
+              </>
+            )
           }
           toolbar={
-            <>
-              <ToolButton
-                label="Выбор"
-                hint="V — выбрать измерение на чертеже"
-                active={activeTool === 'pointer' && toolMode === 'select'}
-                onClick={activatePointerTool}
-              >
-                <IconCursor width={16} height={16} />
-              </ToolButton>
-              <ToolButton
-                label="Панорама"
-                hint="H; пробел или средняя кнопка с перетаскиванием; Shift и Alt с колесом"
-                active={activeTool === 'pan'}
-                onClick={() => setTool('pan')}
-              >
-                <IconHand width={16} height={16} />
-              </ToolButton>
-
-              <ToolDivider />
-
-              {mode === 'sheets' && cad.openMask3d && (
-                <ToolButton
-                  wide
-                  label="3D листа"
-                  hint="Открыть маски КР в 3D"
-                  onClick={cad.openMask3d}
-                >
-                  3D листа
-                </ToolButton>
-              )}
-              <ToolButton
-                label="Предыдущий лист"
-                disabled={pageIndex === 0}
-                onClick={() => goToPage(pageIndex - 1, sheetChangeReset())}
-              >
-                <IconChevronLeft width={16} height={16} />
-              </ToolButton>
-              <ToolField
-                label="Номер листа"
-                value={pages.length > 0 ? pageIndex + 1 : '—'}
-                suffix={`/ ${pages.length || '—'}`}
+            compact ? (
+              <CompactBar
+                position={activePosition}
+                total={pages.length}
+                pane={compactPane}
+                onPane={setCompactPane}
+                rightLabel={mode === 'cad' ? 'Проверка' : 'Свойства'}
+                onPrevious={() => goToPage(pageIndex - 1, sheetChangeReset())}
+                onNext={() => goToPage(pageIndex + 1, sheetChangeReset())}
+                onFit={() => viewportSheet && camera.fitPage(viewportSheet, viewportSize())}
+                onOpen3d={mode === 'sheets' ? (cad.openMask3d ?? null) : null}
               />
-              <ToolButton
-                label="Следующий лист"
-                disabled={pageIndex >= pages.length - 1}
-                onClick={() => goToPage(pageIndex + 1, sheetChangeReset())}
-              >
-                <IconChevronRight width={16} height={16} />
-              </ToolButton>
-
-              <ToolDivider />
-
-              <ToolButton label="Уменьшить" onClick={() => camera.zoomOut(viewportSize())}>
-                <IconZoomOut width={16} height={16} />
-              </ToolButton>
-              <ToolField label="Масштаб вида" value={`${zoomPercent} %`} />
-              <ToolButton label="Увеличить" onClick={() => camera.zoomIn(viewportSize())}>
-                <IconZoomIn width={16} height={16} />
-              </ToolButton>
-              <ToolButton
-                label="По ширине"
-                wide
-                onClick={() => viewportSheet && camera.fitWidth(viewportSheet, viewportSize())}
-              >
-                По ширине
-              </ToolButton>
-              <ToolButton
-                label="Целиком"
-                wide
-                onClick={() => viewportSheet && camera.fitPage(viewportSheet, viewportSize())}
-              >
-                Целиком
-              </ToolButton>
-
-              <ToolDivider />
-
-              <ToolButton
-                label={overlayVisible ? 'Скрыть распознанные блоки' : 'Показать распознанные блоки'}
-                wide
-                active={overlayVisible}
-                onClick={toggleOverlay}
-              >
-                <IconLayers width={16} height={16} />
-                Распознавание
-              </ToolButton>
-              {canCalibrate && (
+            ) : (
+              <>
                 <ToolButton
-                  label="Масштаб"
-                  hint={takeoff.hint ?? 'два щелчка по известному размеру; Esc — отмена'}
-                  wide
-                  active={activeTool === 'scale'}
-                  disabled={!sheetId || !takeoff.enabled}
-                  onClick={() => {
-                    scaleDraft.cancel();
-                    setScaleError(null);
-                    setTool(activeTool === 'scale' ? 'pointer' : 'scale');
-                  }}
+                  label="Выбор"
+                  hint="V — выбрать измерение на чертеже"
+                  active={activeTool === 'pointer' && toolMode === 'select'}
+                  onClick={activatePointerTool}
                 >
-                  Масштаб
+                  <IconCursor width={16} height={16} />
                 </ToolButton>
-              )}
-              {canMeasure && <ToolDivider />}
-
-              {(canMeasure
-                ? ([
-                    ['count', 'Счёт', 'метки по одной'],
-                    ['line', 'Линия', 'два щелчка'],
-                    ['polyline', 'Ломаная', 'Enter — завершить'],
-                    ['polygon', 'Площадь', 'Enter — завершить'],
-                  ] as const)
-                : []
-              ).map(([mode, label, hint]) => (
                 <ToolButton
-                  key={mode}
-                  label={label}
-                  // Когда подходящей строки нет, подсказка обещает её, а не требует.
-                  hint={
-                    takeoff.hint ??
-                    (activeItem?.geometry_type === mode
-                      ? hint
-                      : `${hint}; строка «${label}» заведётся сама`)
+                  label="Панорама"
+                  hint="H; пробел или средняя кнопка с перетаскиванием; Shift и Alt с колесом"
+                  active={activeTool === 'pan'}
+                  onClick={() => setTool('pan')}
+                >
+                  <IconHand width={16} height={16} />
+                </ToolButton>
+
+                <ToolDivider />
+
+                {mode === 'sheets' && cad.openMask3d && (
+                  <ToolButton
+                    wide
+                    label="3D листа"
+                    hint="Открыть маски КР в 3D"
+                    onClick={cad.openMask3d}
+                  >
+                    3D листа
+                  </ToolButton>
+                )}
+                <ToolButton
+                  label="Предыдущий лист"
+                  disabled={pageIndex === 0}
+                  onClick={() => goToPage(pageIndex - 1, sheetChangeReset())}
+                >
+                  <IconChevronLeft width={16} height={16} />
+                </ToolButton>
+                <ToolField
+                  label="Номер листа"
+                  value={pages.length > 0 ? pageIndex + 1 : '—'}
+                  suffix={`/ ${pages.length || '—'}`}
+                />
+                <ToolButton
+                  label="Следующий лист"
+                  disabled={pageIndex >= pages.length - 1}
+                  onClick={() => goToPage(pageIndex + 1, sheetChangeReset())}
+                >
+                  <IconChevronRight width={16} height={16} />
+                </ToolButton>
+
+                <ToolDivider />
+
+                <ToolButton label="Уменьшить" onClick={() => camera.zoomOut(viewportSize())}>
+                  <IconZoomOut width={16} height={16} />
+                </ToolButton>
+                <ToolField label="Масштаб вида" value={`${zoomPercent} %`} />
+                <ToolButton label="Увеличить" onClick={() => camera.zoomIn(viewportSize())}>
+                  <IconZoomIn width={16} height={16} />
+                </ToolButton>
+                <ToolButton
+                  label="По ширине"
+                  wide
+                  onClick={() => viewportSheet && camera.fitWidth(viewportSheet, viewportSize())}
+                >
+                  По ширине
+                </ToolButton>
+                <ToolButton
+                  label="Целиком"
+                  wide
+                  onClick={() => viewportSheet && camera.fitPage(viewportSheet, viewportSize())}
+                >
+                  Целиком
+                </ToolButton>
+
+                <ToolDivider />
+
+                <ToolButton
+                  label={
+                    overlayVisible ? 'Скрыть распознанные блоки' : 'Показать распознанные блоки'
                   }
                   wide
-                  active={toolMode === mode}
-                  // Пока строка заводится, вторая кнопка завела бы вторую строку.
-                  disabled={!sheetId || !takeoff.enabled || createItem.isPending}
-                  onClick={() => {
-                    setTakeoffError(null);
-                    // Рисование идёт только при открытой вкладке обмеров: с вкладки «Листы»
-                    // заводилась пустая строка, а щелчки по чертежу ничего не рисовали.
-                    setLeftTab('takeoff');
-
-                    // Инструмент рисует только в строку своего типа: площадь в строке
-                    // «Двери» нечем измерить — там считают штуки (ADR-0019). Раньше
-                    // несовпадение было отказом с объяснением, и на каждую строку
-                    // приходился круг через левую панель. Теперь строка заводится сама,
-                    // а имя ей портал придумывает и человек переименовывает на месте.
-                    if (activeItem?.geometry_type === mode) {
-                      const next: ToolMode = toolMode === mode ? 'select' : mode;
-                      setToolMode(next);
-                      tools.send({ type: 'setMode', mode: next });
-                      return;
-                    }
-
-                    createItem.mutate(
-                      { geometryType: mode },
-                      {
-                        onSuccess: (created) => {
-                          setActiveItemId(created.id);
-                          setToolMode(mode);
-                          tools.send({ type: 'setMode', mode });
-                        },
-                        onError: (error) => setTakeoffError(describeTakeoffError(error)),
-                      },
-                    );
-                  }}
+                  active={overlayVisible}
+                  onClick={toggleOverlay}
                 >
-                  {label}
+                  <IconLayers width={16} height={16} />
+                  Распознавание
                 </ToolButton>
-              ))}
+                {canCalibrate && (
+                  <ToolButton
+                    label="Масштаб"
+                    hint={takeoff.hint ?? 'два щелчка по известному размеру; Esc — отмена'}
+                    wide
+                    active={activeTool === 'scale'}
+                    disabled={!sheetId || !takeoff.enabled}
+                    onClick={() => {
+                      scaleDraft.cancel();
+                      setScaleError(null);
+                      setTool(activeTool === 'scale' ? 'pointer' : 'scale');
+                    }}
+                  >
+                    Масштаб
+                  </ToolButton>
+                )}
+                {canMeasure && <ToolDivider />}
 
-              <span className="flex-1" />
+                {(canMeasure
+                  ? ([
+                      ['count', 'Счёт', 'метки по одной'],
+                      ['line', 'Линия', 'два щелчка'],
+                      ['polyline', 'Ломаная', 'Enter — завершить'],
+                      ['polygon', 'Площадь', 'Enter — завершить'],
+                    ] as const)
+                  : []
+                ).map(([mode, label, hint]) => (
+                  <ToolButton
+                    key={mode}
+                    label={label}
+                    // Когда подходящей строки нет, подсказка обещает её, а не требует.
+                    hint={
+                      takeoff.hint ??
+                      (activeItem?.geometry_type === mode
+                        ? hint
+                        : `${hint}; строка «${label}» заведётся сама`)
+                    }
+                    wide
+                    active={toolMode === mode}
+                    // Пока строка заводится, вторая кнопка завела бы вторую строку.
+                    disabled={!sheetId || !takeoff.enabled || createItem.isPending}
+                    onClick={() => {
+                      setTakeoffError(null);
+                      // Рисование идёт только при открытой вкладке обмеров: с вкладки «Листы»
+                      // заводилась пустая строка, а щелчки по чертежу ничего не рисовали.
+                      setLeftTab('takeoff');
 
-              <ToolButton
-                label="Сбросить вид"
-                onClick={() => viewportSheet && camera.reset(viewportSheet, viewportSize())}
-              >
-                <IconReset width={16} height={16} />
-              </ToolButton>
-            </>
+                      // Инструмент рисует только в строку своего типа: площадь в строке
+                      // «Двери» нечем измерить — там считают штуки (ADR-0019). Раньше
+                      // несовпадение было отказом с объяснением, и на каждую строку
+                      // приходился круг через левую панель. Теперь строка заводится сама,
+                      // а имя ей портал придумывает и человек переименовывает на месте.
+                      if (activeItem?.geometry_type === mode) {
+                        const next: ToolMode = toolMode === mode ? 'select' : mode;
+                        setToolMode(next);
+                        tools.send({ type: 'setMode', mode: next });
+                        return;
+                      }
+
+                      createItem.mutate(
+                        { geometryType: mode },
+                        {
+                          onSuccess: (created) => {
+                            setActiveItemId(created.id);
+                            setToolMode(mode);
+                            tools.send({ type: 'setMode', mode });
+                          },
+                          onError: (error) => setTakeoffError(describeTakeoffError(error)),
+                        },
+                      );
+                    }}
+                  >
+                    {label}
+                  </ToolButton>
+                ))}
+
+                <span className="flex-1" />
+
+                <ToolButton
+                  label="Сбросить вид"
+                  onClick={() => viewportSheet && camera.reset(viewportSheet, viewportSize())}
+                >
+                  <IconReset width={16} height={16} />
+                </ToolButton>
+              </>
+            )
           }
           leftTitle={project.data?.name ?? '…'}
           left={
@@ -1079,7 +1109,11 @@ const WorkspacePage = ({ params }: IPageProps) => {
                       };
                     })}
                     activeIndex={pageIndex}
-                    onSelect={(index, newTab) => goToPage(index, sheetChangeReset(), newTab)}
+                    onSelect={(index, newTab) => {
+                      goToPage(index, sheetChangeReset(), newTab);
+                      // Список лежит поверх чертежа: выбранный лист иначе не увидеть.
+                      setCompactPane(null);
+                    }}
                   />
                 )}
 
@@ -1106,6 +1140,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
                     canEdit={canMeasure}
                     pending={createItem.isPending}
                     onSelect={(id) => {
+                      // Начатая фигура ждёт широкого экрана и своей строки: другая строка её стёрла бы.
+                      if (tools.holdsDraft()) return;
                       setActiveItemId(id);
                       // Смена строки сбрасывает инструмент: тип новой может не совпасть.
                       setToolMode('select');
@@ -1151,24 +1187,29 @@ const WorkspacePage = ({ params }: IPageProps) => {
               projectId={projectId}
               onRetry={() => void content.refetch()}
               top={
-                control?.top ??
-                (mode === 'cad' && cad.bar ? (
-                  <WorkspaceCadBar
-                    {...cad.bar}
-                    approval={approval && { ...approval, canApprove: cadMode.allowed }}
-                    editMode={editControls.toggle}
-                    approved={isViewApproved(
-                      pipeline.sheet,
-                      cad.bar.diagnostics?.job_id ?? null,
-                      cad.bar.view,
-                    )}
-                  />
-                ) : // У листа без вида CAD строки над чертежом нет, а зоны на нём править можно.
-                editControls.toggle ? (
-                  <div className="relative flex-none border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-3)]">
-                    <EditModeToggle {...editControls.toggle} />
-                  </div>
-                ) : null)
+                // Под чертежом открыта панель: на телефоне строка над ним оставила бы ему полоску.
+                <div
+                  className={cx('contents', compact && compactPane === 'right' && 'max-sm:hidden')}
+                >
+                  {control?.top ??
+                    (mode === 'cad' && cad.bar ? (
+                      <WorkspaceCadBar
+                        {...cad.bar}
+                        approval={approval && { ...approval, canApprove: cadMode.allowed }}
+                        editMode={editControls.toggle}
+                        approved={isViewApproved(
+                          pipeline.sheet,
+                          cad.bar.diagnostics?.job_id ?? null,
+                          cad.bar.view,
+                        )}
+                      />
+                    ) : // У листа без вида CAD строки над чертежом нет, а зоны на нём править можно.
+                    editControls.toggle ? (
+                      <div className="relative flex-none border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-3)]">
+                        <EditModeToggle {...editControls.toggle} />
+                      </div>
+                    ) : null)}
+                </div>
               }
             >
               <CanvasPanes
@@ -1209,11 +1250,20 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   extraPainter={control ? control.painter : cad.painter}
                   pageOpacity={control ? 1 : cad.pageOpacity}
                   shared={!control && mode === 'cad' && cad.beside}
+                  compact={compact}
                   onViewChange={(state) => setZoomPercent(Math.round(state.scale * 100))}
                   onError={setRenderError}
                 />
                 {viewportSheet && <DrawingScaleBadge scale={drawingScale} />}
                 {!control && cad.capture && <CadRemarkCapture {...cad.capture} />}
+                {compact && marking && (
+                  <CaptureHint
+                    onCancel={() => {
+                      remarks?.onMarkingChange(false);
+                      if (mask?.review?.drawing) mask.review.cancelFrame();
+                    }}
+                  />
+                )}
                 {viewportSheet && mask?.review?.draft && (
                   <MaskFramePopover
                     key={`${projectId}:${revisionId}:${viewportSheet.pageIndex}`}
@@ -1253,7 +1303,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 {!control && cad.tenderPicker && (
                   <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
                 )}
-                {draftPhase === 'complete' && draftA && draftB && sheetId && (
+                {canCalibrate && draftPhase === 'complete' && draftA && draftB && sheetId && (
                   <div className="absolute top-[var(--s-4)] left-[var(--s-4)] z-10">
                     <ScaleDialog
                       pointA={draftA}

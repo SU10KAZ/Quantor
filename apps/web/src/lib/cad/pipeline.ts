@@ -379,6 +379,16 @@ export const sheetSummary = (sheet: CadPipelineSheetRead): IPipelineSummary => (
   label: summaryLabel(sheet, mainSteps(sheet)),
 });
 
+/** Состояние листа одним словом для узкой шапки: «Нужно: одобрить вид» - «Одобрить». */
+export const shortStateLabel = (label: string): string => {
+  const [state = label, detail = ''] = label.split(': ');
+  if (state === 'CAD') return 'Нет DXF';
+  const [action = ''] = detail.split(' ');
+  return state === 'Нужно' && action !== ''
+    ? `${action.charAt(0).toUpperCase()}${action.slice(1)}`
+    : state;
+};
+
 /** Слово о замечаниях порога качества: на готовом листе (человек его одобрил) проверки они не ждут. */
 export const qualityWord = (state: CadPipelineSheetRead['state'] | undefined): string =>
   state === 'done' ? 'с замечаниями' : 'на проверку';

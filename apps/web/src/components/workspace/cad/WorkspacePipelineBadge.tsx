@@ -5,6 +5,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from 'react-dom';
 
 import { StatusBadge, type BadgeTone } from '@/components/ui';
+import { shortStateLabel } from '@/lib/cad/pipeline';
+import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import type { IWorkspaceCadConvert } from './types';
@@ -181,6 +183,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   canEdit = true,
 }) => {
   const scaleTool = useWorkspaceStore((state) => state.tool === 'scale');
+  const compact = useCompact();
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const wasScale = useRef(scaleTool);
@@ -214,9 +217,10 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Обработка листа: ${label}`}
-        className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center rounded-[var(--radius-xs)] px-[var(--s-3)] transition-colors duration-150 hover:bg-surface-muted aria-expanded:bg-surface-muted motion-reduce:transition-none md:min-h-8"
+        className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center rounded-[var(--radius-xs)] px-[var(--s-3)] transition-colors duration-150 hover:bg-surface-muted aria-expanded:bg-surface-muted motion-reduce:transition-none lg:min-h-8"
       >
-        <StatusBadge tone={tone}>{label}</StatusBadge>
+        {/* На узком экране место нужнее названию листа: этап виден в окне обработки. */}
+        <StatusBadge tone={tone}>{compact ? shortStateLabel(label) : label}</StatusBadge>
       </button>
       {open && (
         <PipelinePopover
@@ -228,7 +232,8 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
           canEdit={canEdit}
           onClose={close}
           onOpenPanel={(id) => {
-            useWorkspaceStore.setState({ mode: 'cad', rightCollapsed: false });
+            useWorkspaceStore.setState({ mode: 'cad' });
+            useWorkspaceStore.getState().openRight();
             onOpenPanel(id);
             close(false);
           }}

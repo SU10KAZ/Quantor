@@ -223,6 +223,8 @@ export const buildConstructionIndex = (
 export const CLICK_SLOP_PX = 4;
 /** Допуск попадания в конструкцию, пиксели экрана. */
 export const HIT_TOLERANCE_PX = 6;
+/** То же для пальца: он закрывает место, в которое целится. */
+export const TOUCH_HIT_TOLERANCE_PX = 14;
 
 export const isClick = (
   down: { readonly x: number; readonly y: number },

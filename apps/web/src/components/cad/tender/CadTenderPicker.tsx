@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, type FC } from 'react';
 
-import { HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
+import { HIT_TOLERANCE_PX, TOUCH_HIT_TOLERANCE_PX, isClick } from '@/lib/cad/constructions';
 import type { Camera } from '@/lib/viewer/camera';
 import { placeViewportPage, toNormalizedPoint } from '@/lib/viewer/coordinates';
+import { TOUCH_SLOP, isDirectPointer } from '@/lib/viewer/touch-gesture';
 import type { IMepInfo } from '@/lib/cad/floor3d-mep-info';
 import type { ITenderRef } from '@/lib/tender/info';
 
@@ -69,6 +70,11 @@ export const CadTenderPicker: FC<ICadTenderPickerProps> = ({
       event.target instanceof Element ? event.target.closest(VIEWPORT) : null;
 
     const onPointerDown = (event: PointerEvent) => {
+      // Второй палец - это щипок: щелчка в этом жесте уже не будет.
+      if (event.pointerType === 'touch' && !event.isPrimary) {
+        down = null;
+        return;
+      }
       if (event.button !== 0 || viewportOf(event) === null) return;
       down = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     };
@@ -80,7 +86,8 @@ export const CadTenderPicker: FC<ICadTenderPickerProps> = ({
       if (start === null || start.pointerId !== event.pointerId || view === null) return;
       const current = latest.current;
       if (current.disabled) return;
-      if (!isClick(start, { x: event.clientX, y: event.clientY })) {
+      const touch = isDirectPointer(event);
+      if (!isClick(start, { x: event.clientX, y: event.clientY }, touch ? TOUCH_SLOP : undefined)) {
         current.onDismiss();
         return;
       }
@@ -90,7 +97,8 @@ export const CadTenderPicker: FC<ICadTenderPickerProps> = ({
         { x: event.clientX - bounds.left, y: event.clientY - bounds.top },
         placement,
       );
-      const tolerance = placement.width > 0 ? HIT_TOLERANCE_PX / placement.width : 0;
+      const reach = touch ? TOUCH_HIT_TOLERANCE_PX : HIT_TOLERANCE_PX;
+      const tolerance = placement.width > 0 ? reach / placement.width : 0;
       current.onPick(current.hit(point, tolerance), { x: event.clientX, y: event.clientY });
     };
 

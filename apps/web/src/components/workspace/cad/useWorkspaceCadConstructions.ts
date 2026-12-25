@@ -274,8 +274,7 @@ export const useWorkspaceCadConstructions = ({
     setGroupKey(null);
     setChosenId(id);
     setSelected(id === null ? NO_IDS : new Set([id]));
-    const panels = useWorkspaceStore.getState();
-    if (id !== null && panels.rightCollapsed) panels.toggleRight();
+    if (id !== null) useWorkspaceStore.getState().openRight();
   };
   const choose = (id: string | null, after?: () => void) => {
     guardSelection(id, () => {

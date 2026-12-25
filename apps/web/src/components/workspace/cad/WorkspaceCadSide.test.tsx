@@ -161,6 +161,7 @@ const EDIT: IWorkspaceCadSideEdit = {
   editing: true,
   available: true,
   reader: false,
+  viewing: false,
   blocked: false,
   formFor: null,
   session: 0,
@@ -438,8 +439,21 @@ describe('WorkspaceCadSide', () => {
     expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
   });
 
+  it('узкий экран: у того, кто может править, зоны видны в проверке, но без правки', () => {
+    const narrow = { ...REVIEW, available: false, viewing: true };
+    render(
+      <WorkspaceCadSide
+        {...({ state: 'none', job: null, view: null, zones: ZONES } as unknown as Parameters<
+          typeof WorkspaceCadSide
+        >[0])}
+        edit={narrow}
+      />,
+    );
+    expect(tabNames()).toContain('Зоны');
+  });
+
   it('читатель: на листе КР нет вкладки «Зоны» и кнопок записи, на листе АР зоны есть', () => {
-    const reader = { ...REVIEW, available: false, reader: true };
+    const reader = { ...REVIEW, available: false, reader: true, viewing: true };
     const monolith = {
       ...MONOLITH,
       sheet: { ...MONOLITH_SHEET, mask_status: 'needs_review' as const },

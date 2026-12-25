@@ -13,11 +13,11 @@ import type { OverlayRegion } from '@/lib/viewer/overlay';
 import type { ShapeIndex } from '@/lib/viewer/shape-index';
 import type { ScaleDraft } from '@/lib/viewer/scale-draft';
 import type { ToolController } from '@/lib/viewer/tool-controller';
-import { DRAWING_MODES } from '@/lib/viewer/tool-machine';
 import { spaceBelongsToControl } from '@/lib/viewer/spaceKey';
+import { TouchGesture, isDirectPointer } from '@/lib/viewer/touch-gesture';
 
 /**
- * Ввод просмотрщика: указатель, колесо и клавиши.
+ * Ввод просмотрщика: указатель, касания, колесо и клавиши.
  *
  * Главное правило — ни одного коммита React и ни одного запроса на движении мыши (ADR-0004).
  * Жест идёт в камеру, черновик масштаба или контроллер инструментов, подсветка области —
@@ -43,6 +43,8 @@ interface IViewportInput {
   readonly tools: ToolController | null;
   readonly scaleDraft: ScaleDraft | null;
   readonly tool: 'pointer' | 'pan' | 'scale';
+  /** Лист двигают и мышью без инструмента «Панорама»: в узкой раскладке его нет. */
+  readonly dragPan: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly paintRegions: () => void;
 }
@@ -61,10 +63,14 @@ export const useViewportInput = ({
   tools,
   scaleDraft,
   tool,
+  dragPan,
   onSelect,
   paintRegions,
 }: IViewportInput) => {
   const dragging = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const [touch] = useState(() => new TouchGesture());
+  /** Указатель, который ведёт вершину: второй палец и ладонь её не двигают и не сохраняют. */
+  const vertexPointer = useRef<number | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
 
   /** Указатель → нормализованная точка листа: та же формула камеры, что рисует слои. */
@@ -126,7 +132,6 @@ export const useViewportInput = ({
     [hostRef, hoveredRef, paintRegions],
   );
 
-  const drawing = tools !== null && DRAWING_MODES.includes(tools.getState().mode);
   const measuring = tool === 'scale' && scaleDraft !== null;
   const panning = tool === 'pan' || spacePressed;
 
@@ -135,44 +140,40 @@ export const useViewportInput = ({
     if (panning || measuring) setHovered(null);
   }, [panning, measuring, setHovered]);
 
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    // Средняя кнопка панорамирует всегда, каким бы инструментом ни работали: в AutoCAD
-    // и Revit это тот же жест, и переучивать инженера незачем.
-    const wheelDrag = event.button === 1;
-    if (event.button !== 0 && !wheelDrag) return;
-    if (wheelDrag) event.preventDefault();
+  /**
+   * Вершина выбранного измерения под указателем: начинает её перетаскивание. Проверяется раньше
+   * самой фигуры - попасть в вершину труднее, и приоритет у более точного намерения.
+   */
+  const startVertexDrag = (clientX: number, clientY: number): boolean => {
+    const point = pointFromEvent(clientX, clientY);
+    const selectedId = tools?.getState().selectedId ?? null;
+    if (!tools || !point || !page || !selectedId) return false;
 
-    if (panning || wheelDrag) {
-      dragging.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
+    const selected = measurements.find((item) => item.id === selectedId);
+    if (!selected) return false;
+    const placed = placeViewportPage(page, cameraStateRef.current);
+    const vertex = hitTestVertex(selected.points, point, placed);
+    if (vertex === null) return false;
+    tools.send({
+      type: 'startVertexDrag',
+      measurementId: selected.id,
+      vertexIndex: vertex,
+      points: selected.points,
+    });
+    // Без права на обмер вершина не берётся: касание остаётся панорамой или выбором.
+    return tools.getState().drag !== null;
+  };
 
-    if (tools) {
-      const point = pointFromEvent(event.clientX, event.clientY);
+  /** Щелчок по листу: точка черновика, выбор измерения, точка калибровки или выбор области. */
+  const press = (clientX: number, clientY: number) => {
+    if (tools && !tools.holdsDraft()) {
+      const point = pointFromEvent(clientX, clientY);
       const state = tools.getState();
 
       if (point && page) {
         const placed = placeViewportPage(page, cameraStateRef.current);
 
-        // Сначала вершина выбранного измерения: попасть в неё труднее, чем в саму фигуру,
-        // и приоритет должен быть у более точного намерения.
-        if (state.selectedId) {
-          const selected = measurements.find((item) => item.id === state.selectedId);
-          const vertex = selected ? hitTestVertex(selected.points, point, placed) : null;
-          if (selected && vertex !== null) {
-            tools.send({
-              type: 'startVertexDrag',
-              measurementId: selected.id,
-              vertexIndex: vertex,
-              points: selected.points,
-            });
-            event.currentTarget.setPointerCapture(event.pointerId);
-            return;
-          }
-        }
-
-        if (drawing) {
+        if (tools.isDrawing()) {
           // Пустой черновик: щелчок по уже сохранённой фигуре выбирает её, а не начинает
           // новую. Иначе в режиме «Линия» нельзя ни выделить, ни удалить нарисованное.
           if (state.points.length === 0) {
@@ -204,7 +205,7 @@ export const useViewportInput = ({
     }
 
     if (measuring) {
-      const point = pointFromEvent(event.clientX, event.clientY);
+      const point = pointFromEvent(clientX, clientY);
       // Точка за пределами листа — промах мимо чертежа, а не намерение: ставить её
       // значило бы получить калибровку по краю поля.
       if (point && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1) {
@@ -213,10 +214,63 @@ export const useViewportInput = ({
       return;
     }
 
-    onSelect(findRegion(event.clientX, event.clientY)?.id ?? null);
+    onSelect(findRegion(clientX, clientY)?.id ?? null);
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isGesture(event)) {
+      // Пока палец ведёт вершину, остальные пальцы жеста не начинают.
+      if (tools !== null && tools.getState().drag !== null) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      if (!touch.active && !panning && startVertexDrag(event.clientX, event.clientY)) {
+        vertexPointer.current = event.pointerId;
+        return;
+      }
+      touch.down(event.pointerId, { x: event.clientX, y: event.clientY });
+      return;
+    }
+
+    // Средняя кнопка панорамирует всегда, каким бы инструментом ни работали: в AutoCAD
+    // и Revit это тот же жест, и переучивать инженера незачем.
+    const wheelDrag = event.button === 1;
+    if (event.button !== 0 && !wheelDrag) return;
+    if (wheelDrag) event.preventDefault();
+
+    if (panning || wheelDrag) {
+      dragging.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    if (startVertexDrag(event.clientX, event.clientY)) {
+      vertexPointer.current = event.pointerId;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+    press(event.clientX, event.clientY);
+  };
+
+  /** Жест: палец и перо всегда, левая кнопка мыши - только в узкой раскладке без инструментов. */
+  const isGesture = (event: React.PointerEvent<HTMLDivElement>): boolean =>
+    event.pointerType === 'touch' || (event.button === 0 && (isDirectPointer(event) || dragPan));
+
+  /** Шаг жеста касанием в камеру. */
+  const moveTouch = (event: React.PointerEvent<HTMLDivElement>) => {
+    const step = touch.move(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (step.kind === 'none') return;
+    camera.panBy(step.dx, step.dy);
+    if (step.kind !== 'pinch') return;
+    const bounds = hostRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    camera.zoomAt({ x: step.center.x - bounds.left, y: step.center.y - bounds.top }, step.factor);
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (touch.has(event.pointerId)) {
+      moveTouch(event);
+      return;
+    }
+
     const drag = dragging.current;
     if (drag && drag.pointerId === event.pointerId) {
       camera.panBy(event.clientX - drag.x, event.clientY - drag.y);
@@ -227,12 +281,13 @@ export const useViewportInput = ({
     if (tools) {
       const state = tools.getState();
       if (state.drag !== null) {
+        if (vertexPointer.current !== event.pointerId) return;
         const point = pointFromEvent(event.clientX, event.clientY);
         // Ни одного запроса: геометрия уйдёт на сервер один раз, по отпусканию.
         if (point) tools.send({ type: 'moveVertex', point });
         return;
       }
-      if (drawing) {
+      if (tools.isDrawing()) {
         tools.send({ type: 'pointerMove', point: pointFromEvent(event.clientX, event.clientY) });
         return;
       }
@@ -244,14 +299,28 @@ export const useViewportInput = ({
       return;
     }
 
-    if (panning) return;
+    // У касания наведения нет: подсветка осталась бы под снятым пальцем.
+    if (panning || event.pointerType === 'touch') return;
 
     setHovered(findRegion(event.clientX, event.clientY)?.id ?? null);
   };
 
   const onPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (tools?.getState().drag !== null && tools) {
-      tools.send({ type: 'finishVertexDrag' });
+    if (touch.has(event.pointerId)) {
+      if (event.type === 'pointercancel') {
+        touch.cancel(event.pointerId);
+        return;
+      }
+      const tap = touch.up(event.pointerId);
+      // «Рука» и пробел только двигают лист - касанием они не выбирают.
+      if (tap && !panning) press(tap.x, tap.y);
+      return;
+    }
+
+    if (tools && tools.getState().drag !== null && vertexPointer.current === event.pointerId) {
+      vertexPointer.current = null;
+      // Жест забрала система: вершина возвращается, на сервер ничего не уходит.
+      tools.send({ type: event.type === 'pointercancel' ? 'cancel' : 'finishVertexDrag' });
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }

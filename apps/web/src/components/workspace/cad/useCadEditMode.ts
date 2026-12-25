@@ -4,6 +4,8 @@ import { useState } from 'react';
 
 import { JOBS_READ_PERMISSION } from '@/lib/jobs/permissions';
 import { useHasPermission } from '@/lib/session';
+import { useCompact } from '@/lib/use-compact';
+import { useHydrated } from '@/lib/use-hydrated';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import { runUnguarded, useCadDraftGuard, type ICadDraftGuard } from './cad-drafts';
@@ -44,6 +46,8 @@ export interface ICadSideMode {
   readonly state: ICadModeState;
   readonly setState: (update: (state: ICadModeState) => ICadModeState) => void;
   readonly allowed: boolean;
+  /** Править можно здесь и сейчас: есть право, а на узком экране - только начатую на широком правку. */
+  readonly canEdit: boolean;
   /** Идёт правка: режим включён и роль может править. */
   readonly editing: boolean;
   /** Раздел, открытый в действующем режиме; `null` - по умолчанию. */
@@ -66,14 +70,22 @@ export const useCadSideMode = (sideParam: string | null): ICadSideMode => {
     if (sideParam !== null) setState((current) => initialMode(sideParam, current.session));
   }
   const allowed = useHasPermission(CAD_EDIT_PERMISSION);
-  const editing = state.editing && allowed;
+  // Правка - работа для широкого экрана (ADR-0069): на узком в неё не входят ни кнопкой, ни ссылкой
+  // `?side=`, а начатую до поворота можно закончить.
+  const compact = useCompact();
+  const wide = useHydrated() && !compact;
+  const [startedWide, setStartedWide] = useState(false);
+  if (startedWide !== (state.editing && (wide || startedWide))) setStartedWide(!startedWide);
+  const canEdit = allowed && (wide || startedWide);
+  const editing = state.editing && canEdit;
   const draftGuard = useCadDraftGuard(() => setState(resetForms));
   return {
     state,
     setState,
     allowed,
+    canEdit,
     editing,
-    sideTab: openedTab(state, editing, allowed),
+    sideTab: openedTab(state, editing, canEdit),
     // Роли без права сохранять нечего, а переключателя с окном вопроса у неё нет: страж не держит.
     draftGuard: allowed ? draftGuard : { ...draftGuard, guard: runUnguarded },
   };
@@ -112,19 +124,18 @@ export const useCadEditControls = ({
   approvalPending,
   onLeave,
 }: IControlsInput): ICadEditControls => {
-  const { state, setState, allowed, draftGuard } = mode;
+  const { state, setState, allowed, canEdit, draftGuard } = mode;
 
-  const available = allowed && shown && canEditSheet(side);
+  const available = canEdit && shown && canEditSheet(side);
   const editing = available && state.editing;
   const block = editing ? leaveBlock(side) : enterBlock(side, approvalPending);
 
   const enter = (tab: string | null = null, formFor: string | null = null) => {
-    if (!allowed || enterBlock(side, approvalPending) !== null) return;
+    if (!canEdit || enterBlock(side, approvalPending) !== null) return;
     closeMaskReview(side.monolith);
     setState((current) => enterEdit(current, tab, formFor));
     // Инструменты правки - в правой панели: свёрнутой их не видно.
-    const panels = useWorkspaceStore.getState();
-    if (panels.rightCollapsed) panels.toggleRight();
+    useWorkspaceStore.getState().openRight();
   };
   const requestLeave = (tab: string | null = null) => {
     if (leaveBlock(side) !== null) return;
@@ -136,7 +147,7 @@ export const useCadEditControls = ({
 
   const onSideTabChange = (id: string) =>
     setState((current) =>
-      allowed
+      canEdit
         ? openTab(current, id, editing ? 'edit' : 'review')
         : { ...current, tabs: { ...current.tabs, review: id } },
     );
@@ -158,16 +169,17 @@ export const useCadEditControls = ({
       editing,
       available,
       reader: !allowed,
+      viewing: !canEdit,
       blocked: block !== null,
       formFor: state.formFor,
       session: state.session,
       drafts: draftGuard.drafts,
       onEditConstruction: (id) => enter('constructions', id),
     },
-    sideTab: openedTab(state, editing, allowed),
+    sideTab: openedTab(state, editing, canEdit),
     onSideTabChange,
     openPanel: (id) => {
-      const owner = allowed ? tabOwner(id) : null;
+      const owner = canEdit ? tabOwner(id) : null;
       if (owner === 'edit' && !state.editing) enter(id);
       else if (owner === 'review' && state.editing) requestLeave(id);
       else onSideTabChange(id);

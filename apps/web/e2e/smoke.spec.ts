@@ -227,11 +227,14 @@ test.describe('рабочая область', () => {
     expect(sizes.filter(Boolean)).toHaveLength(0);
   });
 
-  test('на узком экране показывает требование десктопа', async ({ page }) => {
+  test('на узком экране панель свойств открывается кнопкой снизу', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 });
     await page.goto(WORKSPACE);
 
-    await expect(page.getByRole('heading', { name: 'Нужен экран шире' })).toBeVisible();
+    const pane = page.getByRole('complementary', { name: 'Панель свойств' });
+    await expect(pane).toBeHidden();
+    await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+    await expect(pane).toBeVisible();
     expect(await page.evaluate(horizontalOverflow)).toBeLessThanOrEqual(0);
   });
 });

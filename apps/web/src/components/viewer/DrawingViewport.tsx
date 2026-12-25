@@ -90,6 +90,12 @@ interface IDrawingViewportProps {
    * видный целиком, вписывается заново, приближенное место остаётся в середине.
    */
   shared?: boolean;
+  /**
+   * Узкая раскладка: инструментов нет, лист двигают любым указателем, видный целиком лист
+   * вписывается заново, а место листа держится за область, а не за экран - строка над чертежом
+   * появляется и исчезает, и переход к месту промахивался бы на её высоту.
+   */
+  compact?: boolean;
   onViewChange?: (state: CameraState) => void;
   onError?: (code: string) => void;
   /** Растр листа поставлен: ошибка отрисовки, о которой сообщал `onError`, больше не актуальна. */
@@ -97,6 +103,9 @@ interface IDrawingViewportProps {
 }
 
 /** Холст слоя перекрывает область просмотра, а не лист; сдвигается от левого верхнего угла. */
+/** Лупа ходит за курсором, «H» нажимают на клавиатуре: на касании ни того, ни другого нет. */
+const NO_HOVER_HIDDEN = '[@media(hover:none)]:hidden';
+
 const LAYER_CLASS = 'pointer-events-none absolute top-0 left-0 origin-top-left';
 
 /**
@@ -126,11 +135,13 @@ export const DrawingViewport = ({
   measurementColors = NO_COLORS,
   extraPainter = null,
   pageOpacity = 1,
-  shared = false,
+  shared: beside = false,
+  compact = false,
   onViewChange,
   onError,
   onRendered,
 }: IDrawingViewportProps) => {
+  const shared = beside || compact;
   const host = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   // Растры страницы живут внутри этого контейнера и меняются целиком после каждой отрисовки,
@@ -331,6 +342,10 @@ export const DrawingViewport = ({
   // Размер области, под который стоит нынешний вид; `null` - лист ещё не вписан.
   const seenSize = useRef<IHostSize | null>(null);
   const sharedBefore = useRef(shared);
+  const compactRef = useRef(compact);
+  useLayoutEffect(() => {
+    compactRef.current = compact;
+  }, [compact]);
 
   // Вписываем лист только при его смене и только если он другого размера. Изменение размера области (панели слева и справа)
   // вид не сбрасывает: лист остаётся на том же месте экрана, область лишь открывает или
@@ -375,11 +390,13 @@ export const DrawingViewport = ({
       place.current = { left: rect.left, top: rect.top };
       const whole =
         seenSize.current !== null && isWholeSheetVisible(camera, content, seenSize.current);
-      if (deltaX !== 0 || deltaY !== 0) camera.panBy(deltaX, deltaY);
+      if (!compactRef.current && (deltaX !== 0 || deltaY !== 0)) camera.panBy(deltaX, deltaY);
       // Половина экрана мала: если строка над чертежом подросла и срезала лист, вписываем его снова.
       const after = hostSize();
       seenSize.current = after;
-      if (sharedBefore.current && whole && !isWholeSheetVisible(camera, content, after)) {
+      // На узком экране вписываем всегда: после закрытия панели лист снова занимает всё место.
+      const cut = !isWholeSheetVisible(camera, content, after);
+      if (whole && (compactRef.current || (sharedBefore.current && cut))) {
         camera.fitPage(content, after);
       }
       applyCameraRef.current(camera.getState());
@@ -418,6 +435,7 @@ export const DrawingViewport = ({
     tools,
     scaleDraft,
     tool,
+    dragPan: compact,
     onSelect,
     paintRegions,
   });
@@ -428,7 +446,8 @@ export const DrawingViewport = ({
       {...handlers}
       data-testid="viewport"
       className={cx(
-        'relative h-full w-full overflow-hidden bg-canvas-well',
+        // Жесты касания ведёт сам просмотрщик: без touch-none браузер прокручивал бы страницу.
+        'relative h-full w-full touch-none overflow-hidden bg-canvas-well select-none',
         panning
           ? 'cursor-grab'
           : measuring
@@ -469,7 +488,10 @@ export const DrawingViewport = ({
       {page && (backend || extraPainter) && (
         <div
           data-viewport-review=""
-          className="absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow"
+          className={cx(
+            'absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow',
+            !extraPainter && NO_HOVER_HIDDEN,
+          )}
           onPointerDown={(event) => event.stopPropagation()}
           onPointerMove={(event) => event.stopPropagation()}
           onPointerUp={(event) => event.stopPropagation()}
@@ -498,7 +520,7 @@ export const DrawingViewport = ({
             </label>
           )}
           {backend && (
-            <label>
+            <label className={NO_HOVER_HIDDEN}>
               <input
                 type="checkbox"
                 checked={lens}
@@ -507,7 +529,9 @@ export const DrawingViewport = ({
               Лупа PDF ×3
             </label>
           )}
-          <span title="Удерживайте H, чтобы скрыть наложения">H — исходник</span>
+          <span title="Удерживайте H, чтобы скрыть наложения" className={NO_HOVER_HIDDEN}>
+            H — исходник
+          </span>
         </div>
       )}
 
