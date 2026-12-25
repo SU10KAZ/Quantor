@@ -9,12 +9,13 @@ import { CadMepApproval } from './CadMepApproval';
 import { CadMepBuild } from './CadMepBuild';
 import { CadMepRoute } from './CadMepRoute';
 import { CadMepRouteList } from './CadMepRouteList';
+import { CadMepSectionsLink } from './CadMepSectionsLink';
 import { CadMepSpec } from './CadMepSpec';
 
 interface ICadMepPanelProps {
   /** Реестр стояков по ИОС - вход построения трасс; показан свёрнутым перед построением. */
   readonly risers?: ReactNode;
-  /** Роль может одобрять вид. */
+  /** Роль может править: одобрять вид, отзывать решения, строить, пересчитывать и принимать. */
   readonly canEdit?: boolean;
 }
 
@@ -54,31 +55,39 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
 
     {engineRoutes && (
       <>
-        <InspectorSection title="2. Построить трассы, ЭОМ и СС">
-          <div className="flex min-w-0 flex-col gap-[var(--s-4)]">
-            {risers && (
-              <details className="flex min-w-0 flex-col gap-[var(--s-2)]">
-                <summary
-                  className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}
-                >
-                  Реестр стояков по ИОС — вход построения
-                </summary>
-                <div className="min-w-0 pt-[var(--s-3)]">{risers}</div>
-              </details>
-            )}
-            {approval ? (
-              <CadMepBuild
-                parent={parent}
-                onCreated={onSelectRoute}
-                hasRoutes={routeJobs.some((item) => item.approval_id === approval.id)}
-                knownRouteJobIds={routeJobs.map((item) => item.job_id)}
-                sections={sections}
-              />
-            ) : (
-              <p className="text-xs text-muted">Трассы строятся только по одобренному виду.</p>
-            )}
-          </div>
-        </InspectorSection>
+        {(canEdit || risers || sections || !approval) && (
+          <InspectorSection title="2. Построить трассы, ЭОМ и СС">
+            <div className="flex min-w-0 flex-col gap-[var(--s-4)]">
+              {risers && (
+                <details className="flex min-w-0 flex-col gap-[var(--s-2)]">
+                  <summary
+                    className={`${HEADING} min-h-[32px] cursor-pointer content-center max-md:min-h-[44px]`}
+                  >
+                    Реестр стояков по ИОС — вход построения
+                  </summary>
+                  <div className="min-w-0 pt-[var(--s-3)]">{risers}</div>
+                </details>
+              )}
+              {!approval ? (
+                <p className="text-xs text-muted">Трассы строятся только по одобренному виду.</p>
+              ) : (
+                canEdit && (
+                  <CadMepBuild
+                    parent={parent}
+                    onCreated={onSelectRoute}
+                    hasRoutes={routeJobs.some((item) => item.approval_id === approval.id)}
+                    knownRouteJobIds={routeJobs.map((item) => item.job_id)}
+                    sections={sections}
+                  />
+                )
+              )}
+              {/* Без права построения ссылки на разрезы остаются для просмотра. */}
+              {!canEdit && approval && sections && (
+                <CadMepSectionsLink {...sections} canEdit={false} />
+              )}
+            </div>
+          </InspectorSection>
+        )}
 
         <InspectorSection title="3. Трассы вида">
           <div className="flex min-w-0 flex-col gap-[var(--s-4)]">
@@ -95,7 +104,14 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
                 Закрыть трассы
               </Button>
             )}
-            {route && <CadMepRoute route={route} parent={parent} openRemarks={openRemarks} />}
+            {route && (
+              <CadMepRoute
+                route={route}
+                parent={parent}
+                openRemarks={openRemarks}
+                canEdit={canEdit}
+              />
+            )}
           </div>
         </InspectorSection>
 

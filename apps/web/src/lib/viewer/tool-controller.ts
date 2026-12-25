@@ -32,6 +32,7 @@ export class ToolController {
   private listeners = new Set<(state: ToolState) => void>();
   private frame: number | null = null;
   private handlers: ToolControllerHandlers = {};
+  private readOnly = false;
 
   constructor(mode: ToolMode = 'select') {
     this.state = initialToolState(mode);
@@ -49,6 +50,11 @@ export class ToolController {
    */
   setHandlers(handlers: ToolControllerHandlers): void {
     this.handlers = handlers;
+  }
+
+  /** Роль без права на обмер: измерения выбирают, но вершины не тянут. */
+  setReadOnly(readOnly: boolean): void {
+    this.readOnly = readOnly;
   }
 
   /**
@@ -72,6 +78,7 @@ export class ToolController {
 
   /** Прогоняет событие через машину и уведомляет подписчиков, если состояние изменилось. */
   send(event: ToolEvent): void {
+    if (this.readOnly && event.type === 'startVertexDrag') return;
     const transition = applyToolEvent(this.state, event);
     const changed = transition.state !== this.state;
     this.state = transition.state;

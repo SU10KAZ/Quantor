@@ -26,6 +26,8 @@ interface ICadRemarkItemProps {
   /** Подвести камеру к участку; `null` - недоступно. */
   onFocus: (() => void) | null;
   onDelete: () => void;
+  /** Роль может менять статус и удалять; `false` - статус показан текстом. */
+  canRemark?: boolean;
 }
 
 /** Строка списка замечаний: номер, тип, комментарий, статус, ответы, «К участку», удаление. */
@@ -39,6 +41,7 @@ export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
   onStatusChange,
   onFocus,
   onDelete,
+  canRemark = true,
 }) => {
   const [confirming, setConfirming] = useState(false);
   const [open, setOpen] = useState(false);
@@ -110,21 +113,25 @@ export const CadRemarkItem: FC<ICadRemarkItemProps> = ({
       {thread && open && <RemarkThread projectId={projectId} item={thread} />}
 
       <div className="flex flex-wrap items-center gap-[var(--s-3)]">
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-[var(--s-3)] text-xs">
-          <input
-            type="checkbox"
-            checked={resolved}
-            onChange={(event) => onStatusChange(event.target.checked ? 'resolved' : 'open')}
-            className="size-5 shrink-0"
-          />
-          {REMARK_STATUS_LABELS[remark.status]}
-        </label>
+        {canRemark ? (
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-[var(--s-3)] text-xs">
+            <input
+              type="checkbox"
+              checked={resolved}
+              onChange={(event) => onStatusChange(event.target.checked ? 'resolved' : 'open')}
+              className="size-5 shrink-0"
+            />
+            {REMARK_STATUS_LABELS[remark.status]}
+          </label>
+        ) : (
+          <span className="text-xs text-muted">{REMARK_STATUS_LABELS[remark.status]}</span>
+        )}
         {onFocus && (
           <Button compact onClick={onFocus} className="max-md:h-[44px]">
             К участку
           </Button>
         )}
-        {confirming ? (
+        {!canRemark ? null : confirming ? (
           <span
             className="flex items-center gap-[var(--s-3)]"
             role="group"

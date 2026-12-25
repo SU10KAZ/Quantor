@@ -17,13 +17,15 @@ const api = vi.hoisted(() => ({
   actOnCadRemark: vi.fn(),
 }));
 
+const session = vi.hoisted(() => ({ permissions: [] as string[] }));
+
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   ...api,
 }));
 
 vi.mock('@/lib/session', () => ({
-  useHasPermission: () => true,
+  useHasPermission: (name: string) => session.permissions.includes(name),
   useSession: () => ({ data: undefined }),
 }));
 
@@ -88,6 +90,7 @@ const mount = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
+  session.permissions = ['cad.remark', 'document.upload'];
   api.listCadRemarks.mockResolvedValue({
     data: [remark('a', 1), remark('b', 2), remark('old', 3)],
   });
@@ -153,5 +156,35 @@ describe('переписка в панели листа', () => {
     await user.click(checkbox);
     await waitFor(() => expect(api.listCadProjectRemarks).toHaveBeenCalledTimes(2));
     expect(api.putCadRemark).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('права в панели замечаний', () => {
+  it('без cad.remark список виден, а отметки, флажка и удаления нет', async () => {
+    session.permissions = [];
+    mount();
+    expect(await screen.findAllByTestId('remark-item')).toHaveLength(3);
+    expect(screen.getAllByText('Нужно перепроверить')).toHaveLength(3);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /Отметить участок|Удалить|Импорт JSON/ }),
+    ).toBeNull();
+    expect(screen.getByRole('button', { name: 'Экспорт JSON' })).toBeInTheDocument();
+    expect(api.putCadRemark).not.toHaveBeenCalled();
+  });
+
+  it('cad.remark даёт правку замечаний, но не импорт: тот требует document.upload', async () => {
+    session.permissions = ['cad.remark'];
+    mount();
+    await screen.findAllByTestId('remark-item');
+    expect(screen.getByRole('button', { name: 'Отметить участок' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Удалить замечание 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Импорт JSON' })).toBeNull();
+  });
+
+  it('с обоими правами есть и импорт', async () => {
+    mount();
+    await screen.findAllByTestId('remark-item');
+    expect(screen.getByRole('button', { name: 'Импорт JSON' })).toBeInTheDocument();
   });
 });

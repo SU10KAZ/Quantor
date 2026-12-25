@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 
+import { JOBS_READ_PERMISSION } from '@/lib/jobs/permissions';
 import { useHasPermission } from '@/lib/session';
 import { useWorkspaceStore } from '@/store/workspace';
 
@@ -25,6 +26,15 @@ import type { IWorkspaceCadSideEdit } from './WorkspaceCadSide';
 
 /** Право, которого сервер требует от всех операций правки: зоны, параметры, пересчёт, трассы, одобрение. */
 export const CAD_EDIT_PERMISSION = 'document.upload';
+
+/** Проверки обводки: читать их можно по `jobs.read`, запускать - по праву правки. */
+export const useCadReviewAccess = (): {
+  readonly canRead: boolean;
+  readonly canStart: boolean;
+} => ({
+  canRead: useHasPermission(JOBS_READ_PERMISSION),
+  canStart: useHasPermission(CAD_EDIT_PERMISSION),
+});
 
 /** Раздел действующего режима; без права на правку ссылка `?side=zones` открывает зоны в проверке. */
 const openedTab = (state: ICadModeState, editing: boolean, allowed: boolean): string | null =>

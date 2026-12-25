@@ -50,7 +50,12 @@ import { DrawingScaleBadge, type IDrawingScale } from '@/components/workspace/Dr
 import { DeleteMeasurementDialog } from '@/components/workspace/DeleteMeasurementDialog';
 import { SheetTabs, type ISheetTab } from '@/components/workspace/SheetTabs';
 import { TakeoffPanel, type TakeoffGeometry } from '@/components/workspace/TakeoffPanel';
-import { takeoffAccess, type ITakeoffAccess } from '@/components/workspace/takeoff-access';
+import {
+  SCALE_CALIBRATE_PERMISSION,
+  TAKEOFF_EDIT_PERMISSION,
+  takeoffAccess,
+  type ITakeoffAccess,
+} from '@/components/workspace/takeoff-access';
 import type { NormalizedPoint } from '@/lib/viewer/coordinates';
 import type { OverlayMeasurement } from '@/lib/viewer/measurement-overlay';
 import { ScaleDraft, type ScaleDraftPhase } from '@/lib/viewer/scale-draft';
@@ -81,6 +86,7 @@ import {
 } from '@/components/ui/icons';
 import { ToolButton, ToolDivider, ToolField } from '@/components/workspace/Toolbar';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
+import { useHasPermission } from '@/lib/session';
 import { env } from '@/lib/env';
 import { cadEnabled } from '@/lib/cad/access';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
@@ -179,7 +185,10 @@ const WorkspacePage = ({ params }: IPageProps) => {
   });
   // Режим (Листы | CAD) не зависит от левой вкладки: в CAD доступны те же вкладки, что в «Листах».
   const mode = resolveMode(storedMode, cadOn);
-  const activeTool = tool === 'scale' && !takeoff.enabled ? 'pointer' : tool;
+  // Без права на запись инструментов обмера нет; строки, измерения и их свойства видны.
+  const canMeasure = useHasPermission(TAKEOFF_EDIT_PERMISSION);
+  const canCalibrate = useHasPermission(SCALE_CALIBRATE_PERMISSION);
+  const activeTool = tool === 'scale' && (!takeoff.enabled || !canCalibrate) ? 'pointer' : tool;
 
   const camera = useMemo(() => new Camera(), []);
   useEffect(() => () => camera.dispose(), [camera]);
@@ -260,6 +269,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
   // черновика меняются на каждом движении мыши (ADR-0004).
   const tools = useMemo(() => new ToolController('select'), []);
   useEffect(() => () => tools.dispose(), [tools]);
+  useEffect(() => tools.setReadOnly(!canMeasure), [tools, canMeasure]);
 
   const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [selectedMeasurementId, setSelectedMeasurementId] = useState<string | null>(null);
@@ -427,7 +437,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
 
       const state = tools.getState();
       const canDeleteSaved =
-        state.selectedId !== null && state.points.length === 0 && state.drag === null;
+        canMeasure && state.selectedId !== null && state.points.length === 0 && state.drag === null;
 
       if (canDeleteSaved && (event.key === 'Delete' || event.key === 'Backspace')) {
         event.preventDefault();
@@ -452,7 +462,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keyup', onKeyUp);
     };
-  }, [tools, setTool, activatePointerTool]);
+  }, [tools, setTool, activatePointerTool, canMeasure]);
 
   const confirmDelete = () => {
     if (deletingId === null) return;
@@ -931,29 +941,32 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 <IconLayers width={16} height={16} />
                 Распознавание
               </ToolButton>
-              <ToolButton
-                label="Масштаб"
-                hint={takeoff.hint ?? 'два щелчка по известному размеру; Esc — отмена'}
-                wide
-                active={activeTool === 'scale'}
-                disabled={!sheetId || !takeoff.enabled}
-                onClick={() => {
-                  scaleDraft.cancel();
-                  setScaleError(null);
-                  setTool(activeTool === 'scale' ? 'pointer' : 'scale');
-                }}
-              >
-                Масштаб
-              </ToolButton>
-              <ToolDivider />
+              {canCalibrate && (
+                <ToolButton
+                  label="Масштаб"
+                  hint={takeoff.hint ?? 'два щелчка по известному размеру; Esc — отмена'}
+                  wide
+                  active={activeTool === 'scale'}
+                  disabled={!sheetId || !takeoff.enabled}
+                  onClick={() => {
+                    scaleDraft.cancel();
+                    setScaleError(null);
+                    setTool(activeTool === 'scale' ? 'pointer' : 'scale');
+                  }}
+                >
+                  Масштаб
+                </ToolButton>
+              )}
+              {canMeasure && <ToolDivider />}
 
-              {(
-                [
-                  ['count', 'Счёт', 'метки по одной'],
-                  ['line', 'Линия', 'два щелчка'],
-                  ['polyline', 'Ломаная', 'Enter — завершить'],
-                  ['polygon', 'Площадь', 'Enter — завершить'],
-                ] as const
+              {(canMeasure
+                ? ([
+                    ['count', 'Счёт', 'метки по одной'],
+                    ['line', 'Линия', 'два щелчка'],
+                    ['polyline', 'Ломаная', 'Enter — завершить'],
+                    ['polygon', 'Площадь', 'Enter — завершить'],
+                  ] as const)
+                : []
               ).map(([mode, label, hint]) => (
                 <ToolButton
                   key={mode}
@@ -1089,7 +1102,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                     activeItemId={activeItemId}
                     counts={measurementCounts}
                     totals={totalByItem}
-                    canEdit
+                    canEdit={canMeasure}
                     pending={createItem.isPending}
                     onSelect={(id) => {
                       setActiveItemId(id);
@@ -1339,7 +1352,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                       : null
                   }
                   sheetLabel={sheet?.page_label ?? null}
-                  canEdit
+                  canEdit={canMeasure}
                   onDelete={setDeletingId}
                 />
               ) : overlayVisible && selectedRegion ? (

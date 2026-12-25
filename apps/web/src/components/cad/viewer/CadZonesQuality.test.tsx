@@ -163,3 +163,18 @@ describe('CadZonesQuality', () => {
     expect(screen.getByRole('button', { name: 'Удалить все зоны' })).toBeInTheDocument();
   });
 });
+
+describe('CadZonesQuality без права правки', () => {
+  beforeEach(() => {
+    summaryState.data = summary();
+    summaryState.isError = false;
+  });
+
+  it('сверка и зоны вне допуска видны, принятия и удаления нет', () => {
+    mount({ canEdit: false, recreate: null });
+    expect(screen.getByRole('list', { name: 'Зоны вне допуска' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Принять зону/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Удалить/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Разметить заново' })).toBeNull();
+  });
+});

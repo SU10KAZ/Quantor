@@ -17,7 +17,7 @@ import { useWorkspaceStore } from '@/store/workspace';
 import WorkspaceRoute from './page';
 
 const mocks = vi.hoisted(() => ({
-  permissions: ['document.upload'] as string[],
+  permissions: [] as string[],
   url: '',
   listeners: new Set<() => void>(),
   replace: vi.fn(),
@@ -227,7 +227,7 @@ const SHEET_PATHS: readonly (readonly [string, () => void])[] = [
 describe('рабочая область: несохранённое и права режима «Правка»', () => {
   beforeEach(() => {
     HTMLElement.prototype.scrollIntoView = vi.fn();
-    mocks.permissions = ['document.upload'];
+    mocks.permissions = ['document.upload', 'takeoff.edit', 'scale.calibrate'];
     mocks.url = START;
     mocks.onPick.mockReset();
     mocks.replace.mockReset().mockImplementation(goTo);
@@ -306,6 +306,27 @@ describe('рабочая область: несохранённое и прав�
     type();
     fireEvent.click(button('Следующий лист'));
     expect(page()).toBe('2');
+  });
+
+  const TOOLS = ['Счёт', 'Линия', 'Ломаная', 'Площадь'];
+
+  it('без takeoff.edit и scale.calibrate инструментов обмера и «Новой строки» нет', () => {
+    mocks.permissions = [];
+    useWorkspaceStore.setState({ mode: 'sheets', leftTab: 'takeoff', tool: 'scale' });
+    mount();
+    for (const name of [...TOOLS, 'Масштаб', 'Новая строка']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(button('Выбор')).toBeInTheDocument();
+    expect(screen.getByText('Строк обмера нет')).toBeInTheDocument();
+  });
+
+  it('с этими правами инструменты на месте', () => {
+    useWorkspaceStore.setState({ mode: 'sheets', leftTab: 'takeoff' });
+    mount();
+    for (const name of [...TOOLS, 'Масштаб', 'Новая строка']) {
+      expect(button(name)).toBeInTheDocument();
+    }
   });
 
   it.each([

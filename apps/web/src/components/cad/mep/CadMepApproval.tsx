@@ -21,7 +21,7 @@ interface ICadMepApprovalProps {
   revoked?: readonly CadDecisionRead[];
   /** Route-задания вида: по ним видно, приняты ли трассы по этому одобрению. */
   routeJobs?: readonly CadRouteJobRead[];
-  /** Роль может одобрять; `false` - кнопки «Одобрить вид» нет. */
+  /** Роль может одобрять и отзывать; `false` - этих кнопок нет. */
   canEdit?: boolean;
 }
 
@@ -44,15 +44,17 @@ export const CadMepApproval: FC<ICadMepApprovalProps> = ({
     return (
       <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-[var(--s-3)]">
         <CadMepDecision title="Вид одобрен" decision={approval}>
-          <CadMepRevoke
-            params={parent}
-            decision={approval}
-            label="Отозвать одобрение"
-            consequence="Трассы по этому виду больше нельзя будет строить и принимать, пока вид не одобрен заново. Запись об одобрении сохранится."
-            blockedReason={
-              accepted ? 'По этому одобрению приняты трассы: сначала отзовите принятие.' : null
-            }
-          />
+          {canEdit && (
+            <CadMepRevoke
+              params={parent}
+              decision={approval}
+              label="Отозвать одобрение"
+              consequence="Трассы по этому виду больше нельзя будет строить и принимать, пока вид не одобрен заново. Запись об одобрении сохранится."
+              blockedReason={
+                accepted ? 'По этому одобрению приняты трассы: сначала отзовите принятие.' : null
+              }
+            />
+          )}
         </CadMepDecision>
         <CadMepRevoked decisions={revoked} />
       </div>

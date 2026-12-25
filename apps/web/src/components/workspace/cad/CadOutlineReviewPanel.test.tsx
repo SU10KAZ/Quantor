@@ -14,6 +14,10 @@ vi.mock('@quantor/api-client', () => ({
   readCadOutlineReviews: vi.fn(),
   startCadOutlineReview: vi.fn(),
 }));
+const session = vi.hoisted(() => ({ permissions: [] as string[] }));
+vi.mock('@/lib/session', () => ({
+  useHasPermission: (name: string) => session.permissions.includes(name),
+}));
 vi.mock('@/lib/queries', () => ({
   unwrap: (response: { data: unknown }) => response.data,
 }));
@@ -22,6 +26,7 @@ const transport = () => ({ request: new Request('http://localhost'), response: n
 
 beforeEach(() => {
   vi.clearAllMocks();
+  session.permissions = ['jobs.read', 'document.upload'];
 });
 
 it('shows the report and source links for the walls job of the selected view', async () => {
@@ -163,6 +168,24 @@ it('renders nothing when unavailable and there are no reviews', async () => {
   vi.mocked(readCadOutlineReviews).mockResolvedValue({
     ...transport(),
     data: { available: false, reviews: [] },
+  } as Awaited<ReturnType<typeof readCadOutlineReviews>>);
+  const { container } = renderPanel();
+  await waitFor(() => expect(readCadOutlineReviews).toHaveBeenCalled());
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('does not request reviews without jobs.read', () => {
+  session.permissions = ['document.upload'];
+  const { container } = renderPanel();
+  expect(container).toBeEmptyDOMElement();
+  expect(readCadOutlineReviews).not.toHaveBeenCalled();
+});
+
+it('offers no start without document.upload', async () => {
+  session.permissions = ['jobs.read'];
+  vi.mocked(readCadOutlineReviews).mockResolvedValue({
+    ...transport(),
+    data: { available: true, reviews: [] },
   } as Awaited<ReturnType<typeof readCadOutlineReviews>>);
   const { container } = renderPanel();
   await waitFor(() => expect(readCadOutlineReviews).toHaveBeenCalled());

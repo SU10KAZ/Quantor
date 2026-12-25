@@ -173,7 +173,8 @@ export const MeasurementInspector: FC<IMeasurementInspectorProps> = ({
 
       {!scaled && needsScale && (
         <p role="status" className="text-micro text-danger">
-          Масштаб не задан — длину и площадь считать не от чего. Задайте его инструментом «Масштаб».
+          Масштаб не задан — длину и площадь считать не от чего.
+          {canEdit && ' Задайте его инструментом «Масштаб».'}
         </p>
       )}
 

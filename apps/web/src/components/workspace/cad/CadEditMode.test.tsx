@@ -4,6 +4,7 @@ import { useState, type FC, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { diagnostics } from '@/components/cad/viewer/fixtures';
+import { zoneFixture } from '@/components/cad/viewer/zoneModeTestUtils';
 import { construction, constructionsRead } from '@/lib/cad/constructions-fixtures';
 import { useWorkspaceStore } from '@/store/workspace';
 
@@ -15,9 +16,16 @@ vi.mock('@/lib/session', () => ({
   useHasPermission: (name: string) => mocks.permissions.includes(name),
 }));
 vi.mock('@/components/cad/viewer/CadZonesPanel', () => ({
-  CadZonesPanel: ({ autoZones }: { autoZones?: unknown }) => (
-    <p>панель зон{autoZones ? <button type="button">Разметить автоматически</button> : null}</p>
+  CadZonesPanel: ({ autoZones, canEdit = true }: { autoZones?: unknown; canEdit?: boolean }) => (
+    <p>
+      панель зон{autoZones ? <button type="button">Разметить автоматически</button> : null}
+      {canEdit && <button type="button">Отрисовать зону</button>}
+    </p>
   ),
+}));
+vi.mock('@/components/cad/viewer/CadZonesQuality', () => ({
+  CadZonesQuality: ({ canEdit = true }: { canEdit?: boolean }) =>
+    canEdit ? <button type="button">Удалить все зоны</button> : <p>сверка зон</p>,
 }));
 vi.mock('@/components/cad/viewer/CadRemarksPanel', () => ({
   CadRemarksPanel: () => <input aria-label="Черновик замечания" />,
@@ -46,6 +54,7 @@ import type {
   IWorkspaceCadZones,
   IWorkspaceSheetApproval,
 } from './types';
+import type { IWorkspaceCadZonesState } from './useWorkspaceCadZones';
 import { useCadEditControls, useCadSideMode } from './useCadEditMode';
 import { WorkspaceCadBar } from './WorkspaceCadBar';
 import { WorkspaceCadSide } from './WorkspaceCadSide';
@@ -474,6 +483,29 @@ describe('режим «Правка» листа CAD', () => {
     render(<Harness sideParam="zones" sheet={sheet} />);
     expect(screen.getByText('панель зон')).toBeInTheDocument();
     expect(noButton('Разметить автоматически')).toBeNull();
+  });
+
+  it('действия в «Зонах» - только с правом на правку', () => {
+    const sheet = {
+      zones: {
+        ...zones({ zones: [zoneFixture({ id: 'z1' })] }),
+        tools: { scope: 's' } as IWorkspaceCadZonesState['zones']['tools'],
+      },
+      finishes: {
+        projectId: 'p1',
+        revisionId: 'r1',
+        pageIndex: 0,
+        load: true,
+      } as IWorkspaceCadSideProps['finishes'],
+    };
+    const names = ['Отрисовать зону', 'Удалить все зоны', 'Выбрать контур'];
+    const { unmount } = render(<Harness sideParam="zones" sheet={sheet} />);
+    for (const name of names) expect(button(name)).toBeInTheDocument();
+    unmount();
+    mocks.permissions = [];
+    render(<Harness sideParam="zones" sheet={sheet} />);
+    expect(screen.getByText('сверка зон')).toBeInTheDocument();
+    for (const name of names) expect(noButton(name)).toBeNull();
   });
 
   it('роль без права: «Принять» нет ни в карточке, ни одобрения в «Трассах»', () => {

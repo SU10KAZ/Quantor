@@ -24,8 +24,13 @@ const KIND_OPTIONS: readonly ISegmentedOption<ZoneKind>[] = ZONE_KINDS.map((kind
 
 const LABEL = 'flex min-w-0 flex-col gap-[var(--s-2)] text-xs text-muted';
 
+interface ICadZonesPanelProps extends IWorkspaceCadZones {
+  /** Роль может править зоны; `false` - только список и суммы. */
+  readonly canEdit?: boolean;
+}
+
 /** Раздел «Зоны»: выбор вида и рисование на листе, затем список зон с суммами. */
-export const CadZonesPanel: FC<IWorkspaceCadZones> = ({
+export const CadZonesPanel: FC<ICadZonesPanelProps> = ({
   zones,
   loading,
   loadError,
@@ -58,6 +63,7 @@ export const CadZonesPanel: FC<IWorkspaceCadZones> = ({
   onStartEdit,
   onStartSplit,
   autoZones = null,
+  canEdit = true,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const open = pickerOpen || drawing;
@@ -66,36 +72,38 @@ export const CadZonesPanel: FC<IWorkspaceCadZones> = ({
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-5)]">
-      <div className="flex min-w-0 flex-wrap items-center gap-[var(--s-3)]">
-        <Button
-          variant={open ? 'default' : 'primary'}
-          aria-expanded={open}
-          className="max-md:h-[44px]"
-          onClick={() => {
-            if (drawing) onStopDrawing();
-            setPickerOpen(!open);
-          }}
-        >
-          {open ? 'Свернуть' : 'Отрисовать зону'}
-        </Button>
-        {showAuto && autoZones !== null && (
+      {canEdit && (
+        <div className="flex min-w-0 flex-wrap items-center gap-[var(--s-3)]">
           <Button
-            loading={autoZones.starting}
-            disabled={drawing}
+            variant={open ? 'default' : 'primary'}
+            aria-expanded={open}
             className="max-md:h-[44px]"
-            onClick={autoZones.onStart}
+            onClick={() => {
+              if (drawing) onStopDrawing();
+              setPickerOpen(!open);
+            }}
           >
-            Разметить автоматически
+            {open ? 'Свернуть' : 'Отрисовать зону'}
           </Button>
-        )}
-      </div>
+          {showAuto && autoZones !== null && (
+            <Button
+              loading={autoZones.starting}
+              disabled={drawing}
+              className="max-md:h-[44px]"
+              onClick={autoZones.onStart}
+            >
+              Разметить автоматически
+            </Button>
+          )}
+        </div>
+      )}
       {autoZones?.error != null && (
         <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
           {autoZones.error}
         </p>
       )}
 
-      {open && (
+      {canEdit && open && (
         <div className="flex min-w-0 flex-col gap-[var(--s-4)]" data-testid="cad-zone-form">
           <SegmentedControl
             label="Вид зоны"
@@ -219,7 +227,8 @@ export const CadZonesPanel: FC<IWorkspaceCadZones> = ({
           onDelete={onDelete}
           onSetParkingType={onSetParkingType}
           onSetRoomType={onSetRoomType}
-          finish={finish}
+          finish={canEdit ? finish : null}
+          canEdit={canEdit}
           shapeBusy={shapeEdit !== null}
           shapeDisabledReason={shapeEditDisabledReason}
           onStartEdit={onStartEdit}

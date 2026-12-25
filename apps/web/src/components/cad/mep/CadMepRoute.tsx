@@ -20,10 +20,17 @@ interface ICadMepRouteProps {
   parent: ICadViewParams;
   /** Открытые замечания на route-задании; `null` - ещё не прочитаны. */
   openRemarks: number | null;
+  /** Роль может пересчитывать, принимать и отзывать. */
+  canEdit?: boolean;
 }
 
 /** Выбранное route-задание: ход, отказ, итоги генератора, принятие и скачивание. */
-export const CadMepRoute: FC<ICadMepRouteProps> = ({ route, parent, openRemarks }) => {
+export const CadMepRoute: FC<ICadMepRouteProps> = ({
+  route,
+  parent,
+  openRemarks,
+  canEdit = true,
+}) => {
   const { job, params, acceptance, error } = route;
   const running = job !== null && (job.status === 'queued' || job.status === 'running');
 
@@ -84,6 +91,7 @@ export const CadMepRoute: FC<ICadMepRouteProps> = ({ route, parent, openRemarks 
           target={{ ...parent, jobId: route.summaryId, attempt: job.attempt }}
           job={job}
           accepted={acceptance !== null}
+          canEdit={canEdit}
         />
       )}
       {params && (
@@ -95,6 +103,7 @@ export const CadMepRoute: FC<ICadMepRouteProps> = ({ route, parent, openRemarks 
             openRemarks={openRemarks}
             approvalRevoked={job?.approval_revoked ?? false}
             revoked={route.revokedDecisions}
+            canEdit={canEdit}
           />
         </>
       )}

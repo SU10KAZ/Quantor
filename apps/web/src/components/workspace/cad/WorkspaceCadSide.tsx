@@ -234,10 +234,11 @@ export const WorkspaceCadSide: FC<
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
                 recreate={autoZones}
+                canEdit={!edit.reader}
               />
             )}
-            <ZoneContourTools zones={zones} />
-            <CadZonesPanel key={session} {...zones} autoZones={autoZones} />
+            {!edit.reader && <ZoneContourTools zones={zones} />}
+            <CadZonesPanel key={session} {...zones} autoZones={autoZones} canEdit={!edit.reader} />
           </div>
         ),
       }

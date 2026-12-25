@@ -32,6 +32,7 @@ interface ICadZoneSpecRowProps {
   shapeDisabledReason: string | null;
   onStartEdit?: (id: string) => void;
   onStartSplit?: (id: string) => void;
+  canEdit?: boolean;
 }
 
 const roomTypeText = (zone: CadZoneRead): string | null => {
@@ -60,6 +61,7 @@ export const CadZoneSpecRow: FC<ICadZoneSpecRowProps> = ({
   shapeDisabledReason,
   onStartEdit,
   onStartSplit,
+  canEdit = true,
 }) => {
   const [editingName, setEditingName] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -137,7 +139,7 @@ export const CadZoneSpecRow: FC<ICadZoneSpecRowProps> = ({
         </button>
       </div>
 
-      {active && (
+      {active && canEdit && (
         <div className="flex min-w-0 flex-col gap-[var(--s-2)] px-[var(--s-2)] pb-[var(--s-3)]">
           {editingName !== null ? (
             <form

@@ -139,7 +139,11 @@ export const TakeoffPanel: FC<ITakeoffPanelProps> = ({
         {items.length === 0 && !creating ? (
           <EmptyState
             title="Строк обмера нет"
-            description="Выберите инструмент на панели сверху — строка заведётся сама. Или заведите её здесь и назовите сразу."
+            description={
+              canEdit
+                ? 'Выберите инструмент на панели сверху — строка заведётся сама. Или заведите её здесь и назовите сразу.'
+                : 'По этому проекту обмер ещё не вели.'
+            }
           />
         ) : (
           <ul className="flex flex-col">
