@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { diagnostics, FRAME_NO, JOB_ID, preview } from '@/components/cad/viewer/fixtures';
@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   diagnosticsPatch: { current: {} as Parameters<typeof diagnostics>[0] },
   sectionsData: { current: undefined as unknown },
   maskSheets: { current: undefined as unknown },
+  maskData: { current: undefined as unknown },
 }));
 
 vi.mock('@/lib/cad/queries', () => ({
@@ -97,7 +98,7 @@ vi.mock('@/lib/cad/monolith-queries', () => ({
     error: null,
   }),
   useCadMonolithSheetMasks: () => ({
-    data: undefined,
+    data: mocks.maskData.current,
     isPending: false,
     isError: false,
     error: null,
@@ -282,6 +283,7 @@ beforeEach(() => {
   mocks.jobData.current = undefined;
   mocks.diagnosticsPatch.current = {};
   mocks.maskSheets.current = undefined;
+  mocks.maskData.current = undefined;
   useWorkspaceStore.setState({ leftTab: 'documents', mode: 'sheets', tool: 'pointer' });
 });
 
@@ -947,5 +949,108 @@ describe('useWorkspaceCad: отметка участка', () => {
     act(() => hook.result.current.side.view?.remarks?.onMarkingChange(true));
     hook.rerender(inputs({ active: false }));
     expect(hook.result.current.capture).toBeNull();
+  });
+});
+
+describe('useWorkspaceCad: общий выбор масок КР', () => {
+  const square = (id: string, x0: number, x1: number) => ({
+    id,
+    element_class: 'wall',
+    details: { view: '1.1' },
+    polygons_pt: [
+      [
+        [
+          [x0, 100],
+          [x1, 100],
+          [x1, 200],
+          [x0, 200],
+          [x0, 100],
+        ],
+      ],
+    ],
+  });
+  const masks = () => {
+    mocks.maskSheets.current = {
+      latest_job: { stage_mode: 'mask_snapshot', job_id: 'm1', status: 'succeeded' },
+      sheets: [
+        {
+          id: 'm',
+          page_index: 1,
+          has_masks: true,
+          updated_at: 'v1',
+          mask_status: 'ready',
+          counts: {},
+          qa_notes: [],
+        },
+      ],
+    };
+    mocks.maskData.current = {
+      revision_id: 'r1',
+      page_index: 1,
+      page_size_pt: [842, 595],
+      rotation: 0,
+      elements: [square('a', 100, 200), square('far', 700, 800)],
+    };
+  };
+
+  it('план, 3D и очередь делят один выбор; Esc и пустое место снимают', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    const plan = () => result.current.constructionPicker!;
+    const focus = () => result.current.side.monolith?.focusId;
+
+    act(() => plan().onPick('a'));
+    expect(focus()).toBe('a');
+    expect(result.current.mask3d?.focusId).toBe('a');
+    act(() => result.current.mask3d?.onPickElement('far'));
+    expect(focus()).toBe('far');
+    act(() => result.current.side.monolith?.onFocusMask?.('a'));
+    expect(result.current.mask3d?.focusId).toBe('a');
+    act(() => plan().onPick(null));
+    expect(focus()).toBe('');
+
+    act(() => result.current.mask3d?.onPickElement('a'));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(focus()).toBe('');
+  });
+
+  it('выбор из 3D в «Рядом» подводит план к дальнему элементу без смены масштаба', () => {
+    masks();
+    const pan = vi.spyOn(camera, 'panBy');
+    const fit = vi.spyOn(camera, 'fitRect');
+    camera.fitPage({ width: 842, height: 595 }, { width: 800, height: 600 });
+    camera.zoomAt({ x: 0, y: 0 }, 3);
+    const { result } = mount({ modeParam: 'split' });
+    pan.mockClear();
+    act(() => result.current.mask3d?.onPickElement('far'));
+    expect(pan).toHaveBeenCalledTimes(1);
+    expect(fit).not.toHaveBeenCalled();
+    pan.mockRestore();
+    fit.mockRestore();
+  });
+
+  it('калибровка не даёт снять выбор и выбрать другой', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    act(() => result.current.constructionPicker?.onPick('a'));
+    act(() => useWorkspaceStore.setState({ tool: 'scale' }));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(result.current.side.monolith?.focusId).toBe('a');
+    expect(result.current.constructionPicker).toBeNull();
+  });
+
+  it('разметка замечания: щелчок по плану и из 3D выбор не меняет', () => {
+    masks();
+    const { result } = mount({ modeParam: 'split' });
+    act(() => result.current.constructionPicker?.onPick('a'));
+    act(() => result.current.side.monolith?.review?.startFrame());
+    expect(result.current.capture).not.toBeNull();
+    expect(result.current.constructionPicker).toBeNull();
+    act(() => result.current.capture?.onDrawn([421, 119, 842, 238]));
+    expect(result.current.side.monolith?.review?.draft).not.toBeNull();
+    act(() => result.current.constructionPicker?.onPick('far'));
+    act(() => result.current.mask3d?.onPickElement('far'));
+    act(() => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(result.current.side.monolith?.focusId).toBe('a');
   });
 });

@@ -237,6 +237,11 @@ export interface IWorkspaceCadConstructionCard {
   readonly onAccept: (accepted: boolean) => void;
 }
 
+/** Блок масок для 3D листа: выбор элемента из сцены (`null` - щелчок в пустоту). */
+export type IWorkspaceCadMask3d = IWorkspaceCadMonolith & {
+  readonly onPickElement: (id: string | null) => void;
+};
+
 /** Выбор конструкции щелчком по холсту. */
 export interface IWorkspaceCadConstructionPicker {
   readonly camera: Camera;
@@ -587,7 +592,8 @@ export interface IWorkspaceCadMonolith {
     readonly nextPage: () => void;
   };
   readonly focusId?: string;
-  readonly onFocusMask?: (id: string) => void;
+  /** `onSheet` - выбор щелчком по плану или в 3D: остальные маски остаются на плане. */
+  readonly onFocusMask?: (id: string, onSheet?: boolean) => void;
   readonly sourcePreview?: boolean;
   readonly onSourcePreview?: (enabled: boolean) => void;
   readonly onRelatedMask?: (target: MaskLink) => void;

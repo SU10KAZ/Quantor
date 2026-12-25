@@ -12,7 +12,8 @@ import {
 // Убираем шум вычитания отметок в метрах до нанометра, контуры не округляем.
 const localShape = (spec: SceneFloor) => {
   const y = (value: number): number => Math.round((value - spec.slabTop) * 1e9) / 1e9;
-  const level = ({ shell, holes, top, depth, probe, tone }: IViewerLevel): IViewerLevel => ({
+  const level = ({ id, shell, holes, top, depth, probe, tone }: IViewerLevel): IViewerLevel => ({
+    id,
     shell,
     holes,
     top: y(top),

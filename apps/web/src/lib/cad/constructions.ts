@@ -169,10 +169,10 @@ export interface IConstructionIndex {
 }
 
 export const buildConstructionIndex = (
-  shapes: readonly IConstructionShape[],
+  shapes: readonly Pick<IConstructionShape, 'id' | 'kind' | 'rings' | 'bounds'>[],
 ): IConstructionIndex => {
   const grid = new GridIndex<string>();
-  const byId = new Map<string, IConstructionShape>();
+  const byId = new Map<string, (typeof shapes)[number]>();
   for (const shape of shapes) {
     byId.set(shape.id, shape);
     grid.set(shape.id, shape.bounds);
@@ -188,9 +188,9 @@ export const buildConstructionIndex = (
         maxX: point.x + reach,
         maxY: point.y + reach,
       });
-      let inside: IConstructionShape | null = null;
-      let insideSlab: IConstructionShape | null = null;
-      let near: { shape: IConstructionShape; distance: number } | null = null;
+      let inside: (typeof shapes)[number] | null = null;
+      let insideSlab: (typeof shapes)[number] | null = null;
+      let near: { shape: (typeof shapes)[number]; distance: number } | null = null;
       for (const id of candidates) {
         const shape = byId.get(id);
         if (!shape) continue;

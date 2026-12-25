@@ -39,6 +39,7 @@ import { hiddenConstructionIdsOf, paintHiddenLayerIndices } from '@/lib/cad/laye
 import { layerCountsOf } from '@/lib/cad/layer-counts';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 import type { Camera, Viewport } from '@/lib/viewer/camera';
+import { maskElementBounds } from '@/lib/cad/mask-pick';
 import { revealBox } from '@/lib/viewer/reframe';
 import type { LayerPainter } from '@/lib/viewer/viewport-layer';
 import { useWorkspaceStore } from '@/store/workspace';
@@ -52,9 +53,9 @@ import type {
   CanvasMode,
   IWorkspaceCadBarProps,
   IWorkspaceCadConstructionPicker,
+  IWorkspaceCadMask3d,
   IWorkspaceCadLayers,
   IWorkspaceCadLeftProps,
-  IWorkspaceCadMonolith,
   IWorkspaceCadSideProps,
   WorkspaceCadState,
 } from './types';
@@ -65,6 +66,7 @@ import {
 } from './useCadLayerVisibility';
 import { useWorkspaceCadConstructions } from './useWorkspaceCadConstructions';
 import { useWorkspaceCadJob } from './useWorkspaceCadJob';
+import { pickMask, useMaskPick } from './useMaskPick';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 import { useWorkspaceCadRemarks } from './useWorkspaceCadRemarks';
 import { useWorkspaceCadRoof } from './useWorkspaceCadRoof';
@@ -143,11 +145,11 @@ export interface IWorkspaceCad {
   /** Правка контура и разрез зоны; `null` - режим выключен. */
   zoneEdit: IWorkspaceCadZonesState['edit'];
   zoneSplit: IWorkspaceCadZonesState['split'];
-  /** Выбор конструкции щелчком по плану; `null` - выбор выключен. */
+  /** Выбор конструкции или элемента масок КР щелчком по плану; `null` - выбор выключен. */
   constructionPicker: IWorkspaceCadConstructionPicker | null;
   /** Вид «3D» открыт поверх холста (ADR-0039): параметры листа и вида; `null` - режим «План». */
   floor3d: { readonly params: ICadViewParams; readonly link: ICadFloor3dLink } | null;
-  mask3d: IWorkspaceCadMonolith | null;
+  mask3d: IWorkspaceCadMask3d | null;
   /** Показанный вид и попытка: по ним человек одобряет вид; `null` - вида нет. */
   viewParams: ICadViewParams | null;
   openMask3d: (() => void) | null;
@@ -1016,6 +1018,26 @@ export const useWorkspaceCad = ({
   };
   const floor3d =
     bar !== null && view3d && !mask3d && !sectionSheet && params !== null ? { params, link } : null;
+  const maskState = enabled ? monolithState.side : null;
+  const maskPicker = useMaskPick({
+    state: maskState,
+    painted:
+      monolithState.paintData !== null &&
+      monolithState.paintData.masks.page_index - 1 === pageIndex,
+    camera,
+    page: page?.pageIndex === pageIndex ? pageSize : null,
+    active,
+    blocked: canvasMode !== '3d' && (planBusy || calibrating),
+    measureDraft: canvasMode !== '3d' ? measureDraft : undefined,
+  });
+  const pickMask3d = (id: string | null) => {
+    if (!mask3d) return;
+    const next = pickMask(mask3d, id);
+    // Элемент выбран в 3D, а на плане он за краем: план подъезжает, масштаб прежний.
+    const bounds =
+      next && canvasMode === 'split' && mask3d.masks ? maskElementBounds(mask3d.masks, next) : null;
+    if (bounds && page) revealBox(camera, bounds, page, viewportSize());
+  };
   const floor3dPending =
     active &&
     view3d &&
@@ -1039,10 +1061,11 @@ export const useWorkspaceCad = ({
     styleCapture: enabled ? styleState.capture : null,
     zoneEdit: zonesState.edit,
     zoneSplit: zonesState.split,
-    constructionPicker: constructionsState.picker,
+    // Маски КР на плане важнее конструкций DXF, пока не открыто 3D самих конструкций.
+    constructionPicker: floor3d === null && maskPicker ? maskPicker : constructionsState.picker,
     tenderPicker: remarks.capturing ? null : tender.picker,
     floor3d,
-    mask3d,
+    mask3d: mask3d && { ...mask3d, onPickElement: pickMask3d },
     viewParams: params,
     openMask3d: maskSheet
       ? () => {
