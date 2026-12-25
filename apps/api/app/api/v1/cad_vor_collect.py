@@ -16,7 +16,8 @@ from typing import Final
 from fastapi import HTTPException
 
 from app.api.v1.cad_constructions import _load_walls, _sheet, _totals
-from app.api.v1.deps import AuthDep, SessionDep, SettingsDep, StorageDep
+from app.api.v1.deps import SessionDep, SettingsDep, StorageDep
+from app.auth.context import TenantScope
 from app.contracts.cad_building3d import CadBuilding3dServiceReason
 from app.contracts.cad_constructions import WallsDocument
 from app.contracts.cad_roof import CadRoofSheetRead
@@ -153,7 +154,7 @@ class _Repeats:
 
 
 async def _repeated_plans(
-    session: SessionDep, storage: StorageDep, context: AuthDep, project: Project
+    session: SessionDep, storage: StorageDep, context: TenantScope, project: Project
 ) -> _Repeats:
     """Повторы этажей по сборке «Здания»: ВОР складывает те же листы и конструкции, что в 3D."""
     building = await cad_building3d_assembly.build_building3d(
@@ -212,7 +213,7 @@ async def collect(
     session: SessionDep,
     storage: StorageDep,
     settings: SettingsDep,
-    context: AuthDep,
+    context: TenantScope,
     project: Project,
 ) -> _Collected:
     """Листы проекта читаются строго по очереди (сессия не конкурентна); сбой листа - пропуск."""
@@ -423,7 +424,7 @@ async def build_project_objects(
     session: SessionDep,
     storage: StorageDep,
     settings: SettingsDep,
-    context: AuthDep,
+    context: TenantScope,
     project: Project,
 ) -> ProjectObjects:
     collected = await collect(session, storage, settings, context, project)

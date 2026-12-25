@@ -28,7 +28,7 @@ from app.api.v1.deps import (
     require,
     require_feature,
 )
-from app.auth.context import AuthContext
+from app.auth.context import TenantScope
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad import CadFrameRead
@@ -118,7 +118,7 @@ class _Walls:
 
 async def _sheet(
     session: SessionDep,
-    context: AuthContext,
+    context: TenantScope,
     project_id: uuid.UUID,
     job_id: uuid.UUID,
     page_index: int,

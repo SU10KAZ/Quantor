@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
 from app.contracts.vor_fill import VorObjectSourceRead, VorQuantityRead
+from app.domain import JobStatus
 
 VolumeKind = Literal["concrete", "masonry", "partition", "door", "finish", "roof"]
 
@@ -38,6 +40,14 @@ class ProjectVolumeGroupRead(BaseModel):
     unavailable: str | None
 
 
+class ProjectVolumesJobRead(BaseModel):
+    """Задание расчёта объёмов: идёт сейчас или не удалось после сохранённого итога."""
+
+    job_id: uuid.UUID
+    status: JobStatus
+    error_message: str | None
+
+
 class ProjectVolumesRead(BaseModel):
     # `None` - ещё не считали.
     computed_at: datetime | None
@@ -47,3 +57,5 @@ class ProjectVolumesRead(BaseModel):
     groups: list[ProjectVolumeGroupRead]
     warnings: list[str]
     skipped_sheets: list[str]
+    # Состояние расчёта; в сохранённый JSON не пишется.
+    job: ProjectVolumesJobRead | None = None

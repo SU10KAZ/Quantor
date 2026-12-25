@@ -25,7 +25,7 @@ from app.api.v1.deps import (
     require,
     require_feature,
 )
-from app.auth.context import AuthContext
+from app.auth.context import AuthContext, TenantScope
 from app.auth.permissions import Permission
 from app.auth.resolver import require_authenticated
 from app.contracts.cad import (
@@ -71,7 +71,7 @@ router = APIRouter(
 
 
 async def _scope(
-    session: SessionDep, context: AuthContext, project_id: uuid.UUID, revision_id: uuid.UUID
+    session: SessionDep, context: TenantScope, project_id: uuid.UUID, revision_id: uuid.UUID
 ) -> tuple[Project, DocumentRevision]:
     project = await projects_service.get_project(
         session, workspace_id=context.tenant, project_id=project_id
@@ -88,7 +88,7 @@ async def _scope(
 
 async def _job(
     session: SessionDep,
-    context: AuthContext,
+    context: TenantScope,
     project_id: uuid.UUID,
     revision_id: uuid.UUID,
     job_id: uuid.UUID,

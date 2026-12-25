@@ -37277,7 +37277,8 @@
           "doc_questions_search",
           "sheet_register_extract",
           "plan_align",
-          "tender_base_release"
+          "tender_base_release",
+          "project_volumes"
         ],
         "title": "JobType",
         "type": "string"
@@ -42816,6 +42817,37 @@
         "title": "ProjectVolumeObjectRead",
         "type": "object"
       },
+      "ProjectVolumesJobRead": {
+        "description": "Задание расчёта объёмов: идёт сейчас или не удалось после сохранённого итога.",
+        "properties": {
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "error_message"
+        ],
+        "title": "ProjectVolumesJobRead",
+        "type": "object"
+      },
       "ProjectVolumesRead": {
         "properties": {
           "computed_at": {
@@ -42836,6 +42868,16 @@
             },
             "title": "Groups",
             "type": "array"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectVolumesJobRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sheets_counted": {
             "title": "Sheets Counted",
@@ -68132,7 +68174,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Последний сохранённый итог объёмов проекта; ничего не считает",
+        "summary": "Последний сохранённый итог объёмов проекта и состояние расчёта; ничего не считает",
         "tags": [
           "cad-vor",
           "cad-volumes"
@@ -68153,7 +68195,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -68174,7 +68216,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Посчитать объёмы проекта по листам и сохранить итог",
+        "summary": "Поставить расчёт объёмов проекта в очередь; активное задание возвращается",
         "tags": [
           "cad-vor",
           "cad-volumes"

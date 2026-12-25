@@ -12,7 +12,8 @@ import { ProjectVolumesTable } from './ProjectVolumesTable';
 
 /**
  * «Объёмы» на главной проекта (ADR-0067): сохранённый итог расчёта по листам. Открытие страницы
- * ничего не считает; расчёт - по кнопке. Данных ВОР Заказчика здесь нет.
+ * ничего не считает; расчёт - по кнопке, заданием очереди. Прежний итог во время расчёта остаётся
+ * на экране. Данных ВОР Заказчика здесь нет.
  */
 
 const LINK =
@@ -51,13 +52,24 @@ const Lines: FC<{ readonly title: string; readonly lines: readonly string[] }> =
 
 export const ProjectVolumes: FC<{ readonly projectId: string }> = ({ projectId }) => {
   const query = useProjectVolumes(projectId, true);
-  const { compute, pending, error } = useComputeVolumes(projectId);
   const data = query.data;
+  const job = data?.job;
+  const { compute, phase, error } = useComputeVolumes(projectId, job);
   const computed = data?.computed_at ?? null;
+  const pending = phase !== null;
+
+  let failure: string | null = null;
+  if (error !== null) {
+    failure = `Расчёт не удался: ${extractMessage(error) ?? errorMessage(extractCode(error))}`;
+  } else if (job?.status === 'failed') {
+    failure = `Расчёт не удался: ${job.error_message ?? errorMessage('')}`;
+  } else if (job?.status === 'cancelled') {
+    failure = 'Расчёт отменён.';
+  }
 
   const button = (label: string, variant: 'primary' | 'default' = 'primary'): ReactNode => (
     <Button variant={variant} disabled={pending} onClick={compute} className="max-md:min-h-[44px]">
-      {pending ? 'Считаем объёмы…' : label}
+      {phase === null ? label : phase === 'queued' ? 'В очереди…' : 'Считаем объёмы…'}
     </Button>
   );
 
@@ -105,12 +117,12 @@ export const ProjectVolumes: FC<{ readonly projectId: string }> = ({ projectId }
         )}
         {pending && (
           <p role="status" className="m-0 text-muted">
-            На большом проекте расчёт занимает до нескольких минут.
+            На большом проекте расчёт занимает до нескольких минут. Страницу можно закрыть.
           </p>
         )}
-        {error !== null && !pending && (
+        {failure !== null && !pending && (
           <p role="alert" className="m-0 text-danger">
-            Расчёт не удался: {extractMessage(error) ?? errorMessage(extractCode(error))}
+            {failure}
           </p>
         )}
         {data && computed && (

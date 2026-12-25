@@ -18887,7 +18887,7 @@ export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancell
  * Реальны legacy_import и pdf_geometry_extract. Остальные объявлены как контракт и
  * не исполняются.
  */
-export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release';
+export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release' | 'project_volumes';
 
 /**
  * LengthUnit
@@ -21855,6 +21855,23 @@ export type ProjectVolumeObjectRead = {
 };
 
 /**
+ * ProjectVolumesJobRead
+ *
+ * Задание расчёта объёмов: идёт сейчас или не удалось после сохранённого итога.
+ */
+export type ProjectVolumesJobRead = {
+    /**
+     * Error Message
+     */
+    error_message: string | null;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    status: JobStatus;
+};
+
+/**
  * ProjectVolumesRead
  */
 export type ProjectVolumesRead = {
@@ -21866,6 +21883,7 @@ export type ProjectVolumesRead = {
      * Groups
      */
     groups: Array<ProjectVolumeGroupRead>;
+    job?: ProjectVolumesJobRead | null;
     /**
      * Sheets Counted
      */
@@ -36509,7 +36527,7 @@ export type ComputeProjectVolumesResponses = {
     /**
      * Successful Response
      */
-    200: ProjectVolumesRead;
+    202: ProjectVolumesRead;
 };
 
 export type ComputeProjectVolumesResponse = ComputeProjectVolumesResponses[keyof ComputeProjectVolumesResponses];

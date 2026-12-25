@@ -1,9 +1,11 @@
 import * as client from '@quantor/api-client';
 import type { ProjectVolumeGroupRead, ProjectVolumesRead } from '@quantor/api-client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { VOLUMES_POLL_MS } from '@/lib/volumes/queries';
 
 import { ProjectVolumes } from './ProjectVolumes';
 
@@ -11,6 +13,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
   readProjectVolumes: vi.fn(),
   computeProjectVolumes: vi.fn(),
+  readJob: vi.fn(),
   listRevisionSheets: vi.fn(),
 }));
 
@@ -70,6 +73,16 @@ const empty = volumes({
   warnings: [],
   skipped_sheets: [],
 });
+
+const queued = { job_id: 'j-v', status: 'queued', error_message: null } as const;
+const running = { ...queued, status: 'running' } as const;
+
+const jobAnswer = (status: string) => ok({ id: 'j-v', status });
+const refuse = (code: string) => () => Promise.reject({ detail: { code } }) as never;
+
+const tick = () => act(() => vi.advanceTimersByTimeAsync(VOLUMES_POLL_MS));
+
+const busy = (name: string) => screen.findByRole('button', { name });
 
 const mount = () =>
   render(
@@ -145,5 +158,115 @@ describe('объёмы на главной проекта', () => {
     expect(
       await screen.findByText('Не удалось загрузить объёмы', undefined, { timeout: 8000 }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('расчёт объёмов заданием', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
+  it('в очереди, считается, готово: опрашивается задание, итог перечитан один раз', async () => {
+    vi.mocked(client.readProjectVolumes)
+      .mockReturnValueOnce(ok(empty))
+      .mockReturnValue(ok(volumes()));
+    vi.mocked(client.computeProjectVolumes).mockReturnValue(ok({ ...empty, job: queued }));
+    vi.mocked(client.readJob)
+      .mockReturnValueOnce(jobAnswer('queued'))
+      .mockReturnValueOnce(jobAnswer('running'))
+      .mockReturnValue(jobAnswer('succeeded'));
+    mount();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+    await user.click(await screen.findByRole('button', { name: 'Посчитать объёмы' }));
+    expect(await busy('В очереди…')).toBeDisabled();
+    expect(screen.getByText(/Страницу можно закрыть/)).toBeInTheDocument();
+    await tick();
+    expect(await busy('Считаем объёмы…')).toBeDisabled();
+    expect(client.readProjectVolumes).toHaveBeenCalledTimes(1);
+    await tick();
+    expect(await screen.findByText(/Посчитано по 7 листам/)).toBeInTheDocument();
+    expect(screen.queryByText(/Страницу можно закрыть/)).toBeNull();
+    const polls = vi.mocked(client.readJob).mock.calls.length;
+    await tick();
+    await tick();
+    expect(client.readJob).toHaveBeenCalledTimes(polls);
+    expect(client.readProjectVolumes).toHaveBeenCalledTimes(2);
+  });
+
+  it('возврат на страницу во время расчёта: «считается», прежний итог на экране', async () => {
+    vi.mocked(client.readProjectVolumes).mockReturnValue(ok(volumes({ job: running })));
+    vi.mocked(client.readJob).mockReturnValue(jobAnswer('running'));
+    mount();
+    expect(await busy('Считаем объёмы…')).toBeDisabled();
+    expect(screen.getByRole('table')).toHaveTextContent('12,5 м³');
+    await tick();
+    await tick();
+    expect(client.readProjectVolumes).toHaveBeenCalledTimes(1);
+    expect(client.computeProjectVolumes).not.toHaveBeenCalled();
+  });
+
+  it('скрытая вкладка задание не опрашивает', async () => {
+    vi.mocked(client.readProjectVolumes).mockReturnValue(ok(volumes({ job: running })));
+    vi.mocked(client.readJob).mockReturnValue(jobAnswer('running'));
+    mount();
+    await busy('Считаем объёмы…');
+    await tick();
+    const polls = vi.mocked(client.readJob).mock.calls.length;
+    act(() => focusManager.setFocused(false));
+    await tick();
+    await tick();
+    expect(client.readJob).toHaveBeenCalledTimes(polls);
+  });
+
+  it('отказ задания: сообщение сервера, прежний итог, кнопка доступна', async () => {
+    const failed = { ...queued, status: 'failed', error_message: 'Хранилище файлов недоступно' };
+    vi.mocked(client.readProjectVolumes)
+      .mockReturnValueOnce(ok(volumes({ job: running })))
+      .mockReturnValue(ok(volumes({ job: { ...failed, status: 'failed' } })));
+    vi.mocked(client.readJob).mockReturnValue(jobAnswer('failed'));
+    mount();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Расчёт не удался: Хранилище файлов недоступно',
+    );
+    expect(screen.getByRole('button', { name: 'Пересчитать' })).toBeEnabled();
+    expect(screen.getByRole('table')).toHaveTextContent('12,5 м³');
+  });
+
+  it('отменённый расчёт назван отменённым', async () => {
+    vi.mocked(client.readProjectVolumes).mockReturnValue(
+      ok(volumes({ job: { ...queued, status: 'cancelled' } })),
+    );
+    mount();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Расчёт отменён.');
+    expect(client.readJob).not.toHaveBeenCalled();
+  });
+
+  it('задание исчезло (404): итог перечитан, экран не зависает', async () => {
+    vi.mocked(client.readProjectVolumes)
+      .mockReturnValueOnce(ok(volumes({ job: running })))
+      .mockReturnValue(ok(volumes()));
+    vi.mocked(client.readJob).mockImplementation(refuse('NOT_FOUND'));
+    mount();
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Пересчитать' })).toBeEnabled(),
+    );
+    await tick();
+    expect(client.readJob).toHaveBeenCalledTimes(1);
+    expect(client.readProjectVolumes).toHaveBeenCalledTimes(2);
+  });
+
+  it('нет права на задания: опрос не повторяется и итог не перечитывается по кругу', async () => {
+    vi.mocked(client.readProjectVolumes).mockReturnValue(ok(volumes({ job: running })));
+    vi.mocked(client.readJob).mockImplementation(refuse('PERMISSION_DENIED'));
+    mount();
+    await busy('Считаем объёмы…');
+    await tick();
+    await tick();
+    expect(client.readJob).toHaveBeenCalledTimes(1);
+    expect(client.readProjectVolumes).toHaveBeenCalledTimes(1);
   });
 });

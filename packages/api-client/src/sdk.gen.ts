@@ -2537,12 +2537,12 @@ export const uploadFile = <ThrowOnError extends boolean = false>(options: Option
 });
 
 /**
- * Последний сохранённый итог объёмов проекта; ничего не считает
+ * Последний сохранённый итог объёмов проекта и состояние расчёта; ничего не считает
  */
 export const readProjectVolumes = <ThrowOnError extends boolean = false>(options: Options<ReadProjectVolumesData, ThrowOnError>): RequestResult<ReadProjectVolumesResponses, ReadProjectVolumesErrors, ThrowOnError> => (options.client ?? client).get<ReadProjectVolumesResponses, ReadProjectVolumesErrors, ThrowOnError>({ url: '/api/v1/projects/{project_id}/volumes', ...options });
 
 /**
- * Посчитать объёмы проекта по листам и сохранить итог
+ * Поставить расчёт объёмов проекта в очередь; активное задание возвращается
  */
 export const computeProjectVolumes = <ThrowOnError extends boolean = false>(options: Options<ComputeProjectVolumesData, ThrowOnError>): RequestResult<ComputeProjectVolumesResponses, ComputeProjectVolumesErrors, ThrowOnError> => (options.client ?? client).post<ComputeProjectVolumesResponses, ComputeProjectVolumesErrors, ThrowOnError>({ url: '/api/v1/projects/{project_id}/volumes', ...options });
 

@@ -1,7 +1,7 @@
 """«Объёмы» на главной проекта (ADR-0067): свод по видам, хранение итога и признак устаревания.
 
-Итог считается по запросу и хранится JSON в объектном хранилище под ключом проекта: открытие
-главной ничего не считает. ВОР Заказчика здесь не читается.
+Итог считается заданием `project_volumes` по запросу человека и хранится JSON в объектном
+хранилище под ключом проекта: открытие главной ничего не считает. ВОР Заказчика здесь не читается.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from app.contracts.cad_constructions import CadConstructionKind
 from app.contracts.project_volumes import (
     ProjectVolumeGroupRead,
     ProjectVolumeObjectRead,
+    ProjectVolumesJobRead,
     ProjectVolumesRead,
     VolumeKind,
 )
@@ -49,6 +50,7 @@ from app.models.cad_section_level import CadSectionLevel
 from app.models.cad_site_pin import CadSitePin
 from app.models.cad_zone import CadZone
 from app.models.doc_question import DocQuestionAnswer
+from app.services import jobs as jobs_service
 from app.services import vor_fill
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
@@ -76,6 +78,7 @@ SUM_UNITS: Final[Mapping[VolumeKind, tuple[VorQuantityUnit, ...]]] = {
     "roof": (),
 }
 _CONSTRUCTION_KINDS: Final[tuple[VolumeKind, ...]] = ("concrete", "masonry", "partition")
+_ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
 
 
 class _Stored(BaseModel):
@@ -225,7 +228,8 @@ def storage_key(project: Project) -> str:
 
 
 async def save(storage: ObjectStorage, project: Project, volumes: ProjectVolumesRead) -> None:
-    data = _Stored(version=STORED_VERSION, volumes=volumes).model_dump_json().encode()
+    stored = _Stored(version=STORED_VERSION, volumes=volumes)
+    data = stored.model_dump_json(exclude={"volumes": {"job"}}).encode()
     try:
         await storage.put_bytes(
             storage_key(project),
@@ -250,6 +254,74 @@ async def load(storage: ObjectStorage, project: Project) -> ProjectVolumesRead |
         return _Stored.model_validate_json(data).volumes
     except ValidationError:
         return None
+
+
+# --------------------------------------------------------------------------- задание
+
+
+async def _latest_job(session: AsyncSession, project: Project) -> Job | None:
+    job: Job | None = await session.scalar(
+        select(Job)
+        .where(
+            Job.workspace_id == project.workspace_id,
+            Job.project_id == project.id,
+            Job.job_type == JobType.PROJECT_VOLUMES,
+        )
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(1)
+    )
+    return job
+
+
+async def schedule(session: AsyncSession, *, project: Project) -> Job:
+    """Ставит задание расчёта; уже есть активное - возвращает его (проект под блокировкой)."""
+    await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    active = await session.scalar(
+        select(Job)
+        .where(
+            Job.job_type == JobType.PROJECT_VOLUMES,
+            Job.project_id == project.id,
+            Job.status.in_(_ACTIVE),
+        )
+        .order_by(Job.created_at.desc())
+        .limit(1)
+    )
+    if active is not None:
+        return active
+    return await jobs_service.enqueue(
+        session,
+        job_type=JobType.PROJECT_VOLUMES,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        payload={"project_id": str(project.id)},
+    )
+
+
+def _job_read(job: Job | None, computed_at: datetime | None) -> ProjectVolumesJobRead | None:
+    """Активное задание или отказ и отмена позже сохранённого итога; иначе показывать нечего."""
+    if job is None or job.status is JobStatus.SUCCEEDED:
+        return None
+    if job.status not in _ACTIVE and computed_at is not None and job.created_at <= computed_at:
+        return None
+    return ProjectVolumesJobRead(job_id=job.id, status=job.status, error_message=job.error_message)
+
+
+async def view(
+    session: AsyncSession, storage: ObjectStorage, project: Project
+) -> ProjectVolumesRead:
+    """Сохранённый итог с признаком устаревания и состоянием расчёта.
+
+    Задание читается раньше итога: итог сохраняется до успеха задания, поэтому завершившееся
+    между двумя чтениями задание не отдаст прежний итог без признака расчёта.
+    """
+    job = await _latest_job(session, project)
+    volumes = await load(storage, project)
+    if volumes is None or volumes.computed_at is None:
+        volumes = not_computed()
+    else:
+        stale = await changed_after(session, project.id, volumes.computed_at)
+        volumes = volumes.model_copy(update={"stale": stale})
+    return volumes.model_copy(update={"job": _job_read(job, volumes.computed_at)})
 
 
 # --------------------------------------------------------------------------- устаревание
