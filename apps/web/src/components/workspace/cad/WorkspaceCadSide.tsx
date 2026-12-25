@@ -332,7 +332,9 @@ export const WorkspaceCadSide: FC<
           {...shownView.mep}
           canEdit={!edit.viewing}
           // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
-          risers={<CadRisersPanel key={session} parent={shownView.mep.parent} />}
+          risers={
+            <CadRisersPanel key={session} parent={shownView.mep.parent} canEdit={!edit.viewing} />
+          }
         />
       ),
     },

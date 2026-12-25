@@ -44,14 +44,16 @@ const out = (risers: object[], updatedAt: string | null = null) => ({
   updated_at: updatedAt,
 });
 
-const renderPanel = () =>
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <CadRisersPanel parent={PARENT} />
-    </QueryClientProvider>,
+const renderPanel = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const panel = (canEdit?: boolean) => (
+    <QueryClientProvider client={client}>
+      <CadRisersPanel parent={PARENT} canEdit={canEdit} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(panel());
+  return { setCanEdit: (canEdit: boolean) => rerender(panel(canEdit)) };
+};
 
 describe('раздел «Стояки»', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -190,6 +192,25 @@ describe('раздел «Стояки»', () => {
     await waitFor(() =>
       expect(api.putCadSheetRisers.mock.calls[0]?.[0]).toMatchObject({ body: { risers: [] } }),
     );
+  });
+
+  it('только просмотр: поля закрыты, кнопок записи нет, несохранённое ждёт', async () => {
+    api.readCadSheetRisers.mockResolvedValue({ data: out([ENTRY]) });
+    const { setCanEdit } = renderPanel();
+    const mark = await screen.findByLabelText('Марка, Стояк 1');
+    fireEvent.change(mark, { target: { value: 'В1.2.2' } });
+
+    setCanEdit(false);
+    expect(mark).toBeDisabled();
+    expect(mark).toHaveValue('В1.2.2');
+    for (const name of ['Добавить строку', 'Сохранить', 'Удалить: Стояк 1'])
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(screen.getByText(/Есть несохранённые правки/)).toBeVisible();
+    fireEvent.submit(screen.getByRole('form', { name: 'Реестр стояков' }));
+    expect(api.putCadSheetRisers).not.toHaveBeenCalled();
+
+    setCanEdit(true);
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
   });
 
   it('крестик очищает поле марки', async () => {
