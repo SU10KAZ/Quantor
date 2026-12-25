@@ -272,14 +272,33 @@ export const createBuildingViewer = (
     }
   };
 
-  const restoreCalc = (): void => {
-    for (const [object, order] of xrayOrders) object.renderOrder = order;
+  /** Вернуть расчётам прежний вид; оставшиеся в сцене (`kept`) не трогаются. */
+  const restoreCalc = (kept: ReadonlySet<unknown> = new Set()): void => {
+    for (const [object, order] of xrayOrders) {
+      if (kept.has(object)) continue;
+      object.renderOrder = order;
+      xrayOrders.delete(object);
+    }
     for (const material of xrayMaterials) {
+      if (kept.has(material)) continue;
       material.transparent = false;
       material.needsUpdate = true;
+      xrayMaterials.delete(material);
     }
-    xrayOrders.clear();
-    xrayMaterials.clear();
+  };
+
+  /** Объекты и материалы групп: по ним видно, что осталось в сцене после смены расчётов. */
+  const contentsOf = (groups: ReadonlyMap<string, THREE.Object3D> | null): Set<unknown> => {
+    const kept = new Set<unknown>();
+    for (const group of groups?.values() ?? []) {
+      group.traverse((object) => {
+        kept.add(object);
+        if (!(object instanceof THREE.Mesh || object instanceof THREE.Line)) return;
+        const own: THREE.Material | THREE.Material[] = object.material;
+        for (const material of Array.isArray(own) ? own : [own]) kept.add(material);
+      });
+    }
+    return kept;
   };
 
   // Прозрачные объекты рисуются после непрозрачных: непрозрачные материалы расчётов переводятся туда же,
@@ -501,8 +520,11 @@ export const createBuildingViewer = (
       applyStyle();
     },
     setCalcGroups: (next) => {
-      restoreCalc();
-      for (const group of calcGroups?.values() ?? []) group.removeFromParent();
+      if (wallsHidden) restoreCalc(contentsOf(next));
+      // Прежняя группа этажа остаётся на месте: каждая порция загрузки не перецепляет всю сцену.
+      for (const [key, group] of calcGroups ?? []) {
+        if (next?.get(key) !== group) group.removeFromParent();
+      }
       calcGroups = next;
       attachCalc();
       revealCalc();

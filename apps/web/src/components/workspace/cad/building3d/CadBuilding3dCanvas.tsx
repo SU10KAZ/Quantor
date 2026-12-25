@@ -3,13 +3,14 @@
 import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import { useEffect, useMemo, useRef, type FC } from 'react';
 
+import { useCalcGroups } from '@/components/projects/building3d/useCalcGroups';
 import { buildBuildingPlan } from '@/lib/cad/building3d-geometry';
 import {
   createBuilding3dView,
   readBuilding3dColors,
   type IBuilding3dView,
 } from '@/lib/cad/building3d-scene';
-import { buildBuildingCalcGroups, type IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
+import type { IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
 import { useTheme } from '@/lib/theme';
 
 interface ICadBuilding3dCanvasProps {
@@ -77,16 +78,8 @@ export const CadBuilding3dCanvas: FC<ICadBuilding3dCanvasProps> = ({
     view.current?.setHighlight(currentKey, hoverKey);
   }, [currentKey, hoverKey]);
 
-  // Расчёты TENDER: после модели (эффект выше), пересобираются вместе с ней и с темой.
-  useEffect(() => {
-    if (plan === null || calcItems === undefined || calcItems.length === 0) return undefined;
-    const built = buildBuildingCalcGroups(plan, calcItems);
-    view.current?.setCalcGroups(built.groups);
-    return () => {
-      view.current?.setCalcGroups(null);
-      built.dispose();
-    };
-  }, [plan, calcItems, theme]);
+  // Расчёты TENDER: после модели (эффект выше).
+  useCalcGroups(view, plan, calcItems, theme);
 
   return (
     <div

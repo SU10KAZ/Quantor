@@ -6,10 +6,14 @@ import type {
   TenderCalcViewRead,
 } from '@quantor/api-client';
 import { useQueries } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { floorKey } from '@/lib/cad/building3d-geometry';
-import { floorsOfLayer, type IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
+import {
+  floorViewKey,
+  floorsOfLayer,
+  type IBuildingCalcItem,
+} from '@/lib/tender/building-calc-layer';
 import {
   tenderGeometryQuery,
   useTenderBuildingLayers,
@@ -43,21 +47,34 @@ interface IWanted {
 
 const NO_FLOORS: readonly CadBuilding3dFloorRead[] = [];
 
+/** Данные и сбои по ключу запроса (`geometryKey`). */
 interface ICombinedGeometry {
-  readonly data: readonly (TenderCalcViewRead | undefined)[];
-  readonly failed: readonly boolean[];
+  readonly data: Readonly<Record<string, TenderCalcViewRead | undefined>>;
+  readonly failed: Readonly<Record<string, boolean>>;
 }
 
+const geometryKey = ({ layer, floor }: IWanted): string =>
+  `${layer.version_id}:${floorViewKey(floor)}`;
+
 /**
- * Свод результатов запросов. Функция стабильна (на уровне модуля): она пересчитывается только при смене
- * результатов, а не на каждый рендер, и холст не пересобирает сцену от наведения мыши.
+ * Свод результатов запросов - по ключу, а не по порядку. TanStack Query сравнивает свод с прежним по
+ * местам: в списке галочка сдвигала бы соседей, и он возвращал бы копии их геометрии вместо прежних
+ * объектов - сцена строилась бы заново. Без смены данных свод остаётся прежним, наведение мыши его не меняет.
  */
-const combineGeometry = (
+export const combineGeometry = (
+  keys: readonly string[],
   results: readonly { readonly data: TenderCalcViewRead | undefined; readonly isError: boolean }[],
-): ICombinedGeometry => ({
-  data: results.map((result) => result.data),
-  failed: results.map((result) => result.isError),
-});
+): ICombinedGeometry => {
+  const data: Record<string, TenderCalcViewRead | undefined> = {};
+  const failed: Record<string, boolean> = {};
+  results.forEach((result, index) => {
+    const key = keys[index];
+    if (key === undefined) return;
+    data[key] = result.data;
+    failed[key] = result.isError;
+  });
+  return { data, failed };
+};
 
 /**
  * Слой «Расчёты» в просмотрщике объекта: список расчётов проекта с геометрией на этажах здания,
@@ -91,6 +108,11 @@ export const useBuildingCalc = (
     [rows, selected, floors],
   );
 
+  const keys = useMemo(() => wanted.map(geometryKey), [wanted]);
+  const combine = useCallback(
+    (results: Parameters<typeof combineGeometry>[1]) => combineGeometry(keys, results),
+    [keys],
+  );
   const loaded = useQueries({
     queries: wanted.map(({ layer, floor }) => ({
       ...tenderGeometryQuery({
@@ -102,13 +124,13 @@ export const useBuildingCalc = (
       }),
       enabled,
     })),
-    combine: combineGeometry,
+    combine,
   });
 
   const items = useMemo<IBuildingCalcItem[]>(
     () =>
-      wanted.flatMap(({ layer, floor }, index) => {
-        const data: TenderCalcViewRead | undefined = loaded.data[index];
+      wanted.flatMap(({ layer, floor }) => {
+        const data = loaded.data[geometryKey({ layer, floor })];
         if (data === undefined) return [];
         return [
           {
@@ -134,15 +156,13 @@ export const useBuildingCalc = (
   const state = useMemo<IBuildingCalcRow[]>(
     () =>
       rows.map(({ layer, count }) => {
-        const mine = wanted.flatMap((item, index) =>
-          item.layer.calc_id === layer.calc_id ? [index] : [],
-        );
+        const mine = wanted.filter((item) => item.layer.calc_id === layer.calc_id).map(geometryKey);
         return {
           layer,
           floors: count,
           selected: selected.has(layer.calc_id),
-          loaded: mine.filter((index) => loaded.data[index] !== undefined).length,
-          failed: mine.filter((index) => loaded.failed[index] === true).length,
+          loaded: mine.filter((key) => loaded.data[key] !== undefined).length,
+          failed: mine.filter((key) => loaded.failed[key] === true).length,
         };
       }),
     [rows, wanted, loaded, selected],

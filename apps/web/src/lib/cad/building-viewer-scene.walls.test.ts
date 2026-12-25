@@ -218,6 +218,23 @@ describe('просмотрщик объекта: скрытые стены', () 
     expect(second.solid.transparent).toBe(false);
   });
 
+  it('оставшаяся группа при смене расчётов не трогается, новая в ней видна насквозь', () => {
+    viewer.setWallsHidden(true);
+    const kept = calcGroup();
+    viewer.setCalcGroups(new Map([[KEY, kept.group]]));
+    const { version } = kept.solid;
+    const parent = kept.group.parent;
+    const added = calcGroup();
+    kept.group.add(added.group);
+    viewer.setCalcGroups(new Map([[KEY, kept.group]]));
+    expect(kept.group.parent).toBe(parent);
+    expect(kept.solid.version).toBe(version);
+    expect(added.solid.transparent).toBe(true);
+    viewer.setWallsHidden(false);
+    expect([kept.solid.transparent, added.solid.transparent]).toEqual([false, false]);
+    expect([kept.group.renderOrder, added.group.renderOrder]).toEqual([0, 0]);
+  });
+
   it('режим переживает новые данные и разнесение; камера не двигается', () => {
     const before = rendered.camera?.position.clone();
     viewer.setWallsHidden(true);

@@ -1,8 +1,13 @@
 import type { CadBuilding3dFloorRead, TenderBuildingLayerRead } from '@quantor/api-client';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 import { cleanOutline, MM_IN_M, type IBuildingFloorSpec } from '@/lib/cad/building3d-geometry';
-import { buildFloor3dRoutes, readFloor3dRouteColors } from '@/lib/cad/floor3d-routes';
+import {
+  buildFloor3dRoutes,
+  readFloor3dRouteColors,
+  type IFloor3dRouteColors,
+  type IFloor3dRoutes,
+} from '@/lib/cad/floor3d-routes';
 
 import type { ITenderLayerData } from './geometry';
 import { placementOf, tenderFloor3dInput } from './floor3d';
@@ -61,44 +66,112 @@ export const sceneShiftOf = (spec: IBuildingFloorSpec): ISceneShift | null => {
   };
 };
 
-export interface IBuildingCalcGroups {
-  /** Группа сцены по ключу этажа. */
-  readonly groups: ReadonlyMap<string, THREE.Group>;
+/** Группы сцены с геометрией расчётов: между вызовами живут и перестраиваются только изменённые. */
+export interface IBuildingCalcCache {
+  /**
+   * Привести группы к набору расчётов. Геометрия пары «этаж + расчёт» строится заново только при смене её
+   * данных, места этажа в сцене или темы. Возвращает группу сцены по ключу этажа (каждый раз новый
+   * `Map`, сами группы прежние); этаж без расчёта группы не получает.
+   */
+  readonly sync: (
+    plan: { readonly floors: readonly IBuildingFloorSpec[] } | null,
+    items: readonly IBuildingCalcItem[],
+    theme: string,
+  ) => ReadonlyMap<string, THREE.Group>;
   readonly dispose: () => void;
 }
 
-/** Группы сцены с геометрией расчётов по этажам плана. Этаж без расчёта группы не получает. */
-export const buildBuildingCalcGroups = (
-  plan: { readonly floors: readonly IBuildingFloorSpec[] },
-  items: readonly IBuildingCalcItem[],
-): IBuildingCalcGroups => {
+interface ICachedCalc {
+  readonly layer: ITenderLayerData;
+  readonly place: string;
+  readonly theme: string;
+  /** `null` - рисовать нечего: пустой результат тоже помнится. */
+  readonly built: IFloor3dRoutes | null;
+}
+
+/** Всё, от чего зависит геометрия расчёта на этаже; подписи версии и расчёта на неё не влияют. */
+const sameGeometry = (a: ITenderLayerData, b: ITenderLayerData): boolean =>
+  a.version_id === b.version_id &&
+  a.system === b.system &&
+  a.polylines === b.polylines &&
+  a.elements === b.elements;
+
+/**
+ * Слои расчётов независимы: у каждого свои меши, а фасонина у стыка ищется только в своём слое. Поэтому
+ * сборка по одному расчёту даёт ту же картинку, что и сборка этажа целиком.
+ */
+export const createBuildingCalcCache = (): IBuildingCalcCache => {
+  let live = new Map<string, Map<string, ICachedCalc>>();
   const groups = new Map<string, THREE.Group>();
-  const disposers: (() => void)[] = [];
-  for (const spec of plan.floors) {
-    const layers = items.filter((item) => item.floorKey === spec.key).map((item) => item.layer);
-    if (layers.length === 0) continue;
-    const shift = sceneShiftOf(spec);
-    if (shift === null) continue;
-    const input = tenderFloor3dInput(layers, placementOf(spec.floor));
-    if (input.polylines.length === 0 && input.elements.length === 0) continue;
-    const built = buildFloor3dRoutes(
-      input.polylines,
-      readFloor3dRouteColors(input.layerTokens),
-      // `toScenePoint`: u = (x - cx) / 1000, h = (z - cz) / 1000, Z сцены = -(y - cy) / 1000.
-      {
-        center: { x: -shift.u * MM_IN_M, y: -shift.v * MM_IN_M, z: -shift.h * MM_IN_M },
-        baseZMm: spec.floor.base_z_mm,
-      },
-      input.elements,
-    );
-    groups.set(spec.key, built.group);
-    disposers.push(built.dispose);
-  }
-  return {
-    groups,
-    dispose: () => {
-      for (const dispose of disposers) dispose();
-      groups.clear();
-    },
+
+  const drop = (floor: string, cached: ICachedCalc): void => {
+    if (cached.built === null) return;
+    groups.get(floor)?.remove(cached.built.group);
+    cached.built.dispose();
   };
+
+  const sync: IBuildingCalcCache['sync'] = (plan, items, theme) => {
+    const byFloor = new Map<string, ITenderLayerData[]>();
+    for (const { floorKey, layer } of items) {
+      const list = byFloor.get(floorKey);
+      if (list === undefined) byFloor.set(floorKey, [layer]);
+      else list.push(layer);
+    }
+    // Чтение токенов темы пересчитывает стили страницы: один раз на систему, а не на каждый этаж.
+    const colors = new Map<string, IFloor3dRouteColors>();
+    const colorsOf = (tokens: Readonly<Record<string, string>>): IFloor3dRouteColors => {
+      const key = JSON.stringify(tokens);
+      const known = colors.get(key) ?? readFloor3dRouteColors(tokens);
+      colors.set(key, known);
+      return known;
+    };
+
+    const next = new Map<string, Map<string, ICachedCalc>>();
+    for (const spec of plan?.floors ?? []) {
+      const layers = byFloor.get(spec.key);
+      const shift = layers === undefined ? null : sceneShiftOf(spec);
+      if (layers === undefined || shift === null) continue;
+      const placement = placementOf(spec.floor);
+      const place = JSON.stringify([shift, placement, spec.floor.base_z_mm]);
+      const kept = new Map<string, ICachedCalc>();
+      next.set(spec.key, kept);
+      for (const layer of layers) {
+        const known = live.get(spec.key)?.get(layer.calc_id);
+        if (known?.place === place && known.theme === theme && sameGeometry(known.layer, layer)) {
+          kept.set(layer.calc_id, known);
+          continue;
+        }
+        const input = tenderFloor3dInput([layer], placement);
+        const built =
+          input.polylines.length === 0 && input.elements.length === 0
+            ? null
+            : buildFloor3dRoutes(
+                input.polylines,
+                colorsOf(input.layerTokens),
+                // `toScenePoint`: u = (x - cx) / 1000, h = (z - cz) / 1000, Z сцены = -(y - cy) / 1000.
+                {
+                  center: { x: -shift.u * MM_IN_M, y: -shift.v * MM_IN_M, z: -shift.h * MM_IN_M },
+                  baseZMm: spec.floor.base_z_mm,
+                },
+                input.elements,
+              );
+        kept.set(layer.calc_id, { layer, place, theme, built });
+        if (built === null) continue;
+        const group = groups.get(spec.key) ?? new THREE.Group();
+        groups.set(spec.key, group);
+        group.add(built.group);
+      }
+    }
+
+    for (const [floor, calcs] of live) {
+      for (const [calcId, cached] of calcs) {
+        if (next.get(floor)?.get(calcId) !== cached) drop(floor, cached);
+      }
+    }
+    for (const [floor, group] of groups) if (group.children.length === 0) groups.delete(floor);
+    live = next;
+    return new Map(groups);
+  };
+
+  return { sync, dispose: () => void sync(null, [], '') };
 };

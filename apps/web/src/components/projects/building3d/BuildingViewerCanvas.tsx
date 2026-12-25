@@ -8,8 +8,10 @@ import { buildViewerPlan } from '@/lib/cad/building-viewer-geometry';
 import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { buildAllGroupsPlan } from '@/lib/cad/building-viewer-layout';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
-import { buildBuildingCalcGroups, type IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
+import type { IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
 import { useTheme } from '@/lib/theme';
+
+import { useCalcGroups } from './useCalcGroups';
 
 interface IBuildingViewerCanvasProps {
   readonly floors: readonly CadBuilding3dFloorRead[];
@@ -111,15 +113,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   }, [theme]);
 
   // Расчёты TENDER: после модели (эффект выше), разнос этажей двигает их вместе с этажом.
-  useEffect(() => {
-    if (plan === null || calcItems === undefined || calcItems.length === 0) return undefined;
-    const built = buildBuildingCalcGroups(plan, calcItems);
-    view.current?.setCalcGroups(built.groups);
-    return () => {
-      view.current?.setCalcGroups(null);
-      built.dispose();
-    };
-  }, [plan, calcItems, theme]);
+  useCalcGroups(view, plan, calcItems, theme);
 
   useEffect(() => {
     view.current?.setStyle(selectedKey, hoverKey);
