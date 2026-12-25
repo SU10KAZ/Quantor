@@ -65,6 +65,26 @@ describe('перевод геометрии расчёта в кадр лист�
     expect(mark?.dy).toBeCloseTo(-1);
   });
 
+  it('корпус прибора - в масштабе листа, без размеров остаётся значок', () => {
+    const halfOf = (patch: Parameters<typeof element>[0]) =>
+      data({ layers: [layer({ polylines: [], elements: [element(patch)] })] })?.marks[0]?.half;
+    const half = halfOf({ w_mm: 1500, length_mm: 300 });
+    const wide = halfOf({ w_mm: 3000, length_mm: 300 });
+    expect(half?.[0]).toBeGreaterThan(0);
+    expect(wide?.[0]).toBeCloseTo((half?.[0] ?? 0) * 2);
+    expect(wide?.[1]).toBeCloseTo(half?.[1] ?? 0);
+    expect(halfOf({ w_mm: null })).toBeNull();
+    expect(halfOf({ type: 'valve' })).toBeNull();
+  });
+
+  it('щелчок внутри крупного прибора попадает в него и вдали от центра', () => {
+    const paint = data({ layers: [layer({ polylines: [] })] })!;
+    const mark = paint.marks[0]!;
+    const inside = { x: mark.x + mark.half![0] * 0.9, y: mark.y };
+    expect(hitTender(paint, inside, 1e-6)?.object.data.id).toBe('KV-1');
+    expect(hitTender(paint, { x: mark.x + mark.half![0] * 1.5, y: mark.y }, 1e-6)).toBeNull();
+  });
+
   it('вершины с нечисловыми координатами пропускаются, линия без вершин не рисуется', () => {
     const paint = data({
       layers: [

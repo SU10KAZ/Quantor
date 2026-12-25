@@ -100,7 +100,25 @@ const markOfElement = (
       dy = -element.axis[1] / length;
     }
   }
-  return { type: element.type, x: nx, y: ny, dx, dy, label: markOf(element.mark), color, ref };
+  // Корпус прибора стоит по осям вида: полуразмеры - по углу коробки в координатах листа.
+  let half: ITenderMark['half'] = null;
+  const w = element.w_mm ?? 0;
+  const l = element.length_mm ?? 0;
+  if ((element.type === 'terminal' || element.type === 'equipment') && w > 0 && l > 0) {
+    const [cx, cy] = cadToNormalized(frame, page, x + w / 2, y + l / 2);
+    half = [Math.abs(cx - nx), Math.abs(cy - ny)];
+  }
+  return {
+    type: element.type,
+    x: nx,
+    y: ny,
+    dx,
+    dy,
+    half,
+    label: markOf(element.mark),
+    color,
+    ref,
+  };
 };
 
 export interface ITenderPaintInput {

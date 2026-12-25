@@ -51,6 +51,17 @@ describe('плашка объекта расчёта', () => {
     expect(info.rows.some((row) => row.label === 'База')).toBe(true);
   });
 
+  it('прибор ЭОМ: тип по-русски и примечание; незнакомый подтип - как есть', () => {
+    const rowsOf = (subtype: string) =>
+      tenderInfo({
+        source: SOURCE,
+        object: { kind: 'element', data: element({ subtype, note: 'вид не одобрен' }) },
+      }).rows;
+    expect(rowsOf('luminaire')).toContainEqual({ label: 'Тип', value: 'Светильник' });
+    expect(rowsOf('luminaire')).toContainEqual({ label: 'Примечание', value: 'вид не одобрен' });
+    expect(rowsOf('convector')).toContainEqual({ label: 'Тип', value: 'convector' });
+  });
+
   it('подпись версии', () => {
     expect(versionTitle({ number: 3, label: 'v3' })).toBe('№3 v3');
   });

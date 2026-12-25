@@ -54,6 +54,29 @@ const ELEMENT_LABELS: Readonly<Record<string, string>> = {
   equipment: 'Оборудование',
 };
 
+/** Подтипы приборов ЭОМ и СС (`docs/tender-exchange/01-format.md`); незнакомый показывается как есть. */
+const SUBTYPE_LABELS: Readonly<Record<string, string>> = {
+  panel: 'Щит',
+  luminaire: 'Светильник',
+  sign: 'Указатель',
+  socket: 'Розетка',
+  switch: 'Выключатель',
+  junction_box: 'Коробка',
+  bonding_box: 'Коробка уравнивания потенциалов',
+  detector: 'Извещатель или датчик',
+  camera: 'Видеокамера',
+  reader: 'Считыватель',
+  speaker: 'Громкоговоритель',
+  sounder: 'Оповещатель',
+  module: 'Модуль',
+  meter: 'Прибор учёта',
+  lock: 'Замок',
+  button: 'Кнопка',
+  damper: 'Клапан',
+  outlet: 'Вывод',
+  network: 'Оборудование связи',
+};
+
 const positive = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
@@ -112,7 +135,7 @@ export const tenderInfo = (ref: ITenderRef): IMepInfo => {
     return { title: kind ?? 'Трасса', rows };
   }
   const element = object.data;
-  if (element.subtype) rows.push(rowOf('Тип', element.subtype));
+  if (element.subtype) rows.push(rowOf('Тип', SUBTYPE_LABELS[element.subtype] ?? element.subtype));
   if (positive(element.w_mm) && positive(element.length_mm) && positive(element.h_mm)) {
     rows.push(rowOf('Размеры', `${element.w_mm}×${element.length_mm}×${element.h_mm} мм`));
   } else {
@@ -121,5 +144,6 @@ export const tenderInfo = (ref: ITenderRef): IMepInfo => {
   }
   if (element.mark) rows.push(rowOf('Марка', element.mark));
   if (element.apt) rows.push(rowOf('Квартира', element.apt));
+  if (element.note) rows.push(rowOf('Примечание', element.note));
   return { title: ELEMENT_LABELS[element.type] ?? 'Элемент', rows };
 };

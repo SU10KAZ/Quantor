@@ -1,4 +1,7 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+
+import { planMepElement } from '@/lib/cad/floor3d-mep-elements';
 
 import { element, layer, polyline } from './fixtures';
 import {
@@ -51,6 +54,17 @@ describe('геометрия расчёта -> вход построителей
     expect(box.axis[1]).toBeCloseTo(1000);
     expect(box.w_mm).toBe(300);
     expect(box.length_mm).toBe(1500);
+  });
+
+  it('этаж под углом 20°: стороны коробки не меняются, поворот отдан построителю', () => {
+    const box = elementOf(element(), SOURCE, { offsetMm: [0, 0], rotationDeg: 20 });
+    expect([box.w_mm, box.length_mm, box.rotation_deg]).toEqual([1500, 300, 20]);
+    expect(elementOf(element(), SOURCE, TURNED).rotation_deg).toBe(0);
+    const plan = planMepElement(box, { center: { x: 0, y: 0, z: 0 }, baseZMm: 0 });
+    // Ось X коробки после поворота в плане: (cos, sin), Z сцены = -y.
+    const x = new THREE.Vector3().setFromMatrixColumn(plan!.matrix, 0).normalize();
+    expect(x.x).toBeCloseTo(Math.cos(Math.PI / 9));
+    expect(-x.z).toBeCloseTo(Math.sin(Math.PI / 9));
   });
 
   it('поворот идёт до сдвига: p = R(rotation_deg) · p_вида + offset_mm, z не меняется', () => {

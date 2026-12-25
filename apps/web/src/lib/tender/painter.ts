@@ -3,8 +3,8 @@
  *
  * Идёт тем же слоем, что геометрия CAD, и подчиняется тому же протоколу слоя (ADR-0025): полосы
  * панорамы, отсечение по охвату, `touches` не строже `paint`. Рисуется поверх уже нарисованного.
- * Толщина штриха и размер значков - в экранных пикселях, от зума не зависят. Подписи `mark` - только
- * при крупном зуме. Координаты - нормализованные от левого верхнего угла листа.
+ * Толщина штриха и размер значков - в экранных пикселях, от зума не зависят; прибор с размерами
+ * рисуется в масштабе листа. Подписи `mark` - только при крупном зуме. Координаты - нормализованные от левого верхнего угла листа.
  */
 
 import type { CalcElement, CalcPolyline } from '@quantor/api-client';
@@ -34,6 +34,8 @@ export interface ITenderMark {
   /** Направление оси элемента на экране (единичный вектор). */
   readonly dx: number;
   readonly dy: number;
+  /** Полуразмеры корпуса прибора в долях листа; `null` - размеров нет, рисуется значок. */
+  readonly half: readonly [number, number] | null;
   readonly label: string | null;
   readonly color: string;
   readonly ref: ITenderRef;
@@ -64,6 +66,8 @@ export const LINE_WIDTHS: Readonly<Record<CalcPolyline['kind'], number>> = {
 };
 const SELECTED_EXTRA_PX = 2;
 const GLYPH_HALF_PX = 5;
+/** Прибор в масштабе листа не мельче этого: на общем плане его ещё видно. */
+export const DEVICE_MIN_HALF_PX = 1.5;
 const RISER_RADIUS_PX = 4;
 const SLEEVE_HALF_PX = 5;
 const FONT = '600 11px system-ui, sans-serif';
@@ -183,15 +187,22 @@ const drawMark = (
   const color = selected ? data.accent : mark.color;
   const x = placement.x + mark.x * placement.width;
   const y = placement.y + mark.y * placement.height;
-  const half = GLYPH_HALF_PX + (selected ? 1.5 : 0);
+  const grow = selected ? 1.5 : 0;
+  const half = GLYPH_HALF_PX + grow;
+  const halfX = mark.half
+    ? Math.max(mark.half[0] * placement.width, DEVICE_MIN_HALF_PX) + grow
+    : half;
+  const halfY = mark.half
+    ? Math.max(mark.half[1] * placement.height, DEVICE_MIN_HALF_PX) + grow
+    : half;
   context.strokeStyle = color;
   context.fillStyle = color;
-  context.lineWidth = selected ? 2.5 : 1.5;
+  context.lineWidth = selected ? 2.5 : mark.half ? 1 : 1.5;
   context.lineCap = 'round';
   context.lineJoin = 'miter';
   context.beginPath();
   if (mark.type === 'terminal' || mark.type === 'equipment') {
-    context.rect(x - half, y - half, half * 2, half * 2);
+    context.rect(x - halfX, y - halfY, halfX * 2, halfY * 2);
     context.globalAlpha = 0.35;
     context.fill();
     context.globalAlpha = 1;
@@ -213,8 +224,13 @@ const drawMark = (
   }
   context.stroke();
   if (showLabels && mark.label !== null) {
-    drawLabel(context, mark.label, x + half + 3, y, color, data.halo);
+    drawLabel(context, mark.label, x + halfX + 3, y, color, data.halo);
   }
+};
+
+const markBounds = (mark: ITenderMark): readonly [number, number, number, number] => {
+  const [halfX, halfY] = mark.half ?? [0, 0];
+  return [mark.x - halfX, mark.y - halfY, mark.x + halfX, mark.y + halfY];
 };
 
 /**
@@ -239,8 +255,7 @@ export const createTenderPainter = (
       else drawPath(context, path, placement, data, showLabels);
     }
     for (const mark of data.marks) {
-      const bounds = [mark.x, mark.y, mark.x, mark.y] as const;
-      if (!hitsBounds(bounds, placement, rects)) continue;
+      if (!hitsBounds(markBounds(mark), placement, rects)) continue;
       if (sameObject(mark.ref, data.selected))
         late.push(() => drawMark(context, mark, placement, data, showLabels));
       else drawMark(context, mark, placement, data, showLabels);
@@ -253,7 +268,7 @@ export const createTenderPainter = (
     const rects = visibleRects(area, ratio, MARGIN);
     return (
       data.paths.some((path) => hitsBounds(path.bounds, placement, rects)) ||
-      data.marks.some((mark) => hitsBounds([mark.x, mark.y, mark.x, mark.y], placement, rects))
+      data.marks.some((mark) => hitsBounds(markBounds(mark), placement, rects))
     );
   },
 });
@@ -286,10 +301,17 @@ export const hitTender = (
   const { aspect } = data;
   let best: ITenderRef | null = null;
   let bestDistance = tolerance;
+  let bestCenter = Number.POSITIVE_INFINITY;
   for (const mark of data.marks) {
-    const distance = Math.hypot(point.x - mark.x, (point.y - mark.y) * aspect);
-    if (distance <= bestDistance) {
+    // До корпуса прибора, а не до центра: внутри крупного щита расстояние нулевое.
+    const [halfX, halfY] = mark.half ?? [0, 0];
+    const dx = Math.abs(point.x - mark.x);
+    const dy = Math.abs(point.y - mark.y);
+    const distance = Math.hypot(Math.max(dx - halfX, 0), Math.max(dy - halfY, 0) * aspect);
+    const center = Math.hypot(dx, dy * aspect);
+    if (distance < bestDistance || (distance === bestDistance && center < bestCenter)) {
       bestDistance = distance;
+      bestCenter = center;
       best = mark.ref;
     }
   }

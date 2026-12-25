@@ -408,7 +408,8 @@ views/<любое>.json    # геометрия по видам; один фай
       "h_mm": 110,
       "dn_mm": null,
       "mark": "КВ-2",
-      "apt": "15.1"
+      "apt": "15.1",
+      "note": null
     }
   ]
 }
@@ -420,7 +421,9 @@ views/<любое>.json    # геометрия по видам; один фай
   `shape`: `round` (Ø `dn_mm` — наружный) | `rect` (`w_mm` × `h_mm`) | `null` — линия.
 - `elements[].type`: `fitting` | `valve` | `sleeve` | `terminal` | `equipment`. `subtype` — свободная строка
   ≤ 32 знаков; для ЭОМ/СС: `panel`, `luminaire`, `socket`, `switch`, `junction_box`, `detector`,
-  `camera`, `reader`, `speaker`. Коробка прибора — `w_mm` (вдоль X) × `length_mm` (вдоль Y) × `h_mm`
+  `camera`, `reader`, `speaker`, `sign`, `sounder`, `module`, `meter`, `lock`, `button`, `damper`, `outlet`,
+  `network`, `bonding_box`. Прибор записывается элементом, а не короткой линией `cable`. `note` — необязательное
+  примечание, до 500 знаков. Коробка прибора — `w_mm` (вдоль X) × `length_mm` (вдоль Y) × `h_mm`
   с центром `pos`; `axis` — единичный вектор × 1000.
 - `layer` — `T-<РАЗДЕЛ>-<СИСТЕМА>`: `T-OV-T1`, `T-VK-V1`, `T-VK-K1`, `T-PT-AUP`, `T-PT-VPV`, `T-OV-VENT`,
   `T-PD-DU`, `T-KV-FR`, `T-EOM-CAB`, `T-EOM-TRAY`, `T-EOM-LIGHT`, `T-SS-CAB`… Префикс `T-` отличает расчёт от

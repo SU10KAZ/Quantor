@@ -40,6 +40,8 @@ export interface IFloor3dMepElement {
   readonly d_mm?: number | null;
   /** Название прибора по-русски от генератора ЭОМ и СС («ЩМк», «Светильник временный (Кухня)»). */
   readonly name?: string | null;
+  /** Поворот корпуса прибора в плане, град. против часовой: этаж здания стоит под углом. */
+  readonly rotation_deg?: number;
   /** Объект расчёта TENDER (ADR-0051): источник и исходная запись для плашки; у элементов движка нет. */
   readonly tender?: ITenderRef | null;
 }
@@ -167,13 +169,17 @@ export const planMepElement = (
     }
     if (!positive(element.w_mm) || !positive(element.length_mm) || !positive(element.h_mm))
       return null;
+    // Z сцены = -y DXF, поэтому поворот вокруг Y сцены идёт в ту же сторону, что в плане.
+    const turn = element.rotation_deg
+      ? new THREE.Matrix4().makeRotationY((element.rotation_deg * Math.PI) / 180)
+      : null;
     return {
       layer,
       kind: 'box',
       tone: 'layer',
       matrix: compose(
         position,
-        null,
+        turn,
         element.w_mm / MM_IN_M,
         element.h_mm / MM_IN_M,
         element.length_mm / MM_IN_M,
@@ -426,6 +432,10 @@ export const buildMepElements = (
       material = new THREE.MeshStandardMaterial({
         color: toneColor(first.tone, first.layer, colors),
         side: first.kind === 'sleeve' ? THREE.DoubleSide : THREE.FrontSide,
+        // Прибор расчёта бывает на том же месте, что прибор движка: грани не должны мерцать.
+        ...(elements[planned[0]?.index ?? -1]?.tender
+          ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+          : {}),
       });
       materials.set(materialKey, material);
     }

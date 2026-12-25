@@ -97,6 +97,19 @@
           "default": null,
           "title": "Mark"
         },
+        "note": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
         "pos": {
           "items": {
             "type": "integer"

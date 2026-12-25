@@ -22302,6 +22302,18 @@
             ],
             "title": "Mark"
           },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "pos": {
             "items": {
               "type": "integer"

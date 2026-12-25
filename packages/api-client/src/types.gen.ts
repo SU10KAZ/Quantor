@@ -11104,6 +11104,10 @@ export type CalcElement = {
      */
     mark?: string | null;
     /**
+     * Note
+     */
+    note?: string | null;
+    /**
      * Pos
      */
     pos: [

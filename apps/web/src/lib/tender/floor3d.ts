@@ -65,6 +65,10 @@ const placeAxis = (
   return [cos * axis[0] - sin * axis[1], sin * axis[0] + cos * axis[1], axis[2]];
 };
 
+/** Угол, который не сводится к перестановке сторон коробки (корпус стоит под 20°); иначе 0. */
+const bodyRotation = (placement: ITenderPlacement): number =>
+  Math.abs(Math.sin((placement.rotationDeg * Math.PI) / 90)) < 1e-6 ? 0 : placement.rotationDeg;
+
 /** Этаж повёрнут на нечётное число четвертей: стороны коробки `w` и `length` меняются местами. */
 const quarterTurned = (placement: ITenderPlacement): boolean =>
   Math.abs(Math.sin((placement.rotationDeg * Math.PI) / 180)) > Math.SQRT1_2;
@@ -99,13 +103,15 @@ export const elementOf = (
   placement: ITenderPlacement,
 ): IFloor3dMepElement => {
   const ref: ITenderRef = { source, object: { kind: 'element', data: element } };
-  const swap = quarterTurned(placement);
+  const rotation = bodyRotation(placement);
+  const swap = rotation === 0 && quarterTurned(placement);
   return {
     type: element.type,
     subtype: element.subtype ?? '',
     layer: tenderLayerKey(source.calcId),
     pos: isIdentity(placement) ? element.pos : placeVertex(placement, element.pos),
     axis: placeAxis(placement, element.axis ?? DEFAULT_AXIS),
+    rotation_deg: rotation,
     dn_mm: element.dn_mm ?? null,
     w_mm: swap ? (element.length_mm ?? null) : (element.w_mm ?? null),
     length_mm: swap ? (element.w_mm ?? null) : (element.length_mm ?? null),

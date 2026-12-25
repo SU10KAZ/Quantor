@@ -430,6 +430,7 @@ class CalcElement(_Strict):
     dn_mm: float | None = Field(default=None, ge=0)
     mark: str | None = Field(default=None, max_length=64)
     apt: str | None = Field(default=None, max_length=32)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class CalcViewFile(_Strict):
