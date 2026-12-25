@@ -102,6 +102,15 @@ describe('порог качества конструкций', () => {
     });
   });
 
+  it('готовый лист с замечаниями: «Готово», причины остаются, проверки не ждут', () => {
+    const s = sheet({ views: [view({ walls: wallsReview, zones_count: 0 })], state: 'done' });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetQualityBadge(s)).toEqual({
+      label: 'с замечаниями',
+      reasons: ['на плане нет конструкций', 'высота этажа не определена'],
+    });
+  });
+
   it('замечания не блокируют одобрение вида и видны до конца конвейера', () => {
     const s = sheet({
       views: [view({ walls: wallsReview, approved: false, routes: null, routes_accepted: false })],

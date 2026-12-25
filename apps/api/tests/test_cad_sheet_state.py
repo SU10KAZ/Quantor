@@ -133,6 +133,45 @@ CASES: list[tuple[str, CadPipelineSheetRead, SheetState]] = [
         sheet(view(walls=stage(quality_status="review"))),
         "review",
     ),
+    (
+        "порог качества, зон нет, вид одобрен",
+        sheet(view(walls=stage(quality_status="review"), zones_count=0)),
+        "done",
+    ),
+    (
+        "порог качества, зон на чертеже не нашлось, вид одобрен",
+        sheet(
+            view(
+                walls=stage(quality_status="review"),
+                zones=stage("failed", error_code="CAD_MEP_NOT_BUILT"),
+                zones_count=0,
+            )
+        ),
+        "done",
+    ),
+    (
+        "порог качества, зон нет, вид не одобрен",
+        sheet(view(walls=stage(quality_status="review"), zones_count=0, approved=False)),
+        "review",
+    ),
+    (
+        "порог качества, зон нет, вид одобрен, но есть открытое замечание",
+        sheet(view(walls=stage(quality_status="review"), zones_count=0, open_remarks=1)),
+        "review",
+    ),
+    (
+        "порог качества, зон нет, второй вид не одобрен",
+        sheet(
+            view(walls=stage(quality_status="review"), zones_count=0),
+            view(view=1, zones_count=0, approved=False),
+        ),
+        "review",
+    ),
+    (
+        "зон нет, трассы не приняты",
+        sheet(view(walls=stage(quality_status="review"), zones_count=0, routes=stage())),
+        "review",
+    ),
     ("вид не одобрен", sheet(view(approved=False)), "review"),
     ("второй вид не одобрен", sheet(view(), view(view=1, approved=False)), "review"),
     ("трассы не приняты", sheet(view(routes=stage())), "review"),

@@ -76,6 +76,21 @@ describe('WorkspaceCadPipeline', () => {
     ).toBeInTheDocument();
   });
 
+  it('готовый лист с замечаниями: «с замечаниями» вместо «на проверку», причины на месте', () => {
+    const walls = stage({
+      job_id: 'w1',
+      job_type: 'cad_walls',
+      quality_status: 'review',
+      quality_reasons: ['высота этажа не определена'],
+    });
+    mount(pipelineOfSheet(pipelineSheet({ views: [pipelineView({ walls })], state: 'done' })));
+    const step = screen.getByText('Конструкции').closest('li');
+    expect(step).toHaveTextContent('Конструкциис замечаниями');
+    expect(screen.getByTestId('pipeline-quality-reasons')).toHaveTextContent(
+      'высота этажа не определена',
+    );
+  });
+
   it('порог качества и метка «устарел»: «на проверку» с причинами, этап и версии', () => {
     const walls = stage({
       job_id: 'w1',

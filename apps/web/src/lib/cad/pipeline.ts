@@ -35,8 +35,8 @@ export interface IPipelineStep {
   /** Последнее задание шага (у шага из нескольких видов - худшего вида); `null` - задания нет. */
   readonly jobId: string | null;
   /**
-   * Причины «на проверку» у готового шага конструкций (порог качества): результат есть и
-   * доступен, но лист готовым не считается. Замечаний нет - поля нет.
+   * Замечания порога качества у готового шага конструкций: результат есть и доступен. Держат ли
+   * они лист, решает сервер (`state`), слово - `qualityWord`. Замечаний нет - поля нет.
    */
   readonly review?: readonly string[];
 }
@@ -379,15 +379,19 @@ export const sheetSummary = (sheet: CadPipelineSheetRead): IPipelineSummary => (
   label: summaryLabel(sheet, mainSteps(sheet)),
 });
 
+/** Слово о замечаниях порога качества: на готовом листе (человек его одобрил) проверки они не ждут. */
+export const qualityWord = (state: CadPipelineSheetRead['state'] | undefined): string =>
+  state === 'done' ? 'с замечаниями' : 'на проверку';
+
 /**
- * Метка «на проверку» листа: причины порога качества конструкций. Показывается на любой стадии
- * конвейера, а не только вместо «Готово»: результаты доступны, но требуют проверки человеком.
+ * Метка замечаний листа: причины порога качества конструкций. Показывается на любой стадии
+ * конвейера, в том числе рядом с «Готово»: результаты доступны, причины не прячутся.
  */
 export const sheetQualityBadge = (
   sheet: CadPipelineSheetRead,
 ): { label: string; reasons: readonly string[] } | null => {
   const reasons = sheetSteps(sheet).find((step) => step.key === 'walls')?.review ?? [];
-  return reasons.length > 0 ? { label: 'на проверку', reasons } : null;
+  return reasons.length > 0 ? { label: qualityWord(sheet.state), reasons } : null;
 };
 
 const STALE_STAGE_LABELS: Readonly<Record<CadPipelineStaleRead['stage'], string>> = {

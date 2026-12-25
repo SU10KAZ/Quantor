@@ -19,6 +19,8 @@ export interface ICadPipelineStepRowProps {
   readonly projectId: string;
   readonly revisionId: string;
   readonly row: IPipelineRow;
+  /** Слово о замечаниях порога качества: на готовом листе они проверки не ждут (`qualityWord`). */
+  readonly reviewLabel?: string;
   /** Идущее действие листа; пока оно есть, остальные кнопки заблокированы. */
   readonly pendingId: string | null;
   readonly error: string | null;
@@ -33,6 +35,7 @@ export const CadPipelineStepRow: FC<ICadPipelineStepRowProps> = ({
   projectId,
   revisionId,
   row,
+  reviewLabel = 'на проверку',
   pendingId,
   error,
   notice = null,
@@ -52,7 +55,7 @@ export const CadPipelineStepRow: FC<ICadPipelineStepRowProps> = ({
               tone={review.length > 0 ? 'warning' : PIPELINE_STATE_TONES[step.state]}
               wrap
             >
-              {review.length > 0 ? 'на проверку' : PIPELINE_STATE_WORDS[step.state]}
+              {review.length > 0 ? reviewLabel : PIPELINE_STATE_WORDS[step.state]}
             </StatusBadge>
             <span className="text-sm font-medium">{step.label}</span>
             {row.viewLabel && <span className="text-xs text-muted">{row.viewLabel}</span>}

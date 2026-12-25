@@ -7,6 +7,7 @@ import { Button, Skeleton } from '@/components/ui';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 import {
   isUpdateActive,
+  qualityWord,
   sheetStaleTexts,
   sheetUpdateBadge,
   type IPipelineStep,
@@ -260,7 +261,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
         aria-label="Шаги обработки листа"
       >
         {steps.map((step) => {
-          // Порог качества: готовый шаг с замечаниями показывается «на проверку» с причинами.
+          // Порог качества: у готового шага с замечаниями - слово `qualityWord` и причины.
           const review = step.review ?? [];
           const tone =
             review.length > 0
@@ -281,7 +282,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
                 </span>
                 <span className="text-sm font-medium">{step.label}</span>
                 <span className={`text-xs ${tone}`}>
-                  {review.length > 0 ? 'на проверку' : PIPELINE_STATE_WORDS[step.state]}
+                  {review.length > 0 ? qualityWord(sheet?.state) : PIPELINE_STATE_WORDS[step.state]}
                 </span>
               </div>
               {review.length > 0 && (

@@ -11,7 +11,8 @@
 3. `idle` - преобразования нет, у вида с DXF нет задания конструкций или зон (зоны, размеченные
    человеком без задания, считаются сделанными);
 4. `review` - конструкции ниже порога качества, вид с DXF не одобрен человеком или построенные
-   трассы не приняты;
+   трассы не приняты. На листе без зон одобрение вида без открытых замечаний закрывает и
+   порог качества: решение человека важнее, причины порога остаются в ответе;
 5. `done` - всё остальное.
 
 Трассы и 3D DXF не обязательны: не запущенные трассы готовности не мешают, 3D DXF не учитывается.
@@ -51,6 +52,12 @@ def _zones_failed(view: CadPipelineViewRead) -> bool:
     return zones.error_code not in _ZONES_NOT_FOUND
 
 
+def _quality_holds(view: CadPipelineViewRead) -> bool:
+    if view.walls is None or view.walls.quality_status != "review":
+        return False
+    return not (view.approved and view.zones_count == 0 and not view.open_remarks)
+
+
 def state_of(
     *,
     convert: CadPipelineStageRead | None,
@@ -85,7 +92,7 @@ def state_of(
     ):
         return "idle"
     if (
-        any(view.walls is not None and view.walls.quality_status == "review" for view in views)
+        any(_quality_holds(view) for view in views)
         or any(not view.approved for view in with_dxf)
         or any(view.routes is not None and not view.routes_accepted for view in views)
     ):
