@@ -15,7 +15,7 @@ from fastapi import APIRouter, status
 
 from app.api.v1.deps import AuthDep, SessionDep, StorageDep, require
 from app.auth.permissions import Permission
-from app.contracts.project_volumes import ProjectVolumesRead
+from app.contracts.project_volumes import ProjectVolumesJobRead, ProjectVolumesRead
 from app.errors import not_found
 from app.models import Project
 from app.services import project_volumes
@@ -60,3 +60,16 @@ async def read_project_volumes(
 ) -> ProjectVolumesRead:
     project = await _project(session, context, project_id)
     return await project_volumes.view(session, storage, project)
+
+
+@router.get(
+    "/projects/{project_id}/volumes/job",
+    response_model=ProjectVolumesJobRead | None,
+    summary="Состояние последнего задания расчёта объёмов; сохранённый итог не читается",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_project_volumes_job(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep
+) -> ProjectVolumesJobRead | None:
+    project = await _project(session, context, project_id)
+    return await project_volumes.job_state(session, project)

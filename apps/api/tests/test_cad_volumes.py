@@ -386,13 +386,69 @@ async def test_viewer_may_schedule_volumes(
         assert (await api.post(url)).status_code == 401
 
 
+async def test_job_state_is_read_by_viewer_without_storage(
+    build_api: Callable[..., AsyncClient],
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Читатель без права на задания видит весь ход расчёта; сохранённый итог не читается."""
+
+    def forbidden(*_args: object, **_kwargs: object) -> NoReturn:
+        raise AssertionError("состояние задания читать хранилище не должно")
+
+    project = await projects_service.create_project(
+        db_session, workspace_id=DEV_WORKSPACE_ID, name="Ход расчёта"
+    )
+    await db_session.commit()
+    url = f"/api/v1/projects/{project.id}/volumes/job"
+    viewer = make_context(role=Role.VIEWER)
+    async with build_api(viewer, settings=vor_settings()) as api:
+
+        async def state() -> dict[str, str | None] | None:
+            with monkeypatch.context() as patch:
+                patch.setattr(fake_storage, "iter_stream", forbidden)
+                response = await api.get(url)
+            assert response.status_code == 200, response.text
+            body: dict[str, str | None] | None = response.json()
+            return body
+
+        assert await state() is None
+        job = await project_volumes.schedule(db_session, project=project)
+        await db_session.commit()
+        expected = {"job_id": str(job.id), "status": "queued", "error_message": None}
+        assert await state() == expected
+        await jobs_service.start(db_session, job=job)
+        await db_session.commit()
+        assert await state() == {**expected, "status": "running"}
+        await jobs_service.succeed(db_session, job=job)
+        await db_session.commit()
+        assert await state() == {**expected, "status": "succeeded"}
+
+        failed = await project_volumes.schedule(db_session, project=project)
+        await jobs_service.fail(
+            db_session, job=failed, error_code="PROJECT_VOLUMES_FAILED", error_message="сбой"
+        )
+        await db_session.commit()
+        assert await state() == {
+            "job_id": str(failed.id),
+            "status": "failed",
+            "error_message": "сбой",
+        }
+
+    async with build_api(make_context(workspace_id=uuid.uuid4()), settings=vor_settings()) as api:
+        assert (await api.get(url)).status_code == 404
+    async with build_api() as api:
+        assert (await api.get(url)).status_code == 401
+
+
 async def test_volume_routes_are_closed_without_flag(
     build_api: Callable[..., AsyncClient],
     db_session: AsyncSession,
 ) -> None:
     url = f"/api/v1/projects/{uuid.uuid4()}/volumes"
     async with build_api(make_context(), settings=vor_settings(flag=False)) as api:
-        for method in ("get", "post"):
-            response = await api.request(method, url)
+        for method, path in (("get", url), ("post", url), ("get", f"{url}/job")):
+            response = await api.request(method, path)
             assert response.status_code == 403
             assert response.json()["detail"]["code"] == "FEATURE_DISABLED"

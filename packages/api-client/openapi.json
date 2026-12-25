@@ -68223,6 +68223,58 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/volumes/job": {
+      "get": {
+        "operationId": "read_project_volumes_job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectVolumesJobRead"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Project Volumes Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Состояние последнего задания расчёта объёмов; сохранённый итог не читается",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/vor/ai-map": {
       "get": {
         "operationId": "read_vor_ai_map",

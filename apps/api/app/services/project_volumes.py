@@ -297,13 +297,23 @@ async def schedule(session: AsyncSession, *, project: Project) -> Job:
     )
 
 
+def _job_fields(job: Job) -> ProjectVolumesJobRead:
+    return ProjectVolumesJobRead(job_id=job.id, status=job.status, error_message=job.error_message)
+
+
+async def job_state(session: AsyncSession, project: Project) -> ProjectVolumesJobRead | None:
+    """Последнее задание расчёта как есть, включая успешное; заданий не было - `None`."""
+    job = await _latest_job(session, project)
+    return None if job is None else _job_fields(job)
+
+
 def _job_read(job: Job | None, computed_at: datetime | None) -> ProjectVolumesJobRead | None:
     """Активное задание или отказ и отмена позже сохранённого итога; иначе показывать нечего."""
     if job is None or job.status is JobStatus.SUCCEEDED:
         return None
     if job.status not in _ACTIVE and computed_at is not None and job.created_at <= computed_at:
         return None
-    return ProjectVolumesJobRead(job_id=job.id, status=job.status, error_message=job.error_message)
+    return _job_fields(job)
 
 
 async def view(

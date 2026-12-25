@@ -36532,6 +36532,38 @@ export type ComputeProjectVolumesResponses = {
 
 export type ComputeProjectVolumesResponse = ComputeProjectVolumesResponses[keyof ComputeProjectVolumesResponses];
 
+export type ReadProjectVolumesJobData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/volumes/job';
+};
+
+export type ReadProjectVolumesJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadProjectVolumesJobError = ReadProjectVolumesJobErrors[keyof ReadProjectVolumesJobErrors];
+
+export type ReadProjectVolumesJobResponses = {
+    /**
+     * Response Read Project Volumes Job
+     *
+     * Successful Response
+     */
+    200: ProjectVolumesJobRead | null;
+};
+
+export type ReadProjectVolumesJobResponse = ReadProjectVolumesJobResponses[keyof ReadProjectVolumesJobResponses];
+
 export type ReadVorAiMapData = {
     body?: never;
     path: {

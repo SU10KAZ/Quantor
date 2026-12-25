@@ -2,8 +2,8 @@
 
 import {
   computeProjectVolumes,
-  readJob,
   readProjectVolumes,
+  readProjectVolumesJob,
   type JobStatus,
   type ProjectVolumesJobRead,
   type ProjectVolumesRead,
@@ -42,39 +42,37 @@ export const useProjectVolumes = (
 
 /**
  * Опрос задания расчёта, пока оно активно: итог объёмов тяжёлый, поэтому опрашивается только
- * задание, а итог перечитывается один раз - когда задание закончилось или исчезло.
- * В скрытой вкладке `refetchInterval` не опрашивает.
+ * лёгкое состояние задания (его видит и читатель без права на задания), а итог перечитывается
+ * один раз - когда задание закончилось, исчезло или сменилось другим. Сетевой сбой опрос не
+ * прерывает. В скрытой вкладке `refetchInterval` не опрашивает.
  */
-const useVolumesJobStatus = (
-  projectId: string,
-  job: ProjectVolumesJobRead | null | undefined,
-): JobStatus | undefined => {
+const useVolumesJob = (projectId: string, job: ProjectVolumesJobRead | null | undefined) => {
   const client = useQueryClient();
   const jobId = job && isActive(job.status) ? job.job_id : null;
+  const isOver = (read: ProjectVolumesJobRead | null | undefined): boolean =>
+    read !== undefined && (read === null || read.job_id !== jobId || !isActive(read.status));
   const query = useQuery({
-    queryKey: ['project-volumes-job', jobId] as const,
+    queryKey: ['project-volumes-job', projectId, jobId] as const,
     enabled: jobId !== null,
     gcTime: 0,
     staleTime: 0,
     retry: false,
     queryFn: async () =>
-      unwrap(await readJob({ throwOnError: true, path: { job_id: jobId ?? '' } })),
+      unwrap(await readProjectVolumesJob({ throwOnError: true, path: { project_id: projectId } })),
     refetchInterval: ({ state }) => {
-      const code = state.error === null ? null : extractCode(state.error);
-      // Без права на задания и без самого задания повторять запрос незачем.
-      if (code === 'NOT_FOUND' || code === 'PERMISSION_DENIED') return false;
-      return state.data && !isActive(state.data.status) ? false : VOLUMES_POLL_MS;
+      const missing = state.error !== null && extractCode(state.error) === 'NOT_FOUND';
+      return missing || isOver(state.data) ? false : VOLUMES_POLL_MS;
     },
   });
-  const status = query.data?.status;
+  // 404 - нет самого проекта: спрашивать дальше не о чем.
   const gone = query.error !== null && extractCode(query.error) === 'NOT_FOUND';
-  const finished = jobId !== null && (gone || (status !== undefined && !isActive(status)));
+  const finished = jobId !== null && (gone || isOver(query.data));
 
   useEffect(() => {
     if (finished) void client.invalidateQueries({ queryKey: volumesKey(projectId), exact: true });
   }, [client, finished, jobId, projectId]);
 
-  return status;
+  return { status: query.data?.job_id === jobId ? query.data?.status : undefined, gone };
 };
 
 /**
@@ -99,9 +97,10 @@ export const useComputeVolumes = (
     // Связь могла оборваться, а сервер задание уже поставил.
     onError: () => client.invalidateQueries({ queryKey: mutationKey }),
   });
-  const polled = useVolumesJobStatus(projectId, job);
+  const polled = useVolumesJob(projectId, job);
   const posting = useIsMutating({ mutationKey }) > 0;
-  const active = job != null && isActive(job.status);
+  // Проект исчез - занятость не держится по заданию из прежнего итога.
+  const active = job != null && isActive(job.status) && !polled.gone;
   const { reset } = mutation;
 
   // Задание всё же поставлено - отказ самого запроса больше не про этот расчёт.
@@ -111,7 +110,7 @@ export const useComputeVolumes = (
 
   let phase: 'queued' | 'running' | null = null;
   if (posting) phase = 'queued';
-  else if (active) phase = (polled ?? job.status) === 'queued' ? 'queued' : 'running';
+  else if (active) phase = (polled.status ?? job.status) === 'queued' ? 'queued' : 'running';
 
   return { compute: () => mutation.mutate(), phase, error: mutation.error };
 };
