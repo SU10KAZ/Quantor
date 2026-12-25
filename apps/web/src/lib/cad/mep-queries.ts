@@ -63,7 +63,7 @@ interface IDecisionInput {
 /** Одобрить вид: `params` - родитель и попытка, чей результат смотрел человек. */
 export const useApproveCadView = (
   params: ICadViewParams,
-): UseMutationResult<CadDecisionRead, unknown, IDecisionInput> => {
+): UseMutationResult<CadDecisionRead, unknown, IDecisionInput, ICadViewParams> => {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async ({ comment }) =>
@@ -74,7 +74,9 @@ export const useApproveCadView = (
           body: { attempt: params.attempt, comment: comment?.trim() ? comment.trim() : null },
         }),
       ),
-    onSettled: () => refresh(client, params),
+    // Пока шёл запрос, человек мог открыть другой вид: обновляем тот, по которому решали.
+    onMutate: () => params,
+    onSettled: (_data, _error, _input, sent) => refresh(client, sent ?? params),
   });
 };
 

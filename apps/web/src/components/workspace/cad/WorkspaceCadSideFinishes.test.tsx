@@ -57,9 +57,10 @@ describe('раздел «Отделка» правой панели CAD', () => 
 
   it('вкладка «Отделка» временно скрыта даже при переданных zones и finishes', () => {
     mount();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Зоны', 'Лист']);
-    expect(screen.queryByRole('tab', { name: 'Отделка' })).toBeNull();
-    expect(screen.getByRole('tab', { name: 'Лист' })).toHaveAttribute('aria-selected', 'true');
+    // На проверке у листа без задания остался один «Лист»: показан без вкладок.
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText('панель отделки')).toBeNull();
+    expect(screen.getByText('Лист не преобразовывался')).toBeInTheDocument();
   });
 
   it('CadFinishPanel не монтируется и не запрашивает ведомость отделки', () => {

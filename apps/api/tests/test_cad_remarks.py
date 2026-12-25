@@ -15,6 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain import Role
 from app.main import create_app
 from app.models import CadRemark, Job, Workspace
 from tests.conftest import clean_settings, make_context
@@ -401,3 +402,23 @@ def test_routes_exist_without_the_qa_gate() -> None:
                 f"/api/v1/projects/{{project_id}}/revisions/{{revision_id}}/cad/{{job_id}}{suffix}"
                 in paths
             )
+
+
+async def test_reviewer_writes_remarks_but_viewer_does_not(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient], tmp_path: Path
+) -> None:
+    settings = cad_settings(tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        _, _, job_id, base = await _job(api, db_session)
+    url = f"{base}/{job_id}/remarks/{uuid.uuid4()}?{QUERY}"
+    async with build_api(make_context(Role.VIEWER), settings=settings) as api:
+        assert (await api.put(url, json=_body())).status_code == 403
+    async with build_api(make_context(Role.REVIEWER), settings=settings) as api:
+        created = await api.put(url, json=_body())
+        assert created.status_code == 200, created.text
+        assert created.json()["carried"] is False
+        closed = await api.put(url, json={**_body(), "status": "resolved"})
+        assert closed.status_code == 200, closed.text
+        assert (await api.delete(url)).status_code == 204
+        # Запуск прогона - работа инженера, а не проверяющего.
+        assert (await api.post(base, json={"pages": [0]})).status_code == 403

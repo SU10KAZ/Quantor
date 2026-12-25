@@ -13,13 +13,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, status
 from pydantic import ValidationError
 
-from app.api.v1.cad import _read_artifact_json
 from app.api.v1.cad_constructions import (
     _load_walls,
     _Sheet,
     _sheet,
     _Walls,
+    door_zones_mm,
     facade_window_heights,
+    hole_decisions,
 )
 from app.api.v1.deps import (
     AuthDep,
@@ -42,7 +43,6 @@ from app.contracts.cad_floor3d import (
     WallsFloorExtras,
 )
 from app.errors import DomainError, ErrorCode, not_found
-from app.services import cad as cad_service
 from app.services import cad_construction_store as construction_store
 from app.services import (
     cad_facade_windows,
@@ -51,8 +51,6 @@ from app.services import (
     cad_lift_openings,
     cad_partitions,
     cad_sections,
-    cad_views,
-    cad_zones,
 )
 from app.services import cad_floor3d_store as store
 from app.services import projects as projects_service
@@ -77,67 +75,6 @@ def _extras(walls: _Walls) -> WallsFloorExtras:
         return WallsFloorExtras.model_validate(walls.raw)
     except ValidationError as error:
         raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "walls.json вне контракта") from error
-
-
-async def _door_zones(
-    session: SessionDep, storage: StorageDep, sheet: _Sheet
-) -> tuple[list[cad_floor3d.DoorZoneMm], list[CadFloor3dWarningRead]]:
-    """Зоны двери страницы в мм DXF по кадру вида; не удалось перевести — предупреждение."""
-    zones = [
-        zone
-        for zone in await cad_zones.list_zones(
-            session, revision_id=sheet.revision_id, page_index=sheet.page_index
-        )
-        if zone.kind == "door" and zone.door_height_mm is not None
-    ]
-    if not zones:
-        return [], []
-    reason: str | None = None
-    attempt = cad_service.current_result(sheet.parent).get("attempt")
-    folder = cad_service.view_folder(sheet.page_index, sheet.view)
-    frame = None
-    if type(attempt) is int:
-        scale = cad_views.scale_from(
-            await _read_artifact_json(
-                storage, sheet.parent, sheet.revision_id, attempt, f"{folder}/scale.json"
-            )
-        )
-        cad_checks = await _read_artifact_json(
-            storage, sheet.parent, sheet.revision_id, attempt, f"{folder}/cad_checks.json"
-        )
-        frame = cad_views.frame_from(scale, cad_checks)
-    page = (
-        await cad_zones.page_scales(
-            session, revision_id=sheet.revision_id, page_indexes={sheet.page_index}
-        )
-    ).get(sheet.page_index)
-    geometry = None if page is None else page.geometry
-    origin = None if frame is None else frame.origin_pt
-    factor = None if frame is None else frame.mm_per_pdf_point
-    if frame is None or not frame.confirmed:
-        reason = frame.reason if frame is not None and frame.reason else "кадр вида не установлен"
-    elif geometry is None:
-        reason = "нет геометрии страницы"
-    if reason is not None or geometry is None or origin is None or factor is None:
-        return [], [
-            CadFloor3dWarningRead(
-                code="door_zones_unmapped",
-                message=f"Зоны двери не сопоставлены с проёмами: {reason or 'кадр неполон'}.",
-            )
-        ]
-    mapped = cad_floor3d.door_zones_to_mm(
-        [
-            cad_floor3d.DoorZoneNormalized(
-                [list(point) for point in zone.points], int(zone.door_height_mm or 0)
-            )
-            for zone in zones
-        ],
-        page_width_pt=float(geometry.display_width_pt),
-        page_height_pt=float(geometry.display_height_pt),
-        origin_pt=origin,
-        mm_per_pdf_point=factor,
-    )
-    return mapped, []
 
 
 async def _refuse_section(session: SessionDep, sheet: _Sheet) -> None:
@@ -168,10 +105,11 @@ async def _floor3d(
         session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
     )
     project_slab = await construction_store.load_project_slab(session, project_id=sheet.project_id)
-    decisions = await store.load_hole_decisions(
-        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
-    )
-    zones, zone_warnings = await _door_zones(session, storage, sheet)
+    decisions, _carried = await hole_decisions(session, sheet, walls)
+    zones, zone_issues = await door_zones_mm(session, storage, sheet)
+    zone_warnings = [
+        CadFloor3dWarningRead(code=code, message=message) for code, message in zone_issues
+    ]
     partition = await cad_partitions.load_partition_context(
         session,
         storage,

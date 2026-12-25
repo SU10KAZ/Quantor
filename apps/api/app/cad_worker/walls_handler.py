@@ -4,7 +4,7 @@
 новая группа процессов, пределы времени и памяти) по CLI-контракту:
 
     <python> -I run_walls.py --dxf --params --out --pdf --page [--zones] [--view-zone=X0,Y0,X1,Y1]
-    [--frame=OX,OY,K] [--control] [--hints]
+    [--sole-view] [--frame=OX,OY,K] [--control] [--hints]
 
 PDF ревизии и номер страницы нужны только разбору отметок этажа (как у генератора трасс); не
 определились — скрипт пишет в `heights` статус `missing`, и это не отказ. Зоны помещений листа
@@ -88,6 +88,7 @@ def _argv(
     control: Path | None = None,
     frame: tuple[float, float, float] | None = None,
     hints: Path | None = None,
+    sole_view: bool = False,
 ) -> list[str]:
     python, runner = settings.cad_engine_python.strip(), cad_walls_service.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
@@ -112,6 +113,8 @@ def _argv(
     if view_zone is not None:
         x0, y0, x1, y1 = (round(v, 2) for v in view_zone)
         argv += [f"--view-zone={x0},{y0},{x1},{y1}"]
+    if sole_view:
+        argv += ["--sole-view"]
     if frame is not None:
         ox, oy, k = frame
         argv += [f"--frame={round(ox, 4)},{round(oy, 4)},{round(k, 6)}"]
@@ -532,6 +535,7 @@ async def execute_cad_walls(
                 control=control_file,
                 frame=_view_frame_of(job.payload),
                 hints=hints_file,
+                sole_view=job.payload.get("sole_view") is True,
             ),
             limit_seconds=float(settings.cad_total_timeout_seconds),
             poll_interval=settings.worker_heartbeat_interval_seconds,

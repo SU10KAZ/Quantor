@@ -44,3 +44,28 @@ describe('смена листа', () => {
     expect(tools.getState().mode).toBe('polygon');
   });
 });
+
+describe('обмер без права записи', () => {
+  const drag = {
+    type: 'startVertexDrag',
+    measurementId: 'm1',
+    vertexIndex: 0,
+    points: [
+      { x: 0.1, y: 0.1 },
+      { x: 0.5, y: 0.5 },
+    ],
+  } as const;
+
+  it('вершину не тянут, выбор измерения остаётся', () => {
+    const controller = new ToolController('select');
+    controller.setReadOnly(true);
+    controller.send({ type: 'selectMeasurement', measurementId: 'm1' });
+    controller.send(drag);
+    expect(controller.getState().drag).toBeNull();
+    expect(controller.getState().selectedId).toBe('m1');
+    controller.setReadOnly(false);
+    controller.send(drag);
+    expect(controller.getState().drag).not.toBeNull();
+    controller.dispose();
+  });
+});

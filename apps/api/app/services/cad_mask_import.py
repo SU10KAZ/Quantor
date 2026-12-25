@@ -274,6 +274,11 @@ async def publish(
             "revision_id": str(revision_id),
             "stage_mode": "mask_snapshot",
             "page_indexes": pages,
+            "generator_version": cad_monolith.recorded_version(bundle.document.generator_version),
+            # Снимок заменяет публикацию, а не решения людей: следующий авторазбор должен их знать.
+            "edited_pages": sorted(cad_monolith.edited_pages(published or latest, rows))
+            if latest
+            else [],
         },
     )
     await jobs.start(session, job=job, stage="mask_snapshot")

@@ -40,8 +40,10 @@ export const ClearableInput = ({
         className={cx(
           'h-[var(--h-ctl)] w-full rounded-[var(--radius-sm)] border border-border-control bg-surface text-base text-text md:text-sm',
           'pl-[var(--s-4)] placeholder:text-muted disabled:opacity-60 max-md:h-[44px]',
-          // Место под крестик резервируется, пока он виден: текст не заходит под кнопку.
-          showClear ? 'pr-[calc(var(--s-6)+var(--s-5))]' : 'pr-[var(--s-4)]',
+          // Место под крестик резервируется, пока он виден: ширина кнопки (28 px, на телефоне 44 px) и отступы.
+          showClear
+            ? 'pr-[calc(28px+var(--s-2)*2)] max-md:pr-[calc(44px+var(--s-2)*2)]'
+            : 'pr-[var(--s-4)]',
           '[&::-webkit-search-cancel-button]:hidden',
           className,
         )}

@@ -148,12 +148,13 @@ export const VorFillScreen: FC<IScreenProps> = ({ projectId }) => {
 
               <section aria-label="Позиции ВОР" className="flex flex-col gap-[var(--s-3)]">
                 <h2 className={HEADING}>Позиции ВОР</h2>
-                <VorFillTable items={data.items} />
+                <VorFillTable projectId={projectId} objects={data.objects} items={data.items} />
               </section>
 
               <section aria-label="Нет в ВОР" className="flex flex-col gap-[var(--s-3)]">
                 <h2 className={HEADING}>Нет в ВОР Заказчика</h2>
                 <VorFillObjects
+                  projectId={projectId}
                   objects={data.unlinked}
                   canLink={data.has_vor}
                   emptyText="Все объекты Quantor связаны с позициями ВОР."
@@ -166,6 +167,7 @@ export const VorFillScreen: FC<IScreenProps> = ({ projectId }) => {
                   Все объекты Quantor ({data.objects.length})
                 </summary>
                 <VorFillObjects
+                  projectId={projectId}
                   objects={data.objects}
                   canLink={data.has_vor}
                   emptyText="Объектов нет."

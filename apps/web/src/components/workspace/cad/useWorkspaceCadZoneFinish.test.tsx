@@ -39,6 +39,7 @@ const mount = () => {
         camera: new Camera(),
         load: true,
         active: true,
+        editing: true,
         remarksCapturing: false,
       }),
     { wrapper },

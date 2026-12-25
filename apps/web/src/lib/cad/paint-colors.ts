@@ -1,10 +1,10 @@
-import { CAD_LAYER_PALETTE_SIZE, layerColorToken } from './layer-colors';
+import { LAYER_COLOR_TOKENS, type LayerPalette } from './layer-colors';
 import { readMepColors } from './mep-layers';
 import type { IRemarkColors } from './remarks-painter';
 
-/** Токены палитры слоёв по порядку; значения читаются из темы. */
-const paletteOf = (read: (name: string) => string): string[] =>
-  Array.from({ length: CAD_LAYER_PALETTE_SIZE }, (_, slot) => read(layerColorToken(slot)));
+/** Токены цветов слоёв; значения читаются из темы. */
+const paletteOf = (read: (name: string) => string): LayerPalette =>
+  new Map(LAYER_COLOR_TOKENS.map((token) => [token, read(token)]));
 
 /** Цвета слоя - из токенов темы: лист чертежа светлый в обеих темах, чернила не зависят от неё. */
 export const readCadPaintColors = () => {

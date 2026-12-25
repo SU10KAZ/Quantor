@@ -27,7 +27,8 @@ interface ICadRiserRowProps {
   readonly problems: IRiserProblems | null;
   readonly disabled: boolean;
   readonly onChange: (patch: Partial<IRiserDraft>) => void;
-  readonly onRemove: () => void;
+  /** `null` - строку здесь не удаляют. */
+  readonly onRemove: (() => void) | null;
 }
 
 /**
@@ -191,15 +192,17 @@ export const CadRiserRow: FC<ICadRiserRowProps> = ({
         onChange={onChange}
       />
 
-      <Button
-        compact
-        disabled={disabled}
-        aria-label={`Удалить: ${title}`}
-        className="col-span-2 self-start max-md:h-[44px] max-md:w-full"
-        onClick={onRemove}
-      >
-        Удалить строку
-      </Button>
+      {onRemove && (
+        <Button
+          compact
+          disabled={disabled}
+          aria-label={`Удалить: ${title}`}
+          className="col-span-2 self-start max-md:h-[44px] max-md:w-full"
+          onClick={onRemove}
+        >
+          Удалить строку
+        </Button>
+      )}
     </li>
   );
 };

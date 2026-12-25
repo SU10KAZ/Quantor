@@ -15,7 +15,9 @@ from app.models.cad_floor_review import CadFloorReview
 from app.models.cad_monolith import CadMonolithSheet
 from app.models.cad_project_levels import CadProjectLevels, CadSlabHoleDecision
 from app.models.cad_remark import CadRemark
+from app.models.cad_remark_thread import CadRemarkEvent, CadRemarkThread
 from app.models.cad_riser import CadSheetRisers
+from app.models.cad_roof import CadRoofDecision, CadRoofTemplate
 from app.models.cad_section_level import CadSectionLevel
 from app.models.cad_site_pin import CadSitePin
 from app.models.cad_style_profiles import CadStyleProfile, CadStyleProfileVersion
@@ -75,7 +77,11 @@ __all__ = [
     "CadMonolithSheet",
     "CadProjectLevels",
     "CadRemark",
+    "CadRemarkEvent",
+    "CadRemarkThread",
     "CadReviewMemory",
+    "CadRoofDecision",
+    "CadRoofTemplate",
     "CadSectionLevel",
     "CadSheetLevels",
     "CadSheetRisers",

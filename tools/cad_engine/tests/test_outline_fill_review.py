@@ -316,3 +316,25 @@ def test_subpixel_arc_at_cut_edge_is_not_ignored(offset: float) -> None:
         large = next(c for c in cuts if not c["small"])
         assert large["primitive_conflict"] and not large["visible"]
         assert not large["review_candidate"]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "opening_unconfirmed",
+        "pit_or_opening",
+        "underlay_edge",
+        "slab_unconfirmed",
+        "slab_edge_gap",
+        "key_plan",
+        "unhatched_strip",
+    ],
+)
+def test_engine_review_reasons_block_the_cut_but_do_not_refuse(reason: str) -> None:
+    def element(cls: str, x: float) -> dict[str, object]:
+        ring = [[x, 10], [x + 5, 10], [x + 5, 15], [x, 15]]
+        return {"class": cls, "polygons_pt": [[ring]], "details": {"reason": reason}}
+
+    row = {"elements": [element("vertical", 10), element("review", 30)]}
+    vertical, uncertain = review._verticals(row, box(0, 0, 100, 100))
+    assert vertical.bounds == (10, 10, 15, 15) and uncertain.bounds == (30, 10, 35, 15)

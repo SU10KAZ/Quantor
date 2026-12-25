@@ -225,7 +225,8 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
                   <p>
                     {count('shaft_review') > 0 && `Возможные проёмы: ${count('shaft_review')} · `}
                     {count('side_slab') > 0 && `Соседние части плит: ${count('side_slab')} · `}
-                    Зоны: {count('zone')} · Капители: {count('capital')} · Спорные:{' '}
+                    Зоны: {count('zone')} · Балки: {count('beam')} · Капители: {count('capital')} ·
+                    Спорные:{' '}
                     {count('review', 'unresolved_zone', 'stairs', 'frame', 'perimeter_review')}
                   </p>
                 </>

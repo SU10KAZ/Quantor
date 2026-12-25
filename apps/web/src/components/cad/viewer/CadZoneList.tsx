@@ -45,6 +45,8 @@ interface ICadZoneListProps {
   shapeDisabledReason?: string | null;
   onStartEdit?: (id: string) => void;
   onStartSplit?: (id: string) => void;
+  /** `false` - у выделенной зоны нет действий: список только для просмотра. */
+  canEdit?: boolean;
 }
 
 const ROW_LIST = 'm-0 flex list-none flex-col p-0';
@@ -67,6 +69,7 @@ export const CadZoneList: FC<ICadZoneListProps> = ({
   shapeDisabledReason = null,
   onStartEdit,
   onStartSplit,
+  canEdit = true,
 }) => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
@@ -142,6 +145,7 @@ export const CadZoneList: FC<ICadZoneListProps> = ({
       shapeDisabledReason={shapeDisabledReason}
       onStartEdit={onStartEdit}
       onStartSplit={onStartSplit}
+      canEdit={canEdit}
     />
   );
 

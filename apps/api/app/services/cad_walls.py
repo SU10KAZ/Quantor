@@ -173,6 +173,18 @@ def view_has_dxf(parent: Job, page_index: int, view: int) -> dict[str, Any] | No
     return None
 
 
+def _is_sole_view(parent: Job, page_index: int) -> bool:
+    """У страницы итога родителя ровно один вид; считаются все виды, в том числе неуспешные."""
+    rows = cad_service.result_of(parent).get("pages")
+    pages = [
+        page
+        for page in (rows if isinstance(rows, list) else [])
+        if isinstance(page, dict) and page.get("index") == page_index
+    ]
+    views = pages[0].get("views") if len(pages) == 1 else None
+    return isinstance(views, list) and len(views) == 1
+
+
 async def walls_jobs_of_view(
     session: AsyncSession, *, parent: Job, page_index: int, view: int
 ) -> list[Job]:
@@ -225,6 +237,9 @@ def _walls_payload(
     if zones.frame is not None:
         # кадр вида: знаки отметок плана -> участки плиты (`--frame`, cad_walls v1.15)
         payload["view_frame"] = list(zones.frame)
+    if _is_sole_view(parent, page_index):
+        # вид на странице один: кровля читается по всему листу (`--sole-view`, cad_walls v1.33)
+        payload["sole_view"] = True
     ai_model = payload_ai_model(parent.payload)
     if ai_model is not None:
         # модель прогона петли ИИ идёт по цепочке: преобразование -> конструкции -> проверки
@@ -290,6 +305,7 @@ _INPUT_KEYS: Final = (
     "zones_warning",
     "view_zone",
     "view_frame",
+    "sole_view",
     "hints",
     AI_MODEL_KEY,
 )

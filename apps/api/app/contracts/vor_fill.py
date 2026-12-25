@@ -1,8 +1,8 @@
 """Контракты заполнения ВОР Заказчика (ADR-0055, п. 7): сравнение и выгрузка копии формы.
 
-Количества Quantor - только от движка (конструкции, проёмы, отделка зон МОП), с происхождением:
-лист, вид, задание. Количества Заказчика ни во что не подставляются: они стоят рядом. Цен нет.
-Не определено - `None`, а не 0.
+Количества Quantor - только от движка (конструкции, проёмы, отделка зон МОП, кровля), с
+происхождением: лист, вид, задание. Количества Заказчика ни во что не подставляются: они стоят
+рядом. Цен нет. Не определено - `None`, а не 0.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from app.contracts.cad_vor import CadVorItemRead
 # Допуск совпадения количества с ВОР, доля от количества Заказчика.
 MATCH_TOLERANCE: Final = 0.02
 
-VorObjectKind = Literal["construction", "door", "finish"]
+VorObjectKind = Literal["construction", "door", "finish", "roof"]
 # Единица количества объекта: м3, м2, м, шт.
 VorQuantityUnit = Literal["m3", "m2", "m", "pcs"]
 VorFillStatus = Literal["match", "differs", "no_quantor", "unit_mismatch", "no_customer"]
@@ -33,6 +33,7 @@ class VorObjectSourceRead(BaseModel):
     """Откуда количество: лист (вид), его задание и примечание (типовые этажи листа)."""
 
     label: str
+    revision_id: UUID
     job_id: UUID
     page_index: int
     view: int
@@ -40,7 +41,7 @@ class VorObjectSourceRead(BaseModel):
 
 
 class VorObjectRead(BaseModel):
-    """Объект сверки Quantor: группа конструкций, тип двери или слой отделки МОП."""
+    """Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП или слой кровли."""
 
     group_key: str
     kind: VorObjectKind
@@ -67,12 +68,15 @@ class VorFillItemRead(BaseModel):
     # Единица позиции, приведённая к виду движка; `None` - единица не распознана.
     unit: VorQuantityUnit | None
     quantor_quantity: float | None
+    # Хотя бы один связанный объект неполон: количество Quantor может быть занижено.
+    incomplete: bool
     difference: float | None
     difference_percent: float | None
     group_keys: list[str]
     # Связанные ключи, которых нет в текущем результате проекта.
     missing_group_keys: list[str]
-    sources: list[str]
+    # Листы связанных объектов без повторов.
+    sources: list[VorObjectSourceRead]
 
 
 class VorFillRead(BaseModel):

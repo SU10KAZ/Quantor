@@ -9,7 +9,10 @@ import {
   buildConstructionIndex,
   buildShapes,
   doorsOf,
+  groupIds,
+  groupKeyOf,
   sameGroupIds,
+  vorGroupKeyOf,
 } from '@/lib/cad/constructions';
 import {
   isWallsActive,
@@ -37,14 +40,28 @@ import {
   type CadLayerCategory,
 } from '@/lib/cad/layer-categories';
 import { useCadRemarksList } from '@/lib/cad/queries';
-import { countRebuildRemarks, countReconvertRemarks, type IRemarkBinding } from '@/lib/cad/remarks';
+import {
+  cameraForBbox,
+  countRebuildRemarks,
+  countReconvertRemarks,
+  type IRemarkBinding,
+} from '@/lib/cad/remarks';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 import { extractCode } from '@/lib/errors';
+import { useWorkspaceStore } from '@/store/workspace';
 import { useTheme } from '@/lib/theme';
-import type { Camera } from '@/lib/viewer/camera';
+import type { Camera, Viewport } from '@/lib/viewer/camera';
+import type { NormalizedBounds } from '@/lib/viewer/spatial-index';
 
-import type { IWorkspaceCadConstructionPicker, IWorkspaceCadConstructions } from './types';
+import { CARD_DRAFT, runUnguarded, type GuardDrafts } from './cad-drafts';
+
+import type {
+  IWorkspaceCadConstructionCard,
+  IWorkspaceCadConstructionPicker,
+  IWorkspaceCadConstructions,
+} from './types';
+import { useCadGroupFocus } from './useCadGroupFocus';
 import { useWorkspaceCadVor } from './useWorkspaceCadVor';
 
 const NO_IDS: ReadonlySet<string> = new Set<string>();
@@ -78,6 +95,13 @@ interface IInput {
   hiddenLayerNames?: ReadonlySet<string>;
   /** Привязка замечаний показанного вида: по ней считаются замечания для перестроения. */
   remarkBinding?: IRemarkBinding | null;
+  /** Страж несохранённого: смена выбора и закрытие карточки губят её черновик. */
+  guardDrafts?: GuardDrafts;
+  /** `?group=` из адреса: ключ группы ВОР, конструкции которой выбрать и вписать в план. */
+  focusGroup?: string | null;
+  viewportSize?: () => Viewport;
+  /** Перед подводом: убрать то, что закрывает план. */
+  onFocus?: () => void;
 }
 
 export interface IWorkspaceCadConstructionsState {
@@ -86,13 +110,19 @@ export interface IWorkspaceCadConstructionsState {
   readonly layers: { visible: boolean; onVisibleChange: (visible: boolean) => void } | null;
   /** Данные рисовальщика; `null` - рисовать нечего. */
   readonly paintData: IConstructionPaintData | null;
-  /** Данные выбора по клику и карточки; `null` - выбор выключен. */
+  /** Данные выбора по клику; `null` - выбор выключен. */
   readonly picker: IWorkspaceCadConstructionPicker | null;
+  /** Карточка выбранной конструкции для правой панели; `null` - ничего не выбрано. */
+  readonly card: IWorkspaceCadConstructionCard | null;
   /** Общий выбор плана и 3D: множество id и выбор из 3D (`null` - снять). */
   readonly selection: {
     readonly selectedIds: ReadonlySet<string>;
-    readonly onSelectConstruction: (id: string | null) => void;
+    readonly onSelectConstruction: (id: string | null, after?: () => void) => void;
+    /** Всё, что меняет 3D вместе с выбором, выполняется тем же действием: до ответа не меняется. */
+    readonly guardSelection: (next: string | null, action: () => void) => boolean;
   };
+  /** Место конструкции на листе (доли листа); `null` - на плане её нет. */
+  readonly boundsOf: (id: string) => NormalizedBounds | null;
 }
 
 const notReadyText = (status: string | null): string =>
@@ -106,8 +136,8 @@ const notReadyText = (status: string | null): string =>
  * Конструкции листа: данные сервера, слой на холсте, выбор по клику и свод.
  *
  * Величины приходят с сервера; здесь их показывают и отправляют параметры человека. Выделение,
- * карточка и подсветка группы - локальное состояние листа. Панорама и зум идут мимо React
- * (ADR-0004): карточка хранит точку клика и закрывается, когда камера двинулась.
+ * карточка и подсветка группы - локальное состояние листа. Карточка живёт в правой панели, пока
+ * конструкция выбрана на плане или в 3D: движение камеры её не закрывает.
  */
 export const useWorkspaceCadConstructions = ({
   params,
@@ -120,6 +150,10 @@ export const useWorkspaceCadConstructions = ({
   hiddenCategories,
   hiddenLayerNames,
   remarkBinding = null,
+  guardDrafts = runUnguarded,
+  focusGroup = null,
+  viewportSize,
+  onFocus,
 }: IInput): IWorkspaceCadConstructionsState => {
   const theme = useTheme();
   const colors = useMemo(() => {
@@ -130,13 +164,10 @@ export const useWorkspaceCadConstructions = ({
   const [visible, setVisible] = useStoredBoolean(CAD_CONSTRUCTIONS_VISIBLE_KEY, false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(NO_IDS);
   const [groupKey, setGroupKey] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  // Конструкция, выбранная щелчком по плану: повторный щелчок по ней снимает выбор. Карточка тут не
-  // признак - она закрывается уже на нажатии по холсту и при движении камеры, а выделение остаётся.
+  // Одна выбранная конструкция (план или 3D): по ней открыта карточка. У группы из свода её нет.
   const [chosenId, setChosenId] = useState<string | null>(null);
-  const [anchor, setAnchor] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [actionError, setActionError] = useState<string | null>(null);
-  const [popoverError, setPopoverError] = useState<string | null>(null);
+  const [cardError, setCardError] = useState<string | null>(null);
   const [reconvertQueued, setReconvertQueued] = useState(false);
 
   // Выбор принадлежит виду: на другом они означали бы другое место.
@@ -146,10 +177,9 @@ export const useWorkspaceCadConstructions = ({
     setSeenScope(scope);
     setSelected(NO_IDS);
     setGroupKey(null);
-    setActiveId(null);
     setChosenId(null);
     setActionError(null);
-    setPopoverError(null);
+    setCardError(null);
     setReconvertQueued(false);
   }
 
@@ -229,40 +259,95 @@ export const useWorkspaceCadConstructions = ({
 
   // --- карточка ---
   const construction =
-    activeId !== null ? (data?.constructions.find((item) => item.id === activeId) ?? null) : null;
-  const closePopover = () => setActiveId(null);
+    chosenId !== null && live.has(chosenId)
+      ? (data?.constructions.find((item) => item.id === chosenId) ?? null)
+      : null;
+  /** Действие, после которого карточка станет другой (`next`), сначала спрашивает про черновик. */
+  const guardSelection = (next: string | null, action: () => void): boolean => {
+    if (next !== chosenId) return guardDrafts(action, CARD_DRAFT);
+    action();
+    return true;
+  };
+  /** Выбрать одну конструкцию или снять выбор; карточка скрытой панели была бы не видна. */
+  const select = (id: string | null) => {
+    setCardError(null);
+    setGroupKey(null);
+    setChosenId(id);
+    setSelected(id === null ? NO_IDS : new Set([id]));
+    if (id !== null) useWorkspaceStore.getState().openRight();
+  };
+  const choose = (id: string | null, after?: () => void) => {
+    guardSelection(id, () => {
+      select(id);
+      after?.();
+    });
+  };
+  // Ссылка «лист …» из ВОР и «Объёмов»: группы на листе нет - просто открытый лист. У перемычек
+  // своих конструкций нет: выделять стены под ними было бы обманом.
+  useCadGroupFocus(
+    focusGroup,
+    active && data !== null && frame !== null && pageSize !== null,
+    (key) => {
+      const group = data?.totals.find((total) => vorGroupKeyOf(total) === key);
+      if (!data || !pageSize || !group || group.element === 'lintel') return;
+      const ids = new Set(groupIds(data.constructions, group));
+      if (ids.size === 0) return;
+      guardSelection(null, () => {
+        setCardError(null);
+        setChosenId(null);
+        setGroupKey(groupKeyOf(group));
+        setSelected(ids);
+        onFocus?.();
+        const found = shapes.filter((shape) => ids.has(shape.id));
+        if (found.length === 0 || !viewportSize) return;
+        const state = cameraForBbox(
+          [
+            Math.min(...found.map((shape) => shape.bounds.minX)) * pageSize.width,
+            Math.min(...found.map((shape) => shape.bounds.minY)) * pageSize.height,
+            Math.max(...found.map((shape) => shape.bounds.maxX)) * pageSize.width,
+            Math.max(...found.map((shape) => shape.bounds.maxY)) * pageSize.height,
+          ],
+          viewportSize(),
+        );
+        if (state) camera.set(state);
+      });
+    },
+  );
+
   const failure = (setError: (text: string) => void) => (error: unknown) =>
     setError(cadErrorText(error));
 
-  const popover =
-    construction !== null && data !== null
+  const card: IWorkspaceCadConstructionCard | null =
+    active && construction !== null && data !== null
       ? {
           construction,
           doors: doorsOf(data.openings, construction).length,
           groupCount: sameGroupIds(data.constructions, construction).length,
-          anchor,
           saving: saveProps.isPending || bulkProps.isPending,
-          error: popoverError,
-          onClose: closePopover,
+          error: cardError,
+          suspended: blocked,
+          onClose: (after) => choose(null, after),
           onSave: (props: CadConstructionProps) => {
-            setPopoverError(null);
-            saveProps.mutate(
-              { key: construction.id, props },
-              { onError: failure(setPopoverError) },
-            );
+            setCardError(null);
+            saveProps.mutate({ key: construction.id, props }, { onError: failure(setCardError) });
           },
           onBulk: (patch: CadConstructionProps) => {
-            setPopoverError(null);
+            setCardError(null);
             bulkProps.mutate(
               { keys: sameGroupIds(data.constructions, construction), patch },
-              { onError: failure(setPopoverError) },
+              { onError: failure(setCardError) },
             );
           },
           onAccept: (accepted: boolean) => {
-            setPopoverError(null);
+            setCardError(null);
             saveProps.mutate(
-              { key: construction.id, props: construction.props, accepted },
-              { onError: failure(setPopoverError) },
+              {
+                key: construction.id,
+                props: construction.props,
+                accepted,
+                wallsSha256: data.walls_sha256,
+              },
+              { onError: failure(setCardError) },
             );
           },
         }
@@ -274,18 +359,8 @@ export const useWorkspaceCadConstructions = ({
           camera,
           page: pageSize,
           index,
-          onPick: (id, point) => {
-            setPopoverError(null);
-            setGroupKey(null);
-            // Повторный щелчок по выбранной на плане конструкции снимает выбор.
-            const next = id !== null && chosenId === id && selected.has(id) ? null : id;
-            setSelected(next === null ? NO_IDS : new Set([next]));
-            setActiveId(next);
-            setChosenId(next);
-            setAnchor(point);
-          },
-          onDismiss: closePopover,
-          popover,
+          // Повторный щелчок по выбранной конструкции снимает выбор.
+          onPick: (id) => choose(id !== null && chosenId === id && selected.has(id) ? null : id),
         }
       : null;
 
@@ -357,34 +432,28 @@ export const useWorkspaceCadConstructions = ({
         },
         activeGroup: groupKey,
         onSelectGroup: (key, ids) => {
-          setActiveId(null);
-          setChosenId(null);
-          if (key === groupKey || ids.length === 0) {
-            setGroupKey(null);
-            setSelected(NO_IDS);
-            return;
-          }
-          setGroupKey(key);
-          setSelected(new Set(ids));
+          guardSelection(null, () => {
+            setChosenId(null);
+            if (key === groupKey || ids.length === 0) {
+              setGroupKey(null);
+              setSelected(NO_IDS);
+              return;
+            }
+            setGroupKey(key);
+            setSelected(new Set(ids));
+          });
         },
         vor: vor.side,
       }
     : null;
-
-  // Выбор из 3D: как одиночный клик в плане, но без карточки плана (она привязана к точке холста).
-  const selectFrom3d = (id: string | null) => {
-    setPopoverError(null);
-    setGroupKey(null);
-    setActiveId(null);
-    setChosenId(null);
-    setSelected(id === null ? NO_IDS : new Set([id]));
-  };
 
   return {
     side,
     layers: data !== null ? { visible, onVisibleChange: setVisible } : null,
     paintData,
     picker,
-    selection: { selectedIds: selected, onSelectConstruction: selectFrom3d },
+    card,
+    selection: { selectedIds: selected, onSelectConstruction: choose, guardSelection },
+    boundsOf: (id) => shapes.find((shape) => shape.id === id)?.bounds ?? null,
   };
 };

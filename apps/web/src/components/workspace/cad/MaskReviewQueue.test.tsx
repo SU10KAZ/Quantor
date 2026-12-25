@@ -50,3 +50,26 @@ it('синхронизирует выбор контура с фильтром, 
   fireEvent.click(screen.getByText('Показать контур'));
   expect(fit).toHaveBeenLastCalledWith('s');
 });
+
+it('выбор с плана мимо фильтра показывает все группы с этим контуром', () => {
+  const element = (id: string, element_class: string) => ({
+    id,
+    element_class,
+    polygons_pt: [],
+  });
+  const masks: CadMonolithSheetMasksRead = {
+    page_index: 1,
+    revision_id: 'r',
+    page_size_pt: [100, 100],
+    rotation: 0,
+    mask_status: 'ready',
+    sheet_kind: 'plan',
+    window_pt: null,
+    elements: [element('a', 'wall'), element('b', 'wall'), element('s', 'slab')],
+  };
+  const { rerender } = render(<MaskReviewQueue masks={masks} focusId="" />);
+  fireEvent.change(screen.getByLabelText('Группа масок'), { target: { value: 'wall' } });
+  rerender(<MaskReviewQueue masks={masks} focusId="s" />);
+  expect(screen.getByLabelText('Группа масок')).toHaveValue('');
+  expect(screen.getByLabelText('Выделить одну маску')).toHaveValue('s');
+});

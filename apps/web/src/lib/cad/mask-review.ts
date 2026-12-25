@@ -1,6 +1,6 @@
 import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 
-import { normalizeMonolithPoint } from './monolith-painter';
+import { normalizeMonolithPoint, viewGrids } from './monolith-painter';
 import { validContour } from './zone-contours';
 
 export interface MaskLink {
@@ -68,7 +68,7 @@ export function sourceContour(masks: CadMonolithSheetMasksRead, id: string) {
     points.push([...normalizeMonolithPoint(pt[0], pt[1], w, h, masks.rotation)]);
   }
   if (!validContour(points) || new Set(ids).size !== ids.length) return null;
-  const grids = masks.region_grids?.filter((g) => g.roi === element.details?.roi) ?? [];
+  const grids = viewGrids(masks).filter((g) => g.roi === element.details?.roi);
   const k = grids.length
     ? grids.length === 1
       ? grids[0]?.mm_per_pt

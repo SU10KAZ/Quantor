@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { LAYER_COLOR_TOKENS, layerColorTokens } from './layer-colors';
 import { diagnostics, FRAME_NO, FRAME_OK, JOB_ID, preview } from '@/components/cad/viewer/fixtures';
 
 import { frameOf } from './frame';
@@ -103,15 +104,14 @@ describe('наложение DXF', () => {
     expect(overlayAvailability(diagnostics(), preview(), null).available).toBe(false);
   });
 
-  it('данные слоя: слои получают цвета палитры по порядку', () => {
+  it('данные слоя: слои получают цвета своих токенов', () => {
     const frame = frameOf(FRAME_OK);
-    const data = overlayPaintData(preview(), frame, { width: 842, height: 595 }, 'ink', [
-      'c1',
-      'c2',
-      'c3',
-    ]);
-    // в предпросмотре два слоя
-    expect(data?.layerColors).toEqual(['c1', 'c2']);
+    const palette = new Map(LAYER_COLOR_TOKENS.map((token) => [token, `цвет ${token}`]));
+    const source = preview();
+    const data = overlayPaintData(source, frame, { width: 842, height: 595 }, 'ink', palette);
+    expect(data?.layerColors).toEqual(
+      layerColorTokens(source.layers).map((token) => `цвет ${token}`),
+    );
   });
 
   it('данные слоя: пути в долях листа, все слои видны, без бумаги и контекста', () => {
@@ -135,12 +135,12 @@ describe('наложение DXF', () => {
   it('выбрана конструкция - подложка DXF приглушается до DIMMED_CAD_OPACITY', () => {
     const frame = frameOf(FRAME_OK);
     const page = { width: 842, height: 595 };
-    const dimmed = overlayPaintData(preview(), frame, page, 'ink', [], { dimmed: true });
+    const dimmed = overlayPaintData(preview(), frame, page, 'ink', new Map(), { dimmed: true });
     expect(dimmed?.opacity).toBe(DIMMED_CAD_OPACITY);
     expect(DIMMED_CAD_OPACITY).toBe(0.35);
-    expect(overlayPaintData(preview(), frame, page, 'ink', [], { dimmed: false })?.opacity).toBe(
-      WORKSPACE_CAD_OPACITY,
-    );
+    expect(
+      overlayPaintData(preview(), frame, page, 'ink', new Map(), { dimmed: false })?.opacity,
+    ).toBe(WORKSPACE_CAD_OPACITY);
   });
 
   it('DXF всегда непрозрачный: прозрачность подложки задаётся не здесь', () => {
@@ -149,7 +149,7 @@ describe('наложение DXF', () => {
 
   it('скрытые слои не попадают в видимые', () => {
     const frame = frameOf(FRAME_OK);
-    const data = overlayPaintData(preview(), frame, { width: 842, height: 595 }, 'i', [], {
+    const data = overlayPaintData(preview(), frame, { width: 842, height: 595 }, 'i', new Map(), {
       hiddenLayers: new Set([0]),
     });
     expect([...(data?.visibleLayers ?? [])]).toEqual([1]);
@@ -159,11 +159,16 @@ describe('наложение DXF', () => {
     const frame = frameOf(FRAME_OK);
     const page = { width: 842, height: 595 };
     const crop = { rect: [0, 0, 0.5, 0.5] as const, color: 'c' };
-    const data = overlayPaintData(preview(), frame, page, 'i', [], { dxfVisible: false, crop });
+    const data = overlayPaintData(preview(), frame, page, 'i', new Map(), {
+      dxfVisible: false,
+      crop,
+    });
     expect(data?.paths).toEqual([]);
     expect(data?.crop).toEqual(crop);
     // ни геометрии, ни области - рисовать нечего
-    expect(overlayPaintData(preview(), frame, page, 'i', [], { dxfVisible: false })).toBeNull();
+    expect(
+      overlayPaintData(preview(), frame, page, 'i', new Map(), { dxfVisible: false }),
+    ).toBeNull();
   });
 
   it('нет предпросмотра, кадра или размера листа - слоя нет', () => {
@@ -242,8 +247,8 @@ describe('overlayPaintData: готовые нормализованные пут
         bounds: [0, 0, 1, 1] as const,
       },
     ];
-    const first = overlayPaintData(shown, frame, page, 'ink', [], { paths: ready });
-    const second = overlayPaintData(shown, frame, page, 'ink', [], {
+    const first = overlayPaintData(shown, frame, page, 'ink', new Map(), { paths: ready });
+    const second = overlayPaintData(shown, frame, page, 'ink', new Map(), {
       paths: ready,
       hiddenLayers: new Set([0]),
     });
@@ -258,7 +263,7 @@ describe('overlayPaintData: готовые нормализованные пут
       frameOf(FRAME_OK),
       { width: 10, height: 10 },
       'ink',
-      [],
+      new Map(),
       {
         dxfVisible: false,
         crop: { rect: [0, 0, 1, 1], color: 'c' },

@@ -31,6 +31,7 @@ from app.services.cad_monolith_regions import (
 from app.storage.base import ObjectNotFoundError, ObjectStorage
 
 REVIEW_MODE = "monolith_frames.v1"
+VERSION_FIELDS = {"generator_version", "current_generator_version", "masks_built_at"}
 type Point = tuple[float, float]
 
 
@@ -110,7 +111,8 @@ class Source:
                 "pdf": self.pdf,
                 "job": str(self.publication),
                 "page": {
-                    **masks.model_dump(mode="json"),
+                    # Метка версии — для показа: отчёты прежних рамок остаются действительными.
+                    **masks.model_dump(mode="json", exclude=VERSION_FIELDS),
                     "updated_at": self.updated.astimezone(UTC).isoformat(),
                 },
                 "frames": [f.model_dump(mode="json") for f in self.frames],

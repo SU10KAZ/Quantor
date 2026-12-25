@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 if TYPE_CHECKING:
     import pymupdf
 
+    from cad_monolith.axes import Axes
     from cad_monolith.dimension_ticks import Control
     from cad_monolith.params import Params
 
@@ -64,6 +65,8 @@ def _dedup_coords(
 
 
 Window = tuple[float, float, float, float]
+# Размер принадлежит наклонным осям, если его строка идёт вдоль них с этой точностью.
+_TILTED_TEXT_DEG = 1.0
 
 
 class Label(NamedTuple):
@@ -122,9 +125,16 @@ def unique_labels(labels: Sequence[RawLabel]) -> list[Label]:
 
 
 def axis_pairs(
-    xs: Sequence[float], ys: Sequence[float], labels: Sequence[Label]
+    xs: Sequence[float],
+    ys: Sequence[float],
+    labels: Sequence[Label],
+    breaks: Sequence[tuple[float, float]] = (),
 ) -> list[Pair]:
-    """Без засечек принимаем только наружные дорожки соответствующего направления."""
+    """Без засечек принимаем только наружные дорожки соответствующего направления.
+
+    `breaks` — центры марок без своей линии. Между соседними осями сетки, разделёнными
+    такой маркой, есть непрочитанная ось: размер в середине относится не ко всему пролёту.
+    """
     x, y = _dedup_coords(xs), _dedup_coords(ys)
     if not x or not y:
         return []
@@ -137,6 +147,8 @@ def axis_pairs(
             if cross[0] <= track <= cross[-1]:
                 continue
             for a, b in pairwise(along):
+                if any(a < point[vertical] < b for point in breaks):
+                    continue
                 if abs(mid - (a + b) / 2) <= (b - a) * SPAN_CENTER_TOL_SHARE:
                     pair = Pair(label.text_id, vertical, track, a, b, label.value)
                     if MIN_K_MM_PER_PT <= pair.ratio <= MAX_K_MM_PER_PT:
@@ -247,6 +259,7 @@ def fit_axis_grid_scale(
     printed_denominators: Sequence[int] = (),
     view: str = "plan",
     grid: str = "primary",
+    breaks: Sequence[tuple[float, float]] = (),
 ) -> dict[str, Any]:
     """Подобрать и проверить масштаб по пролётам осей и размерным подписям (чистая функция).
 
@@ -256,7 +269,7 @@ def fit_axis_grid_scale(
     xs, ys = digits_coords, letters_coords
     if rotation_deg == 90:
         xs, ys = ys, xs
-    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels))
+    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels), breaks)
     result = validate_pairs(
         pairs, view, grid, "axis_grid", digits_vertical=rotation_deg == 90
     )
@@ -270,6 +283,37 @@ def fit_axis_grid_scale(
             result.update(confirmed=False, reason="printed_scale_veto")
             del result["mm_per_pdf_point_fitted"], result["scale_denominator_fitted"]
     return result
+
+
+def separate_tilts(a: float, b: float) -> bool:
+    """Ни одна строка размера не идёт вдоль осей обеих сеток: подписи у них разные."""
+    off = abs(a - b) % 90
+    return min(off, 90 - off) > 2 * _TILTED_TEXT_DEG
+
+
+def tilted_labels(page: pymupdf.Page, win: Window, tilt: float) -> list[Label]:
+    """Размеры вида вдоль осей с наклоном tilt, в повёрнутых координатах этих осей."""
+    from cad_monolith.ray_grid import turn
+
+    labels = []
+    for block in page.get_text("dict", flags=0)["blocks"]:
+        for line in block.get("lines", []):
+            dx, dy = line["dir"]
+            off = (math.degrees(math.atan2(dy, dx)) - tilt) % 180
+            across = abs(off - 90) <= _TILTED_TEXT_DEG
+            if not across and min(off, 180 - off) > _TILTED_TEXT_DEG:
+                continue
+            for span in line["spans"]:
+                text = span["text"].strip()
+                if not _LABEL_RE.fullmatch(text) or not (
+                    _LABEL_MIN_MM <= int(text) <= _LABEL_MAX_MM
+                ):
+                    continue
+                x0, y0, x1, y1 = span["bbox"]
+                x, y = (x0 + x1) / 2, (y0 + y1) / 2
+                if win[0] <= x <= win[2] and win[1] <= y <= win[3]:
+                    labels.append(Label(*turn((x, y), tilt), int(text), across))
+    return unique_labels(labels)
 
 
 def _extract_numeric_labels(
@@ -356,6 +400,22 @@ def labels_tick(word: Label, tick: Control) -> bool:
     )
 
 
+def own_label(found: Sequence[Label], tick: Control) -> Label | None:
+    """Подпись размера. У соседней цепочки бывает такая же подпись напротив того же пролёта.
+
+    Числа одинаковы, на масштаб выбор не влияет: он нужен, чтобы подпись не досталась дважды.
+    Берётся явно ближняя, при близких расстояниях связи нет.
+    """
+
+    def gap(word: Label) -> float:
+        return abs((word.x if tick.vertical else word.y) - tick.track)
+
+    ranked = sorted(found, key=gap)
+    if len(ranked) > 1 and gap(ranked[1]) - gap(ranked[0]) < 0.3 * ranked[0].height:
+        return None
+    return ranked[0] if ranked else None
+
+
 def check_ticks(
     ticks: list[Control],
     labels: Sequence[RawLabel],
@@ -369,11 +429,13 @@ def check_ticks(
     words = unique_labels(labels)
     pairs: list[Pair] = []
     for tick in ticks:
-        ids = {word.text_id for word in words if labels_tick(word, tick)}
-        if len(ids) != 1:
+        own = own_label([word for word in words if labels_tick(word, tick)], tick)
+        if own is None:
             return {"confirmed": False, "reason": "unlinked_dimension"}
         pairs.append(
-            Pair(ids.pop(), tick.vertical, tick.track, tick.start, tick.end, tick.value)
+            Pair(
+                own.text_id, tick.vertical, tick.track, tick.start, tick.end, tick.value
+            )
         )
     if len({p.text_id for p in pairs}) != len(pairs):
         return {"confirmed": False, "reason": "reused_dimension"}
@@ -408,6 +470,57 @@ def check_ticks(
     }
 
 
+def plan_scale(
+    page: pymupdf.Page,
+    params: Params,
+    ax: Axes,
+    win: Window,
+    view: str,
+    *,
+    linear: bool,
+) -> dict[str, Any]:
+    """Масштаб одного плана: пролёты осей и размеры с засечками внутри его рамки.
+
+    У линейного плана засечки обязательны: без них масштаб не подтверждён.
+    """
+    import pymupdf
+
+    from cad_monolith.dimension_ticks import controls
+
+    clip = pymupdf.Rect(win)
+    labels = [v for v in _extract_numeric_labels(page) if (v.x, v.y) in clip]
+    grid = ax.building_suffix or "primary"
+    res = fit_axis_grid_scale(
+        digits_coords=list(ax.x_by_num.values()),
+        letters_coords=list(ax.y_by_let.values()),
+        numeric_labels=labels,
+        rotation_deg=ax.rotation_deg,
+        printed_denominators=local_printed(page, win, params),
+        view=view,
+        grid=grid,
+    )
+    if res["confirmed"]:
+        xs, ys = list(ax.x_by_num.values()), list(ax.y_by_let.values())
+        if ax.rotation_deg == 90:
+            xs, ys = ys, xs
+        chosen = [
+            tick
+            for tick in controls(page, win, bold_ticks=linear)
+            if local_control(tick, xs, ys, axes_only=linear)
+        ]
+        check = check_ticks(chosen, labels, view, grid, res["mm_per_pdf_point_fitted"])
+        res["tick_check"] = check
+        if not check["confirmed"] and (
+            linear or check["reason"] not in MISSING_EVIDENCE
+        ):
+            res.update(
+                confirmed=False,
+                reason="unverified_prefix_dimensions" if linear else check["reason"],
+            )
+            del res["mm_per_pdf_point_fitted"], res["scale_denominator_fitted"]
+    return res
+
+
 def compute_scales_for_pdf(
     *,
     pdf_path: Path,
@@ -425,7 +538,6 @@ def compute_scales_for_pdf(
 
     from cad_monolith import line_plans
     from cad_monolith.axes import PlanNotFoundError, locate_plan
-    from cad_monolith.dimension_ticks import controls
     from cad_monolith.params import load_params
 
     params = load_params(params_path)
@@ -464,41 +576,7 @@ def compute_scales_for_pdf(
                 unconfirmed[str(pno)] = f"axes_error:{type(exc).__name__}"
                 continue
 
-            clip = pymupdf.Rect(win)
-            labels = [v for v in _extract_numeric_labels(page) if (v.x, v.y) in clip]
-            view, grid = str(pno), ax.building_suffix or "primary"
-            res = fit_axis_grid_scale(
-                digits_coords=list(ax.x_by_num.values()),
-                letters_coords=list(ax.y_by_let.values()),
-                numeric_labels=labels,
-                rotation_deg=ax.rotation_deg,
-                printed_denominators=local_printed(page, win, params),
-                view=view,
-                grid=grid,
-            )
-            if res["confirmed"]:
-                xs, ys = list(ax.x_by_num.values()), list(ax.y_by_let.values())
-                if ax.rotation_deg == 90:
-                    xs, ys = ys, xs
-                chosen = [
-                    tick
-                    for tick in controls(page, win, bold_ticks=linear)
-                    if local_control(tick, xs, ys, axes_only=linear)
-                ]
-                check = check_ticks(
-                    chosen, labels, view, grid, res["mm_per_pdf_point_fitted"]
-                )
-                res["tick_check"] = check
-                if not check["confirmed"] and (
-                    linear or check["reason"] not in MISSING_EVIDENCE
-                ):
-                    res.update(
-                        confirmed=False,
-                        reason="unverified_prefix_dimensions"
-                        if linear
-                        else check["reason"],
-                    )
-                    del res["mm_per_pdf_point_fitted"], res["scale_denominator_fitted"]
+            res = plan_scale(page, params, ax, win, str(pno), linear=linear)
             if not res.get("confirmed"):
                 unconfirmed[str(pno)] = str(res.get("reason") or "unconfirmed")
                 (out_dir / f"p{pno:04d}_diagnostics.json").write_text(

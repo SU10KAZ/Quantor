@@ -35,14 +35,14 @@ describe('CadLayersPanel', () => {
     useWorkspaceStore.setState({ overlayVisible: false });
   });
 
-  it('у каждого слоя свой цветной образец из токенов палитры по порядку', () => {
+  it('у каждого слоя свой цветной образец; синий, похожий на монолит, прочим слоям не достаётся', () => {
     mount();
     const swatches = screen.getAllByTestId('layer-swatch');
     expect(swatches).toHaveLength(3);
     expect(swatches.map((swatch) => swatch.getAttribute('style'))).toEqual([
-      expect.stringContaining('var(--cad-layer-1)'),
       expect.stringContaining('var(--cad-layer-2)'),
       expect.stringContaining('var(--cad-layer-3)'),
+      expect.stringContaining('var(--cad-layer-5)'),
     ]);
   });
 

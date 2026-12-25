@@ -8,6 +8,10 @@
 
 export const TAKEOFF_FEATURE = 'takeoff.manual';
 
+/** Права из сеанса: строки и измерения - `takeoff.edit`, калибровка масштаба - `scale.calibrate`. */
+export const TAKEOFF_EDIT_PERMISSION = 'takeoff.edit';
+export const SCALE_CALIBRATE_PERMISSION = 'scale.calibrate';
+
 export interface ITakeoffAccess {
   readonly enabled: boolean;
   /** Почему выключено. Показывается в подсказке вкладки и инструментов. */

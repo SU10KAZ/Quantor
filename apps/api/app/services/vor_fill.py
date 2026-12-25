@@ -1,9 +1,10 @@
 """Заполнение ВОР Заказчика (ADR-0055, п. 7): объекты сверки Quantor и сравнение с позициями ВОР.
 
-Три вида объектов, все количества - от движка, ничего не пересчитывается:
+Четыре вида объектов, все количества - от движка, ничего не пересчитывается:
 - группы конструкций листа (`CadConstructionGroupRead`, ключ как у связей конструкций);
 - двери - проёмы `kind=door` результата конструкций, группа «тип x ширина x высота»;
-- отделка зон МОП - слои ведомости отделки, группа «поверхность x работа x материал».
+- отделка зон МОП - слои ведомости отделки, группа «поверхность x работа x материал»;
+- кровля - слои принятых участков (ADR-0064), группа «работа x материал x толщина».
 
 Количества Заказчика ни во что не подставляются: они стоят рядом с количеством Quantor. Цен нет.
 Модуль чистый: листы читает вызывающий (API), сюда приходят готовые результаты.
@@ -17,13 +18,21 @@ import uuid
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import combinations
 from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_constructions import CadConstructionGroupRead, CadOpeningRead
+from app.contracts.cad_constructions import (
+    CadConstructionGroupRead,
+    CadConstructionKind,
+    CadGroupElement,
+    CadMaterial,
+    CadOpeningRead,
+)
 from app.contracts.cad_finishes import CadFinishZoneRead, FinishSurface
+from app.contracts.cad_roof import CadRoofSheetRead
 from app.contracts.cad_vor import MAX_SUGGESTIONS, CadVorLinkRead, CadVorSuggestionRead
 from app.contracts.vor_fill import (
     MATCH_TOLERANCE,
@@ -83,6 +92,7 @@ _UNITS: Final[Mapping[str, VorQuantityUnit]] = {
 _UNIT_NOISE: Final = re.compile(r"[\s.,/]")
 
 DOOR_WORDS: Final = ("двер",)
+ROOF_WORDS: Final = ("кровл", "гидроизол", "утеплител", "пароизол", "мембран")
 SURFACE_WORDS: Final[Mapping[str, tuple[str, ...]]] = {
     "floor": ("пол", "стяжк", "плитк", "линолеум", "ламинат"),
     "walls": ("стен", "штукатур", "окраск", "покраск", "обои", "шпатл"),
@@ -111,15 +121,70 @@ class SheetSource:
     view: int
     note: str | None = None
     floors: int = 1  # число этажей листа: количества типового листа умножаются на него
+    revision_id: uuid.UUID = field(kw_only=True)
 
     def read(self) -> VorObjectSourceRead:
         return VorObjectSourceRead(
             label=self.label,
+            revision_id=self.revision_id,
             job_id=self.job_id,
             page_index=self.page_index,
             view=self.view,
             note=self.note,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class Missing:
+    """Что с листа в количества не вошло: у конструкции нет высоты или толщины.
+
+    Без высоты группа известна (`groups`: вид, толщина, материал), без толщины - только вид.
+    """
+
+    groups: tuple[tuple[CadConstructionKind, float, CadMaterial | None], ...] = ()
+    kinds: frozenset[CadConstructionKind] = frozenset()
+    height_count: int = 0
+    thickness_count: int = 0
+    lintel_count: int = 0
+    infill_count: int = 0
+    infill_area_m2: float = 0.0
+
+    @classmethod
+    def from_result(cls, result: SheetResult) -> Missing:
+        groups: dict[tuple[CadConstructionKind, float, CadMaterial | None], None] = {}
+        kinds: set[CadConstructionKind] = set()
+        for item in result.constructions:
+            thickness = item.computed.group_thickness_mm
+            if item.computed.status == "thickness_check" or thickness is None:
+                kinds.add(item.kind)
+            elif item.computed.status == "height_missing":
+                groups[(item.kind, thickness, item.material.value)] = None
+        summary = result.summary
+        return cls(
+            tuple(groups),
+            frozenset(kinds),
+            summary.height_missing_count,
+            summary.thickness_check_count,
+            summary.lintels_without_volume,
+            summary.window_infill_count,
+            summary.window_infill_area_m2,
+        )
+
+    def text(self, floors: int = 1) -> str | None:
+        """«без высоты - 2, без толщины - 1»; всё вошло - `None`."""
+        parts = [
+            f"{label} - {count}"
+            for label, count in (
+                ("без высоты", self.height_count),
+                ("без толщины", self.thickness_count),
+                ("перемычек без объёма", self.lintel_count),
+            )
+            if count
+        ]
+        if self.infill_count:
+            area = f"{self.infill_area_m2 * floors:.2f}".replace(".", ",")
+            parts.append(f"под окнами без материала - {area} м²")
+        return ", ".join(parts) or None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,11 +195,30 @@ class SheetObjects:
     totals: Sequence[CadConstructionGroupRead]
     openings: Sequence[CadOpeningRead]
     door_height_mm: int | None
+    missing: Missing = Missing()
 
     @classmethod
     def from_result(cls, source: SheetSource, result: SheetResult) -> SheetObjects:
         """Берём двери из сводки: в полных проёмах остаются и исключённые по отделке."""
-        return cls(source, result.totals, result.counted_doors, result.heights.door_height.value_mm)
+        return cls(
+            source,
+            result.totals,
+            result.counted_doors,
+            result.heights.door_height.value_mm,
+            Missing.from_result(result),
+        )
+
+
+def missing_warning(sheets: Sequence[SheetObjects]) -> str | None:
+    """Одна строка о листах, часть конструкций которых не вошла в количества."""
+    rows = [
+        f"{sheet.source.label}: {text}"
+        for sheet in sheets
+        if (text := sheet.missing.text(sheet.source.floors)) is not None
+    ]
+    if not rows:
+        return None
+    return f"Не вошло в количества, листов: {len(rows)}. " + "; ".join(rows) + "."
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +227,90 @@ class FinishObjects:
 
     source: SheetSource
     zones: Sequence[CadFinishZoneRead]
+
+
+@dataclass(frozen=True, slots=True)
+class RoofObjects:
+    """Кровля вида листа; `source` - без множителя этажей: кровля одна."""
+
+    source: SheetSource
+    sheet: CadRoofSheetRead
+
+    @property
+    def accepted_m2(self) -> float:
+        return self.sheet.accepted_m2 or 0.0
+
+
+def _m2(value: float) -> str:
+    return f"{value:.2f}".replace(".", ",")
+
+
+# Площади участков двух листов ближе этой доли при тех же отметках - возможен повтор плана.
+DUPLICATE_AREA_TOLERANCE: Final = 0.01
+
+
+def _duplicate_roof_warnings(roofs: Sequence[RoofObjects]) -> list[str]:
+    """Принятые участки разных листов с теми же отметками и площадью; суммы не меняются."""
+    accepted = [
+        (index, roof.source.label, area)
+        for index, roof in enumerate(roofs)
+        for area in roof.sheet.areas
+        if area.decision == "accepted" and area.low_mm is not None and area.high_mm is not None
+    ]
+    return [
+        f"Кровля: возможно, один участок принят дважды — листы {first} и {second}: "
+        f"{_m2(one.area_m2)} м²."
+        for (left, first, one), (right, second, other) in combinations(accepted, 2)
+        if left != right
+        and (one.low_mm, one.high_mm) == (other.low_mm, other.high_mm)
+        and abs(one.area_m2 - other.area_m2)
+        <= DUPLICATE_AREA_TOLERANCE * max(one.area_m2, other.area_m2)
+    ]
+
+
+def roof_incomplete(roofs: Sequence[RoofObjects]) -> bool:
+    """Часть кровли проекта в количества не вошла или под вопросом: суммы кровли неполны."""
+    return any(
+        roof.sheet.status in (None, "missing", "partial")
+        or bool(roof.sheet.unreviewed_m2)
+        or bool(roof.sheet.no_template_m2)
+        or bool(roof.sheet.lost_decisions)
+        or any(area.conflict or area.outdated_m2 is not None for area in roof.sheet.areas)
+        for roof in roofs
+    )
+
+
+def roof_warnings(roofs: Sequence[RoofObjects]) -> list[str]:
+    """Что из кровли в количества не вошло или требует проверки."""
+
+    def labels(code: str) -> str:
+        return "; ".join(
+            roof.source.label
+            for roof in roofs
+            if any(warning.code == code for warning in roof.sheet.warnings)
+        )
+
+    result: list[str] = []
+    if any(roof.accepted_m2 for roof in roofs):
+        result.append("Кровля: заходы на парапеты в строки не входят.")
+    for text, value in (
+        ("не проверена и в объёмы не входит", sum(r.sheet.unreviewed_m2 or 0.0 for r in roofs)),
+        ("принята без состава", sum(r.sheet.no_template_m2 or 0.0 for r in roofs)),
+    ):
+        if value:
+            result.append(f"Кровля {text}: {_m2(value)} м².")
+    for text, code in (
+        ("Кровля не посчитана на листах", "roof_not_computed"),
+        ("Кровля посчитана не полностью на листах", "roof_partial"),
+        ("Кровля: решения по участкам потеряны на листах", "decision_lost"),
+        ("Кровля: два решения на участок на листах", "decision_conflict"),
+        ("Кровля: контур изменился после решения на листах", "decision_outdated"),
+        ("Кровля листов выхода на кровлю может повторять план кровли", "roof_exit_sheet"),
+    ):
+        if found := labels(code):
+            result.append(f"{text}: {found}.")
+    result.extend(_duplicate_roof_warnings(roofs))
+    return result
 
 
 # --------------------------------------------------------------------------- объекты
@@ -172,12 +340,15 @@ def _digest(text: str, size: int) -> str:
 
 
 def construction_title(total: CadConstructionGroupRead) -> str:
-    kind = KIND_LABELS.get(total.kind, total.kind)
-    material = MATERIAL_LABELS.get(total.material, total.material) if total.material else None
-    head = f"{kind}: перемычки над проёмами" if total.element == "lintel" else kind
-    parts = [head, f"{vor_service.format_thickness(total.thickness_mm)} мм"]
+    return _title(total.kind, total.thickness_mm, total.material, total.element)
+
+
+def _title(kind: str, thickness_mm: float, material: str | None, element: CadGroupElement) -> str:
+    label = KIND_LABELS.get(kind, kind)
+    head = f"{label}: перемычки над проёмами" if element == "lintel" else label
+    parts = [head, f"{vor_service.format_thickness(thickness_mm)} мм"]
     if material:
-        parts.append(material)
+        parts.append(MATERIAL_LABELS.get(material, material))
     return ", ".join(parts)
 
 
@@ -187,6 +358,8 @@ def _construction_quantities(
     """Величины группы в единицах ВОР; неприменимые (нет у вида) не выдаются."""
     rows: list[tuple[VorQuantityUnit, float | None]] = []
     if total.element == "lintel":
+        if total.volume_m3 is not None:
+            rows.append(("m3", total.volume_m3))
         rows.append(("pcs", float(total.count)))
         rows.append(("m", total.length_m))
         return rows
@@ -221,8 +394,34 @@ def finish_title(surface: FinishSurface, work: str, material: str | None) -> str
     return f"{label} (МОП): {work}" + (f", {material}" if material else "")
 
 
+def roof_key(
+    work: str, material: str | None, thickness_mm: float | None, by_slope: bool = False
+) -> str:
+    thickness = "" if thickness_mm is None else vor_service.format_thickness(thickness_mm)
+    layer = f"{work}|{material or ''}|{thickness}"
+    # Слой по уклону без объёма не складывается с ровным той же толщины.
+    if by_slope:
+        layer += "|by_slope"
+    return f"roof|{_digest(layer, 10)}"
+
+
+def roof_title(
+    work: str, material: str | None, thickness_mm: float | None, by_slope: bool = False
+) -> str:
+    parts = [f"Кровля: {work}"]
+    if material:
+        parts.append(material)
+    if thickness_mm is not None:
+        parts.append(f"{vor_service.format_thickness(thickness_mm)} мм")
+    if by_slope:
+        parts.append("по уклону")
+    return ", ".join(parts)
+
+
 def build_objects(
-    sheets: Sequence[SheetObjects], finishes: Sequence[FinishObjects]
+    sheets: Sequence[SheetObjects],
+    finishes: Sequence[FinishObjects],
+    roofs: Sequence[RoofObjects] = (),
 ) -> list[VorObjectRead]:
     """Объекты сверки проекта: суммы по ключу группы со всех листов.
 
@@ -238,12 +437,24 @@ def build_objects(
             entry.touch(sheet.source)
             for unit, value in _construction_quantities(total):
                 entry.add(unit, value, sheet.source.floors)
+            if total.element == "construction" and total.kind in sheet.missing.kinds:
+                entry.incomplete = True  # толщина части конструкций вида неизвестна
+        for kind, thickness, material in sheet.missing.groups:
+            key = vor_service.group_key(kind, thickness, material)
+            entry = acc.setdefault(
+                key, _Acc("construction", _title(kind, thickness, material, "construction"))
+            )
+            entry.touch(sheet.source)
+            entry.incomplete = True
         for opening in sheet.openings:
             # Проём без двери (gap, окно) и разрыв маячного ряда - не дверь.
             if opening.kind != "door" or opening.marker_row_gap or opening.status == "no_data":
                 continue
-            key = door_key(opening, sheet.door_height_mm)
-            entry = acc.setdefault(key, _Acc("door", door_title(opening, sheet.door_height_mm)))
+            height = (
+                sheet.door_height_mm if opening.door_height_mm is None else opening.door_height_mm
+            )
+            key = door_key(opening, height)
+            entry = acc.setdefault(key, _Acc("door", door_title(opening, height)))
             entry.touch(sheet.source)
             entry.add("pcs", 1.0, sheet.source.floors)
     for finish in finishes:
@@ -257,6 +468,24 @@ def build_objects(
                 )
                 entry.touch(finish.source)
                 entry.add("m2", layer.area_m2, finish.source.floors)
+    for roof in roofs:
+        # Этажность листа кровлю не умножает; участок без решения и исключённый не входят.
+        for area in roof.sheet.areas:
+            if area.decision != "accepted":
+                continue
+            for part in area.layers:
+                composition = (part.work, part.material, part.thickness_mm, part.by_slope)
+                key = roof_key(*composition)
+                entry = acc.setdefault(key, _Acc("roof", roof_title(*composition)))
+                entry.touch(roof.source)
+                entry.add("m2", part.area_m2)
+                if part.by_slope or part.volume_m3 is not None:
+                    entry.add("m3", part.volume_m3)
+    # Неизвестно, какого состава непринятая или непосчитанная площадь: неполны все слои кровли.
+    if roof_incomplete(roofs):
+        for entry in acc.values():
+            if entry.kind == "roof":
+                entry.incomplete = True
     return [
         VorObjectRead(
             group_key=key,
@@ -276,7 +505,11 @@ def build_objects(
 
 
 def unavailable_kinds(
-    objects: Sequence[VorObjectRead], *, sheets_count: int, mop_zones_count: int
+    objects: Sequence[VorObjectRead],
+    *,
+    sheets_count: int,
+    mop_zones_count: int,
+    roof_areas_count: int = 0,
 ) -> list[VorKindUnavailableRead]:
     """Причина по виду, для которого объектов нет."""
     present = {obj.kind for obj in objects}
@@ -302,6 +535,10 @@ def unavailable_kinds(
             else "у зон МОП нет слоёв отделки: назначьте шаблоны отделки"
         )
         result.append(VorKindUnavailableRead(kind="finish", reason=reason))
+    # Без участков кровли строки нет: кровля бывает не в каждом проекте из тех, что считаются.
+    if "roof" not in present and roof_areas_count:
+        reason = "участки кровли не приняты или принятым не задан состав"
+        result.append(VorKindUnavailableRead(kind="roof", reason=reason))
     return result
 
 
@@ -314,6 +551,15 @@ def _status(customer: float | None, quantor: float) -> VorFillStatus:
     if abs(quantor - customer) <= MATCH_TOLERANCE * abs(customer) + 1e-9:
         return "match"
     return "differs"
+
+
+def _unique_sources(objects: Sequence[VorObjectRead]) -> list[VorObjectSourceRead]:
+    """Листы объектов без повторов: лист - ревизия, страница и вид."""
+    found: dict[tuple[uuid.UUID, int, int], VorObjectSourceRead] = {}
+    for obj in objects:
+        for source in obj.sources:
+            found.setdefault((source.revision_id, source.page_index, source.view), source)
+    return list(found.values())
 
 
 def compare(
@@ -365,11 +611,12 @@ def compare(
                 customer_quantity=item.quantity,
                 unit=unit,
                 quantor_quantity=quantor,
+                incomplete=any(obj.incomplete for obj in present),
                 difference=difference,
                 difference_percent=percent,
                 group_keys=keys,
                 missing_group_keys=missing,
-                sources=list(dict.fromkeys(s.label for obj in present for s in obj.sources)),
+                sources=_unique_sources(present),
             )
         )
     rows.sort(key=lambda row: (row.item.sheet, row.item.row_no))
@@ -381,23 +628,26 @@ def compare(
 
 _DOOR_KEY: Final = re.compile(r"^door\|")
 _FINISH_KEY: Final = re.compile(r"^finish\|(?P<surface>floor|walls|ceiling)\|")
+_ROOF_KEY: Final = re.compile(r"^roof\|")
 
 
 def is_fill_key(key: str) -> bool:
-    return _DOOR_KEY.match(key) is not None or _FINISH_KEY.match(key) is not None
+    return any(pattern.match(key) for pattern in (_DOOR_KEY, _FINISH_KEY, _ROOF_KEY))
 
 
 async def suggest(
     session: AsyncSession, *, document_id: uuid.UUID, key: str
 ) -> list[CadVorSuggestionRead]:
-    """Подсказка строк ВОР для двери или отделки по словам наименования и единице; без моделей."""
+    """Подсказка строк ВОР для двери, отделки или кровли по словам и единице; без моделей."""
     found = _FINISH_KEY.match(key)
+    words: tuple[str, ...]
+    want: tuple[VorQuantityUnit, ...]
     if found is not None:
-        words = SURFACE_WORDS[found.group("surface")]
-        want: VorQuantityUnit = "m2"
+        words, want = SURFACE_WORDS[found.group("surface")], ("m2",)
+    elif _ROOF_KEY.match(key) is not None:
+        words, want = ROOF_WORDS, ("m2", "m3")
     else:
-        words = DOOR_WORDS
-        want = "pcs"
+        words, want = DOOR_WORDS, ("pcs",)
     rows = await session.scalars(
         select(CadVorItem).where(
             CadVorItem.document_id == document_id,
@@ -407,7 +657,7 @@ async def suggest(
     ranked: list[tuple[int, str, int, CadVorSuggestionRead]] = []
     for item in rows:
         score = SCORE_WORD
-        if normalize_unit(item.unit) == want:
+        if normalize_unit(item.unit) in want:
             score += SCORE_UNIT
         ranked.append(
             (

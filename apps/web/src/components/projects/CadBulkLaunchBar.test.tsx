@@ -30,15 +30,15 @@ const bar = (overrides: Partial<ICadBulkLaunchBarProps> = {}) => {
 describe('панель массового запуска', () => {
   it('сводка и кнопка с числом выбранных; пока ничего не выбрано - неактивна', () => {
     bar();
-    expect(screen.getByText('Планов: 5 · отработано: 2 · без обработки: 3')).toBeInTheDocument();
-    expect(screen.getByText('2 / 5 отработано')).toBeInTheDocument();
+    expect(screen.getByText('Планов: 5 · запускались: 2 · без обработки: 3')).toBeInTheDocument();
+    expect(screen.getByText('2 / 5 запускались')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Запустить конвейер (0)' })).toBeDisabled();
   });
 
-  it('когда все планы отработаны: выводится единая сводка без «без обработки»', () => {
+  it('когда все планы запускались: выводится единая сводка без «без обработки»', () => {
     bar({ plansCount: 5, withoutCadCount: 0, launchableCount: 0 });
-    expect(screen.getByText('Планов: 5 · отработаны все')).toBeInTheDocument();
-    expect(screen.getByText('5 / 5 отработано')).toBeInTheDocument();
+    expect(screen.getByText('Планов: 5 · запускались все')).toBeInTheDocument();
+    expect(screen.getByText('5 / 5 запускались')).toBeInTheDocument();
   });
 
   it('частичный выбор: чекбокс неопределённый, «выбрать все» выбирает все доступные', async () => {
@@ -78,7 +78,7 @@ describe('панель массового запуска', () => {
   it('идёт партия: прогресс, «Остановить», выбор заблокирован', async () => {
     const user = userEvent.setup();
     const { props } = bar({ selectedCount: 3, running: true, total: 3, finished: 1 });
-    expect(screen.getByText('Листов: готово 1 из 3, идёт 2')).toBeInTheDocument();
+    expect(screen.getByText('Листов: закончено 1 из 3, идёт 2')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Запустить конвейер/ })).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Выбрать все доступные' })).toBeDisabled();
 
@@ -98,7 +98,7 @@ describe('панель массового запуска', () => {
     const user = userEvent.setup();
     const { props } = bar({ staleCount: 4, staleRecomputableCount: 3 });
     expect(
-      screen.getByText('Планов: 5 · отработано: 2 · без обработки: 3 · устарело: 4'),
+      screen.getByText('Планов: 5 · запускались: 2 · без обработки: 3 · устарело: 4'),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('checkbox', { name: 'Только устаревшие' }));
@@ -118,7 +118,7 @@ describe('панель массового запуска', () => {
       finished: 3,
       failures: [{ pageIndex: 1, label: 'Лист 2', message: 'Сервер недоступен' }],
     });
-    expect(screen.getByText('Листов: готово 3 из 3')).toBeInTheDocument();
+    expect(screen.getByText('Листов: закончено 3 из 3')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Листов с ошибкой: 1');
     expect(screen.getByText('Лист 2: Сервер недоступен')).toBeInTheDocument();
   });

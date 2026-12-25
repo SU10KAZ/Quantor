@@ -12,12 +12,21 @@ import { ConstructionsTotals } from './ConstructionsTotals';
 import { ConstructionsVor } from './ConstructionsVor';
 import type { IWorkspaceCadConstructions } from './types';
 
+interface IConstructionsPanelProps extends IWorkspaceCadConstructions {
+  /** Режим «Правка»: есть расчёт, перестройка по замечаниям и высоты листа. */
+  readonly editing?: boolean;
+  /** В «Правку» можно перейти: в проверке подсказываем, где пересчёт. */
+  readonly canEdit?: boolean;
+  /** Меняется при отказе от несохранённого: поля высот начинаются заново. */
+  readonly session?: number;
+}
+
 /**
  * Раздел «Конструкции»: свод кладки и монолита листа (ADR-0038). Нет результата расчёта - текст по
- * статусу задания и кнопка «Посчитать конструкции»; пока задание идёт, панель сама опрашивает сервер.
+ * статусу задания; пока задание идёт, панель сама опрашивает сервер. Запуски и высоты - в «Правке».
  * Величины считает сервер; «не определено» показывается текстом, а не нулём.
  */
-export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
+export const ConstructionsPanel: FC<IConstructionsPanelProps> = ({
   status,
   data,
   notReadyText,
@@ -35,6 +44,9 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
   showOutlineReview,
   rebuild,
   reconvert,
+  editing = false,
+  canEdit = false,
+  session = 0,
 }) => {
   if (status === 'loading') {
     return (
@@ -60,6 +72,9 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
     );
   }
 
+  const editHint = !editing && canEdit && (
+    <p className="text-xs text-muted">Расчёт, перестройка и высоты листа — в «Правке».</p>
+  );
   const action = (label: string, variant: 'primary' | 'default') => (
     <Button
       variant={variant}
@@ -98,7 +113,7 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
         {!calculating && <p className="text-xs text-muted">{notReadyText}</p>}
         {calculatingNote}
         {failure}
-        {action('Посчитать конструкции', 'primary')}
+        {editing ? action('Посчитать конструкции', 'primary') : editHint}
       </div>
     );
   }
@@ -112,8 +127,8 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
         {calculatingNote}
         {recomputeFailed}
         {failure}
-        {action('Пересчитать', 'default')}
-        {rebuild && (
+        {editing ? action('Пересчитать', 'default') : editHint}
+        {editing && rebuild && (
           <Button
             disabled={calculating || rebuild.pending || rebuild.count === 0}
             className="self-start max-md:h-[44px] max-md:w-full"
@@ -122,7 +137,7 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
             {`Перестроить по замечаниям (${rebuild.count})`}
           </Button>
         )}
-        {reconvert && (
+        {editing && reconvert && (
           <Button
             disabled={calculating || reconvert.pending || reconvert.count === 0}
             className="self-start max-md:h-[44px] max-md:w-full"
@@ -144,8 +159,9 @@ export const ConstructionsPanel: FC<IWorkspaceCadConstructions> = ({
       {showOutlineReview && <CadAiReviewPanel wallsJobId={data.walls_job_id} />}
       <ConstructionsLevels
         // Значения высот пришли другими (сохранение, пересчёт): поля начинаются заново.
-        key={JSON.stringify(data.sheet_levels)}
+        key={`${session}:${JSON.stringify(data.sheet_levels)}`}
         data={data}
+        readOnly={!editing}
         saving={levelsSaving}
         onSave={onSaveLevels}
       />

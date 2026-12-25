@@ -208,8 +208,11 @@ describe('ведомость отделки листа', () => {
     expect(cellsOf('ГКЛ')[2]).toHaveTextContent('4,05');
     expect(cellsOf('Двери (над проёмами)')[1]).toHaveTextContent('2,00');
     expect(cellsOf('Двери (над проёмами)')[2]).toHaveTextContent('0,90');
-    expect(cellsOf('Проёмы без двери или с дверью неизвестной высоты')[1]).toHaveTextContent(
+    expect(cellsOf('Окна, проёмы без двери или с дверью неизвестной высоты')[1]).toHaveTextContent(
       '0,80',
+    );
+    expect(cellsOf('Окна, проёмы без двери или с дверью неизвестной высоты')[2]).toHaveTextContent(
+      '0,45',
     );
     expect(cellsOf('Без стены')[1]).toHaveTextContent('0,30');
     expect(cellsOf('Откосы')[1]).toHaveTextContent('3,60');

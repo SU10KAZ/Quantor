@@ -1,8 +1,11 @@
-import type { VorFillItemRead } from '@quantor/api-client';
+import type { VorFillItemRead, VorObjectRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { vorItemTitle } from '@/lib/cad/vor';
 import { differenceText, quantityText, STATUS_CLASSES, STATUS_LABELS } from '@/lib/vor-fill/format';
+import { groupOnSheet } from '@/lib/vor-fill/sheet-links';
+
+import { SheetLinks } from './SheetLinks';
 
 /**
  * Позиции ВОР, связанные с объектами Quantor: количество Заказчика, количество Quantor, разница и
@@ -10,12 +13,15 @@ import { differenceText, quantityText, STATUS_CLASSES, STATUS_LABELS } from '@/l
  */
 
 interface ITableProps {
+  readonly projectId: string;
+  /** Объекты проекта: по ним видно, какая из групп позиции есть на листе. */
+  readonly objects: readonly VorObjectRead[];
   readonly items: readonly VorFillItemRead[];
 }
 
 const CELL = 'px-[var(--s-3)] py-[var(--s-2)] align-top';
 
-export const VorFillTable: FC<ITableProps> = ({ items }) => {
+export const VorFillTable: FC<ITableProps> = ({ projectId, objects, items }) => {
   if (items.length === 0) {
     return (
       <p className="text-xs text-muted">
@@ -40,9 +46,11 @@ export const VorFillTable: FC<ITableProps> = ({ items }) => {
             <tr key={row.item.id} className="border-t border-border">
               <td className={`${CELL} min-w-0 [overflow-wrap:anywhere]`}>
                 <span className="text-text">{vorItemTitle(row.item)}</span>
-                {row.sources.length > 0 && (
-                  <span className="block text-muted">{row.sources.slice(0, 3).join('; ')}</span>
-                )}
+                <SheetLinks
+                  projectId={projectId}
+                  sources={row.sources}
+                  groupFor={(source) => groupOnSheet(row.group_keys, objects, source)}
+                />
                 {row.missing_group_keys.length > 0 && (
                   <span className="block text-warning">
                     Связанных объектов нет в проекте: {row.missing_group_keys.length}
@@ -56,6 +64,7 @@ export const VorFillTable: FC<ITableProps> = ({ items }) => {
               </td>
               <td className={`${CELL} text-right tabular-nums`}>
                 {quantityText(row.quantor_quantity, row.unit)}
+                {row.incomplete && <span className="block text-warning">неполно</span>}
               </td>
               <td className={`${CELL} text-right tabular-nums`}>{differenceText(row)}</td>
               <td className={`${CELL} font-semibold ${STATUS_CLASSES[row.status]}`}>

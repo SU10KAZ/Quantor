@@ -7,6 +7,7 @@ import type { CadZoneRead } from '@quantor/api-client';
 import { CadRoomTypeSelect } from '@/components/cad/finishes/CadRoomTypeSelect';
 import { ClearableInput } from '@/components/ui/ClearableInput';
 import { Button, cx } from '@/components/ui';
+import { useCadDraft } from '@/components/workspace/cad/cad-drafts';
 import { ROOM_TYPE_LABELS, type RoomType } from '@/lib/cad/room-types';
 import { ZONE_QUALITY_LABELS } from '@/lib/cad/zone-quality';
 import { canSplitZoneKind } from '@/lib/cad/zone-split';
@@ -31,6 +32,7 @@ interface ICadZoneSpecRowProps {
   shapeDisabledReason: string | null;
   onStartEdit?: (id: string) => void;
   onStartSplit?: (id: string) => void;
+  canEdit?: boolean;
 }
 
 const roomTypeText = (zone: CadZoneRead): string | null => {
@@ -59,11 +61,13 @@ export const CadZoneSpecRow: FC<ICadZoneSpecRowProps> = ({
   shapeDisabledReason,
   onStartEdit,
   onStartSplit,
+  canEdit = true,
 }) => {
   const [editingName, setEditingName] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [prevActive, setPrevActive] = useState(active);
   const rowRef = useRef<HTMLLIElement>(null);
+  useCadDraft('название зоны', editingName !== null && editingName.trim() !== (zone.name ?? ''));
 
   // Сняли выделение - форма и подтверждение закрываются.
   if (active !== prevActive) {
@@ -135,7 +139,7 @@ export const CadZoneSpecRow: FC<ICadZoneSpecRowProps> = ({
         </button>
       </div>
 
-      {active && (
+      {active && canEdit && (
         <div className="flex min-w-0 flex-col gap-[var(--s-2)] px-[var(--s-2)] pb-[var(--s-3)]">
           {editingName !== null ? (
             <form

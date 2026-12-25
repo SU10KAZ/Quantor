@@ -37,6 +37,7 @@ export const wallsBreakdownFixture = (
   open_m: 0.3,
   area_by_base: { monolith: 17.55, masonry: 10.8, gkl: 4.05 },
   door_over_area_m2: 0.9,
+  gap_over_area_m2: 0.45,
   reveal_m: 3.6,
   reveal_area_m2: 0.54,
   ...patch,

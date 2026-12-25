@@ -67,6 +67,15 @@ describe('статус конструкции в ВОР', () => {
     expect(status).toEqual({ state: 'not-in-vor', groupKey: 'masonry|100|' });
   });
 
+  it('ищет группу по толщине группы, а не по измеренной толщине конструкции', () => {
+    const item = construction({ id: 'a' });
+    const status = constructionVorStatus(cov, {
+      ...item,
+      computed: { ...item.computed, thickness_mm: 119, group_thickness_mm: 120 },
+    });
+    expect(status).toMatchObject({ state: 'in-vor', groupKey: 'masonry|120|' });
+  });
+
   it('нет ВОР, нет толщины, нет данных', () => {
     expect(constructionVorStatus(coverage({ has_vor: false }), construction({ id: 'a' }))).toEqual({
       state: 'no-vor',

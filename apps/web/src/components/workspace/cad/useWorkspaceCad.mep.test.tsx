@@ -120,6 +120,7 @@ vi.mock('@/lib/cad/facades-queries', () => ({
   }),
 }));
 vi.mock('@/lib/cad/useBuildingMasks', () => ({ useBuildingMasks: () => ({ data: undefined }) }));
+vi.mock('@/lib/cad/monolith-volumes', () => ({ useMonolithVolumes: () => ({ data: undefined }) }));
 vi.mock('@/lib/cad/monolith-queries', () => ({
   useCadFrameReview: () => ({ query: {}, start: {} }),
   useCadMonolithSheets: () => ({ data: undefined, isPending: false, isError: false, error: null }),
@@ -161,6 +162,11 @@ vi.mock('@/lib/cad/style-profile-queries', () => ({
     isError: false,
     error: null,
   }),
+}));
+// Кровля читает сервер; её состояние проверяет useWorkspaceCadRoof.test.tsx.
+vi.mock('@/lib/cad/roof-queries', () => ({
+  useCadRoofSheet: () => ({ data: undefined }),
+  useCadRoofRefresh: () => undefined,
 }));
 vi.mock('@/lib/cad/finishes-queries', () => ({
   useCadFinishTemplates: () => ({ data: undefined }),
@@ -300,6 +306,7 @@ const inputs = (patch: Partial<Inputs> = {}): Inputs => ({
   viewportSize: () => ({ width: 800, height: 600 }),
   enabled: true,
   active: true,
+  editing: true,
   tabParam: null,
   jobParam: null,
   viewParam: null,

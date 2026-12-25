@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.domain import JobStatus
 
+CadSheetState = Literal["done", "review", "running", "failed", "idle"]
+
 
 class CadPipelineStageRead(BaseModel):
     """Последнее задание этапа: статус задания, ход и итог текущей попытки."""
@@ -55,6 +57,9 @@ class CadPipelineViewRead(BaseModel):
     zones_recreatable: bool = False
     # Действующее одобрение вида (после проверки человеком).
     approved: bool
+    # Открытые замечания вида: замечание можно поставить и после одобрения, поэтому «проверено»
+    # - это одобрение без открытых замечаний.
+    open_remarks: int = 0
     routes: CadPipelineStageRead | None
     # Действующее принятие трасс по последнему заданию трасс вида.
     routes_accepted: bool
@@ -85,6 +90,13 @@ class CadPipelineSheetRead(BaseModel):
     # что закреплена сейчас. Трассы сюда не входят.
     stale: list[CadPipelineStaleRead] = []
     views: list[CadPipelineViewRead]
+    # Состояние листа по этапам CAD, первое подходящее: `running` - задание этапа или обновление в
+    # очереди или идёт; `failed` - этап отказал или DXF не выпущен; `idle` - нет преобразования,
+    # конструкций или зон; `review` - замечания качества (кроме одобренного листа без зон), вид не
+    # одобрен или трассы не приняты;
+    # `done` - готово. Не запущенные трассы и 3D DXF готовности не мешают
+    # (`services/cad_sheet_state.py`).
+    state: CadSheetState
 
 
 class CadPipelineRead(BaseModel):

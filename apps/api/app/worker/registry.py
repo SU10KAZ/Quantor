@@ -24,6 +24,7 @@ from app.services.sheet_passports import execute_sheet_passport_extract
 from app.services.sheet_registers import execute_sheet_register_extract
 from app.services.tender_base_auto import execute_release
 from app.storage.base import ObjectStorage
+from app.worker.project_volumes import execute_project_volumes
 
 JobHandler = Callable[[AsyncSession, Job, ObjectStorage, Settings], Awaitable[Job]]
 
@@ -72,6 +73,7 @@ HANDLERS: dict[JobType, JobHandler] = {
     JobType.SHEET_REGISTER_EXTRACT: _sheet_register_extract,
     JobType.PLAN_ALIGN: _plan_align,
     JobType.TENDER_BASE_RELEASE: execute_release,
+    JobType.PROJECT_VOLUMES: execute_project_volumes,
 }
 
 

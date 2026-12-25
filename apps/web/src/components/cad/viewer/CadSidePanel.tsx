@@ -14,6 +14,8 @@ interface ICadSidePanelProps {
   /** Доступное имя панели. */
   label: string;
   tabs: readonly ICadSideTab[];
+  /** Разделы без вкладки: смонтированы и скрыты, чтобы их черновики дождались возвращения. */
+  background?: readonly ICadSideTab[];
   /** Открытый раздел снаружи: так он переживает пересоздание панели при смене вида. */
   active?: string;
   onActiveChange?: (id: string) => void;
@@ -29,7 +31,13 @@ const TAB_BASE =
  * Рамки, ширины и сворачивания у панели нет: она стоит в правой панели рабочей области, а её
  * ширину и свёртывание ведёт каркас рабочей области.
  */
-export const CadSidePanel: FC<ICadSidePanelProps> = ({ label, tabs, active, onActiveChange }) => {
+export const CadSidePanel: FC<ICadSidePanelProps> = ({
+  label,
+  tabs,
+  background = [],
+  active,
+  onActiveChange,
+}) => {
   const [inner, setInner] = useState(tabs[0]?.id ?? '');
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const wanted = active ?? inner;
@@ -89,7 +97,8 @@ export const CadSidePanel: FC<ICadSidePanelProps> = ({ label, tabs, active, onAc
 
       {/* `relative` - граница для `absolute`-потомков (подписи `sr-only` у fieldset): без неё они не
           обрезаются прокруткой раздела, а растягивают документ, и вся страница начинает прокручиваться. */}
-      {tabs.map((tab) => (
+      {/* Одним списком: раздел, сменивший видимость вкладки, не монтируется заново. */}
+      {[...tabs, ...background].map((tab) => (
         <div
           key={tab.id}
           role="tabpanel"

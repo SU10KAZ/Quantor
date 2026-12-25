@@ -44,6 +44,16 @@ describe('путь проекта', () => {
     );
   });
 
+  it('у «Замечаний» - число незакрытых; без замечаний - только название', () => {
+    const { rerender } = render(<ProjectSteps projectId="p1" openRemarks={5} />);
+    expect(screen.getByRole('link', { name: /^Замечания\s*5$/ })).toHaveAttribute(
+      'href',
+      '/projects/p1/remarks',
+    );
+    rerender(<ProjectSteps projectId="p1" openRemarks={0} />);
+    expect(screen.getByRole('link', { name: 'Замечания' })).toBeInTheDocument();
+  });
+
   it('«Дальше» на странице шага ведёт на следующий шаг', () => {
     render(<ProjectNextStep projectId="p1" current="building" />);
     expect(screen.getByRole('link', { name: 'Дальше: Модель здания →' })).toHaveAttribute(

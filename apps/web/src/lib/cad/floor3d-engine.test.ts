@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { ISO_DIRECTION, TOP_DIRECTION } from './floor3d-engine';
+import { fitDistance, ISO_DIRECTION, TOP_DIRECTION } from './floor3d-engine';
 import { toScenePoint } from './floor3d-geometry';
 
 const ORIGIN = { x: 0, y: 0, z: 0 };
@@ -19,6 +19,22 @@ const ndcOf = (camera: THREE.Camera, xMm: number, yMm: number): THREE.Vector3 =>
   const [x, y, z] = toScenePoint(xMm, yMm, 0, ORIGIN);
   return new THREE.Vector3(x, y, z).project(camera);
 };
+
+describe('вписывание этажа', () => {
+  it.each([0.5, 1, 1.8])('шар виден целиком по обеим осям при пропорции %s', (aspect) => {
+    const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 1000);
+    camera.position.set(0, 0, fitDistance(10, aspect));
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    camera.updateProjectionMatrix();
+    expect(new THREE.Vector3(10, 0, 0).project(camera).x).toBeLessThanOrEqual(1);
+    expect(new THREE.Vector3(0, 10, 0).project(camera).y).toBeLessThanOrEqual(1);
+  });
+
+  it('в широкой области расстояние прежнее: ограничивает высота', () => {
+    expect(fitDistance(10, 1.8)).toBeCloseTo(fitDistance(10, 1));
+  });
+});
 
 describe('ориентация камеры по умолчанию', () => {
   it('изометрия: камера с юга, наклон около 50 градусов', () => {

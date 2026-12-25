@@ -13,6 +13,7 @@ import {
   type SheetCalibrationState,
 } from '@/lib/cad/sheets';
 import { useFeatures } from '@/lib/queries';
+import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import type { IWorkspaceCadConvert } from './types';
@@ -31,7 +32,7 @@ import type { IWorkspaceCadConvert } from './types';
  *
  * Компонент привязан к листу: при смене листа его нужно монтировать заново (ключ по странице).
  */
-export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
+export const WorkspaceCadConvert: FC<IWorkspaceCadConvert & { readonly canEdit?: boolean }> = ({
   projectId,
   revisionId,
   sheetId,
@@ -40,7 +41,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
   onJobCreated,
   again = false,
   currentJobId = null,
+  canEdit = true,
 }) => {
+  const compact = useCompact();
   const manualEnabled = takeoffAccess(useFeatures()).enabled;
   const scaleToolActive = useWorkspaceStore((state) => state.tool === 'scale');
   const create = useCreateCadJob(projectId, revisionId);
@@ -98,12 +101,15 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
     );
   };
 
+  // Повторный запуск без права на него - пустое место.
+  if (again && !canEdit) return null;
+
   return (
     <div
       className="flex min-w-0 flex-col items-start gap-[var(--s-3)]"
       data-testid="workspace-cad-convert"
     >
-      {again ? (
+      {!canEdit ? null : again ? (
         <Button
           compact
           disabled={!canLaunch}
@@ -144,7 +150,9 @@ export const WorkspaceCadConvert: FC<IWorkspaceCadConvert> = ({
             Масштаб определит движок по размерам чертежа; если не подтвердится — откалибруйте
             вручную.
           </p>
-          {manualEnabled ? (
+          {manualEnabled && compact ? (
+            <span className="text-xs text-muted">Калибровка — на экране от 1024 px.</span>
+          ) : manualEnabled ? (
             scaleToolActive ? (
               <span role="status" className="text-xs text-muted">
                 Щёлкните две точки на листе с известным расстоянием

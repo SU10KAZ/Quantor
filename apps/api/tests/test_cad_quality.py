@@ -32,7 +32,6 @@ from app.services import (
     cad_pins,
     cad_pipeline,
     cad_quality,
-    cad_summary,
     cad_zones_auto,
     cad_zones_review,
 )
@@ -732,7 +731,8 @@ async def test_walls_job_queued_before_pin_change_is_requeued_and_gets_quality(
         assert walls is not None and str(walls.job_id) == new_id
         assert walls.quality_status == "review"
         assert walls.quality_reasons and "толщина не определена" in walls.quality_reasons[0]
-        assert cad_summary.sheet_state(sheet) == "review"
+        # Зон на листе нет: по правилу состояния он ещё не обработан и тем более не «готов».
+        assert sheet.state == "idle"
         assert sheet.stale == []
 
 

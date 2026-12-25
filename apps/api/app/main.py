@@ -30,7 +30,9 @@ from app.api.v1.cad_mep import qa_router as cad_mep_qa_router
 from app.api.v1.cad_monolith import qa_router as cad_monolith_qa_router
 from app.api.v1.cad_pipeline import qa_router as cad_pipeline_qa_router
 from app.api.v1.cad_queue import qa_router as cad_queue_qa_router
+from app.api.v1.cad_remark_threads import qa_router as cad_remark_threads_qa_router
 from app.api.v1.cad_risers import qa_router as cad_risers_qa_router
+from app.api.v1.cad_roof import qa_router as cad_roof_qa_router
 from app.api.v1.cad_sections import qa_router as cad_sections_qa_router
 from app.api.v1.cad_site_pins import qa_router as cad_site_pins_qa_router
 from app.api.v1.cad_style_profiles import qa_router as cad_style_profiles_qa_router
@@ -117,8 +119,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # `/pipeline` раньше `/{job_id}` из cad_qa_router.
     app.include_router(cad_pipeline_qa_router)
     app.include_router(cad_queue_qa_router)
+    # Замечания проекта (ADR-0066): `/cad/remarks` раньше `/{job_id}` из cad_qa_router.
+    app.include_router(cad_remark_threads_qa_router)
     # Отделка помещений (ADR-0042): `/cad/finishes` раньше `/{job_id}` из cad_qa_router.
     app.include_router(cad_finishes_qa_router)
+    # Кровля (ADR-0064): `/cad/roof-templates` тоже раньше `/{job_id}`.
+    app.include_router(cad_roof_qa_router)
     # Полистовой статус монолита КР: `/cad/monolith/...` раньше `/{job_id}` из cad_qa_router.
     app.include_router(cad_monolith_qa_router)
     app.include_router(cad_qa_router)
@@ -164,6 +170,26 @@ def _error_body(
     return {"detail": body}
 
 
+# Классы SQLSTATE, при которых база жива, а запрос отвергнут: данные (22), ограничения (23),
+# схема и права (42), запрет триггера (P0). Остальное - соединение, ресурсы, остановка -
+# недоступность.
+_REJECTED_SQLSTATE_CLASSES = frozenset({"22", "23", "42", "P0"})
+
+
+def _rejected_sqlstate(error: Exception) -> str | None:
+    """Код отказа, если база отвергла запрос; `None` - база недоступна.
+
+    Без этого различия ошибка в данных показывалась как «База данных недоступна», и человек
+    проверял сервер вместо того, чтобы сообщить об ошибке портала.
+    """
+    if not isinstance(error, DBAPIError):
+        return None
+    sqlstate = getattr(error.orig, "sqlstate", None)
+    if isinstance(sqlstate, str) and sqlstate[:2] in _REJECTED_SQLSTATE_CLASSES:
+        return sqlstate
+    return None
+
+
 def _register_error_handlers(app: FastAPI) -> None:
     """Наружу уходит стабильный код ошибки, подробности остаются в логах.
 
@@ -187,6 +213,14 @@ def _register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(OperationalError)
     @app.exception_handler(DBAPIError)
     async def _database_error(_: Request, error: Exception) -> JSONResponse:
+        sqlstate = _rejected_sqlstate(error)
+        if sqlstate is not None:
+            # Текст ошибки базы содержит значения строк: в лог идёт только код.
+            log.error("database_rejected", error_type=type(error).__name__, sqlstate=sqlstate)
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content=_error_body(ErrorCode.DATABASE_REJECTED),
+            )
         log.error("database_unavailable", error_type=type(error).__name__)
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

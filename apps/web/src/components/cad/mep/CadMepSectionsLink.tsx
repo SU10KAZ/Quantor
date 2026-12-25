@@ -17,13 +17,14 @@ import {
  * страницу-разрез (решения по уровням принимают только там) и запуск распознавания, если его
  * ещё не было. Распознавание одно на всю ревизию, не на лист.
  */
-export const CadMepSectionsLink: FC<IWorkspaceCadSectionsLink> = ({
+export const CadMepSectionsLink: FC<IWorkspaceCadSectionsLink & { canEdit?: boolean }> = ({
   status,
   data,
   starting,
   onStart,
   onOpenPage,
   actionError,
+  canEdit = true,
 }) => {
   if (status === 'loading' || data === null) {
     return (
@@ -62,13 +63,15 @@ export const CadMepSectionsLink: FC<IWorkspaceCadSectionsLink> = ({
       {data.result_job_id === null ? (
         <>
           {!running && <p className="text-xs text-muted">Разрезы ещё не распознавались</p>}
-          <Button
-            loading={running}
-            onClick={onStart}
-            className="self-start max-md:h-[44px] max-md:w-full"
-          >
-            Распознать разрезы в документе
-          </Button>
+          {canEdit && (
+            <Button
+              loading={running}
+              onClick={onStart}
+              className="self-start max-md:h-[44px] max-md:w-full"
+            >
+              Распознать разрезы в документе
+            </Button>
+          )}
         </>
       ) : rows.length === 0 ? (
         <p className="text-xs text-muted">Разрезы в документе не найдены.</p>

@@ -64,7 +64,7 @@ export const SegmentedControl = <T extends string | number>({
     className={cx(
       CONTAINERS[layout],
       // Тап-цель растит сегменты на телефоне; дорожка обязана расти вместе с ними.
-      layout === 'row' && (compact ? 'h-[30px]' : 'h-[var(--h-ctl)] max-md:h-[44px]'),
+      layout === 'row' && (compact ? 'h-[30px]' : 'h-[var(--h-ctl)] max-lg:h-[44px]'),
       className,
     )}
   >

@@ -137,7 +137,7 @@ RUN chmod a=rX ${CAD_ENGINE_HOME} ${CAD_MODEL_HOME} \
 # Код API (/app: app, alembic, pins, deploy) - последним слоем. При сборке поверх самого образа API
 # (publish.yml, без API_DEPS_IMAGE) это повтор тех же файлов поверх них.
 COPY --link --from=api-code /app/ /app/
-COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_axis_series.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py tools/cad_engine/monolith_site_contacts.py /app/tools/cad_engine/
+COPY --link tools/cad_engine/monolith_axis_scale.py tools/cad_engine/monolith_axis_series.py tools/cad_engine/monolith_view_masks.py tools/cad_engine/monolith_line_sheets.py tools/cad_engine/monolith_sheet_places.py tools/cad_engine/monolith_plan_levels.py tools/cad_engine/monolith_plan_heights.py tools/cad_engine/monolith_edge_support.py tools/cad_engine/monolith_edge_review.py tools/cad_engine/monolith_levels.py tools/cad_engine/monolith_openings.py tools/cad_engine/monolith_zones.py tools/cad_engine/monolith_site.py tools/cad_engine/monolith_site_contacts.py /app/tools/cad_engine/
 
 ENV CAD_ENGINE_PYTHON=${CAD_ENGINE_HOME}/venv/bin/python \
     CAD_ENGINE_RUNNER=${CAD_ENGINE_HOME}/runner/quantor_cad_runner.py \
@@ -162,7 +162,7 @@ USER quantor
 
 # В образ попадают только явно перечисленные модули. Проверяем импорты без дерева исходников.
 RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import frame_review.verify, monolith_selection"
-RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank, monolith_line_views, monolith_opening_reviews, monolith_stairs, zones_mark_audit"
+RUN ${CAD_ENGINE_PYTHON} -I -B -c "import sys; sys.path[:0] = ['/app/tools/cad_engine', '${CAD_GENERATORS_ROOT}/cad_monolith']; import site_audit, site_repair, outline_rank, monolith_line_views, monolith_view_masks, monolith_line_sheets, monolith_edge_review, monolith_plan_heights, monolith_opening_reviews, monolith_stairs, zones_mark_audit"
 
 # Одно задание за раз; исполнитель выходит с кодом != 0, если движок не прошёл проверку.
 CMD ["python", "-m", "app.cad_worker"]

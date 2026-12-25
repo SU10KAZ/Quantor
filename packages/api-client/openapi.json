@@ -2139,7 +2139,8 @@
             "enum": [
               "construction",
               "door",
-              "finish"
+              "finish",
+              "roof"
             ],
             "title": "Kind",
             "type": "string"
@@ -2173,7 +2174,8 @@
             "enum": [
               "construction",
               "door",
-              "finish"
+              "finish",
+              "roof"
             ],
             "title": "Kind",
             "type": "string"
@@ -4014,6 +4016,14 @@
             "title": "Groups",
             "type": "array"
           },
+          "reduced_sheets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dReducedSheetRead"
+            },
+            "title": "Reduced Sheets",
+            "type": "array"
+          },
           "service_sheets": {
             "default": [],
             "items": {
@@ -4042,6 +4052,62 @@
           "warnings"
         ],
         "title": "CadBuilding3dRead",
+        "type": "object"
+      },
+      "CadBuilding3dReducedSheetRead": {
+        "description": "Общий план этажа, часть которого показана и посчитана на листах его частей «в осях».",
+        "properties": {
+          "excluded_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Ids",
+            "type": "array"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "slab_left": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Slab Left",
+            "type": "object"
+          },
+          "view": {
+            "title": "View",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "revision_id",
+          "page_index",
+          "view",
+          "label",
+          "excluded_ids",
+          "message"
+        ],
+        "title": "CadBuilding3dReducedSheetRead",
         "type": "object"
       },
       "CadBuilding3dServiceSheetRead": {
@@ -4080,7 +4146,10 @@
             "enum": [
               "not_plan",
               "superseded",
-              "summary_unplaced"
+              "summary_unplaced",
+              "not_in_calc",
+              "other_section",
+              "covered_by_parts"
             ],
             "title": "Reason",
             "type": "string"
@@ -4557,6 +4626,17 @@
               }
             ],
             "title": "Area M2"
+          },
+          "group_thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Thickness Mm"
           },
           "height_basis": {
             "anyOf": [
@@ -5138,6 +5218,19 @@
           },
           "props_patch": {
             "$ref": "#/components/schemas/CadConstructionProps"
+          },
+          "walls_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Результат, который видел человек: принять плиту другого результата нельзя",
+            "title": "Walls Sha256"
           }
         },
         "required": [
@@ -5165,6 +5258,19 @@
           },
           "props": {
             "$ref": "#/components/schemas/CadConstructionProps"
+          },
+          "walls_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Результат, который видел человек: принять плиту другого результата нельзя",
+            "title": "Walls Sha256"
           }
         },
         "required": [
@@ -5485,6 +5591,21 @@
           "unaccounted_gap_openings": {
             "title": "Unaccounted Gap Openings",
             "type": "integer"
+          },
+          "window_infill_area_m2": {
+            "default": 0.0,
+            "title": "Window Infill Area M2",
+            "type": "number"
+          },
+          "window_infill_count": {
+            "default": 0,
+            "title": "Window Infill Count",
+            "type": "integer"
+          },
+          "window_infill_length_m": {
+            "default": 0.0,
+            "title": "Window Infill Length M",
+            "type": "number"
           }
         },
         "required": [
@@ -7824,7 +7945,7 @@
         "type": "object"
       },
       "CadFinishWallsBreakdownRead": {
-        "description": "Привязка рёбер зоны к конструкциям листа (ADR-0042, п. 6).\n\n`linked=false` - привязки нет (нет конструкций, кадра листа или контур зоны непригоден), все\nостальные поля null. Длины (м) известны при `linked`; площади - ещё и при известной высоте\nстен. Окон в результате конструкций нет: наружные стены без вычета окон.",
+        "description": "Привязка рёбер зоны к конструкциям листа (ADR-0042, п. 6).\n\n`linked=false` - привязки нет (нет конструкций, кадра листа или контур зоны непригоден), все\nостальные поля null. Длины (м) известны при `linked`; площади - ещё и при известной высоте\nстен.",
         "properties": {
           "area_by_base": {
             "$ref": "#/components/schemas/CadFinishAreaByBaseRead"
@@ -7861,6 +7982,17 @@
               }
             ],
             "title": "Gap M"
+          },
+          "gap_over_area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Over Area M2"
           },
           "gkl_m": {
             "anyOf": [
@@ -7960,6 +8092,8 @@
               "gap_unknown_height",
               "door_height_missing",
               "windows_not_detected",
+              "window_height_unknown",
+              "window_base_unknown",
               "edges_unlinked",
               "apartment_without_finish"
             ],
@@ -11977,6 +12111,11 @@
             "title": "Rotation Deg",
             "type": "integer"
           },
+          "tilt_deg": {
+            "default": 0.0,
+            "title": "Tilt Deg",
+            "type": "number"
+          },
           "x_mm": {
             "additionalProperties": {
               "type": "number"
@@ -12643,9 +12782,39 @@
             "title": "Approved Count",
             "type": "integer"
           },
+          "current_generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Закреплённая версия движка для нового запуска",
+            "title": "Current Generator Version"
+          },
+          "edited_sheets": {
+            "default": 0,
+            "description": "Листы с действующими замечаниями или отметками проверки людей",
+            "title": "Edited Sheets",
+            "type": "integer"
+          },
           "failed_count": {
             "title": "Failed Count",
             "type": "integer"
+          },
+          "generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Версия движка действующей публикации; null — неизвестна",
+            "title": "Generator Version"
           },
           "latest_job": {
             "anyOf": [
@@ -12656,6 +12825,18 @@
                 "type": "null"
               }
             ]
+          },
+          "masks_built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masks Built At"
           },
           "pipeline_stages": {
             "anyOf": [
@@ -12678,6 +12859,17 @@
               }
             ],
             "title": "Published Job Id"
+          },
+          "published_stage_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Stage Mode"
           },
           "ready_count": {
             "title": "Ready Count",
@@ -12793,6 +12985,18 @@
             "title": "Axis Spans",
             "type": "array"
           },
+          "current_generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Закреплённая версия движка для нового запуска",
+            "title": "Current Generator Version"
+          },
           "depth_conflict": {
             "anyOf": [
               {
@@ -12818,9 +13022,33 @@
             "title": "Elements",
             "type": "array"
           },
+          "generator_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Версия движка, построившая эти контуры; null — неизвестна",
+            "title": "Generator Version"
+          },
           "mask_status": {
             "title": "Mask Status",
             "type": "string"
+          },
+          "masks_built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masks Built At"
           },
           "mm_per_pt": {
             "anyOf": [
@@ -12986,6 +13214,14 @@
             "title": "Id",
             "type": "string"
           },
+          "marks": {
+            "description": "Неснятые отметки человека на листе без масок: держат лист в томе",
+            "items": {
+              "type": "string"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
           "mask_status": {
             "title": "Mask Status",
             "type": "string"
@@ -13070,6 +13306,12 @@
                 "type": "null"
               }
             ]
+          },
+          "clear_marks": {
+            "default": false,
+            "description": "Снять отметки человека с листа, на котором нет масок",
+            "title": "Clear Marks",
+            "type": "boolean"
           },
           "expected_updated_at": {
             "anyOf": [
@@ -13261,6 +13503,17 @@
             },
             "title": "Center",
             "type": "array"
+          },
+          "door_height_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Door Height Mm"
           },
           "handle": {
             "anyOf": [
@@ -13584,6 +13837,17 @@
             "title": "Stale",
             "type": "array"
           },
+          "state": {
+            "enum": [
+              "done",
+              "review",
+              "running",
+              "failed",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "title": {
             "anyOf": [
               {
@@ -13621,7 +13885,8 @@
           "calibrated",
           "convert",
           "scale_source",
-          "views"
+          "views",
+          "state"
         ],
         "title": "CadPipelineSheetRead",
         "type": "object"
@@ -13807,6 +14072,11 @@
           "has_dxf": {
             "title": "Has Dxf",
             "type": "boolean"
+          },
+          "open_remarks": {
+            "default": 0,
+            "title": "Open Remarks",
+            "type": "integer"
           },
           "page": {
             "title": "Page",
@@ -15235,6 +15505,165 @@
         "title": "CadQueueRead",
         "type": "object"
       },
+      "CadRemarkActionWrite": {
+        "additionalProperties": false,
+        "description": "Действие над замечанием; автора берёт сервер из сеанса.\n\n`comment` требует `text`. `assign` требует поле `assignee_id` (`null` - снять исполнителя) и\nне принимает `text`. Остальные действия принимают необязательный `text`.",
+        "properties": {
+          "action": {
+            "enum": [
+              "comment",
+              "assign",
+              "fixed",
+              "returned",
+              "close",
+              "reopen"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "CadRemarkActionWrite",
+        "type": "object"
+      },
+      "CadRemarkAssigneeRead": {
+        "description": "Кого можно назначить исполнителем. E-mail не отдаётся.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CadRemarkAssigneeRead",
+        "type": "object"
+      },
+      "CadRemarkCounts": {
+        "description": "`open`, `fixed`, `closed` не пересекаются и вместе дают весь список.",
+        "properties": {
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "fixed": {
+            "title": "Fixed",
+            "type": "integer"
+          },
+          "mine_open": {
+            "title": "Mine Open",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "fixed",
+          "closed",
+          "mine_open"
+        ],
+        "title": "CadRemarkCounts",
+        "type": "object"
+      },
+      "CadRemarkEventRead": {
+        "properties": {
+          "author_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Id"
+          },
+          "author_name": {
+            "title": "Author Name",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "comment",
+              "assigned",
+              "fixed",
+              "returned",
+              "closed",
+              "reopened"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "author_id",
+          "author_name",
+          "created_at"
+        ],
+        "title": "CadRemarkEventRead",
+        "type": "object"
+      },
       "CadRemarkFileItem": {
         "description": "Замечание в файле обмена; лишние поля игнорируются, как у разбора файла в интерфейсе.",
         "properties": {
@@ -15323,6 +15752,206 @@
         "title": "CadRemarkFileItem",
         "type": "object"
       },
+      "CadRemarkListItem": {
+        "description": "Действующая строка замечания и его нить.",
+        "properties": {
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadRemarkAssigneeRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "bbox_pt": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bbox Pt",
+            "type": "array"
+          },
+          "carried": {
+            "title": "Carried",
+            "type": "boolean"
+          },
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "comments_count": {
+            "title": "Comments Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "fixed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed At"
+          },
+          "fixed_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed By Name"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "remark_key": {
+            "title": "Remark Key",
+            "type": "string"
+          },
+          "reviewer": {
+            "title": "Reviewer",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sheet_label": {
+            "title": "Sheet Label",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "missing_wall",
+              "false_wall",
+              "missing_door",
+              "door_geometry",
+              "missing_gate",
+              "missing_glazing",
+              "monolith",
+              "room_boundary",
+              "wrong_class",
+              "route",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision_id",
+          "document",
+          "page_index",
+          "view",
+          "job_id",
+          "attempt",
+          "sheet_label",
+          "remark_key",
+          "type",
+          "comment",
+          "reviewer",
+          "status",
+          "bbox_pt",
+          "created_at",
+          "updated_at",
+          "carried",
+          "assignee",
+          "fixed_at",
+          "fixed_by_name",
+          "comments_count",
+          "last_event_at"
+        ],
+        "title": "CadRemarkListItem",
+        "type": "object"
+      },
+      "CadRemarkListRead": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CadRemarkCounts"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CadRemarkListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "counts"
+        ],
+        "title": "CadRemarkListRead",
+        "type": "object"
+      },
       "CadRemarkRead": {
         "description": "Замечание в том же виде, что `IRemark` интерфейса: `id` — клиентский ключ.",
         "properties": {
@@ -15345,6 +15974,11 @@
             ],
             "title": "Bbox Pt",
             "type": "array"
+          },
+          "carried": {
+            "default": false,
+            "title": "Carried",
+            "type": "boolean"
           },
           "comment": {
             "title": "Comment",
@@ -15993,6 +16627,647 @@
           "sheets"
         ],
         "title": "CadRisersSheetsOut",
+        "type": "object"
+      },
+      "CadRoofAreaRead": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "conflict": {
+            "title": "Conflict",
+            "type": "boolean"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "accepted",
+                  "excluded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "high_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Mm"
+          },
+          "holes": {
+            "items": {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Holes",
+            "type": "array"
+          },
+          "holes_perimeter_m": {
+            "title": "Holes Perimeter M",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoofLayerRead"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "low_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Mm"
+          },
+          "other_marks_mm": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Other Marks Mm",
+            "type": "array"
+          },
+          "outdated_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outdated M2"
+          },
+          "perimeter_m": {
+            "title": "Perimeter M",
+            "type": "number"
+          },
+          "previous_template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Template Id"
+          },
+          "shell": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Shell",
+            "type": "array"
+          },
+          "slopes_permille": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Slopes Permille",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "facets",
+              "lines"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "template_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Name"
+          }
+        },
+        "required": [
+          "id",
+          "area_m2",
+          "perimeter_m",
+          "holes_perimeter_m",
+          "shell",
+          "holes",
+          "low_mm",
+          "high_mm",
+          "other_marks_mm",
+          "slopes_permille",
+          "evidence",
+          "source",
+          "decision",
+          "conflict",
+          "template_id",
+          "template_name",
+          "layers",
+          "outdated_m2",
+          "previous_template_id"
+        ],
+        "title": "CadRoofAreaRead",
+        "type": "object"
+      },
+      "CadRoofDecisionWrite": {
+        "additionalProperties": false,
+        "description": "Решение человека по участку: принять (с составом или без) либо исключить.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "accepted",
+              "excluded"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "walls_sha256": {
+            "description": "Отпечаток расчёта, который видел человек",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Walls Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "walls_sha256"
+        ],
+        "title": "CadRoofDecisionWrite",
+        "type": "object"
+      },
+      "CadRoofLayer": {
+        "additionalProperties": false,
+        "description": "Слой состава кровли: работа, материал, толщина, число слоёв, признак «по уклону».",
+        "properties": {
+          "by_slope": {
+            "default": false,
+            "description": "Слой по уклону: объём не определён (до этапа Э3)",
+            "title": "By Slope",
+            "type": "boolean"
+          },
+          "coats": {
+            "default": 1,
+            "description": "Число слоёв (раз)",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Coats",
+            "type": "integer"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Толщина одного слоя",
+            "title": "Thickness Mm"
+          },
+          "work": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "work"
+        ],
+        "title": "CadRoofLayer",
+        "type": "object"
+      },
+      "CadRoofLayerRead": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "by_slope": {
+            "title": "By Slope",
+            "type": "boolean"
+          },
+          "coats": {
+            "title": "Coats",
+            "type": "integer"
+          },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "volume_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume M3"
+          },
+          "work": {
+            "title": "Work",
+            "type": "string"
+          }
+        },
+        "required": [
+          "work",
+          "material",
+          "thickness_mm",
+          "coats",
+          "by_slope",
+          "area_m2",
+          "volume_m3"
+        ],
+        "title": "CadRoofLayerRead",
+        "type": "object"
+      },
+      "CadRoofSheetRead": {
+        "description": "Кровля вида листа. Суммы `null` - кровля не посчитана или лист не кровля.",
+        "properties": {
+          "accepted_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted M2"
+          },
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoofAreaRead"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "excluded_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded M2"
+          },
+          "is_roof_sheet": {
+            "title": "Is Roof Sheet",
+            "type": "boolean"
+          },
+          "lost_decisions": {
+            "title": "Lost Decisions",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "no_template_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Template M2"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "partial",
+                  "missing",
+                  "not_roof"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "unreviewed_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreviewed M2"
+          },
+          "view": {
+            "title": "View",
+            "type": "integer"
+          },
+          "walls_sha256": {
+            "title": "Walls Sha256",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoofWarningRead"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision_id",
+          "page_index",
+          "view",
+          "walls_sha256",
+          "status",
+          "is_roof_sheet",
+          "message",
+          "areas",
+          "accepted_m2",
+          "unreviewed_m2",
+          "excluded_m2",
+          "no_template_m2",
+          "lost_decisions",
+          "warnings"
+        ],
+        "title": "CadRoofSheetRead",
+        "type": "object"
+      },
+      "CadRoofTemplatePatch": {
+        "additionalProperties": false,
+        "description": "Частичная правка: переданное заменяет хранимое, null не очищает.",
+        "properties": {
+          "layers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CadRoofLayer"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layers"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "CadRoofTemplatePatch",
+        "type": "object"
+      },
+      "CadRoofTemplateRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoofLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "layers",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CadRoofTemplateRead",
+        "type": "object"
+      },
+      "CadRoofTemplateWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/CadRoofLayer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Layers",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "layers"
+        ],
+        "title": "CadRoofTemplateWrite",
+        "type": "object"
+      },
+      "CadRoofWarningRead": {
+        "properties": {
+          "area_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Area Ids",
+            "type": "array"
+          },
+          "code": {
+            "enum": [
+              "roof_not_computed",
+              "roof_partial",
+              "decision_lost",
+              "decision_conflict",
+              "no_template",
+              "lines_unreviewed",
+              "decision_outdated",
+              "roof_exit_sheet",
+              "parapets_not_included"
+            ],
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "area_ids"
+        ],
+        "title": "CadRoofWarningRead",
         "type": "object"
       },
       "CadRouteJobRead": {
@@ -16847,7 +18122,7 @@
                 "type": "null"
               }
             ],
-            "description": "Отметка этажа = верх плиты, мм",
+            "description": "Отметка этажа, мм: чистый пол (у кровли - верх кровли); верх плиты ниже на пирог",
             "title": "Floor Elevation Mm"
           },
           "floor_height_mm": {
@@ -16972,6 +18247,454 @@
           "risers"
         ],
         "title": "CadSheetRisersPut",
+        "type": "object"
+      },
+      "CadSheetVolumeGapRead": {
+        "description": "Не посчитано. Справочный объём в сумму не входит.",
+        "properties": {
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "candidate_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate M3"
+          },
+          "candidate_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Mm"
+          },
+          "elements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "slab",
+                  "zone",
+                  "beam",
+                  "capital",
+                  "upright"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "sheet",
+                  "stairs",
+                  "review"
+                ],
+                "type": "string"
+              }
+            ],
+            "title": "Kind"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page",
+          "view",
+          "kind",
+          "elements",
+          "reason"
+        ],
+        "title": "CadSheetVolumeGapRead",
+        "type": "object"
+      },
+      "CadSheetVolumeRowRead": {
+        "description": "Маски одного вида с общим размером: плита, участок, балки, капители, вертикали.",
+        "properties": {
+          "above": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Лист, до плиты которого взята высота",
+            "title": "Above"
+          },
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "base_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Толщина плиты под участком: в объём идёт разница",
+            "title": "Base Mm"
+          },
+          "basis": {
+            "title": "Basis",
+            "type": "string"
+          },
+          "elements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "slab",
+              "zone",
+              "beam",
+              "capital",
+              "upright"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label_pt": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Pt"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "plates": {
+            "description": "Сколько плит посчитано строкой; высота пачки — уже сумма",
+            "title": "Plates",
+            "type": "integer"
+          },
+          "repeated_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Площадь, посчитанная на другом листе и вычтенная здесь",
+            "title": "Repeated M2"
+          },
+          "repeated_sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Лист, где она посчитана",
+            "title": "Repeated Sheet"
+          },
+          "size_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Толщина плиты или высота вертикалей; иначе null",
+            "title": "Size Mm"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volume_m3": {
+            "title": "Volume M3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "generator_version",
+          "masks_sha256",
+          "page",
+          "view",
+          "kind",
+          "elements",
+          "area_m2",
+          "size_mm",
+          "plates",
+          "volume_m3",
+          "basis"
+        ],
+        "title": "CadSheetVolumeRowRead",
+        "type": "object"
+      },
+      "CadSheetVolumeSheetRead": {
+        "description": "Итог вида. Нет ключа в `volumes_m3` — не посчитано, а не ноль.",
+        "properties": {
+          "floors": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "gaps": {
+            "title": "Gaps",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tops_mm": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Tops Mm",
+            "type": "array"
+          },
+          "total_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total M3"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          },
+          "volumes_m3": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "slab",
+                "zone",
+                "beam",
+                "capital",
+                "upright"
+              ]
+            },
+            "title": "Volumes M3",
+            "type": "object"
+          }
+        },
+        "required": [
+          "page",
+          "view",
+          "title",
+          "floors",
+          "tops_mm",
+          "note",
+          "volumes_m3",
+          "total_m3",
+          "gaps"
+        ],
+        "title": "CadSheetVolumeSheetRead",
+        "type": "object"
+      },
+      "CadSheetVolumesRead": {
+        "description": "Черновик тома по маскам движка: не проверен человеком и не принят.",
+        "properties": {
+          "accepted": {
+            "const": false,
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "generator_version": {
+            "title": "Generator Version",
+            "type": "string"
+          },
+          "hold": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold"
+          },
+          "masks_sha256": {
+            "title": "Masks Sha256",
+            "type": "string"
+          },
+          "not_counted": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeGapRead"
+            },
+            "title": "Not Counted",
+            "type": "array"
+          },
+          "other_pages": {
+            "description": "Листы без плана: разрезы, узлы, общие данные",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Other Pages",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeRowRead"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetVolumeSheetRead"
+            },
+            "title": "Sheets",
+            "type": "array"
+          },
+          "total_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total M3"
+          },
+          "unmasked_pages": {
+            "description": "Планы без единой опубликованной маски; причина — в `not_counted`",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Unmasked Pages",
+            "type": "array"
+          },
+          "volumes_m3": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "slab",
+                "zone",
+                "beam",
+                "capital",
+                "upright"
+              ]
+            },
+            "title": "Volumes M3",
+            "type": "object"
+          }
+        },
+        "required": [
+          "generator_version",
+          "masks_sha256",
+          "hold",
+          "sheets",
+          "rows",
+          "not_counted",
+          "unmasked_pages",
+          "other_pages",
+          "volumes_m3",
+          "total_m3"
+        ],
+        "title": "CadSheetVolumesRead",
         "type": "object"
       },
       "CadSiteDraftRead": {
@@ -17745,6 +19468,16 @@
             },
             "title": "Rows",
             "type": "array"
+          },
+          "sheet_volumes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadSheetVolumesRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_sha256": {
             "title": "Source Sha256",
@@ -36123,7 +37856,8 @@
           "doc_questions_search",
           "sheet_register_extract",
           "plan_align",
-          "tender_base_release"
+          "tender_base_release",
+          "project_volumes"
         ],
         "title": "JobType",
         "type": "string"
@@ -41549,6 +43283,213 @@
           }
         },
         "title": "ProjectUpdate",
+        "type": "object"
+      },
+      "ProjectVolumeGroupRead": {
+        "properties": {
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "incomplete_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incomplete Reason"
+          },
+          "kind": {
+            "enum": [
+              "concrete",
+              "masonry",
+              "partition",
+              "door",
+              "finish",
+              "roof"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectVolumeObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "quantities": {
+            "items": {
+              "$ref": "#/components/schemas/VorQuantityRead"
+            },
+            "title": "Quantities",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "quantities",
+          "incomplete",
+          "incomplete_reason",
+          "objects",
+          "unavailable"
+        ],
+        "title": "ProjectVolumeGroupRead",
+        "type": "object"
+      },
+      "ProjectVolumeObjectRead": {
+        "description": "Объект вида: группа конструкций, тип двери, слой отделки или кровли.",
+        "properties": {
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "quantities": {
+            "items": {
+              "$ref": "#/components/schemas/VorQuantityRead"
+            },
+            "title": "Quantities",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/VorObjectSourceRead"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_key",
+          "title",
+          "quantities",
+          "incomplete",
+          "sources"
+        ],
+        "title": "ProjectVolumeObjectRead",
+        "type": "object"
+      },
+      "ProjectVolumesJobRead": {
+        "description": "Задание расчёта объёмов: идёт сейчас или не удалось после сохранённого итога.",
+        "properties": {
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "error_message"
+        ],
+        "title": "ProjectVolumesJobRead",
+        "type": "object"
+      },
+      "ProjectVolumesRead": {
+        "properties": {
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectVolumeGroupRead"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectVolumesJobRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sheets_counted": {
+            "title": "Sheets Counted",
+            "type": "integer"
+          },
+          "skipped_sheets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped Sheets",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "computed_at",
+          "stale",
+          "sheets_counted",
+          "groups",
+          "warnings",
+          "skipped_sheets"
+        ],
+        "title": "ProjectVolumesRead",
         "type": "object"
       },
       "ProvenanceCount": {
@@ -48448,6 +50389,10 @@
             "title": "Group Keys",
             "type": "array"
           },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
           "item": {
             "$ref": "#/components/schemas/CadVorItemRead"
           },
@@ -48471,7 +50416,7 @@
           },
           "sources": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/VorObjectSourceRead"
             },
             "title": "Sources",
             "type": "array"
@@ -48511,6 +50456,7 @@
           "customer_quantity",
           "unit",
           "quantor_quantity",
+          "incomplete",
           "difference",
           "difference_percent",
           "group_keys",
@@ -48601,7 +50547,8 @@
             "enum": [
               "construction",
               "door",
-              "finish"
+              "finish",
+              "roof"
             ],
             "title": "Kind",
             "type": "string"
@@ -48619,7 +50566,7 @@
         "type": "object"
       },
       "VorObjectRead": {
-        "description": "Объект сверки Quantor: группа конструкций, тип двери или слой отделки МОП.",
+        "description": "Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП или слой кровли.",
         "properties": {
           "group_key": {
             "title": "Group Key",
@@ -48633,7 +50580,8 @@
             "enum": [
               "construction",
               "door",
-              "finish"
+              "finish",
+              "roof"
             ],
             "title": "Kind",
             "type": "string"
@@ -48695,6 +50643,11 @@
             "title": "Page Index",
             "type": "integer"
           },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
           "view": {
             "title": "View",
             "type": "integer"
@@ -48702,6 +50655,7 @@
         },
         "required": [
           "label",
+          "revision_id",
           "job_id",
           "page_index",
           "view",
@@ -57152,6 +59106,282 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/remarks": {
+      "get": {
+        "operationId": "list_cad_project_remarks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRemarkListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Замечания CAD по всему проекту: действующие строки, исполнители и счётчики",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks.xlsx": {
+      "get": {
+        "operationId": "export_cad_project_remarks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Excel со списком замечаний CAD проекта",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/assignees": {
+      "get": {
+        "operationId": "list_cad_remark_assignees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadRemarkAssigneeRead"
+                  },
+                  "title": "Response List Cad Remark Assignees",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Кого можно назначить исполнителем замечания",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/actions": {
+      "post": {
+        "operationId": "act_on_cad_remark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remark_key",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Remark Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadRemarkActionWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRemarkListItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ответить, назначить, отметить исправленным, вернуть, закрыть или открыть замечание",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/remarks/{revision_id}/{remark_key}/events": {
+      "get": {
+        "operationId": "list_cad_remark_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "remark_key",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Remark Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadRemarkEventRead"
+                  },
+                  "title": "Response List Cad Remark Events",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "История замечания: ответы и смены состояния",
+        "tags": [
+          "cad-qa"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/risers": {
       "get": {
         "operationId": "read_cad_sheet_risers",
@@ -57449,6 +59679,212 @@
         "summary": "Листы ревизии с непустым реестром стояков (источники копирования)",
         "tags": [
           "cad-risers"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/roof-templates": {
+      "get": {
+        "operationId": "list_cad_roof_templates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CadRoofTemplateRead"
+                  },
+                  "title": "Response List Cad Roof Templates",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Составы кровли проекта",
+        "tags": [
+          "cad-roof"
+        ]
+      },
+      "post": {
+        "description": "409 `CAD_ROOF_TEMPLATE_NAME_TAKEN` - название занято.",
+        "operationId": "create_cad_roof_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadRoofTemplateWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofTemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Создать состав кровли проекта",
+        "tags": [
+          "cad-roof"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/roof-templates/{template_id}": {
+      "delete": {
+        "operationId": "delete_cad_roof_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Удалить состав кровли (у принятых участков состав снимается)",
+        "tags": [
+          "cad-roof"
+        ]
+      },
+      "patch": {
+        "operationId": "update_cad_roof_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadRoofTemplatePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofTemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Изменить состав кровли",
+        "tags": [
+          "cad-roof"
         ]
       }
     },
@@ -57916,7 +60352,7 @@
             "name": "group_key",
             "required": true,
             "schema": {
-              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10})$",
+              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|roof\\|[0-9a-f]{10})$",
               "title": "Group Key",
               "type": "string"
             }
@@ -57984,7 +60420,7 @@
             "name": "group_key",
             "required": true,
             "schema": {
-              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10})$",
+              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|roof\\|[0-9a-f]{10})$",
               "title": "Group Key",
               "type": "string"
             }
@@ -59095,6 +61531,349 @@
         "summary": "Задать высоты листа (этаж, плита, дверь); пустое поле — значение из walls.json",
         "tags": [
           "cad-constructions"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof": {
+      "get": {
+        "operationId": "read_cad_roof",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "title": "Page Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "title": "View",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Кровля вида листа: участки, решения, слои, суммы, предупреждения",
+        "tags": [
+          "cad-roof"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof/areas/{area_id}": {
+      "delete": {
+        "description": "409 `CAD_ROOF_OUTDATED` - лист пересчитан после показа ведомости.",
+        "operationId": "delete_cad_roof_decision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "title": "Page Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "title": "View",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Area Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Отпечаток расчёта, который видел человек",
+            "in": "query",
+            "name": "walls_sha256",
+            "required": true,
+            "schema": {
+              "description": "Отпечаток расчёта, который видел человек",
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Walls Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Снять решение по участку кровли",
+        "tags": [
+          "cad-roof"
+        ]
+      },
+      "put": {
+        "description": "409 `CAD_ROOF_OUTDATED` - лист пересчитан после показа ведомости.",
+        "operationId": "put_cad_roof_decision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "title": "Page Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "title": "View",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Area Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadRoofDecisionWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Решение по участку кровли: принять (с составом или без) или исключить",
+        "tags": [
+          "cad-roof"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}/roof/lost-decisions": {
+      "delete": {
+        "description": "400/422 `VALIDATION_FAILED` - кровля не посчитана; `CAD_CALIBRATION_REQUIRED` - нет кадра;\n409 `CAD_ROOF_OUTDATED` - лист пересчитан после показа ведомости.",
+        "operationId": "delete_cad_roof_lost_decisions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "title": "Page Index",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "title": "View",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Отпечаток расчёта, который видел человек",
+            "in": "query",
+            "name": "walls_sha256",
+            "required": true,
+            "schema": {
+              "description": "Отпечаток расчёта, который видел человек",
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Walls Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadRoofSheetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Удалить решения, не нашедшие участка кровли",
+        "tags": [
+          "cad-roof"
         ]
       }
     },
@@ -65934,6 +68713,144 @@
         "summary": "Загрузить файл в проект",
         "tags": [
           "uploads"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/volumes": {
+      "get": {
+        "operationId": "read_project_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVolumesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Последний сохранённый итог объёмов проекта и состояние расчёта; ничего не считает",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
+        ]
+      },
+      "post": {
+        "operationId": "compute_project_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectVolumesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Поставить расчёт объёмов проекта в очередь; активное задание возвращается",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/volumes/job": {
+      "get": {
+        "operationId": "read_project_volumes_job",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectVolumesJobRead"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Read Project Volumes Job"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Состояние последнего задания расчёта объёмов; сохранённый итог не читается",
+        "tags": [
+          "cad-vor",
+          "cad-volumes"
         ]
       }
     },

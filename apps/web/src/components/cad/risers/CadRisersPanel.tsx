@@ -4,6 +4,7 @@ import type { CadRisersCopyOut } from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
 import { Button, InspectorSection, Skeleton } from '@/components/ui';
+import { useCadDraft } from '@/components/workspace/cad/cad-drafts';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   MAX_RISERS,
@@ -27,6 +28,7 @@ interface IEditorProps {
   /** Стартовые строки формы (копия с другого листа); без него форма стартует с `initial`. */
   readonly seed?: readonly IRiserDraft[];
   readonly copyMessage: string | null;
+  readonly canEdit: boolean;
   readonly onCopied: (out: CadRisersCopyOut, message: string) => void;
 }
 
@@ -42,12 +44,20 @@ interface ICopyState {
  * Форма реестра. Живёт на копии строк сервера: ключ у родителя меняется при каждой записи,
  * поэтому после сохранения форма пересоздаётся из ответа.
  */
-const CadRisersEditor: FC<IEditorProps> = ({ params, initial, seed, copyMessage, onCopied }) => {
+const CadRisersEditor: FC<IEditorProps> = ({
+  params,
+  initial,
+  seed,
+  copyMessage,
+  canEdit,
+  onCopied,
+}) => {
   const save = useSaveCadRisers(sheetOf(params));
   const [rows, setRows] = useState<readonly IRiserDraft[]>(seed ?? initial);
   const [touched, setTouched] = useState(false);
 
   const dirty = serializeDrafts(rows) !== serializeDrafts(initial);
+  useCadDraft('реестр стояков', dirty);
   const problems = rows.map(riserProblems);
   const invalid = problems.some(hasProblems);
 
@@ -57,18 +67,20 @@ const CadRisersEditor: FC<IEditorProps> = ({ params, initial, seed, copyMessage,
 
   const submit = () => {
     setTouched(true);
-    if (invalid || save.isPending) return;
+    if (!canEdit || invalid || save.isPending) return;
     save.mutate(rows.map(entryOf));
   };
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-4)]">
-      <CadRisersCopy
-        parent={params}
-        hasRows={rows.length > 0}
-        message={copyMessage}
-        onCopied={onCopied}
-      />
+      {canEdit && (
+        <CadRisersCopy
+          parent={params}
+          hasRows={rows.length > 0}
+          message={copyMessage}
+          onCopied={onCopied}
+        />
+      )}
       <form
         aria-label="Реестр стояков"
         className="flex min-w-0 flex-col gap-[var(--s-4)]"
@@ -92,41 +104,52 @@ const CadRisersEditor: FC<IEditorProps> = ({ params, initial, seed, copyMessage,
                 problems={
                   touched && hasProblems(problems[index] ?? {}) ? (problems[index] ?? null) : null
                 }
-                disabled={save.isPending}
+                disabled={!canEdit || save.isPending}
                 onChange={(patch) => edit(row.key, patch)}
-                onRemove={() => {
-                  setRows((current) => current.filter((item) => item.key !== row.key));
-                }}
+                onRemove={
+                  canEdit
+                    ? () => setRows((current) => current.filter((item) => item.key !== row.key))
+                    : null
+                }
               />
             ))}
           </ul>
         )}
 
-        <Button
-          disabled={save.isPending || rows.length >= MAX_RISERS}
-          className="self-start max-md:h-[44px] max-md:w-full"
-          onClick={() => {
-            setRows((current) => [...current, emptyRiser()]);
-          }}
-        >
-          Добавить строку
-        </Button>
-        {rows.length >= MAX_RISERS && (
-          <p className="text-xs text-muted">Не больше {MAX_RISERS} записей.</p>
+        {!canEdit && dirty && (
+          <p role="status" className="text-xs text-muted">
+            Есть несохранённые правки: сохранить их можно на экране от 1024 px.
+          </p>
         )}
+        {canEdit && (
+          <>
+            <Button
+              disabled={save.isPending || rows.length >= MAX_RISERS}
+              className="self-start max-md:h-[44px] max-md:w-full"
+              onClick={() => {
+                setRows((current) => [...current, emptyRiser()]);
+              }}
+            >
+              Добавить строку
+            </Button>
+            {rows.length >= MAX_RISERS && (
+              <p className="text-xs text-muted">Не больше {MAX_RISERS} записей.</p>
+            )}
 
-        <Button
-          type="submit"
-          variant="primary"
-          loading={save.isPending}
-          disabled={!dirty}
-          className="self-start max-md:h-[44px] max-md:w-full"
-        >
-          Сохранить
-        </Button>
-        <p className="text-xs text-muted" role="note">
-          После сохранения перестройте трассы: реестр входит в задание построения.
-        </p>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={save.isPending}
+              disabled={!dirty}
+              className="self-start max-md:h-[44px] max-md:w-full"
+            >
+              Сохранить
+            </Button>
+            <p className="text-xs text-muted" role="note">
+              После сохранения перестройте трассы: реестр входит в задание построения.
+            </p>
+          </>
+        )}
         {touched && invalid && (
           <p role="alert" className="text-xs text-danger">
             Исправьте отмеченные поля.
@@ -145,6 +168,8 @@ const CadRisersEditor: FC<IEditorProps> = ({ params, initial, seed, copyMessage,
 interface ICadRisersPanelProps {
   /** Вид, к которому относится реестр: ревизия, страница и вид листа. */
   readonly parent: ICadViewParams;
+  /** Нет - реестр только смотрят: нет права или экран узкий (ADR-0069). */
+  readonly canEdit?: boolean;
 }
 
 /**
@@ -152,7 +177,7 @@ interface ICadRisersPanelProps {
  * подтверждает его; задание трасс берёт реестр входом, без реестра стояки идут по подписям
  * шахт АР. Реестр - данные человека, не обмер.
  */
-export const CadRisersPanel: FC<ICadRisersPanelProps> = ({ parent }) => {
+export const CadRisersPanel: FC<ICadRisersPanelProps> = ({ parent, canEdit = true }) => {
   const sheet = sheetOf(parent);
   const query = useCadRisers(sheet);
   const [copy, setCopy] = useState<ICopyState | null>(null);
@@ -193,6 +218,7 @@ export const CadRisersPanel: FC<ICadRisersPanelProps> = ({ parent }) => {
             initial={query.data.risers.map(draftOf)}
             seed={activeCopy?.seed}
             copyMessage={activeCopy?.message ?? null}
+            canEdit={canEdit}
             onCopied={(out, message) => {
               setCopy({
                 base,

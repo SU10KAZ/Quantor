@@ -6,6 +6,7 @@ import type { IRemark, IRemarkBinding } from '@/lib/cad/remarks';
 import { resetStoredNumbers } from '@/lib/cad/useStoredNumber';
 import { WORKSPACE_DRAFT_ID } from '@/lib/cad/workspace-cad';
 import { Camera } from '@/lib/viewer/camera';
+import { useWorkspaceStore } from '@/store/workspace';
 
 import { useWorkspaceCadRemarks } from './useWorkspaceCadRemarks';
 
@@ -132,5 +133,64 @@ describe('useWorkspaceCadRemarks', () => {
 
     expect(result.current.layers).toBeNull();
     expect(result.current.marks).toEqual([]);
+  });
+
+  describe('ссылка на замечание', () => {
+    const mountFocus = (focusKey: string, camera: Camera, onFocus = vi.fn()) =>
+      renderHook(
+        ({ ready }: { ready: boolean }) =>
+          useWorkspaceCadRemarks({
+            binding: BINDING,
+            pageSize: ready ? PAGE_SIZE : null,
+            camera,
+            viewportSize: () => ({ width: 800, height: 600 }),
+            active: true,
+            focusKey,
+            onFocus,
+          }),
+        { initialProps: { ready: false } },
+      );
+
+    it('выбирает и подводит план один раз, когда пришли список и лист', () => {
+      const camera = new Camera();
+      const set = vi.spyOn(camera, 'set');
+      const onFocus = vi.fn();
+      mockUseCadRemarks.mockReturnValue(makeStore([]));
+      const { result, rerender } = mountFocus('rem-2', camera, onFocus);
+      rerender({ ready: true });
+      expect(set).not.toHaveBeenCalled();
+
+      mockUseCadRemarks.mockReturnValue(makeStore(REMARKS));
+      rerender({ ready: true });
+      expect(result.current.activeId).toBe('rem-2');
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(onFocus).toHaveBeenCalledTimes(1);
+
+      // Перечитанный список и снятый выбор камеру не возвращают.
+      act(() => result.current.remarks?.onActivate(null));
+      mockUseCadRemarks.mockReturnValue(makeStore([...REMARKS]));
+      rerender({ ready: true });
+      expect(result.current.activeId).toBeNull();
+      expect(set).toHaveBeenCalledTimes(1);
+    });
+
+    it('замечания на виде нет - просто открытый лист', () => {
+      const camera = new Camera();
+      const set = vi.spyOn(camera, 'set');
+      const { result, rerender } = mountFocus('чужое', camera);
+      rerender({ ready: true });
+      expect(result.current.activeId).toBeNull();
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it('свёрнутая правая панель раскрывается', () => {
+      useWorkspaceStore.setState({ rightCollapsed: true });
+      const camera = new Camera();
+      const set = vi.spyOn(camera, 'set');
+      const { rerender } = mountFocus('rem-1', camera);
+      rerender({ ready: true });
+      expect(useWorkspaceStore.getState().rightCollapsed).toBe(false);
+      expect(set).toHaveBeenCalledTimes(1);
+    });
   });
 });

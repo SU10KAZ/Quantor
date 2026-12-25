@@ -21,10 +21,13 @@ from app.core.workspace import DEV_WORKSPACE_ID
 from app.domain import DocumentKind, RegionShape
 from app.models import Document, DocumentRevision, Project, Region, Sheet
 from app.services.cad_monolith_regions import (
+    _VIEW_REASONS,
+    VIEW_AXES_NOTE,
     SheetRegionContext,
     check_plan_masks,
     classify_sheet_regions,
     filter_page_elements_by_regions,
+    is_recomputed_note,
     load_revision_region_contexts,
     normalize_point_from_mediabox,
     select_monolith_plan_pages,
@@ -686,3 +689,86 @@ def test_check_plan_masks_reads_old_view_profiles(diagnostics: dict[str, object]
     )
     _, notes = check_plan_masks(page, None)
     assert not any("спорных участков" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "Вид не построен: обвести вручную, согласовано с ГИПом",
+        "Вид не построен: край плиты не замкнут, дорисовать по КЖ",
+        "Проверьте оси отдельных видов: ось 5 сдвинута на 300",
+        "Не найден устойчивый замкнутый периметр плиты у оси 7: край по КЖ-12",
+        "Два шага штриховки на листе: стены только у лестницы",
+        "Вне сетки корпуса: 3, в сборку не включены. Это пристройка, согласовано",
+        "Список спорных участков неполный: вид 7.1. Контур сверен, замечаний нет",
+        "Капители прочитаны не полностью: вид 7.2, взять 450 мм",
+        "Марки осей без своей линии: вид 7.1: 5п. В сетку не вошли, ось пристройки",
+        "Проверьте марки осей: вид 7.1: 5п на самом деле ось 6п",
+        "На виде марки нескольких корпусов: вид 7.1. Верные — корпуса 2",
+        "Масштаб не подтверждён при повторной проверке: взять 1:100. Оставлена прежняя маска",
+    ],
+)
+def test_human_addition_to_an_engine_note_is_not_recomputed(note: str) -> None:
+    assert not is_recomputed_note(note)
+
+
+def test_note_of_a_skipped_view_is_recomputed() -> None:
+    page = _make_page(elements=[])
+    skipped = {"2": ":".join(list(_VIEW_REASONS)[:2]), "3": "new_code"}
+    merged = {**page.diagnostics.model_dump(), "view_skipped": skipped}
+    page.diagnostics = MonolithDiagnosticsFile.model_validate(merged)
+    notes = [n for n in check_plan_masks(page, None)[1] if n.endswith("Остальные планы готовы")]
+    assert len(notes) == 2
+    assert all(is_recomputed_note(note) for note in notes)
+    assert not is_recomputed_note(f"{notes[0]}, обвести вручную")
+
+
+def test_every_recomputed_note_is_recognized_whole() -> None:
+    """Каждая форма, которую пишет сборка, снимается при новом разборе."""
+    marks = [f"{i}п" for i in range(1, 41)]
+    warnings = [
+        "1/А: повтор подписи, выбран ряд у края плана",
+        "5п: разные центры одноимённых марок",
+        "6п: вынос без подтверждающей линии, марка исключена",
+        "7п: линия и центр расходятся на 12.50 pt",
+    ]
+    axes = {"x_pt": {"1п": 1.0}, "y_pt": {"Ап": 1.0}, "rotation_deg": 0}
+    grid = {"axes": axes, "building_axes": {}, "multi_building": True}
+    view: dict[str, object] = {"roi": 1, "bounds_norm": [0, 0, 1, 1], **grid}
+    crowded = {**view, "roi": 2, "mark_grid": {"loose_marks": marks}}
+    profiles = {"1": {"review_truncated": True, "capital_note": "capital_geometry: h=450"}}
+    cases: list[dict[str, object]] = [
+        {"line_warning": "unstable_perimeter", "view_profiles": profiles},
+        {"mixed_hatch_step": True},
+        {
+            "region_candidates": [
+                {**view, "mark_grid": {"loose_marks": marks[:2]}, "marker_warnings": warnings},
+                {**crowded, "marker_warnings": warnings * 3},
+            ]
+        },
+        *({"view_fallback": code} for code in [*_VIEW_REASONS, "new_code"]),
+        *({"protected_scale_rejection": code} for code in [*_VIEW_REASONS, "new_code"]),
+    ]
+    written = {VIEW_AXES_NOTE, "Вне сетки корпуса: 3, в сборку не включены"}
+    for diagnostics in cases:
+        page = _make_page(elements=[])
+        merged = {**page.diagnostics.model_dump(), **diagnostics}
+        page.diagnostics = MonolithDiagnosticsFile.model_validate(merged)
+        written.update(check_plan_masks(page, None)[1])
+    heads = (
+        "Масштаб не подтверждён при повторной проверке",
+        "Вне сетки корпуса",
+        "Список спорных участков неполный",
+        "Капители прочитаны не полностью",
+        "Два шага штриховки на листе",
+        "Марки осей без своей линии",
+        "Проверьте марки осей",
+        "На виде марки нескольких корпусов",
+        "Проверьте оси отдельных видов",
+        "Не найден устойчивый замкнутый периметр плиты",
+        "Вид не построен: ",
+    )
+    recomputed = {note for note in written if note.startswith(heads)}
+    assert {head for head in heads if any(n.startswith(head) for n in recomputed)} == set(heads)
+    assert not [note for note in recomputed if not is_recomputed_note(note)]
+    assert not is_recomputed_note("Масштаб не подтверждён")

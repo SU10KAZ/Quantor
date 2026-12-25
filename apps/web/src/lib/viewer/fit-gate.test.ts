@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideFit, isMeasurable } from './fit-gate';
+import { decideFit, isMeasurable, keepsView } from './fit-gate';
 
 describe('isMeasurable', () => {
   it('нулевая ширина или высота - не измеряется', () => {
@@ -10,6 +10,19 @@ describe('isMeasurable', () => {
 
   it('положительные стороны - измеряется', () => {
     expect(isMeasurable({ width: 800, height: 600 })).toBe(true);
+  });
+});
+
+describe('keepsView', () => {
+  const a1 = { width: 2384, height: 1684 };
+
+  it('лист того же размера сохраняет вид, в том числе с погрешностью округления', () => {
+    expect(keepsView(a1, { width: 2384.2, height: 1683.8 })).toBe(true);
+  });
+
+  it('первый лист и лист другого размера вписываются', () => {
+    expect(keepsView(null, a1)).toBe(false);
+    expect(keepsView(a1, { width: 1684, height: 2384 })).toBe(false);
   });
 });
 

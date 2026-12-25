@@ -22,9 +22,15 @@ export interface IProjectStepsProps {
   readonly projectId: string;
   /** Шаги, которые выполняются на этой странице (отмечаются «здесь»). */
   readonly current?: readonly ProjectStepKey[];
+  /** Незакрытые замечания: число у ссылки «Замечания»; нет или 0 - ссылка без числа. */
+  readonly openRemarks?: number;
 }
 
-export const ProjectSteps: FC<IProjectStepsProps> = ({ projectId, current = [] }) => {
+export const ProjectSteps: FC<IProjectStepsProps> = ({
+  projectId,
+  current = [],
+  openRemarks = 0,
+}) => {
   const features = useFeatures();
   const steps = projectSteps(projectId, features);
   const extras = projectExtraLinks(projectId, features);
@@ -79,6 +85,11 @@ export const ProjectSteps: FC<IProjectStepsProps> = ({ projectId, current = [] }
               className="text-muted underline-offset-4 hover:text-text hover:underline max-md:inline-flex max-md:min-h-[44px] max-md:items-center"
             >
               {link.label}
+              {link.href.endsWith('/remarks') && openRemarks > 0 && (
+                <span className="mono ml-[var(--s-2)] rounded-full bg-accent-soft px-[6px] text-micro font-semibold text-accent">
+                  {openRemarks}
+                </span>
+              )}
             </Link>
           ))}
         </p>

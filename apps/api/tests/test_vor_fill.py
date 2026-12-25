@@ -15,25 +15,39 @@ from typing import Any, cast
 import pytest
 from httpx import AsyncClient
 from openpyxl import Workbook, load_workbook
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1 import cad_vor_collect
+from app.contracts.cad_building3d import (
+    CadBuilding3dReducedSheetRead,
+    CadBuilding3dServiceSheetRead,
+    CadBuilding3dWarningRead,
+)
 from app.contracts.cad_constructions import CadConstructionGroupRead, CadOpeningRead
 from app.contracts.cad_finishes import CadFinishLayerRead, CadFinishZoneRead, FinishSurface
 from app.contracts.cad_finishes import CadFinishWallsBreakdownRead as Breakdown
 from app.contracts.cad_vor import CadVorItemRead, CadVorLinkRead, CadVorSheetColumnsRead
 from app.contracts.cad_zones import CadZoneKind
 from app.contracts.vor_fill import VorObjectRead
-from app.services import vor_fill, vor_fill_export
+from app.models import Document
+from app.services import cad_building3d_assembly, cad_vor, vor_fill, vor_fill_export
+from app.services import cad_constructions as calc
+from app.services.cad_building3d_overviews import CODE_REDUCED
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
 from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
 from tests.test_cad_constructions_api import _ready_sheet, walls_settings
+from tests.test_cad_constructions_calc import NO_LEVELS, document, section_item
 from tests.test_cad_vor_api import _upload, walls_tools  # noqa: F401
 from tests.test_cad_vor_import import workbook_bytes
 
 JOB = uuid.uuid4()
-SOURCE = vor_fill.SheetSource("План 1 · лист 1", JOB, 0, 1)
-TYPICAL = vor_fill.SheetSource("План 2 · лист 2", JOB, 1, 1, "типовой лист: этажи 2–5, ×4", 4)
+REVISION = uuid.uuid4()
+SOURCE = vor_fill.SheetSource("План 1 · лист 1", JOB, 0, 1, revision_id=REVISION)
+TYPICAL = vor_fill.SheetSource(
+    "План 2 · лист 2", JOB, 1, 1, "типовой лист: этажи 2–5, ×4", 4, revision_id=REVISION
+)
 
 
 def group(
@@ -228,6 +242,7 @@ def test_typical_sheet_multiplies_constructions_doors_and_finish() -> None:
     assert quantity(objects["masonry|200|"], "m3") == 20.0
     assert quantity(objects["masonry|200|"], "m2") == 80.0
     assert quantity(objects["monolith_wall|200||lintel"], "pcs") == 12.0
+    assert quantity(objects["monolith_wall|200||lintel"], "m3") == 40.0
     assert quantity(objects["door||900x2100"], "pcs") == 8.0
     floor = next(o for o in objects.values() if o.group_key.startswith("finish|floor|"))
     assert quantity(floor, "m2") == 40.0
@@ -248,13 +263,13 @@ def test_typical_sheet_multiplies_constructions_doors_and_finish() -> None:
 def test_floors_from_passport_range(
     floor_from: int | None, floor_to: int | None, floors: int, note: str | None
 ) -> None:
-    from app.api.v1.cad_vor_fill import _floors_count, _floors_note
+    from app.api.v1.cad_vor_collect import _floors_count, _floors_note
 
     assert _floors_count(floor_from, floor_to) == floors
     assert _floors_note(floor_from, floor_to) == note
     sheets = [
         vor_fill.SheetObjects(
-            vor_fill.SheetSource("Лист", JOB, 0, 1, note, floors),
+            vor_fill.SheetSource("Лист", JOB, 0, 1, note, floors, revision_id=REVISION),
             [group(volume=5.0, wall_area=20.0)],
             [],
             None,
@@ -262,6 +277,81 @@ def test_floors_from_passport_range(
     ]
     wall = objects_by_key(vor_fill.build_objects(sheets, []))["masonry|200|"]
     assert quantity(wall, "m3") == 5.0 * floors
+
+
+@pytest.mark.parametrize(
+    ("title", "passport", "count", "note", "conflict"),
+    [
+        ([5, 7], (5, 7), 2, "типовой лист: этажи 5, 7, ×2", False),
+        ([1, 17], (1, 17), 2, "типовой лист: этажи 1, 17, ×2", False),
+        ([2, 3, 4], (2, 4), 3, "типовой лист: этажи 2–4, ×3", False),
+        ([5], (5, None), 1, None, False),
+        ([5], (2, 17), 1, None, True),
+        ([5, 7], (None, None), 2, "типовой лист: этажи 5, 7, ×2", False),
+        ([], (2, 5), 4, "типовой лист: этажи 2–5, ×4", False),
+    ],
+)
+def test_floors_of_a_list_are_not_a_range(
+    title: list[int],
+    passport: tuple[int | None, int | None],
+    count: int,
+    note: str | None,
+    conflict: bool,
+) -> None:
+    from app.api.v1.cad_vor_collect import _sheet_floors
+
+    floors = _sheet_floors(title, *passport)
+    assert (floors.count, floors.note, floors.conflict is not None) == (count, note, conflict)
+
+
+def test_missing_constructions_mark_objects_and_name_the_sheet() -> None:
+    missing = vor_fill.Missing(
+        groups=(("masonry", 100.0, None),),
+        kinds=frozenset({"monolith_wall"}),
+        height_count=2,
+        thickness_count=1,
+        infill_count=3,
+        infill_area_m2=5.4,
+    )
+    sheets = [
+        vor_fill.SheetObjects(SOURCE, [group()], [], None),
+        vor_fill.SheetObjects(TYPICAL, [group(), group("monolith_wall")], [], None, missing),
+    ]
+    objects = objects_by_key(vor_fill.build_objects(sheets, []))
+    assert not objects["masonry|200|"].incomplete
+    assert objects["monolith_wall|200|"].incomplete
+    lost = objects["masonry|100|"]
+    assert lost.incomplete and lost.quantities == []
+    assert [s.label for s in lost.sources] == [TYPICAL.label]
+    # Площадь под окнами - на все этажи типового листа: 5,4 x 4.
+    assert vor_fill.missing_warning(sheets) == (
+        "Не вошло в количества, листов: 1. План 2 · лист 2: без высоты - 2, без толщины - 1, "
+        "под окнами без материала - 21,60 м²."
+    )
+    assert vor_fill.missing_warning(sheets[:1]) is None
+
+
+def test_measured_column_on_two_sheets_is_one_object() -> None:
+    # Аудит F12: 548,7 и 551,4 мм давали два ключа, и позиция ВОР получала половину объёма.
+    results = [
+        calc.compute_sheet(document([section_item(measured=measured)]), {}, NO_LEVELS)
+        for measured in (548.7, 551.4)
+    ]
+    sheets = [vor_fill.SheetObjects.from_result(SOURCE, result) for result in results]
+    (column,) = vor_fill.build_objects(sheets, [])
+    assert column.group_key == "monolith_column|550|"
+    assert quantity(column, "m3") == pytest.approx(
+        sum(result.totals[0].volume_m3 or 0 for result in results), abs=1e-3
+    )
+    # Покрытие листа: конструкция находит связь своей группы, а не «не в ВОР».
+    coverage = cad_vor.build_coverage(
+        totals=results[0].totals,
+        constructions=results[0].constructions,
+        linked={},
+        thicknesses=[550],
+        has_vor=True,
+    )
+    assert coverage.not_in_vor_keys == ["col"] and coverage.thickness_not_in_vor == []
 
 
 def test_partition_has_no_volume_and_slab_uses_area() -> None:
@@ -327,6 +417,15 @@ def test_shell_core_excludes_only_interior_leaves_before_floor_multiplier() -> N
     )
     (door,) = [o for o in objects if o.kind == "door"]
     assert quantity(door, "pcs") == 5  # четыре входных и одна внутренняя с отделкой
+
+
+def test_door_height_from_its_zone_wins_over_the_sheet() -> None:
+    doors = [opening(), opening(door_height_mm=2100), opening(door_height_mm=2400)]
+    objects = objects_by_key(
+        vor_fill.build_objects([vor_fill.SheetObjects(SOURCE, [], doors, 2100)], [])
+    )
+    assert quantity(objects["door||900x2100"], "pcs") == 2.0
+    assert quantity(objects["door||900x2400"], "pcs") == 1.0
 
 
 def test_door_without_known_height_gets_n_key() -> None:
@@ -606,6 +705,135 @@ async def test_fill_api_end_to_end(
         # Оригинал в хранилище не менялся.
         original = load_workbook(BytesIO(workbook_bytes({"Расчет": rows})))["Расчет"]
         assert original.max_column == 4
+
+
+def test_repeated_typical_sheet_keeps_floors_that_cannot_be_checked() -> None:
+    """Отметок у этажей нет - повторяется один этаж, остальные этажи типового листа считаются."""
+    walls = document([])
+    many = cad_vor_collect._Floors(16, "типовой лист: этажи 2-17, ×16")
+    left = cad_vor_collect._without_repeated_floor(walls, many)
+    assert left.count == 15 and "сложено ×15" in (left.note or "")
+    assert (
+        cad_vor_collect._without_repeated_floor(walls, cad_vor_collect._Floors(1, None)).count == 0
+    )
+
+
+async def test_removed_document_and_repeated_plan_do_not_enter_volumes(
+    build_api: Callable[..., AsyncClient],
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """«Убрать из расчёта» меняет цифру; повторный план этажа не складывается второй раз."""
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, *_ = await _ready_sheet(api, db_session, fake_storage, settings)
+        fill = f"/api/v1/projects/{project_id}/vor/fill"
+        building_url = f"/api/v1/projects/{project_id}/cad/building3d"
+        assert (await api.get(fill)).json()["objects"]
+        floor = (await api.get(building_url)).json()["floors"][0]
+
+        real = cad_building3d_assembly.build_building3d
+
+        async def with_duplicate(*args: Any, **kwargs: Any) -> Any:
+            built = await real(*args, **kwargs)
+            repeated = CadBuilding3dServiceSheetRead.model_validate(
+                {
+                    **{k: floor[k] for k in ("job_id", "revision_id", "page_index", "view")},
+                    "document_id": floor["document_id"],
+                    "label": floor["label"],
+                    "reason": "superseded",
+                    "message": "дубль плана",
+                }
+            )
+            return built.model_copy(update={"service_sheets": [repeated]})
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cad_building3d_assembly, "build_building3d", with_duplicate)
+            body = (await api.get(fill)).json()
+        assert body["objects"] == [] and body["skipped_sheets"] == ["дубль плана"]
+        assert any("повторных планов этажа - 1" in w for w in body["warnings"])
+
+        await db_session.execute(
+            update(Document)
+            .where(Document.project_id == uuid.UUID(project_id))
+            .values(include_in_calc_override=False)
+        )
+        await db_session.commit()
+        body = (await api.get(fill)).json()
+        assert body["objects"] == []
+        assert len(body["skipped_sheets"]) == 1
+        assert body["skipped_sheets"][0].endswith("документ убран из расчёта")
+        assert any("листов документов вне расчёта - 1" in w for w in body["warnings"])
+        building = (await api.get(building_url)).json()
+        assert building["floors"] == []
+        assert [s["reason"] for s in building["service_sheets"]] == ["not_in_calc"]
+
+
+async def test_general_plan_adds_only_what_its_parts_do_not_have(
+    build_api: Callable[..., AsyncClient],
+    db_session: AsyncSession,
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Общий план этажа: остаток складывается, посчитанное на планах частей - нет."""
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, *_ = await _ready_sheet(api, db_session, fake_storage, settings)
+        fill = f"/api/v1/projects/{project_id}/vor/fill"
+        before = {o["group_key"]: o for o in (await api.get(fill)).json()["objects"]}
+        assert {"masonry|200|", "masonry|100|", "door||1000x2100"} <= set(before)
+        floor = (await api.get(f"/api/v1/projects/{project_id}/cad/building3d")).json()["floors"][0]
+        address = {k: floor[k] for k in ("job_id", "revision_id", "page_index", "view", "label")}
+        real = cad_building3d_assembly.build_building3d
+
+        def patched(update: dict[str, Any]) -> Callable[..., Any]:
+            async def build(*args: Any, **kwargs: Any) -> Any:
+                return (await real(*args, **kwargs)).model_copy(update=update)
+
+            return build
+
+        reduced = CadBuilding3dReducedSheetRead.model_validate(
+            {**address, "excluded_ids": ["aaaaaaaaaaaa", "door00000001"], "message": "остаток"}
+        )
+        warning = CadBuilding3dWarningRead(code=CODE_REDUCED, message="остаток")
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                cad_building3d_assembly,
+                "build_building3d",
+                patched({"reduced_sheets": [reduced], "warnings": [warning]}),
+            )
+            body = (await api.get(fill)).json()
+        after = {o["group_key"]: o for o in body["objects"]}
+        assert set(before) - set(after) == {"masonry|200|", "door||1000x2100"}
+        for key in after:
+            assert after[key]["quantities"] == before[key]["quantities"], key
+            assert after[key]["sources"][0]["note"] == cad_vor_collect.OVERVIEW_NOTE
+        assert "остаток" in body["warnings"]
+        # Параметры конструкций сверены по полному файлу: без вычета всё возвращается.
+        assert {o["group_key"]: o for o in (await api.get(fill)).json()["objects"]} == before
+
+        covered = CadBuilding3dServiceSheetRead.model_validate(
+            {
+                **address,
+                "document_id": floor["document_id"],
+                "reason": "covered_by_parts",
+                "message": "всё на частях",
+            }
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                cad_building3d_assembly,
+                "build_building3d",
+                patched({"service_sheets": [covered]}),
+            )
+            body = (await api.get(fill)).json()
+        assert body["objects"] == [] and body["skipped_sheets"] == ["всё на частях"]
+        assert any("посчитанных по планам частей - 1" in w for w in body["warnings"])
 
 
 async def test_fill_routes_are_closed_without_flag(

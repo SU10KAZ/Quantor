@@ -12,14 +12,14 @@ import { slabPlan } from '@/lib/cad/slab-preview';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { useTheme } from '@/lib/theme';
 
-import type { IWorkspaceCadMonolith } from '../types';
+import type { IWorkspaceCadMask3d } from '../types';
 
 export function MaskSheet3d({
   projectId,
   state,
 }: {
   projectId: string;
-  state: IWorkspaceCadMonolith;
+  state: IWorkspaceCadMask3d;
 }) {
   const { masks, layers, sheet } = state;
   const building = useBuildingMasks(projectId, true);
@@ -51,11 +51,17 @@ export function MaskSheet3d({
       { ...preview, verticals_m: { [view]: elements } },
       [row],
       layers.slab ? 'both' : 'verticals',
+      true,
     );
   }, [masks, view, row, preview, layers]);
   const viewer = useRef<IBuildingViewer | null>(null);
   const [failed, setFailed] = useState(false);
   const theme = useTheme();
+  // Сцена живёт дольше рендера: выбор отдаётся в свежее состояние.
+  const pick = useRef(state.onPickElement);
+  useEffect(() => {
+    pick.current = state.onPickElement;
+  });
   const host = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     try {
@@ -64,6 +70,7 @@ export function MaskSheet3d({
         onSelect: () => {},
         onHover: () => {},
         onOpenDetail: () => {},
+        onSelectElement: (id) => pick.current(id),
       });
       viewer.current = scene;
       return () => {
@@ -80,6 +87,10 @@ export function MaskSheet3d({
   useEffect(() => {
     viewer.current?.setColors(readBuildingViewerColors());
   }, [theme]);
+  // Смена выбора модель не пересобирает; после смены плана подсветку ставит сама сцена.
+  useEffect(() => {
+    viewer.current?.setElement(state.focusId || null);
+  }, [state.focusId, plan]);
   const floor = plan?.floors[0];
   return (
     <section

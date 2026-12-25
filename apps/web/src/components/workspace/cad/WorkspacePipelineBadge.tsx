@@ -5,6 +5,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from 'react-dom';
 
 import { StatusBadge, type BadgeTone } from '@/components/ui';
+import { shortStateLabel } from '@/lib/cad/pipeline';
+import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import type { IWorkspaceCadConvert } from './types';
@@ -23,6 +25,8 @@ export interface IWorkspacePipelineBadgeProps {
   readonly onOpenPanel: (id: string) => void;
   /** Разметка монолита КР открытого листа; показывается, когда CAD-преобразование не запускалось. */
   readonly monolith?: CadMonolithSheetRead | null;
+  /** Роль может запускать обработку листа. */
+  readonly canEdit?: boolean;
 }
 
 export const NOT_PROCESSED_LABEL = 'Лист не обрабатывался';
@@ -59,6 +63,7 @@ interface IPipelinePopoverProps {
   /** `restoreFocus` - вернуть фокус на бейдж (закрытие с клавиатуры, крестиком, по действию). */
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onOpenPanel: (id: string) => void;
+  readonly canEdit: boolean;
 }
 
 /**
@@ -74,6 +79,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
   titleId,
   onClose,
   onOpenPanel,
+  canEdit,
 }) => {
   const element = useRef<HTMLDivElement>(null);
 
@@ -155,6 +161,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
         convert={convert}
         openablePanels={openablePanels}
         onOpenPanel={onOpenPanel}
+        canEdit={canEdit}
       />
     </div>,
     document.body,
@@ -173,8 +180,10 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   openablePanels,
   onOpenPanel,
   monolith = null,
+  canEdit = true,
 }) => {
   const scaleTool = useWorkspaceStore((state) => state.tool === 'scale');
+  const compact = useCompact();
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const wasScale = useRef(scaleTool);
@@ -208,9 +217,10 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Обработка листа: ${label}`}
-        className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center rounded-[var(--radius-xs)] px-[var(--s-3)] transition-colors duration-150 hover:bg-surface-muted aria-expanded:bg-surface-muted motion-reduce:transition-none md:min-h-8"
+        className="inline-flex min-h-[44px] cursor-pointer touch-manipulation items-center rounded-[var(--radius-xs)] px-[var(--s-3)] transition-colors duration-150 hover:bg-surface-muted aria-expanded:bg-surface-muted motion-reduce:transition-none lg:min-h-8"
       >
-        <StatusBadge tone={tone}>{label}</StatusBadge>
+        {/* На узком экране место нужнее названию листа: этап виден в окне обработки. */}
+        <StatusBadge tone={tone}>{compact ? shortStateLabel(label) : label}</StatusBadge>
       </button>
       {open && (
         <PipelinePopover
@@ -219,9 +229,11 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
           openablePanels={openablePanels}
           trigger={trigger}
           titleId={titleId}
+          canEdit={canEdit}
           onClose={close}
           onOpenPanel={(id) => {
-            useWorkspaceStore.setState({ mode: 'cad', rightCollapsed: false });
+            useWorkspaceStore.setState({ mode: 'cad' });
+            useWorkspaceStore.getState().openRight();
             onOpenPanel(id);
             close(false);
           }}

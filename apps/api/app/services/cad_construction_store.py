@@ -80,6 +80,8 @@ class PropsLoad:
     orphaned: int
     # Перенесены на новый адрес в этом запросе.
     carried_over: int
+    # Части плиты, у которых «принято» снято: контур не тот, что принимал человек.
+    stale_slabs: tuple[str, ...] = ()
 
 
 async def reconcile_orphan_props(
@@ -164,6 +166,23 @@ async def reconcile_orphan_props(
     return PropsLoad(props, len(orphan_keys) - carried, carried)
 
 
+async def load_accepted_outlines(
+    session: AsyncSession, *, revision_id: uuid.UUID, page_index: int, view: int
+) -> dict[str, dict[str, object] | None]:
+    """Контуры плиты, сохранённые при принятии: адрес -> контур принятых записей листа."""
+    rows = await session.execute(
+        select(
+            CadConstructionPropsRow.construction_key, CadConstructionPropsRow.accepted_outline
+        ).where(
+            CadConstructionPropsRow.revision_id == revision_id,
+            CadConstructionPropsRow.page_index == page_index,
+            CadConstructionPropsRow.view == view,
+            CadConstructionPropsRow.accepted.is_(True),
+        )
+    )
+    return {row.construction_key: row.accepted_outline for row in rows}
+
+
 async def save_props(
     session: AsyncSession,
     *,
@@ -173,8 +192,13 @@ async def save_props(
     view: int,
     entries: Mapping[str, PropsEntry],
     user_id: uuid.UUID | None,
+    slab_outlines: Mapping[str, dict[str, object]] | None = None,
 ) -> None:
-    """Создаёт или заменяет параметры перечисленных конструкций одним запросом."""
+    """Создаёт или заменяет параметры перечисленных конструкций одним запросом.
+
+    `slab_outlines` - контуры частей плиты текущего файла: у принятой части хранится её контур.
+    """
+    outlines = slab_outlines or {}
     if not entries:
         return
     statement = insert(CadConstructionPropsRow).values(
@@ -188,6 +212,7 @@ async def save_props(
                 "construction_key": key,
                 "props": dump_props(props),
                 "accepted": accepted,
+                "accepted_outline": outlines.get(key) if accepted else None,
                 "updated_by": user_id,
             }
             for key, (props, accepted) in entries.items()
@@ -199,6 +224,7 @@ async def save_props(
             set_={
                 "props": statement.excluded.props,
                 "accepted": statement.excluded.accepted,
+                "accepted_outline": statement.excluded.accepted_outline,
                 "updated_by": statement.excluded.updated_by,
                 "updated_at": func.now(),
             },

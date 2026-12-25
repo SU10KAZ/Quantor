@@ -60,6 +60,7 @@ const sheet = (
   calibrated: false,
   convert: null,
   views: [],
+  state: 'idle',
   ...overrides,
 });
 
@@ -194,9 +195,9 @@ describe('конвейер CAD документа: массовый запуск
     renderList();
 
     expect(
-      await screen.findByText('Планов: 2 · отработано: 1 · без обработки: 1'),
+      await screen.findByText('Планов: 2 · запускались: 1 · без обработки: 1'),
     ).toBeInTheDocument();
-    expect(screen.getByText('1 / 2 отработано')).toBeInTheDocument();
+    expect(screen.getByText('1 / 2 запускались')).toBeInTheDocument();
     const labels = screen
       .getAllByRole('checkbox')
       .map((box) => box.getAttribute('aria-label'))
@@ -226,7 +227,7 @@ describe('конвейер CAD документа: массовый запуск
     ]);
     renderList();
 
-    await screen.findByText('Планов: 4 · отработано: 3 · без обработки: 1');
+    await screen.findByText('Планов: 4 · запускались: 3 · без обработки: 1');
     expect(checkbox('1')).toBeEnabled();
     expect(checkbox('2')).toBeDisabled();
     expect(checkbox('3')).toBeDisabled();
@@ -238,7 +239,7 @@ describe('конвейер CAD документа: массовый запуск
     respond([sheet(0), sheet(1, { convert: stage() }), sheet(2)]);
     renderList();
 
-    await screen.findByText('Планов: 3 · отработано: 1 · без обработки: 2');
+    await screen.findByText('Планов: 3 · запускались: 1 · без обработки: 2');
     const launch = screen.getByRole('button', { name: /Запустить конвейер/ });
     expect(launch).toBeDisabled();
 
@@ -270,7 +271,7 @@ describe('конвейер CAD документа: массовый запуск
     });
     renderList();
 
-    await screen.findByText('Планов: 3 · отработано: 1 · без обработки: 2');
+    await screen.findByText('Планов: 3 · запускались: 1 · без обработки: 2');
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать все доступные' }));
     await user.click(screen.getByRole('button', { name: 'Запустить конвейер (2)' }));
 
@@ -280,7 +281,7 @@ describe('конвейер CAD документа: массовый запуск
       { pages: [0], finishes: false, schedules: false, auto_scale: true },
       { pages: [1], finishes: false, schedules: false, auto_scale: true },
     ]);
-    expect(await screen.findByText('Листов: готово 0 из 2, идёт 2')).toBeInTheDocument();
+    expect(await screen.findByText('Листов: закончено 0 из 2, идёт 2')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Остановить' })).toBeEnabled();
     expect(checkbox('1').checked).toBe(false);
     expect(checkbox('1')).toBeDisabled();
@@ -291,7 +292,7 @@ describe('конвейер CAD документа: массовый запуск
     respond([sheet(0, { convert: stage(), views: [{ ...doneView }] })]);
     renderList();
 
-    await screen.findByText('Планов: 1 · отработаны все');
+    await screen.findByText('Планов: 1 · запускались все');
     expect(checkbox('1')).toBeEnabled();
   });
 
@@ -308,7 +309,7 @@ describe('конвейер CAD документа: массовый запуск
     });
     renderList();
 
-    await screen.findByText('Планов: 2 · отработано: 0 · без обработки: 2');
+    await screen.findByText('Планов: 2 · запускались: 0 · без обработки: 2');
     await user.click(screen.getByRole('checkbox', { name: 'Выбрать все доступные' }));
     await user.click(screen.getByRole('button', { name: 'Запустить конвейер (2)' }));
 
@@ -330,16 +331,20 @@ describe('конвейер CAD документа: массовый запуск
     };
     respond([
       sheet(0),
-      sheet(1, { calibrated: true, convert: stage(), views: [readyView] }),
+      sheet(1, { calibrated: true, convert: stage(), views: [readyView], state: 'done' }),
       sheet(2, {
         calibrated: true,
         convert: stage({ status: 'failed', error_code: 'CAD_ENGINE_FAILED', result_status: null }),
+        state: 'failed',
       }),
     ]);
     renderList();
 
-    await screen.findByText('Планов: 3 · отработано: 2 · без обработки: 1');
+    await screen.findByText('Планов: 3 · запускались: 2 · без обработки: 1');
     const filters = screen.getByRole('group', { name: 'Фильтр листов по состоянию' });
+    // Число «готово» - подсчёт состояния сервера: в плашке и в фильтре одно и то же.
+    expect(screen.getByText('Готово: 1')).toBeInTheDocument();
+    expect(within(filters).getByRole('button', { name: /Готовые/ })).toHaveTextContent('1');
 
     await user.click(within(filters).getByRole('button', { name: /Ошибки/ }));
     expect(screen.getByText('Лист 3')).toBeInTheDocument();
@@ -415,8 +420,8 @@ describe('конвейер CAD документа: массовый запуск
     renderList();
 
     const firstTitle = await screen.findByText('Плита перекрытия 2 этажа');
-    expect(screen.getByText('Планов: 2 · отработано: 1 · без обработки: 1')).toBeInTheDocument();
-    expect(screen.getByText('1 / 2 отработано')).toBeInTheDocument();
+    expect(screen.getByText('Планов: 2 · запускались: 1 · без обработки: 1')).toBeInTheDocument();
+    expect(screen.getByText('1 / 2 запускались')).toBeInTheDocument();
 
     const firstRow = firstTitle.closest('li') as HTMLElement;
     expect(within(firstRow).getByText('Маска готова')).toBeInTheDocument();
@@ -476,8 +481,8 @@ describe('конвейер CAD документа: массовый запуск
     ]);
     renderList();
 
-    expect(await screen.findByText('Планов: 2 · отработаны все')).toBeInTheDocument();
-    expect(screen.getByText('2 / 2 отработано')).toBeInTheDocument();
+    expect(await screen.findByText('Планов: 2 · запускались все')).toBeInTheDocument();
+    expect(screen.getByText('2 / 2 запускались')).toBeInTheDocument();
 
     const bothRow = checkbox('1').closest('li') as HTMLElement;
     expect(within(bothRow).getByText('Масштаб: оси')).toBeInTheDocument();

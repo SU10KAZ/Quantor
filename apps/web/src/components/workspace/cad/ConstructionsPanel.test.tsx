@@ -56,7 +56,10 @@ const DATA = constructionsRead({
   },
 });
 
-const props = (patch: Partial<IWorkspaceCadConstructions> = {}): IWorkspaceCadConstructions => ({
+type Props = IWorkspaceCadConstructions & { readonly editing: boolean };
+/** Запуски и высоты есть только в «Правке»: их тесты идут в этом режиме. */
+const props = (patch: Partial<Props> = {}): Props => ({
+  editing: true,
   status: 'ready',
   data: DATA,
   notReadyText: null,

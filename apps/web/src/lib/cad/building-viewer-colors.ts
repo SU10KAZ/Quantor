@@ -2,6 +2,8 @@
 
 export interface IBuildingViewerColors extends Partial<Record<SiteTone, string>> {
   readonly accent: string;
+  /** Выбранный элемент: не акцент, им уже красится выбранный этаж. */
+  readonly picked: string;
   readonly muted: string;
   readonly slab: string;
   readonly masonry: string;
@@ -42,6 +44,7 @@ export const readBuildingViewerColors = (): IBuildingViewerColors => {
   if (typeof document === 'undefined') {
     return {
       accent: FALLBACK_COLOR,
+      picked: FALLBACK_COLOR,
       muted: FALLBACK_COLOR,
       slab: FALLBACK_COLOR,
       masonry: FALLBACK_COLOR,
@@ -53,6 +56,7 @@ export const readBuildingViewerColors = (): IBuildingViewerColors => {
   const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
   return {
     accent: token('--accent'),
+    picked: token('--cad-pick'),
     muted: token('--muted'),
     slab: token('--border-strong'),
     masonry: token('--cad-construction-masonry'),

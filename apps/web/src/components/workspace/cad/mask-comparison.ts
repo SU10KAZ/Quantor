@@ -12,10 +12,13 @@ import type { FrameMode } from './frame-proposal';
 
 export const ORIGINAL_STROKE = '#1d4ed8';
 export const PREVIEW_STROKE = '#c2410c';
+const HIGHLIGHT_STYLE = { fill: 'rgba(37, 99, 235, 0.45)', stroke: ORIGINAL_STROKE };
 
 export interface ReviewPaintData extends IMonolithPaintData {
   /** Ссылка на выбранный элемент той же публикации, только на время примерки. */
   readonly original?: CadMonolithMaskElementRead;
+  /** Выбран щелчком по плану или в 3D: обводится поверх, остальные маски остаются. */
+  readonly highlight?: CadMonolithMaskElementRead;
   readonly frameTrial?: {
     original: CadMonolithMaskElementRead;
     candidate: CadMonolithMaskElementRead;
@@ -24,14 +27,14 @@ export interface ReviewPaintData extends IMonolithPaintData {
 }
 
 export function createReviewPainter(data: ReviewPaintData, options: { clear: boolean }) {
-  const { masks, frameTrial } = data;
+  const { masks, frameTrial, highlight } = data;
   const original = frameTrial?.original ?? data.original;
   const candidate = frameTrial?.candidate ?? masks.elements[0];
-  if (!original || !candidate || candidate.id !== original.id) {
+  const [width = 0, height = 0] = masks.page_size_pt;
+  if (!highlight && (!original || !candidate || candidate.id !== original.id)) {
     return createMonolithPainter(data, options);
   }
 
-  const [width = 0, height = 0] = masks.page_size_pt;
   if (width <= 0 || height <= 0) return createMonolithPainter(data, options);
   // Оба контура в одной системе координат. Общая рамка отсечения включает и вылеты за маску.
   const bounds: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -55,6 +58,14 @@ export function createReviewPainter(data: ReviewPaintData, options: { clear: boo
         })
         .filter((ring) => ring.length >= 6),
     }));
+  if (highlight) {
+    const base = createMonolithPainter(data, options);
+    const mark = createPlanPainter([{ style: HIGHLIGHT_STYLE, polygons: prepare(highlight) }], {
+      clear: false,
+    });
+    return composePainters(base, mark) ?? base;
+  }
+  if (!original || !candidate) return createMonolithPainter(data, options);
   const before = prepare(original);
   const after = prepare(candidate);
   if (frameTrial && frameTrial.mode !== 'overlay') {

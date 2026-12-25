@@ -83,7 +83,7 @@ def line_details(
         plan = draft.passport.plans[page.page]
         if not plan.excluded or plan.issues or len(plan.marks_mm) != 1:
             continue
-        if any(e.element_class not in _LINE_CLASSES for e in page.elements):
+        if any(e.element_class not in _LINE_CLASSES and not e.engine_part for e in page.elements):
             continue
         if re.search(r"фрагмент|секци|часть|над\s+\d", plan.title, re.I):
             continue
@@ -139,6 +139,7 @@ def line_details(
             and not plan.special
             and all(
                 e.element_class in _LINE_CLASSES
+                or e.engine_part
                 or (e.element_class == "review" and e.details.get("reason") == "small_component")
                 for e in page.elements
             )

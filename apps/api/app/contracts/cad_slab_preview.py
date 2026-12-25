@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.contracts.cad_draft_heights import CadDraftHeightEvidence, CadDraftHeightsRead
 from app.contracts.cad_monolith import CadMonolithSheetRead
+from app.contracts.cad_sheet_volumes import CadSheetVolumesRead
 
 
 class CadSlabFloorRead(BaseModel):
@@ -253,6 +254,7 @@ class CadSlabEstimateRead(BaseModel):
     subtotal_m3: float | None
     joints: CadJointScenarioRead | None = None
     review_plans: list[CadBaseSlabRead] = Field(default_factory=list)
+    sheet_volumes: CadSheetVolumesRead | None = None
 
 
 class CadSlabExportRequest(BaseModel):

@@ -29,6 +29,12 @@
 !tools/cad_engine/monolith_raster_stairs.py
 !tools/cad_engine/monolith_axis_series.py
 !tools/cad_engine/monolith_view_masks.py
+!tools/cad_engine/monolith_line_sheets.py
+!tools/cad_engine/monolith_sheet_places.py
+!tools/cad_engine/monolith_plan_levels.py
+!tools/cad_engine/monolith_plan_heights.py
+!tools/cad_engine/monolith_edge_support.py
+!tools/cad_engine/monolith_edge_review.py
 !tools/cad_engine/monolith_levels.py
 !tools/cad_engine/monolith_openings.py
 !tools/cad_engine/monolith_zones.py
