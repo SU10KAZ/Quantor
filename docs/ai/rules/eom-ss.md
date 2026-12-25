@@ -7,6 +7,8 @@
 
 - требование для этажа — `docs/eom-ss/rules/floor.json`, читаемый вид — [floor.md](../../eom-ss/floor.md); с цитатами — `private/ntd/citaty/floor.md`;
 - действует ли документ и с какой даты — `docs/eom-ss/documents.json`, читаемый вид — [documents.md](../../eom-ss/documents.md);
+- как строить систему по листам стадии П — правила с номерами: [docs/eom-ss/pravila/](../../eom-ss/pravila/README.md); откуда они и какие ошибки
+  нашли в построенном — `private/eom-p/pravila/` (вне git);
 - текст нормы — `private/ntd` (вне git, описание в `README.md` там же): `tochnye/` и `novye/` — точные; `skany/` — распознанные со скана, рядом
   PDF; `baza/` — распознанная база аудита, с ошибками.
 
