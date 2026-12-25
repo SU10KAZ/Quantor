@@ -754,6 +754,8 @@ def check_plan_masks(
     }.get(page.diagnostics.line_warning or "")
     if warning:
         notes.append(warning)
+    if any(e.details.get("perimeter") == "medium_pen" for e in page.elements):
+        notes.append("Край плиты начерчен средней линией, толстой обведены только стены: проверьте")
     if page.diagnostics.opening_review_failed:
         notes.append("Не удалось проверить дополнительные знаки проёмов на плане")
     if page.diagnostics.opening_reviews:

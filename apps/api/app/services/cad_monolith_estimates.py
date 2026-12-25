@@ -358,10 +358,12 @@ def _line_levels(ev: MonolithPlanEvidence, title: str, values: list[int]) -> boo
         for sign, whole, fraction in re.findall(r"([+−-])(\d{1,3})[.,](\d{3})(?!\d)", title)
     ]
     abbreviated = len(values) > 2 and re.search(r"\.\.\.|…", title)
+    # «Схема … 14 этажа» отметки не называет: у одной плиты её подтверждает марка на плане.
+    unnamed = len(values) == 1 and not marks and "отм" not in title.casefold()
     if (
         ev.source != ("table" if len(values) > 1 else "plan")
         or ev.floors != floors(title)
-        or marks != ([values[0], values[-1]] if abbreviated else values)
+        or not (unnamed or marks == ([values[0], values[-1]] if abbreviated else values))
         or len(ev.labels_pt) != 1
         or [row.top_mm for row in ev.line_rows] != values
     ):
@@ -455,6 +457,33 @@ def _label_in_slab(
     )
 
 
+def _level_table(ev: MonolithPlanEvidence, title: str, values: list[int]) -> bool:
+    """«Ведомость отметок»: строка на каждый этаж заголовка, верх минус низ — толщина марки."""
+    from app.services.cad_site_passport import floors
+
+    rows = ev.level_table
+    if (
+        ev.source != ("table" if len(values) > 1 else "plan")
+        or "отм" in title.casefold()
+        or not ev.floors
+        or ev.floors != floors(title)
+        or [row.floor for row in rows] != ev.floors
+        or [row.top_mm for row in rows] != values
+        or any([row.top_mm - row.bottom_mm] != ev.thickness_mm for row in rows)
+    ):
+        return False
+    for row in rows:
+        number, top, low = row.floor_pt, row.top_pt, row.bottom_pt
+        height = top[3] - top[1]
+        if (
+            any(a >= c or b >= d for a, b, c, d in (number, top, low))
+            or not number[2] < top[0] < top[2] < low[0]
+            or max(abs(number[1] - top[1]), abs(low[1] - top[1])) >= 0.4 * height
+        ):
+            return False
+    return all(a.top_pt[3] <= b.top_pt[1] + 1 for a, b in itertools.pairwise(rows))
+
+
 def _line_columns(
     page: MonolithPageFile, slab: MonolithElementFile, ev: MonolithPlanEvidence, values: list[int]
 ) -> bool:
@@ -467,6 +496,15 @@ def _line_columns(
         or ev.line_rows != (ev.depth_groups[0].rows if len(ev.depth_groups) == 1 else [])
     ):
         return False
+    if ev.level_table:
+        return _level_table(ev, title, values) and all(
+            group.owners == [slab.id]
+            and [group.thickness_mm] == ev.thickness_mm
+            and not group.nearby
+            and not group.rows
+            and _label_in_slab(page, slab, ev.model_copy(update={"labels_pt": [group.bounds_pt]}))
+            for group in ev.depth_groups
+        )
     used: set[tuple[float, ...]] = set()
     used_labels: set[tuple[float, ...]] = set()
     for group in ev.depth_groups:

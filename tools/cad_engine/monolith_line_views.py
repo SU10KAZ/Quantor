@@ -13,6 +13,7 @@ import pymupdf
 from cad_monolith import line_plans
 from cad_monolith.params import Params
 from cad_monolith.plan_evidence import LEVEL, Line
+from monolith_level_table import plain_title, stamped_title, table_rows, tag_name, title_floors
 from monolith_opening_reviews import openings
 from monolith_stairs import StairPair
 from monolith_view_masks import Grid, View, window
@@ -183,6 +184,35 @@ def _depth_groups(
     if not complete or not levels or any(z != levels[0] for z in levels):
         return groups, {}
     return groups, levels[0]
+
+
+def _plain_groups(
+    title: str,
+    lines: list[Line],
+    tags: dict[Line, int],
+    groups: list[dict[str, object]],
+    slab_id: str,
+) -> tuple[dict[str, int], list[dict[str, object]]]:
+    """Заголовок без отметок: одиночный этаж — марка на плане, пачка — «Ведомость отметок»."""
+    floors = title_floors(title)
+    if (
+        not floors
+        or len(set(tags.values())) != 1
+        or any(g["owners"] != [slab_id] for g in groups)
+    ):
+        return {}, []
+    names = {tag_name(lines, tag) for tag in tags}
+    if None not in names and len(names) == 1:
+        rows = table_rows(lines, floors, str(names.pop()), next(iter(tags.values())))
+        return {str(r["floor"]): r["top_mm"] for r in rows}, rows
+    found: set[int] = set()
+    for group in groups:
+        nearby = group["nearby"]
+        if len(floors) != 1 or not isinstance(nearby, list) or len(nearby) != 1:
+            return {}, []
+        group["rows"] = [{**nearby[0], "labels": []}]
+        found.add(nearby[0]["top_mm"])
+    return ({str(floors[0]): found.pop()}, []) if len(found) == 1 else ({}, [])
 
 
 def checked_axes(page: pymupdf.Page, params: Params, views: list[View]) -> list[View]:
@@ -410,6 +440,11 @@ def bind(
         except (ValueError, RuntimeError, ShapelyError, ArithmeticError):
             diag["opening_review_failed"] = True
     title = _title(lines, sheet.get("title") or "")
+    plain = None
+    if not title:
+        # Движок узнал схему, но не её название: на листе описка в заголовке.
+        plain = plain_title(lines, sheet["title"]) if sheet.get("title") else stamped_title(lines)
+    title = title or plain
     if not title:
         diag["line_warning"] = "ambiguous_plan_title"
         return
@@ -450,6 +485,9 @@ def bind(
     groups, tops = _depth_groups(
         title, lines, tags, shapes, slabs[0]["id"], page.derotation_matrix
     )
+    table: list[dict[str, object]] = []
+    if plain:
+        tops, table = _plain_groups(plain, lines, tags, groups, slabs[0]["id"])
     if any(
         (
             e["class"] in ("review", "zone", "unresolved_zone")
@@ -459,7 +497,7 @@ def bind(
         or e["details"].get("outside")
         for e in contours
     ):
-        tops = {}
+        tops, table = {}, []
     diag["plan_evidence"] = {
         "roi": 1,
         "floors": list(map(int, tops)),
@@ -470,4 +508,5 @@ def bind(
         "labels_pt": [t.bounds for t in tags],
         "line_rows": groups[0]["rows"] if len(groups) == 1 else [],
         "depth_groups": groups,
+        **({"level_table": table} if table else {}),
     }

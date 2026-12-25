@@ -314,6 +314,19 @@ class MonolithDepthGroup(BaseModel):
     nearby: list[MonolithLineMark]
 
 
+class MonolithLevelTableRow(BaseModel):
+    """Строка «Ведомости отметок»: этаж, верх и низ плиты с местом каждого числа на листе."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    floor: int = Field(strict=True, ge=1, le=199)
+    floor_pt: tuple[float, float, float, float]
+    top_mm: int = Field(strict=True)
+    top_pt: tuple[float, float, float, float]
+    bottom_mm: int = Field(strict=True)
+    bottom_pt: tuple[float, float, float, float]
+
+
 class MonolithPlanEvidence(BaseModel):
     """Свидетельства отметок, этажей и толщин для одно-видового сеточного плана КР."""
 
@@ -334,6 +347,9 @@ class MonolithPlanEvidence(BaseModel):
     )
     depth_groups: list[MonolithDepthGroup] = Field(
         default_factory=list, max_length=32, exclude_if=lambda v: not v
+    )
+    level_table: list[MonolithLevelTableRow] = Field(
+        default_factory=list, max_length=64, exclude_if=lambda v: not v
     )
 
     @field_validator("floors", mode="before")
