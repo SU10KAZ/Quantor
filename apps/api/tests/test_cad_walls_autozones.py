@@ -11,6 +11,7 @@ import sys
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -445,6 +446,69 @@ def test_argv_passes_frame_only_when_given(settings: Settings, tmp_path: Path) -
     argv = walls_handler._argv(settings, **base, frame=(265.65516, 1286.75037, 176.395130177))
     assert argv[-1] == "--frame=265.6552,1286.7504,176.39513"
     assert not any(a.startswith("--frame") for a in walls_handler._argv(settings, **base))
+
+
+def test_argv_passes_sole_view_only_when_true(settings: Settings, tmp_path: Path) -> None:
+    base = {
+        "dxf": tmp_path / "a.dxf",
+        "params": tmp_path / "v1.json",
+        "out": tmp_path / "walls.json",
+        "pdf": tmp_path / "source.pdf",
+        "page_index": 0,
+    }
+    argv = walls_handler._argv(settings, **base, sole_view=True)
+    assert argv[-1] == "--sole-view"
+    assert "--sole-view" not in walls_handler._argv(settings, **base)
+
+
+def _with_pages(parent: Job, change: Callable[[dict[str, Any]], list[dict[str, Any]]]) -> None:
+    """Подменить страницы итога родителя: `change` получает его единственную страницу."""
+    result = parent.payload["cad_result"]
+    (page,) = result["pages"]
+    parent.payload = {**parent.payload, "cad_result": {**result, "pages": change(page)}}
+
+
+@pytest.mark.parametrize("views", [1, 2])
+async def test_sole_view_goes_from_payload_to_script_and_requeue(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    views: int,
+) -> None:
+    """Второй вид неуспешен и без DXF, но вид уже не единственный: флага нет."""
+    seen: list[list[str]] = []
+    build_argv = walls_handler._argv
+
+    def spy(*args: Any, **kwargs: Any) -> list[str]:
+        seen.append(build_argv(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(walls_handler, "_argv", spy)
+    async with build_api(make_context(), settings=settings) as api:
+        _project, _revision, job_id, _base = await _parent(api, db_session, fake_storage)
+        parent = await db_session.get(Job, uuid.UUID(job_id))
+        assert parent is not None
+        failed = {"view": 2, "status": "error", "dxf": None}
+        if views == 2:
+            _with_pages(parent, lambda page: [{**page, "views": [*page["views"], failed]}])
+        # виды другой страницы на признак не влияют
+        _with_pages(parent, lambda page: [page, {**page, "index": 1, "views": [failed, failed]}])
+        (job,) = await cad_walls_service.enqueue_after_convert(
+            db_session, fake_storage, parent, settings
+        )
+        assert job.payload.get("sole_view") is (True if views == 1 else None)
+        fresh = await cad_walls_service.requeue_with_current_params(
+            db_session, job=job, parent=parent, params=cad_walls_service.load_params(settings)
+        )
+        assert fresh.id != job.id
+        assert fresh.payload.get("sole_view") is (True if views == 1 else None)
+        await db_session.commit()
+        done = await _run_walls_worker(db_session, fake_storage, settings, str(job.id))
+        assert done.status is JobStatus.SUCCEEDED, (done.error_code, done.error_message)
+        (argv,) = seen
+        assert ("--sole-view" in argv) is (views == 1)
 
 
 async def test_auto_enqueue_puts_view_zone_into_payload(

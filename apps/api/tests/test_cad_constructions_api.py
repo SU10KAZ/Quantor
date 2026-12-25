@@ -49,6 +49,7 @@ import argparse, hashlib, json, pathlib, sys
 parser = argparse.ArgumentParser()
 for name in ("dxf", "params", "out", "pdf", "page", "zones", "view-zone", "frame", "control"):
     parser.add_argument("--" + name)
+parser.add_argument("--sole-view", action="store_true")
 args = parser.parse_args()
 here = pathlib.Path(__file__).parent
 mode = (here / "mode").read_text().strip() if (here / "mode").exists() else ""

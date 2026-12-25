@@ -79,6 +79,8 @@ class WallsRoof(_Engine):
     rejected: list[WallsRoofRejected] = []
     slopes_total: int = 0
     slopes_unplaced: int = 0
+    # Подписи уклона вне рамки вида (cad_walls v1.33): их число движок уже пишет в `message`.
+    slopes_outside_view: int = 0
     area_mm2: int = 0
 
     @model_validator(mode="after")
