@@ -115,6 +115,12 @@ export const MEP_LAYERS: readonly IMepLayerDef[] = [
   { name: 'E-SS-RAD', group: 'lowcurrent', label: 'Радиофикация', token: '--cad-ss-rad' },
   { name: 'E-SS-RISER', group: 'lowcurrent', label: 'Стояк СС', token: '--cad-ss-riser' },
   { name: 'E-SS-DEV', group: 'lowcurrent', label: 'Шкафы и приборы СС', token: '--cad-ss-dev' },
+  {
+    name: 'E-EO-EM',
+    group: 'electric',
+    label: 'Аварийное освещение МОП',
+    token: '--cad-eom-em',
+  },
 ];
 
 /** Ключ браузерного хранилища маски скрытых слоёв. */

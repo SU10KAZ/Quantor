@@ -17,7 +17,7 @@ import {
 } from './mep-layers';
 
 describe('слои трасс механики', () => {
-  it('41 слой в порядке группы: 20 трасс движка, 2 служебных, 7 приборов и 12 слоёв ЭОМ и СС; у каждого подпись и токен', () => {
+  it('42 слоя в порядке группы: 20 трасс движка, 2 служебных, 7 приборов и 13 слоёв ЭОМ и СС; у каждого подпись и токен', () => {
     expect(MEP_LAYERS.map((def) => def.name)).toEqual([
       'M-VK-V1',
       'M-VK-T3',
@@ -60,12 +60,13 @@ describe('слои трасс механики', () => {
       'E-SS-RAD',
       'E-SS-RISER',
       'E-SS-DEV',
+      'E-EO-EM',
     ]);
-    expect(new Set(MEP_LAYERS.map((def) => def.name)).size).toBe(41);
-    // У 7 приборов один общий токен `--cad-mep-san`: свой цвет у каждой из 34 остальных записей.
-    expect(new Set(MEP_LAYERS.map((def) => def.token)).size).toBe(35);
+    expect(new Set(MEP_LAYERS.map((def) => def.name)).size).toBe(42);
+    // У 7 приборов один общий токен `--cad-mep-san`: свой цвет у каждой из 35 остальных записей.
+    expect(new Set(MEP_LAYERS.map((def) => def.token)).size).toBe(36);
     expect(MEP_LAYERS.filter((def) => def.token === '--cad-mep-san')).toHaveLength(7);
-    expect(new Set(MEP_LAYERS.map((def) => def.label)).size).toBe(41);
+    expect(new Set(MEP_LAYERS.map((def) => def.label)).size).toBe(42);
     expect(MEP_LAYERS.every((def) => def.label.trim() !== '')).toBe(true);
     expect(MEP_LAYERS.every((def) => /^--cad-(mep|eom|ss)-/.test(def.token))).toBe(true);
   });
@@ -85,10 +86,10 @@ describe('слои трасс механики', () => {
     }
   });
 
-  it('маска держит все 41 бит; старые слои не сдвинулись', () => {
+  it('маска держит все 42 бита; старые слои не сдвинулись', () => {
     const all = MEP_LAYERS.map((def) => def.name);
     const full = withMepLayersHidden(0, all, true);
-    expect(full).toBe(2 ** 41 - 1);
+    expect(full).toBe(2 ** 42 - 1);
     expect(withMepLayersHidden(0, ['M-SAN-MOPSINK'], true)).toBe(2 ** 28);
     expect(all.every((name) => isMepLayerHidden(full, name))).toBe(true);
     const last = withMepLayersHidden(0, ['M-RISER'], true);
@@ -132,7 +133,7 @@ describe('слои трасс механики', () => {
     expect(withMepLayersHidden(Number.NaN, ['M-NODE'], true)).toBeGreaterThan(0);
   });
 
-  it('группы слоёв: порядок, подписи, каждая из 41 записи в своей группе', () => {
+  it('группы слоёв: порядок, подписи, каждая из 42 записей в своей группе', () => {
     expect(MEP_GROUPS.map((group) => `${group.key}:${group.label}`)).toEqual([
       'water:Водоснабжение',
       'sewer:Канализация',
@@ -168,10 +169,13 @@ describe('слои трасс механики', () => {
           'M-SAN-MOPSINK',
         ],
       ],
-      ['electric', ['E-EO-FEED', 'E-EO-LT', 'E-EO-MOP', 'E-EO-PE', 'E-EO-RISER', 'E-EO-DEV']],
+      [
+        'electric',
+        ['E-EO-FEED', 'E-EO-LT', 'E-EO-MOP', 'E-EO-PE', 'E-EO-RISER', 'E-EO-DEV', 'E-EO-EM'],
+      ],
       ['lowcurrent', ['E-SS-TRAY', 'E-SS-OPT', 'E-SS-UTP', 'E-SS-RAD', 'E-SS-RISER', 'E-SS-DEV']],
     ]);
-    expect(all.flatMap((item) => item.layers)).toHaveLength(41);
+    expect(all.flatMap((item) => item.layers)).toHaveLength(42);
     expect(MEP_LAYERS.every((def) => MEP_GROUPS.some((group) => group.key === def.group))).toBe(
       true,
     );
@@ -188,6 +192,6 @@ describe('слои трасс механики', () => {
     expect(mepColorVar('X')).toBe('var(--muted)');
     const colors = readMepColors((token) => `v:${token}`);
     expect(colors['M-VK-T3']).toBe('v:--cad-mep-vk-t3');
-    expect(Object.keys(colors)).toHaveLength(41);
+    expect(Object.keys(colors)).toHaveLength(42);
   });
 });

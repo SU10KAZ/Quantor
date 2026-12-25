@@ -112,6 +112,7 @@
   --cad-eom-pe: #15803d;
   --cad-eom-riser: #7c2d12;
   --cad-eom-dev: #b91c1c;
+  --cad-eom-em: #e11d48;
   --cad-ss-tray: #6d28d9;
   --cad-ss-opt: #db2777;
   --cad-ss-utp: #2563eb;
@@ -345,6 +346,7 @@
     --cad-eom-pe: #4ade80;
     --cad-eom-riser: #fdba74;
     --cad-eom-dev: #f87171;
+    --cad-eom-em: #fda4af;
     --cad-ss-tray: #a78bfa;
     --cad-ss-opt: #f472b6;
     --cad-ss-utp: #60a5fa;
@@ -503,6 +505,7 @@
   --cad-eom-pe: #4ade80;
   --cad-eom-riser: #fdba74;
   --cad-eom-dev: #f87171;
+  --cad-eom-em: #fda4af;
   --cad-ss-tray: #a78bfa;
   --cad-ss-opt: #f472b6;
   --cad-ss-utp: #60a5fa;
