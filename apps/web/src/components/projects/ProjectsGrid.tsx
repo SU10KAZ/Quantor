@@ -15,9 +15,10 @@ const GRID =
   'm-0 grid list-none grid-cols-1 gap-[var(--s-5)] p-0 sm:grid-cols-2 md:gap-[var(--s-7)] xl:grid-cols-3';
 
 /** Проекты карточками. Счётчики и миниатюры догружаются по мере прокрутки, список их не ждёт. */
-export const ProjectsGrid: FC<{ readonly projects: readonly ProjectSummary[] }> = ({
-  projects,
-}) => {
+export const ProjectsGrid: FC<{
+  readonly projects: readonly ProjectSummary[];
+  readonly rows?: boolean;
+}> = ({ projects, rows = false }) => {
   // Перестроение при поиске и сортировке: CSS не знает, куда уехала карточка.
   const list = useListAnimation<HTMLUListElement>();
   const meta = useMeta();
@@ -30,7 +31,11 @@ export const ProjectsGrid: FC<{ readonly projects: readonly ProjectSummary[] }> 
   const order = projects.filter((project) => project.sheet_count > 0).map(({ id }) => id);
 
   return (
-    <ul ref={list} aria-label="Проекты" className={GRID}>
+    <ul
+      ref={list}
+      aria-label="Проекты"
+      className={rows ? 'q-projects q-rows' : 'q-projects ' + GRID}
+    >
       {projects.map((project) => (
         <ProjectCard
           key={project.id}
@@ -58,8 +63,8 @@ export const ProjectsGridSkeleton: FC = () => (
         key={card}
         className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface"
       >
-        <div className="h-[200px] border-b border-border bg-surface-muted sm:h-[280px] xl:h-[400px]" />
-        <div className="flex h-[156px] flex-col gap-[var(--s-4)] p-[var(--s-6)]">
+        <div className="h-[166px] border-b border-border bg-surface-muted" />
+        <div className="flex h-[112px] flex-col gap-[var(--s-4)] p-[var(--s-6)]">
           <Skeleton className="h-[20px] w-[70%]" />
           <Skeleton className="h-[14px] w-[40%]" />
           <Skeleton className="mt-auto h-[16px] w-[50%]" />

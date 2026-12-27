@@ -59,7 +59,7 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
 
   return (
     <>
-      <main className={PAGE}>
+      <main className={`q-first ${PAGE}`}>
         <header className="flex flex-wrap items-center justify-between gap-[var(--s-5)]">
           <div className="min-w-0" role="status">
             <h2 className="m-0 text-[24px] leading-tight font-semibold md:text-[32px]">

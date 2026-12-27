@@ -1,6 +1,7 @@
 import type { CadMaskIfcReport } from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
+import { IfcPreview } from '@/components/projects/IfcPreview';
 import { Button } from '@/components/ui';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
@@ -98,6 +99,9 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
         >
           {active ? 'Готовим файл…' : file === null ? 'Подготовить IFC' : 'Подготовить заново'}
         </Button>
+        {file !== null && (
+          <IfcPreview model={{ projectId, jobId: file.job_id, preliminary: true }} />
+        )}
         {file !== null && (
           <Button
             variant="primary"

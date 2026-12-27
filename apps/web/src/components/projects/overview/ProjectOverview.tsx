@@ -1,6 +1,7 @@
 'use client';
 
 import type { ProjectSummary } from '@quantor/api-client';
+import Link from 'next/link';
 import { useState, type FC } from 'react';
 
 import { ErrorState, Skeleton, StatusBadge, cx } from '@/components/ui';
@@ -10,12 +11,14 @@ import { projectStatus } from '@/lib/format';
 import { documentOpenState, noTargetReason, type OpenState } from '@/lib/openability';
 import { nextStep } from '@/lib/overview/next-step';
 import { useProjectFloors } from '@/lib/overview/queries';
+import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useOverviewDocuments } from '@/lib/overview/use-overview-documents';
 import { useOverviewPanel } from '@/lib/overview/use-overview-panel';
 import { projectOpenTarget, revisionWorkspaceHref } from '@/lib/project-open-target';
 import { useFeatures, useMeta } from '@/lib/queries';
 import { useCompact } from '@/lib/use-compact';
 
+import { BuildingIfcExport } from '../building3d/BuildingIfcExport';
 import { useCadScaleNeeded } from '../CadScaleNeededCard';
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
 import { ProjectVolumes } from '../ProjectVolumes';
@@ -44,6 +47,8 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
   undecided = false,
 }) => {
   const [uploading, setUploading] = useState(false);
+  const [ifcOpen, setIfcOpen] = useState(false);
+  const review = useOpenSheet(projectId);
   const compact = useCompact();
   const { panel, show } = useOverviewPanel();
 
@@ -68,6 +73,17 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
     sheetsHref: target ? revisionWorkspaceHref(projectId, target.revision.id) : null,
     blockedReason: noTargetReason(states),
   });
+  const ifcEnabled = cadOn && features['cad.ifc_export'] === true;
+  const current =
+    step.kind === 'volumes'
+      ? 4
+      : step.kind === 'review' || step.kind === 'errors' || step.kind === 'open'
+        ? 3
+        : step.kind === 'upload' || step.kind === 'blocked'
+          ? 1
+          : 2;
+  const reviewSheet =
+    step.kind === 'review' ? step.sheet : step.kind === 'errors' ? step.sheets[0] : null;
   const floorsFailed = cadOn && floors.isError && floors.data === undefined;
   const counts = known && known.sheets_total > 0 ? known : null;
 
@@ -147,31 +163,86 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
 
         <div
           className={cx(
-            'flex min-w-0 flex-col gap-[var(--s-8)] bg-surface px-[var(--s-5)] py-[var(--s-7)] md:px-[var(--s-7)] xl:px-[48px] xl:py-[48px]',
+            'q-overview flex min-w-0 flex-col gap-[var(--s-8)] bg-surface px-[var(--s-5)] py-[var(--s-7)] md:px-[var(--s-7)] xl:px-[48px] xl:py-[48px]',
             wide
               ? 'border-border max-lg:border-t lg:min-h-[calc(100dvh-var(--h-topbar)-var(--safe-t))] lg:border-l'
               : 'mx-auto w-full max-w-[820px]',
           )}
         >
-          {floorsFailed ? (
-            <ErrorState
-              title="Не удалось загрузить листы"
-              code={extractCode(floors.error)}
-              onRetry={() => void floors.refetch()}
-            />
-          ) : step.kind === 'wait' ? (
-            <OverviewProgressSkeleton />
-          ) : (
-            <OverviewProgress
-              projectId={projectId}
-              counts={counts}
-              step={step}
-              quiet={panelOpen}
-              onUpload={() => setUploading(true)}
-              onCompute={(id) => show({ kind: 'document', id })}
-            />
+          {cadOn && !undecided && step.kind !== 'wait' && (
+            <div role="group" aria-label="Этапы проекта" className="q-journey">
+              <button
+                type="button"
+                aria-current={current === 1 ? 'step' : undefined}
+                onClick={() => setUploading(true)}
+              >
+                <b>1</b>Загрузка
+              </button>
+              <button
+                type="button"
+                aria-expanded={projectOpen}
+                aria-current={current === 2 ? 'step' : undefined}
+                onClick={() => show(projectOpen ? null : { kind: 'project' })}
+              >
+                <b>2</b>Обработка
+              </button>
+              {reviewSheet || !target ? (
+                <button
+                  type="button"
+                  aria-current={current === 3 ? 'step' : undefined}
+                  disabled={!reviewSheet || review.pending !== null}
+                  onClick={() => {
+                    if (reviewSheet) review.open(reviewSheet);
+                  }}
+                >
+                  <b>3</b>Проверка
+                </button>
+              ) : (
+                <Link
+                  aria-current={current === 3 ? 'step' : undefined}
+                  href={revisionWorkspaceHref(projectId, target.revision.id)}
+                >
+                  <b>3</b>Проверка
+                </Link>
+              )}
+              <Link
+                href={'/projects/' + projectId + '/building3d'}
+                aria-current={current === 4 ? 'step' : undefined}
+              >
+                <b>4</b>3D
+              </Link>
+              {ifcEnabled && (
+                <button type="button" aria-expanded={ifcOpen} onClick={() => setIfcOpen((v) => !v)}>
+                  <b>5</b>IFC
+                </button>
+              )}
+            </div>
           )}
-
+          {ifcEnabled && ifcOpen && (
+            <div className="q-ifc-panel">
+              <BuildingIfcExport projectId={projectId} />
+            </div>
+          )}
+          <div>
+            {floorsFailed ? (
+              <ErrorState
+                title="Не удалось загрузить листы"
+                code={extractCode(floors.error)}
+                onRetry={() => void floors.refetch()}
+              />
+            ) : step.kind === 'wait' ? (
+              <OverviewProgressSkeleton />
+            ) : (
+              <OverviewProgress
+                projectId={projectId}
+                counts={counts}
+                step={step}
+                quiet={panelOpen}
+                onUpload={() => setUploading(true)}
+                onCompute={(id) => show({ kind: 'document', id })}
+              />
+            )}
+          </div>
           {undecided && (
             <div role="status" aria-label="Загружается обзор">
               <Skeleton className="h-[240px] w-full" />

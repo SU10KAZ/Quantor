@@ -1,13 +1,24 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useState, ViewTransition } from 'react';
+import Link from 'next/link';
+import { Suspense, useRef, useState, ViewTransition } from 'react';
 
 import { CreateProjectDialog } from '@/components/projects/CreateProjectDialog';
 import { TenderHubDialog } from '@/components/projects/TenderHubDialog';
-import { ProjectsGrid, ProjectsGridSkeleton } from '@/components/projects/ProjectsGrid';
-import { TopBar } from '@/components/shell/TopBar';
-import { Button, EmptyState, ErrorState, SearchInput, SegmentedControl } from '@/components/ui';
+import { ProjectsGridSkeleton } from '@/components/projects/ProjectsGrid';
+import { LibraryResults, type LibraryTab } from '@/components/projects/LibraryResults';
+import { IfcPreview } from '@/components/projects/IfcPreview';
+import { AccountMenu } from '@/components/shell/AccountMenu';
+import { QuantorMark } from '@/components/shell/QuantorMark';
+import {
+  Button,
+  ThemeToggle,
+  EmptyState,
+  ErrorState,
+  SearchInput,
+  SegmentedControl,
+} from '@/components/ui';
 import { DOCUMENTS_FORMS, PROJECTS_FORMS, countOf } from '@/lib/format';
 import { useFeatures, useProjects, type ProjectsParams } from '@/lib/queries';
 
@@ -18,8 +29,6 @@ import { useFeatures, useProjects, type ProjectsParams } from '@/lib/queries';
  * список, и разделяемая ссылка на отфильтрованный вид никому не нужна. Как только
  * появится второй такой экран, параметры переедут в строку адреса.
  */
-
-const PAGE_SIZE = 50;
 
 const ProjectsPage = () => {
   const router = useRouter();
@@ -34,65 +43,246 @@ const ProjectsPage = () => {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<ProjectsParams['sort']>('recent');
 
-  const params: ProjectsParams = { search, sort, limit: PAGE_SIZE, offset: 0 };
+  const [offset, setOffset] = useState(0);
+  const [choice, setChoice] = useState<LibraryTab>('all');
+  const [rows, setRows] = useState(true);
+  const [drag, setDrag] = useState(false);
+  const [picked, setPicked] = useState<File[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const cad = features['cad.export'] === true;
+  const ifc = cad && features['cad.ifc_export'] === true;
+  const tab = !cad || (choice === 'ifc' && !ifc) ? 'all' : choice;
+  // Для IFC сервер отдаёт последнюю выгрузку отдельно по каждому проекту.
+  const pageSize = tab === 'ifc' ? 10 : 50;
+  const params: ProjectsParams = { search, sort, limit: pageSize, offset };
   const { data, isPending, isError, error, refetch } = useProjects(params);
-
+  const start = (files: File[]) => {
+    setPicked(files);
+    router.push('/projects?create=1');
+  };
+  const go = (id: LibraryTab) => {
+    setChoice(id);
+    setOffset(0);
+  };
+  const tabs: { key: LibraryTab; label: string; path: string }[] = [
+    {
+      key: 'all',
+      label: 'Мои проекты',
+      path: 'M2 7a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z M2 11h20',
+    },
+    {
+      key: 'review',
+      label: 'На проверке',
+      path: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 12l3 3 6-7',
+    },
+    { key: 'ifc', label: 'Готовые IFC', path: 'M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5M12 12v10' },
+  ];
   return (
     <>
-      <TopBar title="Проекты" />
-
-      <main className="touch-scope min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)] xl:py-[48px]">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-[var(--s-6)] md:gap-[var(--s-7)]">
-          <header className="flex flex-col gap-[var(--s-5)] lg:flex-row lg:items-center lg:justify-between">
-            {/* Счётчик только при полученных данных: «0 проектов» на экране ошибки утверждало бы, что
-                проектов нет, хотя их просто не удалось прочитать. */}
-            <p className="m-0 min-h-[28px] flex-none text-lg font-semibold">
-              {data ? summaryLine(data.total, documentTotal(data.items)) : null}
-            </p>
-            <div className="flex min-w-0 flex-wrap items-center gap-[var(--s-4)]">
-              <SearchInput
-                label="Поиск по названию"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                onClear={() => setSearch('')}
-                className="min-w-[200px] flex-1 max-lg:[&_input]:h-[44px] lg:w-[240px] lg:flex-none"
-              />
-              <SortToggle value={sort} onChange={setSort} />
-              {/* Кнопка появляется, только когда на сервере есть ключ: предлагать источник, из
-                  которого ничего не прочитать, — пустое обещание. */}
-              {features['integrations.tenderhub'] === true && (
-                <Button
-                  className="justify-center max-sm:w-full"
-                  onClick={() => router.push('/projects?tenderhub=1')}
+      <div className="q-library">
+        <aside className="q-rail">
+          <Link
+            className="q-brand"
+            href="/projects"
+            aria-label="Quantor — к списку проектов"
+            onClick={() => {
+              go('all');
+              setSearch('');
+            }}
+          >
+            <QuantorMark />
+            Quantor
+          </Link>
+          <div role="group" aria-label="Библиотека">
+            {tabs
+              .filter((t) => t.key === 'all' || (t.key === 'review' ? cad : ifc))
+              .map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  aria-pressed={t.key === tab}
+                  onClick={() => go(t.key)}
                 >
-                  Из TenderHUB
-                </Button>
+                  <svg
+                    width="17"
+                    height="17"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d={t.path} />
+                  </svg>
+                  {t.label}
+                </button>
+              ))}
+          </div>
+        </aside>
+        <main className="q-content touch-scope">
+          <header className="q-tools">
+            <SearchInput
+              label="Поиск по названию"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setOffset(0);
+              }}
+              onClear={() => {
+                setSearch('');
+                setOffset(0);
+              }}
+              className="min-w-0 flex-1 max-w-[470px]"
+            />
+            <div className="q-actions">
+              <IfcPreview />
+              <ThemeToggle />
+              <AccountMenu />
+            </div>
+          </header>
+          <div className="q-heading">
+            <h1 aria-label={tab === 'all' ? 'Проекты' : undefined}>
+              {tabs.find((t) => t.key === tab)?.label}
+            </h1>
+            <div className="q-flex">
+              {features['integrations.tenderhub'] === true && (
+                <Button onClick={() => router.push('/projects?tenderhub=1')}>Из TenderHUB</Button>
               )}
               <Button
-                variant="primary"
-                className="justify-center max-sm:w-full"
-                onClick={() => router.push('/projects?create=1')}
+                variant={tab === 'all' && !search ? 'default' : 'primary'}
+                onClick={() => start([])}
               >
                 + Создать проект
               </Button>
             </div>
-          </header>
-
+          </div>
+          {tab === 'all' && !search && offset === 0 && (
+            <section
+              aria-label="Новый проект из PDF"
+              className={'q-hero' + (drag ? ' q-over' : '')}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDrag(true);
+              }}
+              onDragLeave={() => setDrag(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDrag(false);
+                const list = Array.from(event.dataTransfer.files);
+                if (list.length) start(list);
+              }}
+            >
+              <div>
+                <h2>{ifc ? 'Из PDF в 3D-модель' : cad ? 'Из чертежей в 3D' : 'Чертежи проекта'}</h2>
+                <p>
+                  {ifc
+                    ? 'Добавьте распознанные чертежи, проверьте здание и получите IFC.'
+                    : cad
+                      ? 'Загрузите проектную документацию, проверьте листы и откройте модель здания.'
+                      : 'Загрузите чертежи PDF или пакет распознавания в новый проект.'}
+                </p>
+                <div className="q-flex">
+                  <Button variant="primary" onClick={() => input.current?.click()}>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 15V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                    </svg>
+                    Загрузить PDF
+                  </Button>
+                  <span className="hidden text-sm text-muted sm:inline">
+                    или перетащите файлы сюда
+                  </span>
+                </div>
+                <input
+                  ref={input}
+                  hidden
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  multiple
+                  aria-label="Выбрать PDF"
+                  onChange={(e) => {
+                    const list = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (list.length) start(list);
+                  }}
+                />
+              </div>
+            </section>
+          )}
+          <div className="q-line">
+            <p>
+              {data
+                ? tab !== 'all' || data.total > data.items.length
+                  ? countOf(data.total, PROJECTS_FORMS)
+                  : summaryLine(data.total, documentTotal(data.items))
+                : null}
+            </p>
+            <div className="q-flex">
+              <SortToggle
+                value={sort}
+                onChange={(s) => {
+                  setSort(s);
+                  setOffset(0);
+                }}
+              />
+              {tab !== 'ifc' && (
+                <div className="q-switch">
+                  {['Список', 'Карточки'].map((name, i) => (
+                    <button
+                      type="button"
+                      key={name}
+                      onClick={() => setRows(i === 0)}
+                      title={name}
+                      aria-label={name}
+                      aria-pressed={rows === (i === 0)}
+                    >
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d={
+                            i === 0
+                              ? 'M4 5h16M4 12h16M4 19h16'
+                              : 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'
+                          }
+                        />
+                      </svg>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
           {isPending && <ProjectsGridSkeleton />}
-
           {isError && (
             <ErrorState
               title="Не удалось загрузить проекты"
               description={
-                error instanceof Error
-                  ? 'Проверьте /health/ready на бэкенде: там видно, что именно недоступно — база, её схема или хранилище файлов.'
-                  : undefined
+                error instanceof Error ? 'Проверьте подключение и повторите попытку.' : undefined
               }
               onRetry={() => void refetch()}
             />
           )}
-
-          {!isPending && !isError && data && data.items.length === 0 && (
+          {data && data.items.length === 0 && !isError && (
             <EmptyState
               title={search ? 'Ничего не найдено' : 'Проектов пока нет'}
               description={
@@ -102,14 +292,36 @@ const ProjectsPage = () => {
               }
             />
           )}
-
-          {!isPending && !isError && data && data.items.length > 0 && (
-            <ProjectsGrid projects={data.items} />
+          {data && !isError && data.items.length > 0 && (
+            <LibraryResults tab={tab} projects={data.items} rows={rows} />
           )}
-        </div>
-      </main>
-
-      <CreateProjectDialog open={creating} onClose={() => router.push('/projects')} />
+          {data && (offset > 0 || data.total > pageSize) && (
+            <div className="q-line">
+              <Button disabled={!offset} onClick={() => setOffset(Math.max(0, offset - pageSize))}>
+                Назад
+              </Button>
+              <span>
+                Проекты {offset + 1}–{offset + data.items.length} из {data.total}
+              </span>
+              <Button
+                disabled={offset + pageSize >= data.total}
+                onClick={() => setOffset(offset + pageSize)}
+              >
+                Далее
+              </Button>
+            </div>
+          )}
+        </main>
+      </div>
+      <CreateProjectDialog
+        key={creating ? 'create' : 'closed'}
+        open={creating}
+        initialFiles={creating ? picked : []}
+        onClose={() => {
+          setPicked([]);
+          router.push('/projects');
+        }}
+      />
       <TenderHubDialog open={picking} onClose={() => router.push('/projects')} />
     </>
   );
@@ -117,7 +329,7 @@ const ProjectsPage = () => {
 
 const summaryLine = (projects: number, documents: number): string =>
   projects === 0
-    ? 'Подсчёт строительных объёмов по проектной документации'
+    ? 'Все проекты'
     : `${countOf(projects, PROJECTS_FORMS)} · ${countOf(documents, DOCUMENTS_FORMS)}`;
 
 const documentTotal = (items: readonly { document_count: number }[] | undefined): number =>

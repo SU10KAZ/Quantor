@@ -40,9 +40,9 @@ export const ProjectCard: FC<IProjectCardProps> = ({ project, counts, waiting, o
         href={`/projects/${project.id}`}
         // Уход вглубь: страница проекта въезжает справа, список уходит влево.
         transitionTypes={['nav-forward']}
-        className="group flex h-full flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface transition-colors duration-[var(--dur-fast)] hover:border-border-control"
+        className="q-card group flex h-full flex-col overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface transition-colors duration-[var(--dur-fast)] hover:border-border-control"
       >
-        <span className="flex h-[200px] flex-none items-center justify-center border-b border-border bg-surface-muted sm:h-[280px] xl:h-[400px]">
+        <span className="q-shot flex h-[200px] flex-none items-center justify-center border-b border-border bg-surface-muted sm:h-[280px] xl:h-[400px]">
           <HouseThumbnail
             projectId={project.id}
             hasSheets={project.sheet_count > 0 && counts !== null}
@@ -51,7 +51,7 @@ export const ProjectCard: FC<IProjectCardProps> = ({ project, counts, waiting, o
             waiting={waiting || (checked !== null && !shown)}
           />
         </span>
-        <span className="flex flex-1 flex-col px-[var(--s-6)] py-[var(--s-6)]">
+        <span className="q-card-body flex flex-1 flex-col px-[var(--s-6)] py-[var(--s-6)]">
           <span className="line-clamp-2 text-lg font-semibold [overflow-wrap:anywhere] group-hover:text-accent">
             {project.name}
           </span>

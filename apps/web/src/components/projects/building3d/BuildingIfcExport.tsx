@@ -3,6 +3,7 @@
 import type { CadModelIfcReport } from '@quantor/api-client';
 import type { FC } from 'react';
 
+import { IfcPreview } from '@/components/projects/IfcPreview';
 import { Button } from '@/components/ui';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
@@ -81,6 +82,7 @@ export const BuildingIfcExport: FC<{ readonly projectId: string }> = ({ projectI
         >
           {active ? 'Готовим файл…' : file === null ? 'Подготовить IFC' : 'Подготовить заново'}
         </Button>
+        {file !== null && <IfcPreview model={{ projectId, jobId: file.job_id }} />}
         {file !== null && (
           <Button
             variant="primary"

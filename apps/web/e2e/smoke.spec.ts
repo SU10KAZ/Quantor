@@ -561,3 +561,37 @@ test.describe('модальное окно', () => {
     await expect(trigger).toBeFocused();
   });
 });
+
+test('PDF из библиотеки открывает заполненный диалог, без отправки до подтверждения', async ({
+  page,
+}) => {
+  await page.goto('/projects');
+  await page
+    .getByLabel('Выбрать PDF')
+    .setInputFiles({
+      name: 'Корпус 2.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(SHEET_PDF),
+    });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox').first()).toHaveValue('Корпус 2');
+  await expect(dialog.getByText('Корпус 2.pdf')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Создать проект' })).toBeEnabled();
+});
+
+test('просмотр IFC по запросу, фильтр по этажу и смена темы', async ({ page }) => {
+  await page.goto('/projects');
+  await expect(page.locator('iframe[title="Модель IFC"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Открыть IFC' }).click();
+  const model = page.frameLocator('iframe[title="Модель IFC"]');
+  await model.locator('#example').click();
+  await expect(model.locator('#stats')).toContainText('504', { timeout: 15000 });
+  await model.locator('#level').selectOption({ index: 1 });
+  await expect(model.locator('#stats')).toContainText('84 из 504');
+  const theme = model.locator('#theme');
+  const before = await theme.getAttribute('title');
+  await theme.click();
+  await expect(theme).not.toHaveAttribute('title', before!);
+  await theme.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+});

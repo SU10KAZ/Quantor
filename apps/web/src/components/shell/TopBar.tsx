@@ -4,7 +4,7 @@ import Link from 'next/link';
 import type { FC, ReactNode } from 'react';
 
 import { ProjectSections } from '@/components/projects/ProjectSections';
-import { cx } from '@/components/ui';
+import { cx, ThemeToggle } from '@/components/ui';
 import { IconChevronLeft } from '@/components/ui/icons';
 import {
   PROJECT_SECTION_LABELS,
@@ -159,6 +159,7 @@ export const TopBar: FC<ITopBarProps> = ({
           {project && (
             <ProjectMoreMenu projectId={project.id} current={extra ? title : undefined} />
           )}
+          {section !== 'sheets' && <ThemeToggle className="hidden xl:grid" />}
           <AccountMenu />
         </div>
       </header>
