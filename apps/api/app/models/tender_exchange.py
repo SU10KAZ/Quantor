@@ -155,6 +155,11 @@ class TenderCalcVersion(Base):
     quantities: Mapped[list[dict[str, Any]]] = mapped_column(pg.JSONB, nullable=False)
     questions: Mapped[list[dict[str, Any]]] = mapped_column(pg.JSONB, nullable=False)
     warnings: Mapped[list[dict[str, Any]]] = mapped_column(pg.JSONB, nullable=False)
+    # Листы-источники (ADR-0071): revision_id, page_index, title, kind, codes и marks (числа),
+    # places (label, view_key, floors) и object_key файла листа в хранилище.
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(
+        pg.JSONB, nullable=False, default=list, server_default="[]"
+    )
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="active", server_default="active"
     )
@@ -183,6 +188,7 @@ class TenderCalcVersion(Base):
         CheckConstraint("jsonb_typeof(quantities) = 'array'", name="quantities_is_array"),
         CheckConstraint("jsonb_typeof(questions) = 'array'", name="questions_is_array"),
         CheckConstraint("jsonb_typeof(warnings) = 'array'", name="warnings_is_array"),
+        CheckConstraint("jsonb_typeof(sources) = 'array'", name="sources_is_array"),
         CheckConstraint(
             "(status = 'withdrawn') = (withdrawn_at is not null)", name="withdrawn_matches_status"
         ),

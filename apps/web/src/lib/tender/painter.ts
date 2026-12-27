@@ -4,7 +4,8 @@
  * Идёт тем же слоем, что геометрия CAD, и подчиняется тому же протоколу слоя (ADR-0025): полосы
  * панорамы, отсечение по охвату, `touches` не строже `paint`. Рисуется поверх уже нарисованного.
  * Толщина штриха и размер значков - в экранных пикселях, от зума не зависят; прибор с размерами
- * рисуется в масштабе листа. Подписи `mark` - только при крупном зуме. Координаты - нормализованные от левого верхнего угла листа.
+ * рисуется в масштабе листа. Подписи `mark` - только при крупном зуме и без наложений друг на друга.
+ * Координаты - нормализованные от левого верхнего угла листа.
  */
 
 import type { CalcElement, CalcPolyline } from '@quantor/api-client';
@@ -76,6 +77,13 @@ const LABEL_OFFSET_PX = 7;
 export const LABEL_MIN_SHEET_PX = 3500;
 /** Запас отсечения на толщину штриха, значок и подпись. */
 const MARGIN = 40;
+/** Высота строки подписи: шрифт 11 px и обводка подложкой. */
+const LABEL_HEIGHT_PX = 14;
+/** Поле рамки подписи по горизонтали: половина обводки. */
+const LABEL_PAD_PX = 1.5;
+/** Ячейка сетки занятых мест: порядка одной подписи, поэтому проверка пересечения - у соседей. */
+const CELL_WIDTH_PX = 64;
+const CELL_HEIGHT_PX = LABEL_HEIGHT_PX;
 
 interface IBox {
   readonly x: number;
@@ -124,12 +132,131 @@ const drawLabel = (
   context.fillText(text, x, y);
 };
 
+/** Точка привязки подписи линии. */
+const pathLabelAt = (path: ITenderPath, placement: SheetPlacement): readonly [number, number] => [
+  placement.x + (path.points[0] ?? 0) * placement.width + LABEL_OFFSET_PX,
+  placement.y + (path.points[1] ?? 0) * placement.height - LABEL_OFFSET_PX,
+];
+
+/** Полуширина и полувысота значка или корпуса прибора, px. */
+const markHalf = (
+  mark: ITenderMark,
+  placement: SheetPlacement,
+  selected: boolean,
+): readonly [number, number] => {
+  const grow = selected ? 1.5 : 0;
+  if (!mark.half) return [GLYPH_HALF_PX + grow, GLYPH_HALF_PX + grow];
+  return [
+    Math.max(mark.half[0] * placement.width, DEVICE_MIN_HALF_PX) + grow,
+    Math.max(mark.half[1] * placement.height, DEVICE_MIN_HALF_PX) + grow,
+  ];
+};
+
+const markLabelAt = (
+  mark: ITenderMark,
+  placement: SheetPlacement,
+  selected: boolean,
+): readonly [number, number] => [
+  placement.x + mark.x * placement.width + markHalf(mark, placement, selected)[0] + 3,
+  placement.y + mark.y * placement.height,
+];
+
+type Labeled = ITenderPath | ITenderMark;
+
+interface ILabelBox {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+/**
+ * Какие подписи рисовать при этом масштабе: без пересечения рамок, в порядке «выбранный объект,
+ * приборы, линии». Считается по всему листу в его собственных координатах (смещение камеры не
+ * участвует), поэтому частичная перерисовка даёт тот же набор и подписи при панораме не мигают.
+ * Стоимость линейна по числу подписей: занятые места лежат в сетке ячеек.
+ * `repeatGap` > 0 - одинаковый текст ближе этого расстояния не повторяется.
+ */
+const layoutLabels = (
+  context: CanvasRenderingContext2D,
+  data: ITenderPaintData,
+  sheet: SheetPlacement,
+  repeatGap: number,
+): ReadonlySet<Labeled> => {
+  const shown = new Set<Labeled>();
+  const taken = new Map<string, ILabelBox[]>();
+  const repeats = new Map<string, (readonly [number, number])[]>();
+  const widths = new Map<string, number>();
+  context.font = FONT;
+
+  const repeated = (text: string, x: number, y: number): boolean => {
+    if (repeatGap <= 0) return false;
+    const column = Math.floor(x / repeatGap);
+    const row = Math.floor(y / repeatGap);
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const near = repeats.get(`${column + dx}:${row + dy}:${text}`) ?? [];
+        if (near.some(([ax, ay]) => Math.hypot(ax - x, ay - y) < repeatGap)) return true;
+      }
+    }
+    const key = `${column}:${row}:${text}`;
+    repeats.set(key, [...(repeats.get(key) ?? []), [x, y]]);
+    return false;
+  };
+
+  const place = (item: Labeled, text: string, [x, y]: readonly [number, number]): void => {
+    let width = widths.get(text);
+    if (width === undefined) {
+      width = context.measureText(text).width;
+      widths.set(text, width);
+    }
+    const box: ILabelBox = {
+      x0: x - LABEL_PAD_PX,
+      y0: y - LABEL_HEIGHT_PX / 2,
+      x1: x + width + LABEL_PAD_PX,
+      y1: y + LABEL_HEIGHT_PX / 2,
+    };
+    const cells: string[] = [];
+    const lastColumn = Math.floor(box.x1 / CELL_WIDTH_PX);
+    const lastRow = Math.floor(box.y1 / CELL_HEIGHT_PX);
+    for (let column = Math.floor(box.x0 / CELL_WIDTH_PX); column <= lastColumn; column += 1) {
+      for (let row = Math.floor(box.y0 / CELL_HEIGHT_PX); row <= lastRow; row += 1) {
+        cells.push(`${column}:${row}`);
+      }
+    }
+    const overlaps = cells.some((cell) =>
+      (taken.get(cell) ?? []).some(
+        (other) => box.x0 < other.x1 && box.x1 > other.x0 && box.y0 < other.y1 && box.y1 > other.y0,
+      ),
+    );
+    if (overlaps || repeated(text, x, y)) return;
+    for (const cell of cells) {
+      const list = taken.get(cell);
+      if (list) list.push(box);
+      else taken.set(cell, [box]);
+    }
+    shown.add(item);
+  };
+
+  const placeMark = (mark: ITenderMark, selected: boolean): void => {
+    if (mark.label !== null) place(mark, mark.label, markLabelAt(mark, sheet, selected));
+  };
+  const placePath = (path: ITenderPath): void => {
+    if (path.label !== null) place(path, path.label, pathLabelAt(path, sheet));
+  };
+  for (const mark of data.marks) if (sameObject(mark.ref, data.selected)) placeMark(mark, true);
+  for (const path of data.paths) if (sameObject(path.ref, data.selected)) placePath(path);
+  for (const mark of data.marks) if (!sameObject(mark.ref, data.selected)) placeMark(mark, false);
+  for (const path of data.paths) if (!sameObject(path.ref, data.selected)) placePath(path);
+  return shown;
+};
+
 const drawPath = (
   context: CanvasRenderingContext2D,
   path: ITenderPath,
   placement: SheetPlacement,
   data: ITenderPaintData,
-  showLabels: boolean,
+  labels: ReadonlySet<Labeled>,
 ): void => {
   const selected = sameObject(path.ref, data.selected);
   const color = selected ? data.accent : path.color;
@@ -164,15 +291,9 @@ const drawPath = (
     for (let index = 1; index < count; index += 1) context.lineTo(px(index), py(index));
     context.stroke();
   }
-  if (showLabels && path.label !== null) {
-    drawLabel(
-      context,
-      path.label,
-      px(0) + LABEL_OFFSET_PX,
-      py(0) - LABEL_OFFSET_PX,
-      color,
-      data.halo,
-    );
+  if (labels.has(path) && path.label !== null) {
+    const [x, y] = pathLabelAt(path, placement);
+    drawLabel(context, path.label, x, y, color, data.halo);
   }
 };
 
@@ -181,20 +302,14 @@ const drawMark = (
   mark: ITenderMark,
   placement: SheetPlacement,
   data: ITenderPaintData,
-  showLabels: boolean,
+  labels: ReadonlySet<Labeled>,
 ): void => {
   const selected = sameObject(mark.ref, data.selected);
   const color = selected ? data.accent : mark.color;
   const x = placement.x + mark.x * placement.width;
   const y = placement.y + mark.y * placement.height;
-  const grow = selected ? 1.5 : 0;
-  const half = GLYPH_HALF_PX + grow;
-  const halfX = mark.half
-    ? Math.max(mark.half[0] * placement.width, DEVICE_MIN_HALF_PX) + grow
-    : half;
-  const halfY = mark.half
-    ? Math.max(mark.half[1] * placement.height, DEVICE_MIN_HALF_PX) + grow
-    : half;
+  const half = GLYPH_HALF_PX + (selected ? 1.5 : 0);
+  const [halfX, halfY] = markHalf(mark, placement, selected);
   context.strokeStyle = color;
   context.fillStyle = color;
   context.lineWidth = selected ? 2.5 : mark.half ? 1 : 1.5;
@@ -223,8 +338,9 @@ const drawMark = (
     context.lineTo(x + mark.dy * SLEEVE_HALF_PX, y - mark.dx * SLEEVE_HALF_PX);
   }
   context.stroke();
-  if (showLabels && mark.label !== null) {
-    drawLabel(context, mark.label, x + halfX + 3, y, color, data.halo);
+  if (labels.has(mark) && mark.label !== null) {
+    const [labelX, labelY] = markLabelAt(mark, placement, selected);
+    drawLabel(context, mark.label, labelX, labelY, color, data.halo);
   }
 };
 
@@ -235,43 +351,60 @@ const markBounds = (mark: ITenderMark): readonly [number, number, number, number
 
 /**
  * Рисовальщик слоя «Расчёты». `clear: true` - слой только с расчётами (чистит холст сам); `false` -
- * поверх других рисовальщиков того же слоя (см. `composePainters`).
+ * поверх других рисовальщиков того же слоя (см. `composePainters`). `repeatGapPx` - не повторять
+ * одинаковую подпись ближе этого расстояния.
  */
 export const createTenderPainter = (
   data: ITenderPaintData,
-  options: { readonly clear: boolean },
-): LayerPainter => ({
-  paint: (context, placement, ratio, area) => {
-    const rects = options.clear
-      ? beginLayerPaint(context, ratio, area, MARGIN)
-      : beginOverPaint(context, ratio, area);
-    const showLabels = placement.width >= LABEL_MIN_SHEET_PX;
-    // Выбранный объект рисуется последним: он не прячется под соседями.
-    const late: (() => void)[] = [];
-    for (const path of data.paths) {
-      if (!hitsBounds(path.bounds, placement, rects)) continue;
-      if (sameObject(path.ref, data.selected))
-        late.push(() => drawPath(context, path, placement, data, showLabels));
-      else drawPath(context, path, placement, data, showLabels);
+  options: { readonly clear: boolean; readonly repeatGapPx?: number },
+): LayerPainter => {
+  // Отбор подписей зависит только от размера листа на экране: считается раз на масштаб.
+  let cached: { readonly key: string; readonly labels: ReadonlySet<Labeled> } | null = null;
+  const labelsFor = (
+    context: CanvasRenderingContext2D,
+    placement: SheetPlacement,
+  ): ReadonlySet<Labeled> => {
+    if (placement.width < LABEL_MIN_SHEET_PX) return new Set<Labeled>();
+    const key = `${placement.width}:${placement.height}`;
+    if (cached?.key !== key) {
+      const sheet = { ...placement, x: 0, y: 0 };
+      cached = { key, labels: layoutLabels(context, data, sheet, options.repeatGapPx ?? 0) };
     }
-    for (const mark of data.marks) {
-      if (!hitsBounds(markBounds(mark), placement, rects)) continue;
-      if (sameObject(mark.ref, data.selected))
-        late.push(() => drawMark(context, mark, placement, data, showLabels));
-      else drawMark(context, mark, placement, data, showLabels);
-    }
-    for (const draw of late) draw();
-    context.restore();
-  },
+    return cached.labels;
+  };
+  return {
+    paint: (context, placement, ratio, area) => {
+      const rects = options.clear
+        ? beginLayerPaint(context, ratio, area, MARGIN)
+        : beginOverPaint(context, ratio, area);
+      const labels = labelsFor(context, placement);
+      // Выбранный объект рисуется последним: он не прячется под соседями.
+      const late: (() => void)[] = [];
+      for (const path of data.paths) {
+        if (!hitsBounds(path.bounds, placement, rects)) continue;
+        if (sameObject(path.ref, data.selected))
+          late.push(() => drawPath(context, path, placement, data, labels));
+        else drawPath(context, path, placement, data, labels);
+      }
+      for (const mark of data.marks) {
+        if (!hitsBounds(markBounds(mark), placement, rects)) continue;
+        if (sameObject(mark.ref, data.selected))
+          late.push(() => drawMark(context, mark, placement, data, labels));
+        else drawMark(context, mark, placement, data, labels);
+      }
+      for (const draw of late) draw();
+      context.restore();
+    },
 
-  touches: (placement, ratio, area) => {
-    const rects = visibleRects(area, ratio, MARGIN);
-    return (
-      data.paths.some((path) => hitsBounds(path.bounds, placement, rects)) ||
-      data.marks.some((mark) => hitsBounds(markBounds(mark), placement, rects))
-    );
-  },
-});
+    touches: (placement, ratio, area) => {
+      const rects = visibleRects(area, ratio, MARGIN);
+      return (
+        data.paths.some((path) => hitsBounds(path.bounds, placement, rects)) ||
+        data.marks.some((mark) => hitsBounds(markBounds(mark), placement, rects))
+      );
+    },
+  };
+};
 
 const segmentDistance = (
   px: number,

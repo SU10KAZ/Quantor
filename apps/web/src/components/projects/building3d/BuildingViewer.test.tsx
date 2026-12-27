@@ -12,6 +12,9 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   readCadBuilding3D: vi.fn(),
   readCadJob: vi.fn(),
   readCadConstructions: vi.fn(),
+  readMeta: vi.fn(),
+  readTenderBuildingLayers: vi.fn(),
+  readTenderCalcView: vi.fn(),
 }));
 
 // WebGL в jsdom нет: холст и детальный вид - подставки.
@@ -102,12 +105,13 @@ const floor = (
   ...patch,
 });
 
-const mount = (selection: IBuildingViewerSelection, onSelectionChange = vi.fn()) => {
+const mount = (selection: IBuildingViewerSelection, onSelectionChange = vi.fn(), mep = false) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <BuildingViewer
         projectId="p1"
+        mep={mep}
         selection={selection}
         onSelectionChange={onSelectionChange}
         onOpenSheet={vi.fn()}
@@ -479,5 +483,57 @@ describe('Просмотрщик объекта: весь объект', () => {
     const change = mount({ ...NOTHING, group: 'all' });
     fireEvent.click(await screen.findByRole('button', { name: /1 этаж К2/ }));
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ group: 'all', floor: 'k2:0:0' }));
+  });
+});
+
+describe('Просмотрщик объекта: вкладка «ВИС (ЭОМ СС)»', () => {
+  const layer = (id: string, discipline: string, system: string) => ({
+    calc_id: id,
+    version_id: `v-${id}`,
+    discipline,
+    system,
+    title: id,
+    number: 1,
+    label: 'v1',
+    view_keys: ['r1:0:0'],
+  });
+
+  beforeEach(() => {
+    vi.mocked(client.readTenderCalcView).mockClear();
+    vi.mocked(client.readMeta).mockResolvedValue({
+      data: { features: { 'tender.exchange': true } },
+    } as never);
+    vi.mocked(client.readTenderBuildingLayers).mockResolvedValue({
+      data: {
+        layers: [
+          layer('power', 'eom', 'power'),
+          layer('fire', 'ss', 'ss_fire_alarm'),
+          layer('vent', 'mech', 'ventilation'),
+        ],
+      },
+    } as never);
+    vi.mocked(client.readTenderCalcView).mockResolvedValue({
+      data: { base_stale: false, polylines: [], elements: [] },
+    } as never);
+  });
+
+  it('стены скрыты, грузятся только ЭОМ и СС', async () => {
+    mount(NOTHING, vi.fn(), true);
+    expect(await screen.findByTestId('building-mep')).toBeInTheDocument();
+    expect(screen.getByTestId('canvas')).toHaveAttribute('data-walls-hidden', 'true');
+    expect(screen.queryByRole('button', { name: 'Показать стены' })).toBeNull();
+    await vi.waitFor(() => expect(client.readTenderCalcView).toHaveBeenCalled());
+    const versions = vi
+      .mocked(client.readTenderCalcView)
+      .mock.calls.map(([options]) => options.path.version_id);
+    expect(new Set(versions)).toEqual(new Set(['v-power', 'v-fire']));
+  });
+
+  it('обычная вкладка: панель прежняя, стены видны, сети не грузятся сами', async () => {
+    mount(NOTHING);
+    expect(await screen.findByTestId('building-calc')).toBeInTheDocument();
+    expect(screen.queryByTestId('building-mep')).toBeNull();
+    expect(screen.getByTestId('canvas')).toHaveAttribute('data-walls-hidden', 'false');
+    expect(client.readTenderCalcView).not.toHaveBeenCalled();
   });
 });

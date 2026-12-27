@@ -8,7 +8,7 @@ interface IModelViewToolsProps {
   exploded: boolean;
   onExplode?: () => void;
   wallsHidden?: boolean;
-  onToggleWalls?: () => void;
+  onToggleWalls?: (() => void) | undefined;
   onFit: () => void;
   onBack?: () => void;
   labels?: boolean;

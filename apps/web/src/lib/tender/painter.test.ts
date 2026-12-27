@@ -29,7 +29,9 @@ const fakeContext = (size = { width: 1200, height: 900 }) => {
     get: (target, key: string) => {
       if (key in target) return target[key];
       return (...args: unknown[]) => {
+        if (key === 'measureText') return { width: String(args[0]).length * 7 };
         calls.push(key === 'fillText' ? `fillText:${String(args[0])}` : key);
+        return undefined;
       };
     },
     set: (target, key: string, value: unknown) => {
@@ -117,5 +119,61 @@ describe('рисовальщик слоя «Расчёты»', () => {
     // Сначала прибор своим цветом, последней - выбранная линия цветом выделения.
     expect(styles).toContain('strokeStyle:red');
     expect(styles.at(-1)).toBe('strokeStyle:blue');
+  });
+
+  describe('отбор подписей', () => {
+    const near = (id: string, x: number, mark: string) =>
+      element({ id, mark, pos: [x, 100, 0], w_mm: null });
+    const paintAt = (
+      elements: ReturnType<typeof element>[],
+      options: { repeatGapPx?: number; selected?: number; area?: boolean } = {},
+    ) => {
+      const shared = layer({ polylines: [], elements });
+      const selected = dataOf({ layers: [shared] }).marks[options.selected ?? -1]?.ref ?? null;
+      const painter = createTenderPainter(dataOf({ layers: [shared], selected }), {
+        clear: false,
+        repeatGapPx: options.repeatGapPx,
+      });
+      const { context, calls } = fakeContext({ width: 4000, height: 3000 });
+      const area = options.area ? [{ x: 0, y: 0, width: 4000, height: 3000 }] : null;
+      painter.paint(context, placement(4000), 1, area);
+      return calls.filter((name) => name.startsWith('fillText'));
+    };
+
+    it('пересекающаяся подпись не рисуется, далёкая - рисуется', () => {
+      expect(paintAt([near('a', 0, 'A1'), near('b', 1, 'B1'), near('c', 3000, 'C1')])).toEqual([
+        'fillText:A1',
+        'fillText:C1',
+      ]);
+    });
+
+    it('выбранный объект получает подпись первым; полосы дают тот же набор', () => {
+      const elements = [near('a', 0, 'A1'), near('b', 1, 'B1')];
+      expect(paintAt(elements, { selected: 1 })).toEqual(['fillText:B1']);
+      expect(paintAt(elements, { area: true })).toEqual(paintAt(elements));
+    });
+
+    it('одинаковая подпись ближе 40 px не повторяется только с `repeatGapPx`', () => {
+      // 70 мм = 28 px при ширине листа 4000 px: рамки «1» не пересекаются, но текст рядом.
+      const elements = [near('a', 0, '1'), near('b', 70, '1')];
+      expect(paintAt(elements)).toHaveLength(2);
+      expect(paintAt(elements, { repeatGapPx: 40 })).toHaveLength(1);
+    });
+
+    it('линия уступает прибору', () => {
+      const line = polyline({
+        mark: 'L-1 длинная марка линии',
+        pts: [
+          [0, 82, 0],
+          [3000, 82, 0],
+        ],
+      });
+      const { context, calls } = fakeContext({ width: 4000, height: 3000 });
+      createTenderPainter(
+        dataOf({ layers: [layer({ polylines: [line], elements: [near('a', 0, 'A1')] })] }),
+        { clear: false },
+      ).paint(context, placement(4000), 1, null);
+      expect(calls.filter((name) => name.startsWith('fillText'))).toEqual(['fillText:A1']);
+    });
   });
 });

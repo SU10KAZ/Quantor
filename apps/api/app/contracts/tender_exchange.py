@@ -11,6 +11,7 @@ JSON Schema всех файлов выгружается `python -m app.tender_s
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
@@ -40,6 +41,7 @@ CALC_SCHEMA: Final = "quantor.tender_calc.v1"
 CALC_VIEW_SCHEMA: Final = "quantor.tender_calc.view.v1"
 CALC_QUANTITIES_SCHEMA: Final = "quantor.tender_calc.quantities.v1"
 CALC_QUESTIONS_SCHEMA: Final = "quantor.tender_calc.questions.v1"
+CALC_SOURCES_SCHEMA: Final = "quantor.tender_calc.sources.v1"
 
 # Пределы пакета расчёта (формат, раздел «Пакет «Расчёт»» и «Проверки портала»).
 MAX_CALC_PACKAGE_BYTES: Final = 50 * 1024 * 1024
@@ -49,6 +51,16 @@ MAX_CALC_COMPRESSION_RATIO: Final = 100
 MAX_CALC_FILE_BYTES: Final = 64 * 1024 * 1024
 MAX_QUANTITY_ROWS: Final = 5000
 MAX_QUESTION_ROWS: Final = 2000
+MAX_SOURCE_SHEETS: Final = 500
+MAX_SOURCE_PLACES: Final = 200
+MAX_SOURCE_MARKS: Final = 5000
+# Объекты видов по всем планам листа (повторы вида считаются каждый раз).
+MAX_SOURCE_SHEET_OBJECTS: Final = 50_000
+# Пределы чисел `sources.json`: лист PDF в точках, масштаб плана (мм/пт) и сдвиг в мм вида.
+MAX_SHEET_PT: Final = 20_000.0
+MIN_SOURCE_SCALE: Final = 0.1
+MAX_SOURCE_SCALE: Final = 10_000.0
+MAX_SOURCE_SHIFT_MM: Final = 1e9
 MAX_POLYLINES_PER_VIEW: Final = 100_000
 MAX_ELEMENTS_PER_VIEW: Final = 100_000
 MAX_POLYLINE_POINTS: Final = 20_000
@@ -399,6 +411,13 @@ LayerName = Annotated[
 ]
 
 
+# Этажи типового листа, где линия или прибор есть: «2», «-1». Нет поля - на всех этажах листа.
+ItemFloors = Annotated[
+    list[Annotated[str, StringConstraints(pattern=r"^-?\d{1,3}$")]],
+    Field(min_length=1, max_length=200),
+]
+
+
 class CalcPolyline(_Strict):
     id: str = Field(min_length=1, max_length=128)
     system: str = Field(min_length=1, max_length=32)
@@ -414,6 +433,7 @@ class CalcPolyline(_Strict):
     mark: str | None = Field(default=None, max_length=64)
     apt: str | None = Field(default=None, max_length=32)
     note: str | None = Field(default=None, max_length=500)
+    floors: ItemFloors | None = None
 
 
 class CalcElement(_Strict):
@@ -431,6 +451,7 @@ class CalcElement(_Strict):
     mark: str | None = Field(default=None, max_length=64)
     apt: str | None = Field(default=None, max_length=32)
     note: str | None = Field(default=None, max_length=500)
+    floors: ItemFloors | None = None
 
 
 class CalcViewFile(_Strict):
@@ -501,6 +522,99 @@ class CalcQuestionsFile(_Strict):
     rows: Annotated[list[CalcQuestionRow], Field(max_length=MAX_QUESTION_ROWS)]
 
 
+# Прямоугольник листа: x0, y0, x1, y1 в точках PDF от левого верхнего угла страницы после её
+# поворота (display pt, как `ObjectBaseFrame.origin_pt`), ось Y вниз.
+_SheetCoord = Annotated[float, Field(ge=0, le=MAX_SHEET_PT, allow_inf_nan=False)]
+SheetRect = Annotated[list[_SheetCoord], Field(min_length=4, max_length=4)]
+_Coefficient = Annotated[float, Field(allow_inf_nan=False)]
+SourceKind = Literal["plan", "scheme", "text"]
+
+
+def _checked_rect(rect: list[float]) -> list[float]:
+    if rect[0] >= rect[2] or rect[1] >= rect[3]:
+        raise ValueError("прямоугольник листа: нужны x0 < x1 и y0 < y1")
+    return rect
+
+
+class CalcSourcePlace(_Strict):
+    """План на листе-источнике и его место в базе: по нему сети расчёта ложатся на этот лист."""
+
+    view_key: ViewKey
+    # Этаж вида базы, который показан на плане; типовой план показывает свой первый этаж.
+    floors: ItemFloors
+    label: str = Field(min_length=1, max_length=120)
+    area_pt: SheetRect
+    # Точка листа -> мм вида: x = a·X + b·Y + c, y = d·X + e·Y + f (порядок a, b, c, d, e, f).
+    mm_from_pt: Annotated[list[_Coefficient], Field(min_length=6, max_length=6)]
+    axes: list[str] = Field(default_factory=list, max_length=200)
+    max_mm: float = Field(ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _usable(self) -> CalcSourcePlace:
+        _checked_rect(self.area_pt)
+        a, b, c, d, e, f = self.mm_from_pt
+        det = a * e - b * d
+        if not math.isfinite(det) or not (
+            MIN_SOURCE_SCALE <= math.sqrt(abs(det)) <= MAX_SOURCE_SCALE
+        ):
+            raise ValueError("mm_from_pt: преобразование вырождено или масштаб вне пределов")
+        # Отдельный коэффициент не больше предельного масштаба: иначе перевод переполняется.
+        if max(abs(a), abs(b), abs(d), abs(e)) > MAX_SOURCE_SCALE:
+            raise ValueError("mm_from_pt: коэффициент вне пределов")
+        if max(abs(c), abs(f)) > MAX_SOURCE_SHIFT_MM:
+            raise ValueError("mm_from_pt: сдвиг вне пределов")
+        return self
+
+
+class CalcSourceMark(_Strict):
+    """Место на листе, откуда взято значение: что прочитано и куда ушло."""
+
+    area_pt: SheetRect
+    text: str = Field(min_length=1, max_length=300)
+    # Коды строк `quantities.json` и id объектов видов, которые из этого места получены.
+    codes: list[str] = Field(default_factory=list, max_length=100)
+    ids: list[str] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _usable(self) -> CalcSourceMark:
+        _checked_rect(self.area_pt)
+        return self
+
+
+class CalcSourceSheet(_Strict):
+    """Лист документа проекта, с которого взяты данные расчёта."""
+
+    revision_id: UUID
+    page_index: int = Field(ge=0)
+    title: str = Field(min_length=1, max_length=200)
+    kind: SourceKind
+    # Строки `quantities.json`, для которых лист - источник.
+    codes: list[str] = Field(default_factory=list, max_length=MAX_QUANTITY_ROWS)
+    places: Annotated[list[CalcSourcePlace], Field(max_length=MAX_SOURCE_PLACES)] = Field(
+        default_factory=list
+    )
+    marks: Annotated[list[CalcSourceMark], Field(max_length=MAX_SOURCE_MARKS)] = Field(
+        default_factory=list
+    )
+
+
+class CalcSourcesFile(_Strict):
+    """Необязательный `sources.json`: листы проекта, с которых сняты данные расчёта."""
+
+    schema_name: Literal["quantor.tender_calc.sources.v1"] = Field(alias="schema")
+    sheets: Annotated[list[CalcSourceSheet], Field(max_length=MAX_SOURCE_SHEETS)]
+
+    @model_validator(mode="after")
+    def _unique_sheets(self) -> CalcSourcesFile:
+        seen: set[tuple[UUID, int]] = set()
+        for sheet in self.sheets:
+            key = (sheet.revision_id, sheet.page_index)
+            if key in seen:
+                raise ValueError(f"лист {sheet.revision_id}:{sheet.page_index} повторяется")
+            seen.add(key)
+        return self
+
+
 # Все файлы пакетов для выгрузки JSON Schema: идентификатор схемы -> модель.
 PACKAGE_MODELS: Final[dict[str, type[BaseModel]]] = {
     BASE_SCHEMA: ObjectBaseManifest,
@@ -515,6 +629,7 @@ PACKAGE_MODELS: Final[dict[str, type[BaseModel]]] = {
     CALC_VIEW_SCHEMA: CalcViewFile,
     CALC_QUANTITIES_SCHEMA: CalcQuantitiesFile,
     CALC_QUESTIONS_SCHEMA: CalcQuestionsFile,
+    CALC_SOURCES_SCHEMA: CalcSourcesFile,
 }
 
 
@@ -704,6 +819,18 @@ class TenderQuantityDiffRead(BaseModel):
     status: DiffStatus
 
 
+class TenderCalcSourceRead(BaseModel):
+    """Лист-источник версии расчёта: адрес листа и сколько строк с него взято."""
+
+    revision_id: UUID
+    page_index: int
+    document_title: str
+    title: str
+    kind: SourceKind
+    rows: int
+    marks: int
+
+
 class TenderCalcVersionRead(TenderCalcVersionSummaryRead):
     discipline: CalcDiscipline
     system: str
@@ -717,6 +844,7 @@ class TenderCalcVersionRead(TenderCalcVersionSummaryRead):
     package_sha256: str
     prev_version_id: UUID | None
     diff: list[TenderQuantityDiffRead]
+    sources: list[TenderCalcSourceRead]
 
 
 class TenderCalcViewRead(BaseModel):
@@ -748,6 +876,72 @@ class TenderViewLayerRead(BaseModel):
 
 class TenderViewLayersRead(BaseModel):
     layers: list[TenderViewLayerRead]
+
+
+class TenderSourceSheetRead(BaseModel):
+    """Лист проекта, с которого взяты данные действующих расчётов: строка списка листов."""
+
+    revision_id: UUID
+    page_index: int
+    title: str
+    kind: SourceKind
+    disciplines: list[CalcDiscipline]
+    # Подписи планов листа («К5 · 2 эт.»), без повторов, в порядке листа.
+    places: list[str]
+    calcs: int
+    rows: int
+    marks: int
+
+
+class TenderSourceSheetsRead(BaseModel):
+    sheets: list[TenderSourceSheetRead]
+
+
+class TenderSourceMarkRead(BaseModel):
+    area_pt: list[float]
+    text: str
+    codes: list[str]
+    ids: list[str]
+
+
+class TenderSourcePlaceRead(BaseModel):
+    view_key: str
+    floors: list[str]
+    label: str
+    area_pt: list[float]
+    max_mm: float
+
+
+class TenderSourceCalcRead(BaseModel):
+    """Расчёт, взявший данные с листа: строки объёмов, места на листе и сети в кадре листа."""
+
+    version_id: UUID
+    calc_id: UUID
+    discipline: CalcDiscipline
+    system: str
+    title: str
+    number: int
+    label: str
+    base_stale: bool
+    rows: list[TenderQuantityRowRead]
+    marks: list[TenderSourceMarkRead]
+    places: list[TenderSourcePlaceRead]
+    # Геометрия планов листа в кадре листа (см. `TenderSourceSheetDetailRead.mm_per_pt`).
+    polylines: list[CalcPolyline]
+    elements: list[CalcElement]
+
+
+class TenderSourceSheetDetailRead(BaseModel):
+    """Открытый лист-источник: что с него взято каждым действующим расчётом."""
+
+    revision_id: UUID
+    page_index: int
+    title: str
+    kind: SourceKind
+    # Кадр листа: начало - левый верхний угол страницы, X вправо, Y вверх (у точек листа Y < 0),
+    # `x_мм = X_pt · mm_per_pt`, `y_мм = -Y_pt · mm_per_pt`.
+    mm_per_pt: float
+    calcs: list[TenderSourceCalcRead]
 
 
 class TenderBuildingLayerRead(BaseModel):

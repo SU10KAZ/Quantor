@@ -34,6 +34,8 @@ export interface IBuildingCalcRow {
 export interface IBuildingCalc {
   /** Слой «Расчёты» доступен: флаг открыт и есть расчёты с геометрией на этажах здания. */
   readonly available: boolean;
+  /** Список расчётов получен: пустой список уже не загрузка. */
+  readonly loaded: boolean;
   readonly rows: readonly IBuildingCalcRow[];
   readonly onToggle: (calcId: string, selected: boolean) => void;
   /** Геометрия включённых расчётов по этажам для холста; пока ничего не загружено - пусто. */
@@ -46,6 +48,7 @@ interface IWanted {
 }
 
 const NO_FLOORS: readonly CadBuilding3dFloorRead[] = [];
+const NONE = (): boolean => false;
 
 /** Данные и сбои по ключу запроса (`geometryKey`). */
 interface ICombinedGeometry {
@@ -79,15 +82,18 @@ export const combineGeometry = (
 /**
  * Слой «Расчёты» в просмотрщике объекта: список расчётов проекта с геометрией на этажах здания,
  * переключатель и ленивая загрузка видов - только включённых расчётов и только этажей здания; одновременно
- * не больше 6 запросов (`GEOMETRY_CONCURRENCY`). По умолчанию все расчёты выключены.
+ * не больше 6 запросов (`GEOMETRY_CONCURRENCY`). По умолчанию все расчёты выключены; вкладка «ВИС» передаёт
+ * свой набор включённых (`initiallyOn`), и выбор человека важнее него.
  */
 export const useBuildingCalc = (
   projectId: string,
   floors: readonly CadBuilding3dFloorRead[] = NO_FLOORS,
+  initiallyOn: (layer: TenderBuildingLayerRead) => boolean = NONE,
 ): IBuildingCalc => {
   const enabled = useTenderExchangeEnabled();
   const layersQuery = useTenderBuildingLayers(projectId);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  /** Только то, что переключил человек: остальное - по `initiallyOn`. */
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
 
   const rows = useMemo(
     () =>
@@ -96,6 +102,16 @@ export const useBuildingCalc = (
         return count > 0 ? [{ layer, count }] : [];
       }),
     [layersQuery.data, floors],
+  );
+
+  const selected = useMemo<ReadonlySet<string>>(
+    () =>
+      new Set(
+        rows
+          .filter(({ layer }) => chosen.get(layer.calc_id) ?? initiallyOn(layer))
+          .map(({ layer }) => layer.calc_id),
+      ),
+    [rows, chosen, initiallyOn],
   );
 
   const wanted = useMemo<IWanted[]>(
@@ -170,14 +186,9 @@ export const useBuildingCalc = (
 
   return {
     available: enabled && rows.length > 0,
+    loaded: layersQuery.isSuccess,
     rows: state,
-    onToggle: (calcId, on) =>
-      setSelected((current) => {
-        const next = new Set(current);
-        if (on) next.add(calcId);
-        else next.delete(calcId);
-        return next;
-      }),
+    onToggle: (calcId, on) => setChosen((current) => new Map(current).set(calcId, on)),
     items,
   };
 };

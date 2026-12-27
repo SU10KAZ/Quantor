@@ -45,6 +45,8 @@ export interface IDocumentSectionsProps {
   readonly activityByDocument?: ReadonlyMap<string, IDocumentProcessActivity>;
   /** Сводка выполненных листов по id документа (вкладка «Для расчёта»). */
   readonly summaryByDocument?: ReadonlyMap<string, CadDocumentSummaryRead>;
+  /** Число листов-источников расчётов по id ревизии. */
+  readonly sourceSheets?: ReadonlyMap<string, number>;
 }
 
 const PROGRESS_TONES: Readonly<Record<ProgressTone, string>> = {
@@ -89,6 +91,7 @@ export const DocumentSections: FC<IDocumentSectionsProps> = ({
   togglingId = null,
   activityByDocument,
   summaryByDocument,
+  sourceSheets,
 }) => {
   const computedGroups = useMemo(() => groupDocuments(documents), [documents]);
   const groups = providedGroups ?? computedGroups;
@@ -217,6 +220,7 @@ export const DocumentSections: FC<IDocumentSectionsProps> = ({
                       toggling={togglingId === document.id}
                       activity={activityByDocument?.get(document.id) ?? null}
                       cadSummary={summaryByDocument?.get(document.id) ?? null}
+                      sourceSheets={sourceSheets}
                     />
                   );
                 })}

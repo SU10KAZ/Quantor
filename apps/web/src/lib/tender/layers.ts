@@ -12,6 +12,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 import { unwrap, useFeatures } from '@/lib/queries';
 
+import { itemsOnFloor } from './item-floors';
 import { createLimiter } from './limiter';
 
 /**
@@ -56,6 +57,12 @@ export interface ITenderViewInput {
   readonly view: number;
 }
 
+/** Лист показывает свой первый этаж: линии только других этажей типового листа на нём не рисуются. */
+const onSheetFloor = (data: TenderViewLayersRead): TenderViewLayersRead => ({
+  ...data,
+  layers: data.layers.map((layer) => itemsOnFloor(layer, layer.floors[0] ?? null)),
+});
+
 /** Действующие версии расчётов, у которых есть геометрия на виде, - вместе с геометрией. */
 export const useTenderViewLayers = (
   input: ITenderViewInput | null,
@@ -67,6 +74,7 @@ export const useTenderViewLayers = (
       : ['tender', 'view-layers', 'none'],
     enabled: enabled && input !== null,
     staleTime: STALE_MS,
+    select: onSheetFloor,
     queryFn: async () => {
       if (input === null) throw new Error('Вид не задан');
       return unwrap(

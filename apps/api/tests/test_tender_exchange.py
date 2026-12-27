@@ -19,9 +19,11 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.contracts.tender_exchange import CalcViewFile
 from app.core.config import Settings
 from app.core.workspace import DEV_WORKSPACE_ID
 from app.domain import AuditAction, DocumentKind, GeometryStatus, JobStatus, JobType, Role
@@ -226,6 +228,7 @@ def build_package(
     manifest_patch: dict[str, Any] | None = None,
     extra_members: dict[str, bytes] | None = None,
     corrupt_sha: str | None = None,
+    sources: list[dict[str, Any]] | None = None,
 ) -> bytes:
     """ZIP пакета расчёта; `corrupt_sha` - файл, чей sha256 в `files` намеренно неверен."""
     members: dict[str, Any] = {
@@ -239,6 +242,11 @@ def build_package(
         members["questions.json"] = {
             "schema": "quantor.tender_calc.questions.v1",
             "rows": questions,
+        }
+    if sources is not None:
+        members["sources.json"] = {
+            "schema": "quantor.tender_calc.sources.v1",
+            "sheets": sources,
         }
     raw = {name: json.dumps(data, ensure_ascii=False).encode() for name, data in members.items()}
     files = {name: _sha(data) for name, data in raw.items()}
@@ -726,6 +734,18 @@ async def test_withdraw_hides_the_version_and_requires_coordinator(
         )
     ).all()
     assert len(events) == 1
+
+
+def test_items_may_be_limited_to_floors_of_a_typical_sheet() -> None:
+    """Линия или прибор для части этажей типового листа: «2», «4»; пустой перечень - отказ."""
+    body = _view_file()
+    body["polylines"][0]["floors"] = ["4", "6"]
+    parsed = CalcViewFile.model_validate(body)
+    assert parsed.polylines[0].floors == ["4", "6"] and parsed.elements[0].floors is None
+    for bad in ([], ["4 этаж"], "4"):
+        body["polylines"][0]["floors"] = bad
+        with pytest.raises(ValidationError):
+            CalcViewFile.model_validate(body)
 
 
 async def test_layers_geometry_and_package_download(
@@ -1340,6 +1360,43 @@ async def test_base_release_builds_a_checked_package(
         )
     ).all()
     assert len(events) == 2
+
+
+async def test_typical_sheet_enters_the_base_once(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Копии типового листа по этажам нужны только 3D: вид в базе один, ключ не повторяется."""
+    from app.services import cad_building3d_assembly as assembly
+
+    settings = _flags(walls_settings(walls_tools_dir, tmp_path), "tender.exchange=true")
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id, _job_id = await _sheet_with_zone(
+            api, db_session, fake_storage, settings
+        )
+        real = assembly.build_building3d
+
+        async def with_copies(*args: Any, **kwargs: Any) -> Any:
+            body = await real(*args, **kwargs)
+            (floor,) = body.floors
+            copies = [
+                floor.model_copy(
+                    update={"typical_of": floor.label, "base_z_mm": floor.base_z_mm + 3000 * n}
+                )
+                for n in (1, 2)
+            ]
+            return body.model_copy(update={"floors": [floor, *copies]})
+
+        monkeypatch.setattr(assembly, "build_building3d", with_copies)
+        listed = (await api.get(_url(project_id, "base/candidates"))).json()["candidates"]
+        assert [c["view_key"] for c in listed] == [f"{revision_id}:0:1"]
+        released = await api.post(_url(project_id, "base/releases"), json={})
+        assert released.status_code == 201, released.text
+        assert [v["key"] for v in released.json()["views"]] == [f"{revision_id}:0:1"]
 
 
 async def test_base_release_refuses_unknown_view_and_empty_project(

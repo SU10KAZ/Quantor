@@ -10116,11 +10116,19 @@ export type CadStyleProfileBody = {
      * Door Stitch Segments
      */
     door_stitch_segments: boolean;
+    /**
+     * Isolated Fill Gap Pt
+     */
+    isolated_fill_gap_pt?: number | null;
     masonry_acceptance: CadStyleMasonryAcceptance;
     /**
      * Masonry Hatch Gray
      */
     masonry_hatch_gray: Array<number>;
+    /**
+     * Masonry Hatch Signatures
+     */
+    masonry_hatch_signatures?: Array<CadStyleHatchSignature> | null;
     /**
      * Monolith Fill Gray
      */
@@ -10133,6 +10141,7 @@ export type CadStyleProfileBody = {
      * Shaft Labels
      */
     shaft_labels: Array<string>;
+    stipple_partitions?: CadStyleStipplePartitions | null;
 };
 
 /**
@@ -10228,6 +10237,34 @@ export type CadStyleSamplesSource = {
      * Samples
      */
     samples: Array<CadStyleSample>;
+};
+
+/**
+ * CadStyleStipplePartitions
+ *
+ * Перегородки с крапом (ПГП) и тонким чёрным контуром; перо крапа - в штриховке кладки.
+ */
+export type CadStyleStipplePartitions = {
+    /**
+     * Max Effective Width Mm
+     */
+    max_effective_width_mm: number;
+    /**
+     * Min Boundary Fraction
+     */
+    min_boundary_fraction: number;
+    /**
+     * Min Effective Width Mm
+     */
+    min_effective_width_mm: number;
+    /**
+     * Min Face Width Pt
+     */
+    min_face_width_pt: number;
+    /**
+     * Min Strokes
+     */
+    min_strokes: number;
 };
 
 /**
@@ -11982,6 +12019,10 @@ export type CalcElement = {
      * Dn Mm
      */
     dn_mm?: number | null;
+    /**
+     * Floors
+     */
+    floors?: Array<string> | null;
     /**
      * H Mm
      */
@@ -13953,6 +13994,10 @@ export type CalcPolyline = {
      * Dn Mm
      */
     dn_mm?: number | null;
+    /**
+     * Floors
+     */
+    floors?: Array<string> | null;
     /**
      * H Mm
      */
@@ -24559,6 +24604,42 @@ export type TenderCalcRead = {
 };
 
 /**
+ * TenderCalcSourceRead
+ *
+ * Лист-источник версии расчёта: адрес листа и сколько строк с него взято.
+ */
+export type TenderCalcSourceRead = {
+    /**
+     * Document Title
+     */
+    document_title: string;
+    /**
+     * Kind
+     */
+    kind: 'plan' | 'scheme' | 'text';
+    /**
+     * Marks
+     */
+    marks: number;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Rows
+     */
+    rows: number;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
  * TenderCalcVersionRead
  */
 export type TenderCalcVersionRead = {
@@ -24638,6 +24719,10 @@ export type TenderCalcVersionRead = {
      * Questions
      */
     questions: Array<TenderQuestionRead>;
+    /**
+     * Sources
+     */
+    sources: Array<TenderCalcSourceRead>;
     /**
      * Status
      */
@@ -25232,6 +25317,200 @@ export type TenderRebindRequest = {
      * Tender Id
      */
     tender_id: string;
+};
+
+/**
+ * TenderSourceCalcRead
+ *
+ * Расчёт, взявший данные с листа: строки объёмов, места на листе и сети в кадре листа.
+ */
+export type TenderSourceCalcRead = {
+    /**
+     * Base Stale
+     */
+    base_stale: boolean;
+    /**
+     * Calc Id
+     */
+    calc_id: string;
+    /**
+     * Discipline
+     */
+    discipline: 'mech' | 'eom' | 'ss';
+    /**
+     * Elements
+     */
+    elements: Array<CalcElement>;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Marks
+     */
+    marks: Array<TenderSourceMarkRead>;
+    /**
+     * Number
+     */
+    number: number;
+    /**
+     * Places
+     */
+    places: Array<TenderSourcePlaceRead>;
+    /**
+     * Polylines
+     */
+    polylines: Array<CalcPolyline>;
+    /**
+     * Rows
+     */
+    rows: Array<TenderQuantityRowRead>;
+    /**
+     * System
+     */
+    system: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Version Id
+     */
+    version_id: string;
+};
+
+/**
+ * TenderSourceMarkRead
+ */
+export type TenderSourceMarkRead = {
+    /**
+     * Area Pt
+     */
+    area_pt: Array<number>;
+    /**
+     * Codes
+     */
+    codes: Array<string>;
+    /**
+     * Ids
+     */
+    ids: Array<string>;
+    /**
+     * Text
+     */
+    text: string;
+};
+
+/**
+ * TenderSourcePlaceRead
+ */
+export type TenderSourcePlaceRead = {
+    /**
+     * Area Pt
+     */
+    area_pt: Array<number>;
+    /**
+     * Floors
+     */
+    floors: Array<string>;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Max Mm
+     */
+    max_mm: number;
+    /**
+     * View Key
+     */
+    view_key: string;
+};
+
+/**
+ * TenderSourceSheetDetailRead
+ *
+ * Открытый лист-источник: что с него взято каждым действующим расчётом.
+ */
+export type TenderSourceSheetDetailRead = {
+    /**
+     * Calcs
+     */
+    calcs: Array<TenderSourceCalcRead>;
+    /**
+     * Kind
+     */
+    kind: 'plan' | 'scheme' | 'text';
+    /**
+     * Mm Per Pt
+     */
+    mm_per_pt: number;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * TenderSourceSheetRead
+ *
+ * Лист проекта, с которого взяты данные действующих расчётов: строка списка листов.
+ */
+export type TenderSourceSheetRead = {
+    /**
+     * Calcs
+     */
+    calcs: number;
+    /**
+     * Disciplines
+     */
+    disciplines: Array<'mech' | 'eom' | 'ss'>;
+    /**
+     * Kind
+     */
+    kind: 'plan' | 'scheme' | 'text';
+    /**
+     * Marks
+     */
+    marks: number;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Places
+     */
+    places: Array<string>;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Rows
+     */
+    rows: number;
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * TenderSourceSheetsRead
+ */
+export type TenderSourceSheetsRead = {
+    /**
+     * Sheets
+     */
+    sheets: Array<TenderSourceSheetRead>;
 };
 
 /**
@@ -36658,6 +36937,80 @@ export type ListTenderCalcVersionsResponses = {
 };
 
 export type ListTenderCalcVersionsResponse = ListTenderCalcVersionsResponses[keyof ListTenderCalcVersionsResponses];
+
+export type ReadTenderSourceSheetData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query: {
+        /**
+         * Revision Id
+         */
+        revision_id: string;
+        /**
+         * Page Index
+         */
+        page_index: number;
+    };
+    url: '/api/v1/projects/{project_id}/tender/source-sheet';
+};
+
+export type ReadTenderSourceSheetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadTenderSourceSheetError = ReadTenderSourceSheetErrors[keyof ReadTenderSourceSheetErrors];
+
+export type ReadTenderSourceSheetResponses = {
+    /**
+     * Successful Response
+     */
+    200: TenderSourceSheetDetailRead;
+};
+
+export type ReadTenderSourceSheetResponse = ReadTenderSourceSheetResponses[keyof ReadTenderSourceSheetResponses];
+
+export type ReadTenderSourceSheetsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/tender/source-sheets';
+};
+
+export type ReadTenderSourceSheetsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadTenderSourceSheetsError = ReadTenderSourceSheetsErrors[keyof ReadTenderSourceSheetsErrors];
+
+export type ReadTenderSourceSheetsResponses = {
+    /**
+     * Successful Response
+     */
+    200: TenderSourceSheetsRead;
+};
+
+export type ReadTenderSourceSheetsResponse = ReadTenderSourceSheetsResponses[keyof ReadTenderSourceSheetsResponses];
 
 export type ReadTenderViewLayersData = {
     body?: never;

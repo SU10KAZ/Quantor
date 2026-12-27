@@ -1,6 +1,7 @@
 'use client';
 
 import type { TenderCalcRead, TenderCalcVersionRead } from '@quantor/api-client';
+import Link from 'next/link';
 import { useState, type FC, type ReactNode } from 'react';
 
 import { Button, ErrorState, SkeletonRows, StatusBadge, buttonClassName } from '@/components/ui';
@@ -87,6 +88,28 @@ const Header: FC<{
   );
 };
 
+const SourceSheets: FC<{
+  readonly projectId: string;
+  readonly sources: TenderCalcVersionRead['sources'];
+}> = ({ projectId, sources }) => (
+  <ul className="m-0 flex list-none flex-col p-0">
+    {sources.map((source) => (
+      <li key={`${source.revision_id}:${source.page_index}`}>
+        <Link
+          href={`/projects/${projectId}/workspace?${new URLSearchParams({
+            revision: source.revision_id,
+            page: String(source.page_index + 1),
+          }).toString()}`}
+          className="flex min-h-[44px] items-center text-sm text-accent [overflow-wrap:anywhere] hover:underline md:min-h-[32px]"
+        >
+          {source.document_title} · лист {source.page_index + 1} — {source.title} · строк:{' '}
+          {source.rows}
+        </Link>
+      </li>
+    ))}
+  </ul>
+);
+
 export const CalcVersionDetail: FC<IDetailProps> = ({ projectId, calc, versionId, onBack }) => {
   const query = useTenderCalcVersion(projectId, versionId);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -119,6 +142,11 @@ export const CalcVersionDetail: FC<IDetailProps> = ({ projectId, calc, versionId
           <Section title="Виды">
             <VersionViews projectId={projectId} calcId={calc.id} views={query.data.views} />
           </Section>
+          {query.data.sources.length > 0 && (
+            <Section title="Листы-источники">
+              <SourceSheets projectId={projectId} sources={query.data.sources} />
+            </Section>
+          )}
           <VersionNotes version={query.data} />
           <Section title="Привязка к осям">
             <VersionFit fit={query.data.fit} />

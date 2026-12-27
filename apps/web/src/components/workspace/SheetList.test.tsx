@@ -201,4 +201,33 @@ describe('SheetList', () => {
     // Только лист без маски (hasMasks: false) остаётся с нейтральным «Распознан».
     expect(screen.getAllByText('Распознан')).toHaveLength(1);
   });
+
+  it('лист-источник: этаж CAD, затем подпись источника, затем штамп; ярлыки и счётчик', () => {
+    render(
+      <SheetList
+        pages={[
+          page({
+            id: 'a',
+            index: 0,
+            title: 'Штамп',
+            source: { caption: 'Секция 1', badges: ['ЭОМ', 'СС'] },
+          }),
+          page({
+            id: 'b',
+            index: 1,
+            floorTitle: { corps: '9', section: '3', floors: ['14'] },
+            source: { caption: 'Паркинг', badges: ['ЭОМ'] },
+          }),
+          page({ id: 'c', index: 2 }),
+        ]}
+        activeIndex={0}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('В расчётах листов: 2 из 3')).toBeInTheDocument();
+    expect(screen.getByTitle('Секция 1')).toHaveTextContent(/^Лист 1 · Секция 1$/);
+    expect(screen.getByTitle('Корпус 9, секция 3, 14 этаж')).not.toHaveTextContent('Паркинг');
+    expect(screen.getAllByText('ЭОМ')).toHaveLength(2);
+    expect(screen.getByText('СС')).toBeInTheDocument();
+  });
 });

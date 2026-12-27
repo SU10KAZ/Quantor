@@ -27,6 +27,8 @@ export interface IWorkspacePipelineBadgeProps {
   readonly monolith?: CadMonolithSheetRead | null;
   /** Роль может запускать обработку листа. */
   readonly canEdit?: boolean;
+  /** Открытый лист - источник расчётов TENDER. */
+  readonly sources?: { readonly calcs: number } | null;
 }
 
 export const NOT_PROCESSED_LABEL = 'Лист не обрабатывался';
@@ -181,6 +183,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   onOpenPanel,
   monolith = null,
   canEdit = true,
+  sources = null,
 }) => {
   const scaleTool = useWorkspaceStore((state) => state.tool === 'scale');
   const compact = useCompact();
@@ -206,8 +209,14 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   if (!cadOn || pipeline.isPending || pipeline.isError) return null;
   const hasCadConvert = pipeline.sheet !== null && pipeline.sheet.convert !== null;
   const monolithBadge = !hasCadConvert ? monolithBadgeOf(monolith) : null;
-  const tone = monolithBadge?.tone ?? pipeline.summary?.tone ?? 'neutral';
-  const label = monolithBadge?.label ?? pipeline.summary?.label ?? NOT_PROCESSED_LABEL;
+  // Лист без CAD и масок, но взятый в расчёты: это важнее, чем «не обрабатывался».
+  const taken =
+    !hasCadConvert && monolithBadge === null && sources !== null && sources.calcs > 0
+      ? { label: `Взято в расчёты: ${sources.calcs}`, tone: 'success' as const }
+      : null;
+  const tone = monolithBadge?.tone ?? taken?.tone ?? pipeline.summary?.tone ?? 'neutral';
+  const label =
+    monolithBadge?.label ?? taken?.label ?? pipeline.summary?.label ?? NOT_PROCESSED_LABEL;
   return (
     <>
       <button

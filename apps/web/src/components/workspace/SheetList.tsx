@@ -20,6 +20,8 @@ export interface ISheetListPage {
   cad: boolean;
   /** Все виды листа с DXF одобрены человеком, открытых замечаний нет. */
   approved?: boolean;
+  /** Что взято с листа в расчёты TENDER; `null` или нет — лист не источник. */
+  source?: { readonly caption: string; readonly badges: readonly string[] } | null;
   /** Разметка маски монолита КР листа; `null` или нет — масок нет. */
   monolith?: { readonly status: string; readonly hasMasks: boolean } | null;
 }
@@ -61,7 +63,7 @@ interface ISheetListProps {
  * Показываются только видимые строки: у документа их 77, и держать в разметке все
  * вместе с миниатюрами значило бы рисовать весь документ ради панели шириной 264 px.
  * Ярлыки справа независимы: «Распознан» — есть регионы, «CAD» — есть готовый DXF.
- * Нет признака — нет ярлыка. «Одобрен» заменяет «CAD»: виды листа проверил человек. Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
+ * «ЭОМ», «СС», «ВИС» — с листа взяты данные расчётов этих разделов. Нет признака — нет ярлыка. «Одобрен» заменяет «CAD»: виды листа проверил человек. Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
  */
 export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect }) => {
   const container = useRef<HTMLDivElement>(null);
@@ -75,6 +77,7 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
   }
 
   const toReview = pages.filter(needsReview);
+  const sources = pages.filter((page) => page.source != null);
 
   return (
     <div ref={container} className="flex flex-col py-[var(--s-2)]">
@@ -83,12 +86,18 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
           Одобрено листов: {toReview.filter(isReviewed).length} из {toReview.length}
         </p>
       )}
+      {sources.length > 0 && (
+        <p className="tabular px-[var(--s-4)] py-[var(--s-2)] text-xs text-muted">
+          В расчётах листов: {sources.length} из {pages.length}
+        </p>
+      )}
       {pages.map((page) => {
         const recognized = page.regionCount > 0;
         const monolithBadge = monolithBadgeOf(page.monolith);
         const floorTitle = formatFloorTitle(page.floorTitle, '');
-        // Этаж из CAD точнее названия из штампа: штамп показывается, только если этажа нет.
-        const caption = floorTitle !== '' ? floorTitle : (page.title ?? '');
+        const sourceBadges = page.source?.badges ?? [];
+        // Этаж из CAD точнее всего, за ним - подпись источника; штамп - если нет ни того, ни другого.
+        const caption = floorTitle !== '' ? floorTitle : (page.source?.caption ?? page.title ?? '');
         return (
           <button
             key={page.id}
@@ -122,7 +131,12 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
             {/* Номер листа первым, этаж — следом: нумерация в списке не прерывается. */}
             <span
               className="min-w-0 flex-1 truncate"
-              title={formatFloorTitleFull(page.floorTitle) ?? page.title ?? undefined}
+              title={
+                formatFloorTitleFull(page.floorTitle) ??
+                page.source?.caption ??
+                page.title ??
+                undefined
+              }
             >
               Лист {page.index + 1}
               {caption !== '' && <span className="text-text"> · {caption}</span>}
@@ -130,7 +144,7 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
             {recognized && (
               <span className="tabular flex-none text-micro text-muted">{page.regionCount}</span>
             )}
-            {(recognized || page.cad || monolithBadge !== null) && (
+            {(recognized || page.cad || monolithBadge !== null || sourceBadges.length > 0) && (
               <span className="flex flex-none flex-wrap items-center justify-end gap-[var(--s-2)]">
                 {monolithBadge !== null && (
                   <StatusBadge tone={monolithBadge.tone} dot={false}>
@@ -147,6 +161,11 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
                     {page.approved ? 'Одобрен' : 'CAD'}
                   </StatusBadge>
                 )}
+                {sourceBadges.map((badge) => (
+                  <StatusBadge key={badge} tone="accent" dot={false}>
+                    {badge}
+                  </StatusBadge>
+                ))}
               </span>
             )}
           </button>

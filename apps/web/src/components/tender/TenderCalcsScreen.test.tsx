@@ -96,6 +96,7 @@ const version: TenderCalcVersionRead = {
   discipline: 'mech',
   system: 'heating',
   title: 'Отопление жилой части',
+  sources: [],
   package_sha256: 'abcdef0123456789',
   prev_version_id: 'v-1',
   producer: { skill: 'raschet-otopleniya' },
@@ -360,6 +361,25 @@ describe('раздел «Расчёты»', () => {
         expect.objectContaining({ path: { project_id: 'p-1', version_id: 'v-2' } }),
       ),
     );
+  });
+
+  it('версия: листы-источники со ссылкой в рабочую область', async () => {
+    const source = {
+      revision_id: 'rev',
+      page_index: 4,
+      document_title: 'ИОС1',
+      title: 'План этажа',
+      kind: 'plan' as const,
+      rows: 3,
+      marks: 1,
+    };
+    vi.mocked(client.readTenderCalcVersion).mockImplementation(() =>
+      ok({ ...version, sources: [source] }),
+    );
+    mountWith(<CalcsTab projectId="p-1" calcId="calc-1" versionId="v-2" onNavigate={vi.fn()} />);
+    expect(
+      await screen.findByRole('link', { name: 'ИОС1 · лист 5 — План этажа · строк: 3' }),
+    ).toHaveAttribute('href', '/projects/p-1/workspace?revision=rev&page=5');
   });
 
   it('открыть на листе: переход с параметром tender', async () => {

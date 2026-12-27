@@ -45,6 +45,7 @@ import {
   useUpdateDocumentCalc,
 } from '@/lib/queries';
 import { useHasPermission } from '@/lib/session';
+import { sourceSheetsByRevision, useTenderSourceSheets } from '@/lib/tender/sources';
 
 /**
  * Карточка проекта.
@@ -115,6 +116,12 @@ const ProjectPage = ({ params }: IPageProps) => {
     [cadQueue.data?.items],
   );
   const summaryByDocument = useMemo(() => cadSummaryByDocument(cadSummary.data), [cadSummary.data]);
+  // Листы-источники расчётов - одним запросом на проект.
+  const sourceList = useTenderSourceSheets(projectId, null);
+  const sourceSheets = useMemo(
+    () => sourceSheetsByRevision(sourceList.data?.sheets ?? []),
+    [sourceList.data],
+  );
 
   // Выбранный документ живёт в адресе (`?doc=`); без него или с чужим id - документ из
   // текущей вкладки («Для расчёта» / «Прочие»), а за неимением - любой в проекте.
@@ -319,6 +326,7 @@ const ProjectPage = ({ params }: IPageProps) => {
                   togglingId={togglingId}
                   activityByDocument={activityByDocument}
                   summaryByDocument={scope === 'calc' ? summaryByDocument : undefined}
+                  sourceSheets={sourceSheets}
                 />
               )}
             </div>

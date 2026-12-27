@@ -4,9 +4,11 @@
 портала» формата) выполняются все сразу и собираются в список нарушений с путём файла:
 
 1. ZIP безопасен: пути внутри корня, без ссылок, распакованный объём и сжатие в пределах
-   (защита `services/legacy/archive.py`), только JSON по раскладке пакета;
+   (защита `services/legacy/archive.py`), только JSON по раскладке пакета
+   (`sources.json` необязателен);
 2. схемы всех файлов (`contracts/tender_exchange.py`, `extra="forbid"`), sha256 из `files`;
-3. проект и выпуск базы (не отозван), виды пакета есть в выпуске;
+3. проект и выпуск базы (не отозван), виды пакета есть в выпуске; листы-источники (ADR-0071) —
+   листы документов этого проекта, их виды есть в пакете, коды — в `quantities.json`;
 4. запрет цен: ключи и значения про стоимость во всех файлах;
 5. привязка к осям `fit`: больше 500 мм - отказ, больше 100 мм - предупреждение.
 
@@ -44,9 +46,12 @@ from app.contracts.tender_exchange import (
     MAX_CALC_PACKAGE_BYTES,
     MAX_CALC_PACKAGE_FILES,
     MAX_CALC_UNPACKED_BYTES,
+    MAX_SOURCE_SHEET_OBJECTS,
     CalcManifest,
     CalcQuantitiesFile,
     CalcQuestionsFile,
+    CalcSourcesFile,
+    CalcSourceSheet,
     CalcViewFile,
     TenderViolationRead,
     TenderWarningRead,
@@ -54,7 +59,15 @@ from app.contracts.tender_exchange import (
 )
 from app.core.logging import get_logger
 from app.errors import MESSAGES, STATUS_CODES, DomainError, ErrorCode, http_error
-from app.models import Project, TenderBaseRelease, TenderCalc, TenderCalcVersion
+from app.models import (
+    Document,
+    DocumentRevision,
+    Project,
+    Sheet,
+    TenderBaseRelease,
+    TenderCalc,
+    TenderCalcVersion,
+)
 from app.services import tender_base
 from app.services.legacy import archive as archive_guard
 from app.storage.base import ObjectStorage, StorageUnavailableError
@@ -64,6 +77,7 @@ log = get_logger(__name__)
 MANIFEST_NAME: Final = "manifest.json"
 QUANTITIES_NAME: Final = "quantities.json"
 QUESTIONS_NAME: Final = "questions.json"
+SOURCES_NAME: Final = "sources.json"
 _VIEW_NAME: Final = re.compile(r"^views/[^/]+\.json$")
 MAX_VIOLATIONS: Final = 100
 MAX_ERRORS_PER_FILE: Final = 10
@@ -196,6 +210,7 @@ class ParsedPackage:
     manifest: CalcManifest | None = None
     quantities: CalcQuantitiesFile | None = None
     questions: CalcQuestionsFile | None = None
+    sources: CalcSourcesFile | None = None
     # Имя файла в пакете -> проверенный вид.
     views: dict[str, CalcViewFile] = field(default_factory=dict)
     violations: list[Violation] = field(default_factory=list)
@@ -275,13 +290,14 @@ def parse_package(stream: IO[bytes]) -> ParsedPackage:
                 MANIFEST_NAME,
                 QUANTITIES_NAME,
                 QUESTIONS_NAME,
+                SOURCES_NAME,
             ) and not _VIEW_NAME.match(name):
                 violations.append(
                     Violation(
                         name,
                         ErrorCode.TENDER_PACKAGE_INVALID,
                         "Файл не предусмотрен пакетом: допустимы manifest.json, quantities.json, "
-                        "questions.json и views/*.json",
+                        "questions.json, sources.json и views/*.json",
                     )
                 )
                 continue
@@ -296,6 +312,8 @@ def parse_package(stream: IO[bytes]) -> ParsedPackage:
                 parsed.quantities = _validate(name, raw, CalcQuantitiesFile, violations)
             elif name == QUESTIONS_NAME:
                 parsed.questions = _validate(name, raw, CalcQuestionsFile, violations)
+            elif name == SOURCES_NAME:
+                parsed.sources = _validate(name, raw, CalcSourcesFile, violations)
             else:
                 view = _validate(name, raw, CalcViewFile, violations)
                 if view is not None:
@@ -451,6 +469,10 @@ async def _cross_checks(
                 )
             )
         seen.add(key)
+    violations.extend(_source_code_violations(parsed))
+    violations.extend(_source_place_violations(parsed))
+    warnings.extend(_source_fit_warnings(parsed))
+    violations.extend(await _source_sheet_violations(session, project=project, parsed=parsed))
     if release is None:
         return None, violations, warnings
 
@@ -467,6 +489,15 @@ async def _cross_checks(
             referenced += [
                 (f"{QUANTITIES_NAME}: rows[{row_index}].view_keys", key) for key in row.view_keys
             ]
+    package_views = {view.view_key.lower() for view in parsed.views.values()}
+    places: list[tuple[str, str]] = []
+    if parsed.sources is not None:
+        for sheet_index, sheet in enumerate(parsed.sources.sheets):
+            places += [
+                (f"{SOURCES_NAME}: sheets[{sheet_index}].places[{index}].view_key", place.view_key)
+                for index, place in enumerate(sheet.places)
+            ]
+    referenced += places
     reported: set[tuple[str, str]] = set()
     for path, key in referenced:
         if key.lower() not in in_release and (path, key) not in reported:
@@ -477,6 +508,11 @@ async def _cross_checks(
                     ErrorCode.TENDER_VIEW_UNKNOWN,
                     f"Вида {key} нет в выпуске базы №{release.number}",
                 )
+            )
+    for path, key in places:
+        if key.lower() in in_release and key.lower() not in package_views:
+            violations.append(
+                Violation(path, ErrorCode.TENDER_VIEW_UNKNOWN, f"Вида {key} нет среди видов пакета")
             )
     if violations:
         return release, violations, warnings
@@ -510,6 +546,127 @@ async def _cross_checks(
             warnings.append(warning)
     warnings.extend(_assumption_warnings(parsed))
     return release, violations, warnings
+
+
+def _source_code_violations(parsed: ParsedPackage) -> list[Violation]:
+    """Коды листов и отметок `sources.json` есть в `quantities.json`."""
+    if parsed.sources is None or parsed.quantities is None:
+        return []
+    known = {row.code for row in parsed.quantities.rows}
+    result: list[Violation] = []
+    for sheet_index, sheet in enumerate(parsed.sources.sheets):
+        referenced = [(f"sheets[{sheet_index}].codes", sheet.codes)]
+        referenced += [
+            (f"sheets[{sheet_index}].marks[{index}].codes", mark.codes)
+            for index, mark in enumerate(sheet.marks)
+        ]
+        for where, codes in referenced:
+            for code in codes:
+                if code in known:
+                    continue
+                result.append(
+                    Violation(
+                        f"{SOURCES_NAME}: {where}",
+                        ErrorCode.TENDER_PACKAGE_INVALID,
+                        f"Кода {code} нет в {QUANTITIES_NAME}",
+                    )
+                )
+                if len(result) == MAX_ERRORS_PER_FILE:
+                    return result
+    return result
+
+
+def _source_place_violations(parsed: ParsedPackage) -> list[Violation]:
+    """Планы листов: точность привязки, этажи вида и общий объём объектов на листе."""
+    if parsed.sources is None:
+        return []
+    views = {view.view_key.lower(): view for view in parsed.views.values()}
+    result: list[Violation] = []
+    for sheet_index, sheet in enumerate(parsed.sources.sheets):
+        where = f"{SOURCES_NAME}: sheets[{sheet_index}]"
+        objects = 0
+        for index, place in enumerate(sheet.places):
+            if place.max_mm > FIT_REFUSAL_MM:
+                result.append(
+                    Violation(
+                        f"{where}.places[{index}].max_mm",
+                        ErrorCode.TENDER_FIT_TOO_LARGE,
+                        f"Привязка плана хуже {FIT_REFUSAL_MM:.0f} мм: {place.max_mm:g} мм",
+                    )
+                )
+            view = views.get(place.view_key.lower())
+            if view is None:
+                continue
+            objects += len(view.polylines) + len(view.elements)
+            foreign = sorted(set(place.floors) - set(view.floors)) if view.floors else []
+            if foreign:
+                result.append(
+                    Violation(
+                        f"{where}.places[{index}].floors",
+                        ErrorCode.TENDER_PACKAGE_INVALID,
+                        f"Этажей {', '.join(foreign[:10])} нет среди этажей вида",
+                    )
+                )
+        if objects > MAX_SOURCE_SHEET_OBJECTS:
+            result.append(
+                Violation(
+                    f"{where}.places",
+                    ErrorCode.TENDER_PACKAGE_INVALID,
+                    f"Объектов на листе {objects}: больше {MAX_SOURCE_SHEET_OBJECTS}",
+                )
+            )
+    return result[:MAX_VIOLATIONS]
+
+
+def _source_fit_warnings(parsed: ParsedPackage) -> list[TenderWarningRead]:
+    """Одно предупреждение на лист: худшая привязка его планов."""
+    if parsed.sources is None:
+        return []
+    result: list[TenderWarningRead] = []
+    for sheet in parsed.sources.sheets:
+        worst = max(sheet.places, key=lambda place: place.max_mm, default=None)
+        if worst is not None and worst.max_mm > FIT_WARNING_MM:
+            result.append(
+                TenderWarningRead(
+                    code="source_fit_over_100",
+                    message=(
+                        f"Лист «{sheet.title}»: привязка плана хуже {FIT_WARNING_MM:.0f} мм: "
+                        f"{worst.max_mm:g} мм"
+                    ),
+                    view_key=worst.view_key,
+                )
+            )
+    return result
+
+
+async def _source_sheet_violations(
+    session: AsyncSession, *, project: Project, parsed: ParsedPackage
+) -> list[Violation]:
+    """Каждый лист-источник - существующий лист документа этого проекта.
+
+    Чужой проект не раскрывается: ответ тот же, что и для несуществующего листа.
+    """
+    if parsed.sources is None or not parsed.sources.sheets:
+        return []
+    rows = await session.execute(
+        select(Sheet.revision_id, Sheet.page_index)
+        .join(DocumentRevision, Sheet.revision_id == DocumentRevision.id)
+        .join(Document, DocumentRevision.document_id == Document.id)
+        .where(
+            Document.project_id == project.id,
+            Sheet.revision_id.in_({sheet.revision_id for sheet in parsed.sources.sheets}),
+        )
+    )
+    known = set(rows.tuples().all())
+    return [
+        Violation(
+            f"{SOURCES_NAME}: sheets[{index}]",
+            ErrorCode.TENDER_PACKAGE_INVALID,
+            "Листа нет среди документов проекта",
+        )
+        for index, sheet in enumerate(parsed.sources.sheets)
+        if (sheet.revision_id, sheet.page_index) not in known
+    ]
 
 
 def _out_of_bbox_warning(name: str, view: CalcViewFile, bbox: Any) -> TenderWarningRead | None:
@@ -570,6 +727,31 @@ def _version_view_key(
     project_id: uuid.UUID, version_id: uuid.UUID, revision_id: uuid.UUID, page: int, view: int
 ) -> str:
     return f"projects/{project_id}/tender/calcs/{version_id}/views/{revision_id}_{page}_{view}.json"
+
+
+def _version_sheet_key(project_id: uuid.UUID, version_id: uuid.UUID, sheet: CalcSourceSheet) -> str:
+    return (
+        f"projects/{project_id}/tender/calcs/{version_id}/sources/"
+        f"{sheet.revision_id}_{sheet.page_index}.json"
+    )
+
+
+def _sheet_meta(sheet: CalcSourceSheet, object_key: str) -> dict[str, Any]:
+    """Свод листа для столбца `sources`: списки строк и отметок читаются из файла листа."""
+    codes = set(sheet.codes).union(*(mark.codes for mark in sheet.marks))
+    return {
+        "revision_id": str(sheet.revision_id),
+        "page_index": sheet.page_index,
+        "title": sheet.title,
+        "kind": sheet.kind,
+        "codes": len(codes),
+        "marks": len(sheet.marks),
+        "places": [
+            {"label": place.label, "view_key": place.view_key, "floors": list(place.floors)}
+            for place in sheet.places
+        ],
+        "object_key": object_key,
+    }
 
 
 async def find_existing(
@@ -720,6 +902,13 @@ async def import_package(
                         "elements": len(view.elements),
                     }
                 )
+            sources_meta: list[dict[str, Any]] = []
+            for sheet in parsed.sources.sheets if parsed.sources is not None else []:
+                object_key = _version_sheet_key(project.id, version_id, sheet)
+                payload = sheet.model_dump_json().encode("utf-8")
+                await storage.put_bytes(object_key, payload, content_type="application/json")
+                stored_keys.append(object_key)
+                sources_meta.append(_sheet_meta(sheet, object_key))
         except StorageUnavailableError as error:
             raise http_error(ErrorCode.STORAGE_UNAVAILABLE) from error
 
@@ -743,6 +932,7 @@ async def import_package(
             package_key=package_key,
             package_sha256=package.sha256,
             views=views_meta,
+            sources=sources_meta,
             quantities=[row.model_dump(mode="json") for row in parsed.quantities.rows],
             questions=(
                 [row.model_dump(mode="json") for row in parsed.questions.rows]

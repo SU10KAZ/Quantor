@@ -20,6 +20,7 @@ import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { volumeAssembly } from '@/lib/cad/volume-assembly';
 import { useFeatures, useMeta, useProject } from '@/lib/queries';
+import { useTenderExchangeEnabled } from '@/lib/tender/layers';
 
 const SlabPreview = dynamic(
   () => import('@/components/projects/building3d/SlabPreview').then((m) => m.SlabPreview),
@@ -54,6 +55,10 @@ const Building3dPage = ({ params }: IPageProps) => {
   const project = useProject(projectId);
   const source = searchParams.get('source');
   const quantities = source === 'monolith';
+  const canShowMep = useTenderExchangeEnabled();
+  const mep = source === 'mep' && canShowMep;
+  // Обе вкладки - один просмотрщик по листам: маски КР ему не нужны.
+  const bySheets = source === 'sheets' || mep;
   const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
   const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
@@ -76,10 +81,9 @@ const Building3dPage = ({ params }: IPageProps) => {
   const zone = draft || combined ? 'all' : searchParams.get('zone');
   const showSite = Boolean(site && !(preview && searchParams.has('grid')));
   const hasSources = Boolean(masks.data?.sources.length);
-  const showMasks =
-    source === 'masks' || (!quantities && source !== 'sheets' && !sheetLink && hasSources);
+  const showMasks = source === 'masks' || (!quantities && !bySheets && !sheetLink && hasSources);
   const showList = searchParams.get('list') === '1' || !(preview || site);
-  const choosing = masks.isPending && source !== 'sheets' && !sheetLink;
+  const choosing = masks.isPending && !bySheets && !sheetLink;
   useCadBuilding3dWalls(projectId, access === 'open' && !quantities && !showMasks && !choosing);
 
   const selection: IBuildingViewerSelection = {
@@ -155,14 +159,17 @@ const Building3dPage = ({ params }: IPageProps) => {
             active={
               quantities
                 ? 'monolith'
-                : !showMasks
-                  ? 'sheets'
-                  : showList
-                    ? 'list'
-                    : site && !showSite
-                      ? 'floors'
-                      : 'model'
+                : mep
+                  ? 'mep'
+                  : !showMasks
+                    ? 'sheets'
+                    : showList
+                      ? 'list'
+                      : site && !showSite
+                        ? 'floors'
+                        : 'model'
             }
+            canShowMep={canShowMep}
             canShowModel={!!preview || !!site || quantities}
             grid={site && preview ? (preview.floors[0]?.grid ?? '') : undefined}
             fetching={masks.isFetching}
@@ -175,6 +182,13 @@ const Building3dPage = ({ params }: IPageProps) => {
                 !params.has('grid')
               ) {
                 params.set('assembly', assemblyGrid);
+              }
+              // «Конструкции по листам» и «ВИС» - одно здание: корпус и этаж при переходе остаются.
+              if (bySheets && ['sheets', 'mep'].includes(params.get('source') ?? '')) {
+                for (const key of ['group', 'floor']) {
+                  const value = searchParams.get(key);
+                  if (value !== null) params.set(key, value);
+                }
               }
               router.replace(`${pathname}?${params}`, { scroll: false });
             }}
@@ -349,6 +363,8 @@ const Building3dPage = ({ params }: IPageProps) => {
             )
           ) : (
             <BuildingViewerLazy
+              key={mep ? 'mep' : 'sheets'}
+              mep={mep}
               projectId={projectId}
               selection={selection}
               onSelectionChange={changeSelection}

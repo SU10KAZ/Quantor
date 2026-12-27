@@ -11,6 +11,7 @@ import {
 
 import type { ITenderLayerData } from './geometry';
 import { placementOf, tenderFloor3dInput } from './floor3d';
+import { floorNumberOf, itemsOnFloor } from './item-floors';
 import { viewKeyOf } from './view-key';
 
 /**
@@ -132,7 +133,12 @@ export const createBuildingCalcCache = (): IBuildingCalcCache => {
       const shift = layers === undefined ? null : sceneShiftOf(spec);
       if (layers === undefined || shift === null) continue;
       const placement = placementOf(spec.floor);
-      const place = JSON.stringify([shift, placement, spec.floor.base_z_mm]);
+      const place = JSON.stringify([
+        shift,
+        placement,
+        spec.floor.base_z_mm,
+        floorNumberOf(spec.floor.label),
+      ]);
       const kept = new Map<string, ICachedCalc>();
       next.set(spec.key, kept);
       for (const layer of layers) {
@@ -141,7 +147,10 @@ export const createBuildingCalcCache = (): IBuildingCalcCache => {
           kept.set(layer.calc_id, known);
           continue;
         }
-        const input = tenderFloor3dInput([layer], placement);
+        const input = tenderFloor3dInput(
+          [itemsOnFloor(layer, floorNumberOf(spec.floor.label))],
+          placement,
+        );
         const built =
           input.polylines.length === 0 && input.elements.length === 0
             ? null

@@ -31,6 +31,8 @@ import { MaskSheet3dLazy } from '@/components/workspace/cad/floor3d/MaskSheet3dL
 import { MaskFramePopover } from '@/components/workspace/cad/MaskFramePopover';
 import { useWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { WorkspaceCadBar } from '@/components/workspace/cad/WorkspaceCadBar';
+import { SourceSheetPanel } from '@/components/workspace/sources/SourceSheetPanel';
+import { useWorkspaceSources } from '@/components/workspace/sources/useWorkspaceSources';
 import { autoZonesOf } from '@/components/workspace/cad/autoZones';
 import { EditModeToggle } from '@/components/workspace/cad/EditModeToggle';
 import { leavesSheet, openTab } from '@/components/workspace/cad/cad-edit-mode';
@@ -690,6 +692,23 @@ const WorkspacePage = ({ params }: IPageProps) => {
     navigate: setQuery,
   });
 
+  // Что взято с листов в расчёты TENDER: подписи, наложение и панель для листов без вида CAD.
+  const sources = useWorkspaceSources({
+    projectId,
+    revisionId,
+    pageIndex: sheetPageIndex,
+    page: viewportSheet,
+    camera,
+    viewportSize,
+  });
+  const showSources =
+    mode === 'sheets' &&
+    !control &&
+    activeTab !== 'takeoff' &&
+    sources.active &&
+    cad.painter === null &&
+    !(overlayVisible && selectedRegion);
+
   // Решение по виду над чертежом. Листы КР в очередь не входят: их принимают по маскам.
   const monolithPages = cad.monolithSheetsByPageIndex;
   const approvalSheets = useMemo(
@@ -750,11 +769,12 @@ const WorkspacePage = ({ params }: IPageProps) => {
     const item = pages[position - 1];
     if (!item) return [];
     const title = floorTitleByPage.get(item.page_index);
+    const source = sources.pages.get(item.page_index);
     return [
       {
         position,
-        floorTitle: formatFloorTitle(title, ''),
-        fullTitle: formatFloorTitleFull(title) ?? null,
+        floorTitle: formatFloorTitle(title, '') || (source?.label ?? ''),
+        fullTitle: formatFloorTitleFull(title) ?? source?.label ?? null,
         sheetLabel: `Лист ${item.page_label ?? item.page_index + 1}`,
       },
     ];
@@ -800,6 +820,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
       onOpenPanel={editControls.openPanel}
       canEdit={cadMode.canEdit}
       monolith={cad.side.monolith?.sheet ?? null}
+      sources={sources.sheet}
     />
   );
 
@@ -877,7 +898,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 total={pages.length}
                 pane={compactPane}
                 onPane={setCompactPane}
-                rightLabel={mode === 'cad' ? 'Проверка' : 'Свойства'}
+                rightLabel={mode === 'cad' ? 'Проверка' : showSources ? 'Данные' : 'Свойства'}
                 onPrevious={() => goToPage(pageIndex - 1, sheetChangeReset())}
                 onNext={() => goToPage(pageIndex + 1, sheetChangeReset())}
                 onFit={() => viewportSheet && camera.fitPage(viewportSheet, viewportSize())}
@@ -1094,12 +1115,14 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   <SheetList
                     pages={pages.map((item) => {
                       const monolith = cad.monolithSheetsByPageIndex.get(item.page_index) ?? null;
+                      const source = sources.pages.get(item.page_index);
                       return {
                         id: item.id,
                         index: item.page_index,
                         label: item.page_label,
                         floorTitle: floorTitleByPage.get(item.page_index) ?? null,
                         title: item.title ?? null,
+                        source: source ? { caption: source.label, badges: source.badges } : null,
                         regionCount: item.region_count,
                         cad: cadReadyPages.has(item.page_index),
                         approved: cadApprovedPages.has(item.page_index),
@@ -1247,7 +1270,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   scaleDraft={control ? null : scaleDraft}
                   measurements={control ? [] : overlayMeasurements}
                   tools={!control && activeTab === 'takeoff' ? tools : null}
-                  extraPainter={control ? control.painter : cad.painter}
+                  extraPainter={control ? control.painter : (cad.painter ?? sources.painter)}
                   pageOpacity={control ? 1 : cad.pageOpacity}
                   shared={!control && mode === 'cad' && cad.beside}
                   compact={compact}
@@ -1303,6 +1326,13 @@ const WorkspacePage = ({ params }: IPageProps) => {
                 {!control && cad.tenderPicker && (
                   <CadTenderPicker {...cad.tenderPicker} disabled={activeTool === 'scale'} />
                 )}
+                {!control &&
+                  !cad.tenderPicker &&
+                  cad.painter === null &&
+                  activeTool !== 'scale' &&
+                  // Во время рисования обмера щелчок ставит вершину, а не выбирает отметку.
+                  (activeTab !== 'takeoff' || toolMode === 'select') &&
+                  sources.picker && <CadTenderPicker {...sources.picker} />}
                 {canCalibrate && draftPhase === 'complete' && draftA && draftB && sheetId && (
                   <div className="absolute top-[var(--s-4)] left-[var(--s-4)] z-10">
                     <ScaleDialog
@@ -1345,7 +1375,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
               ? 'Свойства измерения'
               : mode === 'cad'
                 ? 'CAD'
-                : 'Свойства области'
+                : showSources
+                  ? 'Данные с листа'
+                  : 'Свойства области'
           }
           right={
             <div
@@ -1411,6 +1443,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   region={selectedRegion}
                   sheetLabel={sheetLabel(sheet, pages.length)}
                 />
+              ) : showSources ? (
+                <SourceSheetPanel projectId={projectId} panel={sources.panel} />
               ) : (
                 <InspectorSection title="Ничего не выбрано">
                   <p className="text-xs text-muted">

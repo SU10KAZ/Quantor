@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from app.contracts.tender_exchange import (
     DiffStatus,
     TenderBuildingLayerRead,
     TenderCalcRead,
+    TenderCalcSourceRead,
     TenderCalcVersionRead,
     TenderCalcVersionSummaryRead,
     TenderCalcViewRead,
@@ -37,7 +38,13 @@ from app.contracts.tender_exchange import (
     make_view_key,
 )
 from app.errors import DomainError, ErrorCode, http_error
-from app.models import TenderBaseRelease, TenderCalc, TenderCalcVersion
+from app.models import (
+    Document,
+    DocumentRevision,
+    TenderBaseRelease,
+    TenderCalc,
+    TenderCalcVersion,
+)
 from app.services import tender_base
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
@@ -310,7 +317,37 @@ async def version_read(
         package_sha256=version.package_sha256,
         prev_version_id=prev.id if prev is not None else None,
         diff=diff_quantities(prev.quantities, version.quantities) if prev is not None else [],
+        sources=await _source_reads(session, version),
     )
+
+
+async def _source_reads(
+    session: AsyncSession, version: TenderCalcVersion
+) -> list[TenderCalcSourceRead]:
+    """Листы-источники версии в порядке пакета, с названиями документов."""
+    if not version.sources:
+        return []
+    revision_ids = {uuid.UUID(str(sheet["revision_id"])) for sheet in version.sources}
+    rows = await session.execute(
+        select(DocumentRevision.id, Document.display_name)
+        .join(Document, DocumentRevision.document_id == Document.id)
+        .where(DocumentRevision.id.in_(revision_ids))
+    )
+    titles = dict(rows.tuples().all())
+    return [
+        TenderCalcSourceRead.model_validate(
+            {
+                "revision_id": sheet["revision_id"],
+                "page_index": sheet["page_index"],
+                "document_title": titles.get(uuid.UUID(str(sheet["revision_id"])), ""),
+                "title": sheet["title"],
+                "kind": sheet["kind"],
+                "rows": sheet["codes"],
+                "marks": sheet["marks"],
+            }
+        )
+        for sheet in version.sources
+    ]
 
 
 async def withdraw(
@@ -329,23 +366,31 @@ async def withdraw(
 # --------------------------------------------------------------------------- геометрия видов
 
 
-def _find_view(version: TenderCalcVersion, view_key: str) -> dict[str, Any] | None:
+def find_view(version: TenderCalcVersion, view_key: str) -> dict[str, Any] | None:
     wanted = view_key.lower()
     return next((v for v in version.views if str(v["view_key"]).lower() == wanted), None)
 
 
-async def read_view_file(storage: ObjectStorage, entry: dict[str, Any]) -> CalcViewFile:
-    """Файл вида версии из хранилища; повреждённый - 500 движка, недоступное хранилище - 503."""
-    key = str(entry["object_key"])
+async def read_package_file[ModelT: BaseModel](
+    storage: ObjectStorage, key: str, model: type[ModelT], *, invalid: str
+) -> ModelT:
+    """Файл версии из хранилища; повреждённый - 500 движка, недоступное хранилище - 503."""
     try:
         chunks = [chunk async for chunk in storage.iter_stream(key)]
-        return await asyncio.to_thread(CalcViewFile.model_validate_json, b"".join(chunks))
+        return await asyncio.to_thread(model.model_validate_json, b"".join(chunks))
     except StorageUnavailableError as error:
         raise http_error(ErrorCode.STORAGE_UNAVAILABLE) from error
     except ObjectNotFoundError as error:
         raise http_error(ErrorCode.CONTENT_NOT_AVAILABLE) from error
     except ValidationError as error:
-        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Файл вида расчёта вне контракта") from error
+        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, invalid) from error
+
+
+async def read_view_file(storage: ObjectStorage, entry: dict[str, Any]) -> CalcViewFile:
+    """Файл вида версии из хранилища."""
+    return await read_package_file(
+        storage, str(entry["object_key"]), CalcViewFile, invalid="Файл вида расчёта вне контракта"
+    )
 
 
 async def view_read(
@@ -356,7 +401,7 @@ async def view_read(
     calc: TenderCalc,
     view_key: str,
 ) -> TenderCalcViewRead | None:
-    entry = _find_view(version, view_key)
+    entry = find_view(version, view_key)
     if entry is None:
         return None
     file = await read_view_file(storage, entry)
@@ -394,7 +439,7 @@ async def active_versions(
     rows = [(row[0], row[1]) for row in (await session.execute(query)).all()]
     if view_key is None:
         return rows
-    return [(version, calc) for version, calc in rows if _find_view(version, view_key) is not None]
+    return [(version, calc) for version, calc in rows if find_view(version, view_key) is not None]
 
 
 async def view_layers(
@@ -426,7 +471,7 @@ async def view_layers(
         async with gate:
             return await read_view_file(storage, entry)
 
-    entries = [_find_view(version, view_key) for version, _calc in found]
+    entries = [find_view(version, view_key) for version, _calc in found]
     files = await asyncio.gather(*(load(entry) for entry in entries if entry is not None))
     layers: list[TenderViewLayerRead] = []
     for (version, calc), entry, file in zip(found, entries, files, strict=True):

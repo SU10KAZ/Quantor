@@ -59,6 +59,8 @@ export interface IDocumentRowProps {
   readonly activity?: IDocumentProcessActivity | null;
   /** Сводка выполненных листов CAD / монолита КР по документу. */
   readonly cadSummary?: CadDocumentSummaryRead | null;
+  /** Число листов-источников расчётов по id ревизии; показывается, когда нет счётчика CAD. */
+  readonly sourceSheets?: ReadonlyMap<string, number>;
 }
 
 const PROGRESS_TONES: Readonly<Record<ProgressTone, string>> = {
@@ -109,6 +111,7 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
   toggling = false,
   activity = null,
   cadSummary = null,
+  sourceSheets,
 }) => {
   const Icon = ICONS[document.document_kind] ?? IconPdf;
   const latest = revisions?.at(-1) ?? null;
@@ -116,6 +119,13 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
   const state = revisions ? documentOpenState(document, revisions) : null;
   const effectiveActivity = mergeDocumentActivity(activity, latest);
   const progress = documentWorkProgress(cadSummary);
+  // Самая свежая ревизия, с листов которой взяты данные расчётов.
+  const sourceCount = progress
+    ? 0
+    : ([...(revisions ?? [])]
+        .reverse()
+        .map((revision) => sourceSheets?.get(revision.id) ?? 0)
+        .find((count) => count > 0) ?? 0);
   const isRunning = (effectiveActivity?.running ?? 0) > 0;
   const isQueued = !isRunning && (effectiveActivity?.queued ?? 0) > 0;
   const activeTotal = (effectiveActivity?.running ?? 0) + (effectiveActivity?.queued ?? 0);
@@ -167,7 +177,7 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
         </button>
         <p className="m-0 mt-[2px] text-xs text-muted">{meta.join(' · ')}</p>
 
-        {(geometryNote || recognition || progress || latest === null) && (
+        {(geometryNote || recognition || progress || sourceCount > 0 || latest === null) && (
           <div className="mt-[var(--s-2)] flex flex-wrap items-center gap-[var(--s-3)]">
             {latest === null && <Skeleton className="h-[16px] w-[90px]" />}
             {geometryNote && (
@@ -191,6 +201,11 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
               >
                 {progress.label}
               </span>
+            )}
+            {sourceCount > 0 && (
+              <StatusBadge tone="accent" dot={false}>
+                {countOf(sourceCount, SHEETS_FORMS)} в расчётах
+              </StatusBadge>
             )}
           </div>
         )}

@@ -2,8 +2,10 @@ import { Button, cx } from '@/components/ui';
 import { IconReset } from '@/components/ui/icons';
 
 interface IBuildingSectionsProps {
-  active: 'model' | 'floors' | 'list' | 'sheets' | 'monolith';
+  active: 'model' | 'floors' | 'list' | 'sheets' | 'monolith' | 'mep';
   canShowModel: boolean;
+  /** Вкладка сетей: только при открытом флаге расчётов. */
+  canShowMep: boolean;
   grid?: string;
   fetching: boolean;
   onChange: (query: string) => void;
@@ -13,6 +15,7 @@ interface IBuildingSectionsProps {
 export const BuildingSections = ({
   active,
   canShowModel,
+  canShowMep,
   grid,
   fetching,
   onChange,
@@ -32,6 +35,7 @@ export const BuildingSections = ({
     { key: 'monolith', label: 'Объёмы монолита', query: 'source=monolith' },
     { key: 'list', label: 'Приёмка КР', query: 'source=masks&list=1' },
     { key: 'sheets', label: 'Конструкции по листам', query: 'source=sheets' },
+    ...(canShowMep ? [{ key: 'mep', label: 'ВИС (ЭОМ СС)', query: 'source=mep' }] : []),
   ];
   return (
     <nav

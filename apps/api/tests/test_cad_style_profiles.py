@@ -12,11 +12,12 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_style_profiles import CadStyleVersionWrite
+from app.contracts.cad_style_profiles import CadStyleProfileBody, CadStyleVersionWrite
 from app.core.config import Settings
 from app.domain import Role
 from app.main import create_app
@@ -463,3 +464,30 @@ def test_hatch_signatures_default_to_empty_and_reach_the_engine_body() -> None:
     parsed = CadStyleVersionWrite.model_validate(legacy)
     assert parsed.profile.concrete_hatch_signatures == []
     assert parsed.profile.model_dump(mode="json")["concrete_hatch_signatures"] == []
+
+
+def test_optional_engine_fields_are_absent_until_set() -> None:
+    """Незаданные поля движка 2026.12.25 в тело не попадают: хеш прежних профилей не меняется."""
+    names = {"masonry_hatch_signatures", "stipple_partitions", "isolated_fill_gap_pt"}
+    plain = CadStyleProfileBody.model_validate(body()["profile"]).model_dump(mode="json")
+    assert not names & plain.keys()
+    stipple = {
+        "min_face_width_pt": 0.23,
+        "min_strokes": 2,
+        "min_effective_width_mm": 50,
+        "max_effective_width_mm": 130,
+        "min_boundary_fraction": 0.3,
+    }
+    extra = {
+        "masonry_hatch_signatures": [
+            {"color": [0.0, 0.0, 0.0], "pen": 0.24, "angle_deg": 135.0, "pitch_pt": 1.13}
+        ],
+        "stipple_partitions": stipple,
+        "isolated_fill_gap_pt": 250,
+    }
+    full = CadStyleProfileBody.model_validate({**body()["profile"], **extra})
+    assert {name: full.model_dump(mode="json")[name] for name in names} == extra
+    with pytest.raises(ValidationError):
+        CadStyleProfileBody.model_validate(
+            {**body()["profile"], "stipple_partitions": {**stipple, "max_effective_width_mm": 50}}
+        )

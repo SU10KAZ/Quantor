@@ -29,6 +29,8 @@ from app.contracts.tender_exchange import (
     TenderCalcVersionsRead,
     TenderCalcVersionSummaryRead,
     TenderCalcViewRead,
+    TenderSourceSheetDetailRead,
+    TenderSourceSheetsRead,
     TenderViewLayersRead,
     make_view_key,
 )
@@ -37,7 +39,13 @@ from app.errors import ErrorCode, http_error, not_found
 from app.models import Project, TenderBaseRelease, TenderCalc, TenderCalcVersion
 from app.services import audit as audit_service
 from app.services import projects as projects_service
-from app.services import tender_base, tender_base_auto, tender_calc, tender_calc_import
+from app.services import (
+    tender_base,
+    tender_base_auto,
+    tender_calc,
+    tender_calc_import,
+    tender_sources,
+)
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 router = APIRouter(
@@ -526,3 +534,54 @@ async def read_tender_building_layers(
             session, workspace_id=project.workspace_id, project_id=project.id
         )
     )
+
+
+@router.get(
+    "/source-sheets",
+    response_model=TenderSourceSheetsRead,
+    summary="Листы проекта, с которых взяты данные действующих расчётов",
+    dependencies=[require(Permission.TENDER_CALC_READ)],
+)
+async def read_tender_source_sheets(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    revision_id: Annotated[uuid.UUID | None, Query()] = None,
+) -> TenderSourceSheetsRead:
+    project = await _project(session, context, project_id)
+    return TenderSourceSheetsRead(
+        sheets=await tender_sources.source_sheets(
+            session,
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            revision_id=revision_id,
+        )
+    )
+
+
+@router.get(
+    "/source-sheet",
+    response_model=TenderSourceSheetDetailRead,
+    summary="Лист-источник: строки, места на листе и сети расчётов в кадре листа",
+    dependencies=[require(Permission.TENDER_CALC_READ)],
+)
+async def read_tender_source_sheet(
+    project_id: uuid.UUID,
+    revision_id: Annotated[uuid.UUID, Query()],
+    page_index: Annotated[int, Query(ge=0)],
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> TenderSourceSheetDetailRead:
+    project = await _project(session, context, project_id)
+    detail = await tender_sources.source_sheet(
+        session,
+        storage,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        revision_id=revision_id,
+        page_index=page_index,
+    )
+    if detail is None:
+        raise http_error(ErrorCode.NOT_FOUND)
+    return detail

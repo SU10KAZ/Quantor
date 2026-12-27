@@ -20334,6 +20334,19 @@
             "title": "Door Stitch Segments",
             "type": "boolean"
           },
+          "isolated_fill_gap_pt": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 5000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isolated Fill Gap Pt"
+          },
           "masonry_acceptance": {
             "$ref": "#/components/schemas/CadStyleMasonryAcceptance"
           },
@@ -20346,6 +20359,21 @@
             "maxItems": 16,
             "title": "Masonry Hatch Gray",
             "type": "array"
+          },
+          "masonry_hatch_signatures": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CadStyleHatchSignature"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masonry Hatch Signatures"
           },
           "monolith_fill_gray": {
             "items": {
@@ -20375,6 +20403,16 @@
             "maxItems": 50,
             "title": "Shaft Labels",
             "type": "array"
+          },
+          "stipple_partitions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadStyleStipplePartitions"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20540,6 +20578,51 @@
           "mm_per_pt"
         ],
         "title": "CadStyleSamplesSource",
+        "type": "object"
+      },
+      "CadStyleStipplePartitions": {
+        "additionalProperties": false,
+        "description": "Перегородки с крапом (ПГП) и тонким чёрным контуром; перо крапа - в штриховке кладки.",
+        "properties": {
+          "max_effective_width_mm": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Max Effective Width Mm",
+            "type": "number"
+          },
+          "min_boundary_fraction": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Min Boundary Fraction",
+            "type": "number"
+          },
+          "min_effective_width_mm": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Min Effective Width Mm",
+            "type": "number"
+          },
+          "min_face_width_pt": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Min Face Width Pt",
+            "type": "number"
+          },
+          "min_strokes": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "title": "Min Strokes",
+            "type": "number"
+          }
+        },
+        "required": [
+          "min_face_width_pt",
+          "min_strokes",
+          "min_effective_width_mm",
+          "max_effective_width_mm",
+          "min_boundary_fraction"
+        ],
+        "title": "CadStyleStipplePartitions",
         "type": "object"
       },
       "CadStyleVersionBrief": {
@@ -23986,6 +24069,23 @@
               }
             ],
             "title": "Dn Mm"
+          },
+          "floors": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^-?\\d{1,3}$",
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floors"
           },
           "h_mm": {
             "anyOf": [
@@ -27789,6 +27889,23 @@
               }
             ],
             "title": "Dn Mm"
+          },
+          "floors": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^-?\\d{1,3}$",
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floors"
           },
           "h_mm": {
             "anyOf": [
@@ -48105,6 +48222,56 @@
         "title": "TenderCalcRead",
         "type": "object"
       },
+      "TenderCalcSourceRead": {
+        "description": "Лист-источник версии расчёта: адрес листа и сколько строк с него взято.",
+        "properties": {
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "plan",
+              "scheme",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "marks": {
+            "title": "Marks",
+            "type": "integer"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "page_index",
+          "document_title",
+          "title",
+          "kind",
+          "rows",
+          "marks"
+        ],
+        "title": "TenderCalcSourceRead",
+        "type": "object"
+      },
       "TenderCalcVersionRead": {
         "properties": {
           "author": {
@@ -48211,6 +48378,13 @@
             "title": "Questions",
             "type": "array"
           },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TenderCalcSourceRead"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "active",
@@ -48294,7 +48468,8 @@
           "warnings",
           "package_sha256",
           "prev_version_id",
-          "diff"
+          "diff",
+          "sources"
         ],
         "title": "TenderCalcVersionRead",
         "type": "object"
@@ -49236,6 +49411,313 @@
           "tender_id"
         ],
         "title": "TenderRebindRequest",
+        "type": "object"
+      },
+      "TenderSourceCalcRead": {
+        "description": "Расчёт, взявший данные с листа: строки объёмов, места на листе и сети в кадре листа.",
+        "properties": {
+          "base_stale": {
+            "title": "Base Stale",
+            "type": "boolean"
+          },
+          "calc_id": {
+            "format": "uuid",
+            "title": "Calc Id",
+            "type": "string"
+          },
+          "discipline": {
+            "enum": [
+              "mech",
+              "eom",
+              "ss"
+            ],
+            "title": "Discipline",
+            "type": "string"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/CalcElement"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/TenderSourceMarkRead"
+            },
+            "title": "Marks",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/TenderSourcePlaceRead"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "polylines": {
+            "items": {
+              "$ref": "#/components/schemas/CalcPolyline"
+            },
+            "title": "Polylines",
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/TenderQuantityRowRead"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "calc_id",
+          "discipline",
+          "system",
+          "title",
+          "number",
+          "label",
+          "base_stale",
+          "rows",
+          "marks",
+          "places",
+          "polylines",
+          "elements"
+        ],
+        "title": "TenderSourceCalcRead",
+        "type": "object"
+      },
+      "TenderSourceMarkRead": {
+        "properties": {
+          "area_pt": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Area Pt",
+            "type": "array"
+          },
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Codes",
+            "type": "array"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "area_pt",
+          "text",
+          "codes",
+          "ids"
+        ],
+        "title": "TenderSourceMarkRead",
+        "type": "object"
+      },
+      "TenderSourcePlaceRead": {
+        "properties": {
+          "area_pt": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Area Pt",
+            "type": "array"
+          },
+          "floors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_mm": {
+            "title": "Max Mm",
+            "type": "number"
+          },
+          "view_key": {
+            "title": "View Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view_key",
+          "floors",
+          "label",
+          "area_pt",
+          "max_mm"
+        ],
+        "title": "TenderSourcePlaceRead",
+        "type": "object"
+      },
+      "TenderSourceSheetDetailRead": {
+        "description": "Открытый лист-источник: что с него взято каждым действующим расчётом.",
+        "properties": {
+          "calcs": {
+            "items": {
+              "$ref": "#/components/schemas/TenderSourceCalcRead"
+            },
+            "title": "Calcs",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "plan",
+              "scheme",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mm_per_pt": {
+            "title": "Mm Per Pt",
+            "type": "number"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "page_index",
+          "title",
+          "kind",
+          "mm_per_pt",
+          "calcs"
+        ],
+        "title": "TenderSourceSheetDetailRead",
+        "type": "object"
+      },
+      "TenderSourceSheetRead": {
+        "description": "Лист проекта, с которого взяты данные действующих расчётов: строка списка листов.",
+        "properties": {
+          "calcs": {
+            "title": "Calcs",
+            "type": "integer"
+          },
+          "disciplines": {
+            "items": {
+              "enum": [
+                "mech",
+                "eom",
+                "ss"
+              ],
+              "type": "string"
+            },
+            "title": "Disciplines",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "plan",
+              "scheme",
+              "text"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "marks": {
+            "title": "Marks",
+            "type": "integer"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "page_index",
+          "title",
+          "kind",
+          "disciplines",
+          "places",
+          "calcs",
+          "rows",
+          "marks"
+        ],
+        "title": "TenderSourceSheetRead",
+        "type": "object"
+      },
+      "TenderSourceSheetsRead": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/TenderSourceSheetRead"
+            },
+            "title": "Sheets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sheets"
+        ],
+        "title": "TenderSourceSheetsRead",
         "type": "object"
       },
       "TenderVersionCreate": {
@@ -68536,6 +69018,129 @@
           }
         },
         "summary": "Версии репозитория расчёта, новые сверху",
+        "tags": [
+          "tender-exchange"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/tender/source-sheet": {
+      "get": {
+        "operationId": "read_tender_source_sheet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_index",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Page Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenderSourceSheetDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Лист-источник: строки, места на листе и сети расчётов в кадре листа",
+        "tags": [
+          "tender-exchange"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/tender/source-sheets": {
+      "get": {
+        "operationId": "read_tender_source_sheets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenderSourceSheetsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Листы проекта, с которых взяты данные действующих расчётов",
         "tags": [
           "tender-exchange"
         ]

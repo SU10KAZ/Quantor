@@ -13,7 +13,16 @@ from datetime import datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    model_serializer,
+    model_validator,
+)
 
 from app.domain import JobStatus
 
@@ -63,6 +72,11 @@ Gray = Annotated[
     AfterValidator(_reject_negative_zero),
 ]
 GrayList = Annotated[list[Gray], Field(max_length=MAX_GRAYS)]
+OPTIONAL_PROFILE_FIELDS = (
+    "masonry_hatch_signatures",
+    "stipple_partitions",
+    "isolated_fill_gap_pt",
+)
 
 
 Text = Annotated[str, AfterValidator(_reject_unstorable_text)]
@@ -134,6 +148,22 @@ class CadStyleHatchSignature(_Strict):
     pitch_pt: Positive
 
 
+class CadStyleStipplePartitions(_Strict):
+    """Перегородки с крапом (ПГП) и тонким чёрным контуром; перо крапа - в штриховке кладки."""
+
+    min_face_width_pt: Annotated[float, Field(gt=0, le=MAX_PEN_WIDTH, allow_inf_nan=False)]
+    min_strokes: Annotated[float, Field(gt=0, le=MAX_ACCEPTANCE_COUNT, allow_inf_nan=False)]
+    min_effective_width_mm: Annotated[float, Field(gt=0, le=MAX_ACCEPTANCE_MM, allow_inf_nan=False)]
+    max_effective_width_mm: Annotated[float, Field(gt=0, le=MAX_ACCEPTANCE_MM, allow_inf_nan=False)]
+    min_boundary_fraction: Annotated[float, Field(gt=0, le=1, allow_inf_nan=False)]
+
+    @model_validator(mode="after")
+    def _width_range(self) -> CadStyleStipplePartitions:
+        if self.min_effective_width_mm >= self.max_effective_width_mm:
+            raise ValueError("stipple_partitions: пустой диапазон ширины")
+        return self
+
+
 class CadStyleProfileBody(_Strict):
     monolith_fill_gray: GrayList
     shaft_fill_gray: GrayList
@@ -156,6 +186,22 @@ class CadStyleProfileBody(_Strict):
         list[Annotated[Text, Field(max_length=MAX_SHAFT_LABEL_LENGTH)]],
         Field(max_length=MAX_SHAFT_LABELS),
     ]
+    # Необязательные поля движка 2026.12.25: незаданное в тело для движка не попадает (`_unset`),
+    # поэтому прежние профили сохраняют хеш и ключ задания.
+    masonry_hatch_signatures: (
+        Annotated[list[CadStyleHatchSignature], Field(max_length=MAX_HATCH_SIGNATURES)] | None
+    ) = None
+    stipple_partitions: CadStyleStipplePartitions | None = None
+    # Заливка дальше этого от плана - схема комплекса или образец легенды, а не стена, пт.
+    isolated_fill_gap_pt: Annotated[float, Field(gt=0, le=5000, allow_inf_nan=False)] | None = None
+
+    @model_serializer(mode="wrap")
+    def _unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data: dict[str, object] = handler(self)
+        for name in OPTIONAL_PROFILE_FIELDS:
+            if data.get(name) is None:
+                data.pop(name, None)
+        return data
 
 
 class CadStyleSample(BaseModel):

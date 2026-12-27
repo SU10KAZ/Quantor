@@ -46,6 +46,24 @@
           "default": null,
           "title": "Dn Mm"
         },
+        "floors": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^-?\\d{1,3}$",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Floors"
+        },
         "h_mm": {
           "anyOf": [
             {
@@ -201,6 +219,24 @@
           ],
           "default": null,
           "title": "Dn Mm"
+        },
+        "floors": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "^-?\\d{1,3}$",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Floors"
         },
         "h_mm": {
           "anyOf": [

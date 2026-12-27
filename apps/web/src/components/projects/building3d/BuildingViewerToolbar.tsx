@@ -20,7 +20,8 @@ interface IBuildingViewerToolbarProps {
   /** Кнопки холста недоступны: нет этажей с отметкой или холст не запустился. */
   readonly disabled: boolean;
   readonly onToggleExploded: () => void;
-  readonly onToggleWalls: () => void;
+  /** Нет - кнопки стен нет: ими управляет панель вкладки. */
+  readonly onToggleWalls?: (() => void) | undefined;
   readonly onFit: () => void;
   readonly onBack: () => void;
 }

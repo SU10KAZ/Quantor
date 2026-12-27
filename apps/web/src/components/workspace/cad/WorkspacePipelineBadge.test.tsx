@@ -134,6 +134,30 @@ describe('WorkspacePipelineBadge', () => {
     expect(badge()).toHaveAccessibleName('Обработка листа: Нужно: одобрить вид');
   });
 
+  it('лист без CAD и масок, но взятый в расчёты', () => {
+    mount({ pipeline: pipelineOfSheet(null), sources: { calcs: 2 } });
+    expect(badge()).toHaveAccessibleName('Обработка листа: Взято в расчёты: 2');
+    open();
+    expect(popover()).toBeInTheDocument();
+  });
+
+  it('маска КР и CAD главнее расчётов', () => {
+    const { rerender, props } = mount({
+      pipeline: pipelineOfSheet(null),
+      monolith: monolithSheet(),
+      sources: { calcs: 2 },
+    });
+    expect(badge()).toHaveAccessibleName('Обработка листа: Размечен КР');
+    rerender(
+      <WorkspacePipelineBadge
+        {...props}
+        monolith={null}
+        pipeline={pipelineOfSheet(pipelineSheet())}
+      />,
+    );
+    expect(badge()).toHaveAccessibleName('Обработка листа: Нужно: одобрить вид');
+  });
+
   it('загрузка: ничего', () => {
     const { container } = mount({ pipeline: pipelineOfSheet(null, { isPending: true }) });
     expect(container).toBeEmptyDOMElement();

@@ -1,0 +1,207 @@
+{
+  "$defs": {
+    "CalcSourceMark": {
+      "additionalProperties": false,
+      "description": "Место на листе, откуда взято значение: что прочитано и куда ушло.",
+      "properties": {
+        "area_pt": {
+          "items": {
+            "maximum": 20000.0,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Area Pt",
+          "type": "array"
+        },
+        "codes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 100,
+          "title": "Codes",
+          "type": "array"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Ids",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "area_pt",
+        "text"
+      ],
+      "title": "CalcSourceMark",
+      "type": "object"
+    },
+    "CalcSourcePlace": {
+      "additionalProperties": false,
+      "description": "План на листе-источнике и его место в базе: по нему сети расчёта ложатся на этот лист.",
+      "properties": {
+        "area_pt": {
+          "items": {
+            "maximum": 20000.0,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "title": "Area Pt",
+          "type": "array"
+        },
+        "axes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Axes",
+          "type": "array"
+        },
+        "floors": {
+          "items": {
+            "pattern": "^-?\\d{1,3}$",
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Floors",
+          "type": "array"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "max_mm": {
+          "minimum": 0,
+          "title": "Max Mm",
+          "type": "number"
+        },
+        "mm_from_pt": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 6,
+          "minItems": 6,
+          "title": "Mm From Pt",
+          "type": "array"
+        },
+        "view_key": {
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}:\\d{1,4}:\\d{1,3}$",
+          "title": "View Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "view_key",
+        "floors",
+        "label",
+        "area_pt",
+        "mm_from_pt",
+        "max_mm"
+      ],
+      "title": "CalcSourcePlace",
+      "type": "object"
+    },
+    "CalcSourceSheet": {
+      "additionalProperties": false,
+      "description": "Лист документа проекта, с которого взяты данные расчёта.",
+      "properties": {
+        "codes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "Codes",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "plan",
+            "scheme",
+            "text"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/CalcSourceMark"
+          },
+          "maxItems": 5000,
+          "title": "Marks",
+          "type": "array"
+        },
+        "page_index": {
+          "minimum": 0,
+          "title": "Page Index",
+          "type": "integer"
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/CalcSourcePlace"
+          },
+          "maxItems": 200,
+          "title": "Places",
+          "type": "array"
+        },
+        "revision_id": {
+          "format": "uuid",
+          "title": "Revision Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revision_id",
+        "page_index",
+        "title",
+        "kind"
+      ],
+      "title": "CalcSourceSheet",
+      "type": "object"
+    }
+  },
+  "$id": "quantor.tender_calc.sources.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Необязательный `sources.json`: листы проекта, с которых сняты данные расчёта.",
+  "properties": {
+    "schema": {
+      "const": "quantor.tender_calc.sources.v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "sheets": {
+      "items": {
+        "$ref": "#/$defs/CalcSourceSheet"
+      },
+      "maxItems": 500,
+      "title": "Sheets",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "sheets"
+  ],
+  "title": "CalcSourcesFile",
+  "type": "object"
+}

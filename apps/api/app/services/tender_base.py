@@ -237,6 +237,8 @@ async def load_sources(
 
     pairs: list[tuple[CadBuilding3dFloorRead, cad_building3d.SheetRef, Job]] = []
     for floor in building.floors:
+        if floor.typical_of is not None:
+            continue  # копия типового листа - только для 3D: в базе лист стоит один раз
         sheet = sheet_by_key.get((floor.revision_id, floor.page_index, floor.view))
         job = jobs.get(floor.job_id)
         if sheet is not None and job is not None:

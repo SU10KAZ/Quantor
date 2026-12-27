@@ -58,6 +58,19 @@ describe('строка документа', () => {
     expect(screen.getByText(/4 листа/)).toBeInTheDocument();
   });
 
+  it('без счётчика CAD показывает, сколько листов взято в расчёты', () => {
+    render(
+      <DocumentRow
+        projectId="p-1"
+        document={pdf()}
+        revisions={[revision()]}
+        total={1}
+        sourceSheets={new Map([['rev-1', 2]])}
+      />,
+    );
+    expect(screen.getByText('2 листа в расчётах')).toBeInTheDocument();
+  });
+
   it('ведёт на последнюю открываемую ревизию', () => {
     const revisions = [
       revision({ id: 'rev-1' }),

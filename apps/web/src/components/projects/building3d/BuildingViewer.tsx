@@ -21,11 +21,13 @@ import { useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
 import { useCanEditSitePins } from '@/lib/cad/site-pin-queries';
+import { isElectrical } from '@/lib/tender/mep-groups';
 
 import { BuildingCalcPanel } from './BuildingCalcPanel';
 import { BuildingFloorList } from './BuildingFloorList';
 import { BuildingFloorPanel } from './BuildingFloorPanel';
 import { BuildingGroupPlacement } from './BuildingGroupPlacement';
+import { BuildingMepPanel } from './BuildingMepPanel';
 import { BuildingSitePinDialog } from './BuildingSitePinDialog';
 import { BuildingSitePinResult } from './BuildingSitePinResult';
 import { BuildingViewerCanvas } from './BuildingViewerCanvas';
@@ -33,6 +35,7 @@ import { BuildingViewerNotes } from './BuildingViewerNotes';
 import { BuildingViewerToolbar } from './BuildingViewerToolbar';
 import { useBuildingCalc } from './useBuildingCalc';
 import { useFloorViewParams } from './useFloorViewParams';
+import { usePortions } from './usePortions';
 import { useResizableWidth } from './useResizableWidth';
 
 export interface IBuildingViewerSelection {
@@ -55,6 +58,8 @@ export interface IBuildingViewerProps {
   readonly onSelectionChange: (next: IBuildingViewerSelection) => void;
   /** Открыть лист этажа в рабочей области (вкладка CAD). */
   readonly onOpenSheet: (floor: CadBuilding3dFloorRead) => void;
+  /** Вкладка «ВИС (ЭОМ СС)»: сети ЭОМ и СС включены, стены и остальные системы - по галочке. */
+  readonly mep?: boolean;
 }
 
 // Холст: на телефоне ~60dvh под панелью инструментов, от lg - вся свободная площадь.
@@ -86,11 +91,12 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   selection,
   onSelectionChange,
   onOpenSheet,
+  mep = false,
 }) => {
   const query = useCadBuilding3dWalls(projectId);
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
-  const [wallsHidden, setWallsHidden] = useState(false);
+  const [wallsHidden, setWallsHidden] = useState(mep);
   const [fitSeq, setFitSeq] = useState(0);
   const [canvasError, setCanvasError] = useState<string | null>(null);
   const [sideWidth, setSideWidth] = useResizableWidth(SIDE_WIDTH_KEY, SIDE_WIDTH);
@@ -119,7 +125,11 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     [floors, selection.floor],
   );
   const hasKnown = useMemo(() => splitFloors(floors).known.length > 0, [floors]);
-  const calc = useBuildingCalc(projectId, floors);
+  const calc = useBuildingCalc(projectId, floors, mep ? isElectrical : undefined);
+  const calcItems = usePortions(
+    calc.items,
+    calc.rows.some((row) => row.selected && row.loaded + row.failed < row.floors),
+  );
   const view = useFloorViewParams(projectId, selected);
   const detail = selection.detail && selected !== null;
   const groupSheetCount = useMemo(
@@ -181,13 +191,31 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           exploded={exploded}
           wallsHidden={wallsHidden}
           fitSeq={fitSeq}
-          calcItems={calc.items}
+          calcItems={calcItems}
           onHover={setHoverKey}
           onSelect={select}
           onOpenDetail={openDetail}
           onError={setCanvasError}
         />
-        {calc.available && <BuildingCalcPanel rows={calc.rows} onToggle={calc.onToggle} />}
+        {calc.available &&
+          (mep ? (
+            <BuildingMepPanel
+              rows={calc.rows}
+              onToggle={calc.onToggle}
+              wallsShown={!wallsHidden}
+              onWalls={(shown) => setWallsHidden(!shown)}
+            />
+          ) : (
+            <BuildingCalcPanel rows={calc.rows} onToggle={calc.onToggle} />
+          ))}
+        {mep && calc.loaded && !calc.available && (
+          <p
+            role="status"
+            className="absolute top-[var(--s-3)] right-[var(--s-3)] max-w-[calc(100%-24px)] rounded-[var(--radius-sm)] border border-border bg-surface/95 px-[var(--s-3)] py-[var(--s-2)] text-sm text-muted"
+          >
+            Расчётов сетей на этажах нет
+          </p>
+        )}
         {isAll && hasLost && (
           <p className="pointer-events-none absolute top-[var(--s-3)] left-[var(--s-3)] max-w-[calc(100%-24px)] rounded-[var(--radius-sm)] border border-border bg-surface/90 px-[var(--s-3)] py-[var(--s-1)] text-xs text-muted">
             Полупрозрачные корпуса не поставлены на объект: их место условное
@@ -304,7 +332,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           onSelectionChange({ group: key, floor: null, detail: false });
         }}
         onToggleExploded={() => setExploded((value) => !value)}
-        onToggleWalls={() => setWallsHidden((value) => !value)}
+        // На вкладке «ВИС» стены включает галочка «Архитектура» в панели.
+        onToggleWalls={mep ? undefined : () => setWallsHidden((value) => !value)}
         onFit={() => setFitSeq((value) => value + 1)}
         onBack={() => onSelectionChange({ ...selection, detail: false })}
       />

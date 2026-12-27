@@ -46,7 +46,6 @@ from app.contracts.cad_building3d import (
     CadBuilding3dWallRead,
     CadBuilding3dWarningRead,
 )
-from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.models import Job, SheetPassport
@@ -55,6 +54,7 @@ from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_grid,
     cad_building3d_overviews,
+    cad_building3d_typical,
     cad_facade_windows,
     cad_project_levels,
     cad_site_cores,
@@ -66,7 +66,7 @@ from app.services import (
 from app.services import cad_building3d as b3d
 from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_building3d_windows as b3d_windows
-from app.services.cad_floor_title import floors_text, format_floor_title
+from app.services.cad_floor_title import floors_text
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
 from app.storage.base import ObjectStorage
@@ -427,13 +427,6 @@ def _own_floor(
     )
 
 
-def _typical_label(floor: CadBuilding3dFloorRead, number: int, sheet_floors: str) -> str:
-    title = CadSheetFloorTitle(
-        corps=floor.corps, section=floor.section, floors=[str(number)], kind=floor.kind
-    )
-    return f"{format_floor_title(title, floor.label)} (по листу «{sheet_floors} эт.»)"
-
-
 def apply_project_levels(
     sheets: Sequence[b3d.SheetRef],
     loaded: Sequence[b3d._SheetFloor],
@@ -484,12 +477,17 @@ def apply_project_levels(
                 base = levels[(corps, own)].z_mm
                 sheet_floors = floors_text([str(f) for f in floors]) or ""
                 others = tuple(
-                    (_typical_label(floor, f, sheet_floors), levels[(corps, f)].z_mm - base)
+                    (
+                        cad_building3d_typical.typical_label(floor, f, sheet_floors),
+                        levels[(corps, f)].z_mm - base,
+                    )
                     for f in floors
                     if f != own and (corps, f) in levels and levels[(corps, f)].z_mm != base
                 )
                 if others:
-                    typical = b3d.TypicalPlan(_typical_label(floor, own, sheet_floors), others)
+                    typical = b3d.TypicalPlan(
+                        cad_building3d_typical.typical_label(floor, own, sheet_floors), others
+                    )
                     warnings = [w for w in warnings if w.code != "typical_floors_unplaced"]
                     missing = [str(f) for f in floors if f != own and (corps, f) not in levels]
                     if missing:
@@ -1073,6 +1071,13 @@ async def build_building3d(
     loaded = apply_project_levels(
         sheets, loaded, cad_building3d_grid.merged_levels(project_levels, reference)
     )
+    if cad_building3d_typical.needed(loaded):
+        tops = await cad_building3d_typical.load_tops(
+            session, storage, workspace_id=workspace_id, project_id=project_id
+        )
+        loaded = cad_building3d_typical.spread(
+            cad_building3d_typical.anchored(loaded, tops, _lifted), tops
+        )
     window_results: list[b3d_windows.FloorWindows | None] = []
     views_failed = False
     if include_walls:
