@@ -14,6 +14,7 @@ interface IIfcPreviewProps {
 /** Локальный IFC не уходит на сервер. Готовая выгрузка читается по тому же маршруту, что и скачивание. */
 export const IfcPreview = ({ model }: IIfcPreviewProps) => {
   const [open, setOpen] = useState(false);
+  const [viewer, setViewer] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -24,6 +25,7 @@ export const IfcPreview = ({ model }: IIfcPreviewProps) => {
     request.current?.abort();
     request.current = null;
     blob.current = null;
+    setViewer(null);
     setOpen(false);
     setBusy(false);
     setFailure(null);
@@ -49,11 +51,31 @@ export const IfcPreview = ({ model }: IIfcPreviewProps) => {
 
   const launch = async () => {
     setOpen(true);
-    if (!model) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     try {
+      // Портал запрещает встраивание страниц. Загружаем автономный модуль только с нашего статического пути.
+      const response = await fetch('/ifc.html', {
+        mode: 'same-origin',
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'text/html')
+        throw new Error();
+      const html = await response.text();
+      if (!html.includes('<title>Quantor IFC</title>')) throw new Error();
+      if (controller.signal.aborted) return;
+      setViewer(html);
+    } catch {
+      if (!controller.signal.aborted) {
+        setFailure('Не удалось загрузить просмотрщик. Обновите страницу и повторите попытку.');
+        setBusy(false);
+      }
+      return;
+    }
+    try {
+      if (!model) return;
       const file = unwrap(
         await (model.preliminary ? downloadCadMaskIfc : downloadCadModelIfc)({
           throwOnError: true,
@@ -100,14 +122,14 @@ export const IfcPreview = ({ model }: IIfcPreviewProps) => {
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
         </button>
-        {busy && <p role="status">Открываем выгрузку…</p>}
+        {busy && <p role="status">Открываем IFC…</p>}
         {failure && <p role="alert">{failure}</p>}
-        {open && !busy && !failure && (
+        {open && !busy && !failure && viewer && (
           <iframe
             title="Модель IFC"
             className="h-[75dvh] w-full flex-none rounded-[var(--radius-md)] border border-border"
             ref={frame}
-            src="/ifc.html"
+            srcDoc={viewer}
             onLoad={() => {
               if (blob.current)
                 frame.current?.contentWindow?.postMessage(

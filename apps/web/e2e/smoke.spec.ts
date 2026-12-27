@@ -566,13 +566,11 @@ test('PDF из библиотеки открывает заполненный д
   page,
 }) => {
   await page.goto('/projects');
-  await page
-    .getByLabel('Выбрать PDF')
-    .setInputFiles({
-      name: 'Корпус 2.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(SHEET_PDF),
-    });
+  await page.getByLabel('Выбрать PDF').setInputFiles({
+    name: 'Корпус 2.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from(SHEET_PDF),
+  });
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('textbox').first()).toHaveValue('Корпус 2');
   await expect(dialog.getByText('Корпус 2.pdf')).toBeVisible();
@@ -581,6 +579,13 @@ test('PDF из библиотеки открывает заполненный д
 
 test('просмотр IFC по запросу, фильтр по этажу и смена темы', async ({ page }) => {
   await page.goto('/projects');
+  await page.route('**/ifc.html', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), 'x-frame-options': 'DENY' },
+    });
+  });
   await expect(page.locator('iframe[title="Модель IFC"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Открыть IFC' }).click();
   const model = page.frameLocator('iframe[title="Модель IFC"]');

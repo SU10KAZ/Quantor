@@ -1,6 +1,6 @@
 import { downloadCadModelIfc, downloadCadMaskIfc } from '@quantor/api-client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { IfcPreview } from './IfcPreview';
 
@@ -10,11 +10,33 @@ vi.mock('@quantor/api-client', async (original) => ({
   downloadCadMaskIfc: vi.fn(),
 }));
 
+const viewer = '<title>Quantor IFC</title>';
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(viewer, { headers: { 'content-type': 'text/html' } })),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it('не встраивает страницу ошибки вместо просмотрщика', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('error', { status: 503 })),
+  );
+  render(<IfcPreview />);
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть IFC' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить просмотрщик');
+  expect(screen.queryByTitle('Модель IFC')).toBeNull();
+});
+
 it('просмотр локального файла не запрашивает серверный IFC', async () => {
   render(<IfcPreview />);
   expect(screen.queryByTitle('Модель IFC')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Открыть IFC' }));
-  expect(await screen.findByTitle('Модель IFC')).toHaveAttribute('src', '/ifc.html');
+  expect(await screen.findByTitle('Модель IFC')).toHaveAttribute('srcdoc', viewer);
   expect(downloadCadModelIfc).not.toHaveBeenCalled();
 });
 

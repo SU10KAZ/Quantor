@@ -195,10 +195,10 @@ for(const type of ['dragover','dragleave','drop'])window.addEventListener(type,e
 })
 window.nativeOpen=name=>load(name,async()=>{const r=await fetch('/model?job='+seq);if(!r.ok)throw Error('Не удалось открыть файл на Mac');return r.arrayBuffer()})
 window.nativeExample=()=>$('example').click()
-if(window.parent!==window&&location.protocol.startsWith('http')){
+if(window.parent!==window && /^https?:/.test(window.origin)){
  window.addEventListener('message',e=>{
-  if(e.origin!==location.origin||e.source!==window.parent||e.data?.type!=='quantor:model'||!(e.data.blob instanceof Blob))return
+  if(e.origin!==window.origin||e.source!==window.parent||e.data?.type!=='quantor:model'||!(e.data.blob instanceof Blob))return
   open(new File([e.data.blob],'Quantor.ifc'))
  })
- window.addEventListener('keydown',e=>{if(e.key==='Escape')window.parent.postMessage('quantor:close',location.origin)})
+ window.addEventListener('keydown',e=>{if(e.key==='Escape')window.parent.postMessage('quantor:close',window.origin)})
 }
