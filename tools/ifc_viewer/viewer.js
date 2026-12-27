@@ -40,7 +40,13 @@ function setup(){
  controls=new OrbitControls(camera,canvas)
  controls.zoomToCursor=true;controls.screenSpacePanning=true;controls.minZoom=.015;controls.maxZoom=10000
  controls.addEventListener('change',request)
- new ResizeObserver(resize).observe($('canvas'))
+ let portrait=matchMedia('(orientation: portrait)').matches
+ new ResizeObserver(()=>{
+  const next=matchMedia('(orientation: portrait)').matches
+  if(state&&next!==portrait&&matchMedia('(pointer:coarse)').matches)fit()
+  else resize()
+  portrait=next
+ }).observe($('canvas'))
  let start
  canvas.addEventListener('pointerdown',e=>{start=[e.clientX,e.clientY]})
  canvas.addEventListener('pointerup',e=>{if(e.button===0&&start&&Math.hypot(e.clientX-start[0],e.clientY-start[1])<4)pick(e)})

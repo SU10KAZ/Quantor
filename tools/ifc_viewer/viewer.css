@@ -41,3 +41,31 @@ small{font-size:11px;color:var(--dim)}
 footer{padding:8px 15px;justify-content:space-between;color:var(--dim);border-top:1px solid var(--edge);font-size:11px;flex-wrap:wrap}
 @media(max-width:700px){#hint,.brand strong{display:none}header{padding:8px}#name{margin-left:0;padding:0 6px}#tools{left:8px;right:8px}button{padding-inline:7px}#level{max-width:33vw}.group button{padding-inline:6px}footer{padding:8px}}
 @media(pointer:coarse){button,select,.group button,#level{min-height:42px}#theme,#close,#fit{width:40px}}
+/* Панель модели на телефоне. Место слева занимает полное название отметки. */
+@media(max-width:500px){
+ #tools{gap:4px;flex-wrap:nowrap;top:8px}
+ #level{flex:1;min-width:0;max-width:210px;padding:0 4px}
+ .group{margin-left:auto;flex:none}
+ #iso i,#iso svg{display:none}
+ .group button{min-width:44px}
+}
+@media(max-width:315px){
+ #tools{left:4px;right:4px}
+ #level{font-size:11px;padding:0 1px}
+ .group button{padding-inline:3px}
+}
+@media(pointer:coarse){
+ #hint{display:none}
+ button,select,.group button,#level,.pair button,#close{min-height:44px}
+ #theme,#close,#fit{width:44px}
+}
+@media(max-height:430px) and (orientation:landscape){
+ #hint,.logo,#empty small{display:none}
+ header{padding:3px 8px}
+ #tools{top:6px;left:8px;right:8px}
+ #empty{padding:6px}
+ h1{font-size:17px;margin:0 0 3px}
+ .pair{margin:8px 0 0}
+ footer{position:absolute;bottom:0;left:0;padding:4px 8px;border:0;border-top-right-radius:7px;pointer-events:none}
+ #info{bottom:4px;max-height:calc(100% - 8px);overflow:auto;z-index:1}
+}

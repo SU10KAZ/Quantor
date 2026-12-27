@@ -193,3 +193,28 @@ test.describe('телефон: контролы', () => {
     expect((segment?.height ?? 0) <= (track?.height ?? 0) + 1, 'сегмент выше дорожки').toBe(true);
   });
 });
+
+test('IFC на телефоне: поворот экрана, выбор этажа, план и возврат к 3D', async ({ page }) => {
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'Открыть IFC' }).tap();
+  const viewer = page.frameLocator('iframe[title="Модель IFC"]');
+  await viewer.locator('#example').tap();
+  await expect(viewer.locator('#stats')).toContainText('504', { timeout: 15000 });
+  const size = page.viewportSize()!;
+  for (const viewport of [size, { width: size.height, height: size.width }, size]) {
+    await page.setViewportSize(viewport);
+    await expect
+      .poll(() => viewer.locator('html').evaluate((node) => node.scrollWidth - node.clientWidth))
+      .toBe(0);
+    await expect(viewer.locator('#level')).toBeInViewport();
+    await expect(viewer.locator('#fit')).toBeInViewport();
+    await viewer.locator('#level').selectOption({ index: 1 });
+    await viewer.locator('#plan').tap();
+    await expect(viewer.locator('#stats')).toContainText('84 из 504');
+    await viewer.locator('#iso').tap();
+    await viewer.locator('#fit').tap();
+    await expect(page.getByRole('button', { name: 'Закрыть просмотр' })).toBeInViewport();
+  }
+  await page.getByRole('button', { name: 'Закрыть просмотр' }).tap();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});

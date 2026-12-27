@@ -619,3 +619,28 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+@media (max-height: 520px) and (orientation: landscape) {
+  .dialog-scrim:has(.q-viewer) {
+    padding: 0;
+  }
+  .dialog-card:has(.q-viewer) {
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+  }
+  .dialog-card:has(.q-viewer) > header {
+    padding: 11px 54px 11px 14px;
+    min-height: 46px;
+  }
+  .dialog-card .q-viewer {
+    padding: 0;
+  }
+  .q-viewer-close {
+    top: var(--safe-t);
+    right: var(--safe-r);
+  }
+  .q-viewer iframe {
+    height: calc(100dvh - 50px - var(--safe-b) - var(--safe-t));
+    border-radius: 0;
+  }
+}
