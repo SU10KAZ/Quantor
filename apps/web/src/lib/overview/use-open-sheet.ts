@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadFloorSheetRead } from '@quantor/api-client';
+import type { ISheetRef } from '@/lib/cad/sheet-places';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useCallback, useState } from 'react';
@@ -12,7 +12,7 @@ import { useMounted } from '@/lib/use-mounted';
 import { sheetKey } from './floor-groups';
 
 export interface IOpenSheet {
-  readonly open: (sheet: CadFloorSheetRead) => void;
+  readonly open: (sheet: ISheetRef) => void;
   /** Ключ листа, который открывается: позиция листа в файле запрашивается у сервера. */
   readonly pending: string | null;
 }
@@ -25,7 +25,7 @@ export const useOpenSheet = (projectId: string): IOpenSheet => {
   const [pending, setPending] = useState<string | null>(null);
 
   const open = useCallback(
-    (sheet: CadFloorSheetRead): void => {
+    (sheet: ISheetRef): void => {
       setPending(sheetKey(sheet));
       void resolveSheetPosition(client, sheet.revision_id, sheet.page_index).then((position) => {
         // Пока позицию искали, человек мог уйти в другой раздел: уводить его оттуда нельзя.

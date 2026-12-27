@@ -2,6 +2,8 @@
 
 import type { CadFirstRunRead, CadProjectFloorsRead, ProjectSummary } from '@quantor/api-client';
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useFeatures } from '@/lib/queries';
 import { useState, type FC } from 'react';
 
 import { Button, Skeleton } from '@/components/ui';
@@ -42,6 +44,7 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
   onOverview,
 }) => {
   const client = useQueryClient();
+  const ifcEnabled = useFeatures()['cad.ifc_export'] === true;
   const [openId, setOpenId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const canUpload = useHasPermission('document.upload');
@@ -89,6 +92,11 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
               {action.kind === 'find-plans' && 'Найти планы'}
               {action.kind === 'compute' && 'Посчитать листы'}
             </Button>
+          )}
+          {ifcEnabled && (
+            <Link prefetch={false} className="q-ifc-go" href={'/projects/' + projectId + '/ifc'}>
+              Получить IFC
+            </Link>
           )}
         </header>
 

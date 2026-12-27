@@ -17,11 +17,18 @@ interface IProjectCardProps {
   readonly counts: CadProjectCountsRead | null;
   /** Счётчики ещё не пришли: их место занято. */
   readonly waiting: boolean;
+  readonly ifcEnabled?: boolean;
   readonly onShown: () => void;
 }
 
 /** Проект карточкой: модель, имя, сколько листов принято и когда проект менялся. */
-export const ProjectCard: FC<IProjectCardProps> = ({ project, counts, waiting, onShown }) => {
+export const ProjectCard: FC<IProjectCardProps> = ({
+  project,
+  counts,
+  waiting,
+  onShown,
+  ifcEnabled,
+}) => {
   const [shown, setShown] = useState(false);
   const card = useShown<HTMLLIElement>(() => {
     setShown(true);
@@ -35,7 +42,7 @@ export const ProjectCard: FC<IProjectCardProps> = ({ project, counts, waiting, o
   ].filter((part) => part !== null);
 
   return (
-    <li ref={card} className="min-w-0">
+    <li ref={card} className={ifcEnabled ? 'min-w-0 q-ifc-item' : 'min-w-0'}>
       <Link
         href={`/projects/${project.id}`}
         // Уход вглубь: страница проекта въезжает справа, список уходит влево.
@@ -84,6 +91,16 @@ export const ProjectCard: FC<IProjectCardProps> = ({ project, counts, waiting, o
           </span>
         </span>
       </Link>
+      {ifcEnabled && (
+        <Link
+          className="q-ifc-go"
+          prefetch={false}
+          href={'/projects/' + project.id + '/ifc'}
+          aria-label={'Получить IFC · ' + project.name}
+        >
+          Получить IFC
+        </Link>
+      )}
     </li>
   );
 };

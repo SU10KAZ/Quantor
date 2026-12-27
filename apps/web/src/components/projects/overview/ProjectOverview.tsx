@@ -18,7 +18,6 @@ import { projectOpenTarget, revisionWorkspaceHref } from '@/lib/project-open-tar
 import { useFeatures, useMeta } from '@/lib/queries';
 import { useCompact } from '@/lib/use-compact';
 
-import { BuildingIfcExport } from '../building3d/BuildingIfcExport';
 import { useCadScaleNeeded } from '../CadScaleNeededCard';
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
 import { ProjectVolumes } from '../ProjectVolumes';
@@ -47,7 +46,6 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
   undecided = false,
 }) => {
   const [uploading, setUploading] = useState(false);
-  const [ifcOpen, setIfcOpen] = useState(false);
   const review = useOpenSheet(projectId);
   const compact = useCompact();
   const { panel, show } = useOverviewPanel();
@@ -212,15 +210,14 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
                 <b>4</b>3D
               </Link>
               {ifcEnabled && (
-                <button type="button" aria-expanded={ifcOpen} onClick={() => setIfcOpen((v) => !v)}>
-                  <b>5</b>IFC
-                </button>
+                <Link
+                  className="q-ifc-go"
+                  href={'/projects/' + projectId + '/ifc'}
+                  prefetch={false}
+                >
+                  <b aria-hidden="true">5</b>Получить IFC
+                </Link>
               )}
-            </div>
-          )}
-          {ifcEnabled && ifcOpen && (
-            <div className="q-ifc-panel">
-              <BuildingIfcExport projectId={projectId} />
             </div>
           )}
           <div>
