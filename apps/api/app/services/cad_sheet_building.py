@@ -423,7 +423,9 @@ async def _through_cache(
     key = _cache_key(project, inputs, grid, grid_note)
     if (found := await _cached(key)) is not None:
         return found
-    async with cad_geometry_cache.lock(_CACHE_NAMESPACE, key):
+    # Том с балками по разрезам может считаться дольше 5 с. Даём владельцу
+    # записи время закончить в пределах бюджета предварительной сборки.
+    async with cad_geometry_cache.claim(_CACHE_NAMESPACE, key, wait=90):
         if (found := await _cached(key)) is not None:
             return found
         document = await _document(storage, inputs)

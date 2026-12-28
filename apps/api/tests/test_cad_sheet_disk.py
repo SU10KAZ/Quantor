@@ -208,3 +208,43 @@ async def test_failures_are_not_cached_and_broken_cache_is_not_a_failure(
             response = await api.get(url)
             assert (response.status_code, response.json()) == (200, plain)
         assert len(seen) == 3
+
+
+async def test_long_volume_waits_for_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Через шесть секунд ещё не начинаем вторую сборку того же тома."""
+    import asyncio
+    import time
+    from unittest.mock import AsyncMock, Mock
+
+    _enable(monkeypatch, tmp_path / "geometry")
+    key = "slow-volume"
+    namespace = cad_sheet_building._CACHE_NAMESPACE
+    sheet = _assemble(_reference(), _moved(50, 70), grid=_grid(_group("1", 500_000)))
+    monkeypatch.setattr(
+        cad_sheet_building.cad_sheet_grid, "active", AsyncMock(return_value=(None, ""))
+    )
+    monkeypatch.setattr(cad_sheet_building, "_cache_key", Mock(return_value=key))
+    build = AsyncMock(side_effect=AssertionError("Повторная сборка"))
+    monkeypatch.setattr(cad_sheet_building, "_document", build)
+    waited = asyncio.Event()
+    clock = Mock(wraps=time)
+
+    def advance() -> float:
+        if clock.monotonic.call_count == 1:
+            return 0
+        waited.set()
+        return 6
+
+    clock.monotonic.side_effect = advance
+    monkeypatch.setattr(cad_geometry_cache, "time", clock)
+    async with asyncio.timeout(3):
+        async with cad_geometry_cache.claim(namespace, key) as acquired:
+            assert acquired
+            clock.monotonic.reset_mock()
+            reader = asyncio.create_task(
+                cad_sheet_building._through_cache(Mock(), Mock(), Mock(), Mock())
+            )
+            await waited.wait()
+            await cad_sheet_building._store(key, sheet)
+        assert await reader == sheet
+    build.assert_not_awaited()
