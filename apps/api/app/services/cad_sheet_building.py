@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 from collections import defaultdict
 from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -25,11 +27,13 @@ from app.contracts.cad_slab_preview import (
     CadSheetViewRead,
     SheetFrame,
 )
+from app.core.logging import get_logger
 from app.errors import DomainError, ErrorCode, not_found
-from app.models import DocumentRevision, Project
+from app.models import DocumentRevision, Job, Project
 from app.services import (
     cad,
     cad_beam_model,
+    cad_geometry_cache,
     cad_mask_site,
     cad_monolith,
     cad_monolith_estimates,
@@ -42,6 +46,10 @@ from app.services.cad_sheet_axes import AmbiguousError, Seat, SheetView, SkipErr
 from app.services.cad_sheet_bodies import Parts
 from app.services.cad_sheet_state import merged_state
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
+
+log = get_logger(__name__)
+
+_CACHE_NAMESPACE = "krbuilding"
 
 _NOTE = (
     "Черновик: построено по контурам КР, человеком не проверено. "
@@ -314,6 +322,116 @@ def assemble(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    """Проверенный срез тома: всё, от чего зависит модель, кроме сетки здания."""
+
+    revision: DocumentRevision
+    job: Job
+    masks_sha256: str
+    pages: list[int]
+    masked: set[int]
+    planned: set[int]
+    approved: set[int]
+
+
+def _cache_key(
+    project: Project, inputs: _Inputs, grid: CadProjectCoordinationContext | None, grid_note: str
+) -> str:
+    """Ключ готовой модели. Маски и PDF входят хешами, сетка — целиком.
+
+    Непрочитанная сетка и отсутствие генератора балок дают свои ключи: упрощённая модель не
+    подменит полную, когда сетка или генератор вернутся.
+    """
+    revision, job = inputs.revision, inputs.job
+    return cad_geometry_cache.fingerprint(
+        (
+            str(project.workspace_id),
+            str(project.id),
+            str(revision.id),
+            str(revision.document_id),
+            revision.source_filename,
+            revision.source_sha256,
+            str(job.id),
+            job.attempt,
+            inputs.masks_sha256,
+            inputs.pages,
+            sorted(inputs.masked),
+            sorted(inputs.planned),
+            sorted(inputs.approved),
+            grid.model_dump(mode="json") if grid is not None else None,
+            grid_note,
+            os.environ.get("CAD_BEAMS_SOCKET") or None,
+        )
+    )
+
+
+async def _cached(key: str) -> CadSheetBuildingRead | None:
+    """Готовая модель из кеша. Любой сбой кеша — промах, а не отказ тома."""
+    try:
+        data = await cad_geometry_cache.read(_CACHE_NAMESPACE, key)
+        if data is None:
+            return None
+        return await asyncio.to_thread(CadSheetBuildingRead.model_validate_json, data)
+    except Exception as exc:
+        log.warning("cad_sheet_cache_read_failed", kind=type(exc).__name__)
+        return None
+
+
+async def _store(key: str, model: CadSheetBuildingRead) -> None:
+    try:
+        data = await asyncio.to_thread(lambda: model.model_dump_json().encode())
+        await cad_geometry_cache.write(_CACHE_NAMESPACE, key, data)
+    except Exception as exc:
+        log.warning("cad_sheet_cache_write_failed", kind=type(exc).__name__)
+
+
+async def _document(storage: ObjectStorage, inputs: _Inputs) -> MonolithPagesFile:
+    sha = inputs.masks_sha256
+    raw = await cad_mask_site.auto_artifact(storage, inputs.job, inputs.revision.id, sha)
+    return await asyncio.to_thread(cad_monolith_estimates._document, raw, sha, inputs.pages)
+
+
+async def _model(
+    storage: ObjectStorage,
+    inputs: _Inputs,
+    document: MonolithPagesFile,
+    grid: CadProjectCoordinationContext | None,
+    grid_note: str,
+) -> CadSheetBuildingRead:
+    async with cad_beam_model.source(storage, inputs.revision, document) as pdf_path:
+        return await asyncio.to_thread(
+            assemble,
+            document,
+            inputs.masked,
+            pdf_path=pdf_path,
+            revision=inputs.revision,
+            job_id=inputs.job.id,
+            masks_sha256=inputs.masks_sha256,
+            planned=inputs.planned,
+            approved=inputs.approved,
+            grid=grid,
+            grid_note=grid_note,
+        )
+
+
+async def _through_cache(
+    session: AsyncSession, storage: ObjectStorage, project: Project, inputs: _Inputs
+) -> CadSheetBuildingRead:
+    """Сетка читается всегда: от неё зависит ключ. Маски и PDF — только при промахе."""
+    grid, grid_note = await cad_sheet_grid.active(session, storage, project)
+    key = _cache_key(project, inputs, grid, grid_note)
+    if (found := await _cached(key)) is not None:
+        return found
+    async with cad_geometry_cache.lock(_CACHE_NAMESPACE, key):
+        if (found := await _cached(key)) is not None:
+            return found
+        document = await _document(storage, inputs)
+        model = await _model(storage, inputs, document, grid, grid_note)
+        await _store(key, model)
+        return model
+
+
 async def read(
     session: AsyncSession, storage: ObjectStorage, project: Project, revision_id: UUID
 ) -> CadSheetBuildingRead:
@@ -359,24 +477,13 @@ async def read(
         )
         == "done"
     }
+    inputs = _Inputs(revision, job, sha, pages, masked, planned, approved)
     try:
-        raw = await cad_mask_site.auto_artifact(storage, job, revision.id, sha)
-        document = await asyncio.to_thread(cad_monolith_estimates._document, raw, sha, pages)
+        if cad_geometry_cache.enabled():
+            return await _through_cache(session, storage, project, inputs)
+        document = await _document(storage, inputs)
         grid, grid_note = await cad_sheet_grid.active(session, storage, project)
-        async with cad_beam_model.source(storage, revision, document) as pdf_path:
-            return await asyncio.to_thread(
-                assemble,
-                document,
-                masked,
-                pdf_path=pdf_path,
-                revision=revision,
-                job_id=job.id,
-                masks_sha256=sha,
-                planned=planned,
-                approved=approved,
-                grid=grid,
-                grid_note=grid_note,
-            )
+        return await _model(storage, inputs, document, grid, grid_note)
     except (ValueError, ObjectNotFoundError) as exc:
         raise DomainError(
             ErrorCode.CAD_RESULT_NOT_READY,

@@ -138,6 +138,8 @@ services:
       # Процессов uvicorn — по числу vCPU; один занимает ~175–250 МиБ. Четыре — с запасом в mem_limit 2g;
       # пул БД 3+4 на процесс (max_connections базы — 80).
       API_WORKERS: ${API_WORKERS:-4}
+      QUANTOR_GEOMETRY_CACHE_DIR: /tmp/quantor-geometry
+      QUANTOR_GEOMETRY_CACHE_VERSION: ${IMAGE_TAG:?укажите тег выпуска}
     volumes:
       # Загрузки до гигабайта идут через временный файл: на диск, а не в память.
       - api_tmp:/tmp
