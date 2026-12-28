@@ -237,6 +237,7 @@ export const useSheetScreen = (projectId: string) => {
     viewParam: cadSelection.view,
     tenderParam: searchParams.get('tender'),
     modeParam: searchParams.get('mode'),
+    guided: searchParams.get('guide') === 'ifc' && !control && !cadMode.editing,
     remarkParam: searchParams.get('remark'),
     groupParam: searchParams.get('group'),
     navigate: setQuery,

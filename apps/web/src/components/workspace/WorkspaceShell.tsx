@@ -29,6 +29,7 @@ import { PANE_LIMITS, useWorkspaceStore } from '@/store/workspace';
 interface IWorkspaceShellProps {
   /** Шапка, вкладки листов, строка листа и пояснения к ней. */
   header: ReactNode;
+  guided?: boolean;
   /** Подпись над левой панелью: сколько листов или разделы панели. */
   leftTitle: ReactNode;
   left: ReactNode;
@@ -49,6 +50,7 @@ const COLLAPSED_WIDTH = 30;
 
 export const WorkspaceShell = ({
   header,
+  guided,
   leftTitle,
   left,
   center,
@@ -88,9 +90,17 @@ export const WorkspaceShell = ({
       )}
       style={style}
     >
-      <div className="relative z-30 flex min-w-0 flex-none flex-col">{header}</div>
+      <div className={guided ? 'hidden' : 'relative z-30 flex min-w-0 flex-none flex-col'}>
+        {header}
+      </div>
 
-      <div className={cx('flex min-h-0 min-w-0 flex-1', compact && 'relative max-md:flex-col')}>
+      <div
+        className={cx(
+          'flex min-h-0 min-w-0 flex-1',
+          compact && 'relative max-md:flex-col',
+          guided && '[&>aside]:hidden [&>[role=separator]]:hidden',
+        )}
+      >
         <Pane
           side="left"
           collapsed={leftCollapsed}
@@ -105,7 +115,7 @@ export const WorkspaceShell = ({
           {left}
         </Pane>
 
-        {!compact && !leftCollapsed && (
+        {!guided && !compact && !leftCollapsed && (
           <Splitter
             side="left"
             label="Ширина списка листов"
@@ -120,7 +130,7 @@ export const WorkspaceShell = ({
 
         <main className="relative min-h-0 min-w-0 flex-1 bg-canvas-well">{center}</main>
 
-        {!compact && !rightCollapsed && (
+        {!guided && !compact && !rightCollapsed && (
           <Splitter
             side="right"
             label="Ширина панели"

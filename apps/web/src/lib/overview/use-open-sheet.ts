@@ -18,7 +18,7 @@ export interface IOpenSheet {
 }
 
 /** Открыть лист из ответа по этажам: там страница PDF, а рабочей области нужна позиция листа. */
-export const useOpenSheet = (projectId: string): IOpenSheet => {
+export const useOpenSheet = (projectId: string, guide = false): IOpenSheet => {
   const client = useQueryClient();
   const router = useRouter();
   const alive = useMounted();
@@ -35,13 +35,14 @@ export const useOpenSheet = (projectId: string): IOpenSheet => {
           workspaceCadHref(projectId, {
             revision: sheet.revision_id,
             position,
+            guide,
             job: null,
             view: null,
           }),
         );
       });
     },
-    [alive, client, projectId, router],
+    [alive, client, projectId, router, guide],
   );
 
   return { open, pending };

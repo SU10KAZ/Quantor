@@ -155,7 +155,15 @@ const Building3dPage = ({ params }: IPageProps) => {
     if (!revision) return;
     const position = await resolveSheetPosition(queryClient, revision, page - 1);
     router.push(
-      workspaceCadHref(projectId, { revision, position, job: null, view: null, mode, side }),
+      workspaceCadHref(projectId, {
+        revision,
+        position,
+        job: null,
+        view: null,
+        mode,
+        side,
+        guide: side === 'review',
+      }),
     );
   };
 

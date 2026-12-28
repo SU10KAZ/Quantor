@@ -11,6 +11,7 @@ interface ICanvasPanesProps {
   scene: ReactNode;
   /** План и 3D делят область пополам; иначе 3D закрывает план. */
   beside: boolean;
+  guided?: boolean;
   /** Полоса инструментов и карточка: на плане, а когда 3D его закрывает - поверх 3D. */
   overlay?: ReactNode;
   /** Переключатель источника над 3D. */
@@ -27,6 +28,7 @@ export const CanvasPanes: FC<ICanvasPanesProps> = ({
   children,
   scene,
   beside,
+  guided,
   overlay = null,
   sceneTools = null,
   sceneFooter = null,
@@ -34,7 +36,13 @@ export const CanvasPanes: FC<ICanvasPanesProps> = ({
   const split = beside && scene !== null;
   const covered = scene !== null && !split;
   return (
-    <div className={cx('absolute inset-0', split && 'flex flex-col xl:flex-row')}>
+    <div
+      className={cx(
+        'absolute inset-0',
+        split &&
+          (guided ? 'flex flex-col md:flex-row landscape:flex-row' : 'flex flex-col xl:flex-row'),
+      )}
+    >
       <div
         data-testid="plan-pane"
         className={split ? 'relative min-h-0 min-w-0 flex-1' : 'absolute inset-0'}

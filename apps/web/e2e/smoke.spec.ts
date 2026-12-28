@@ -600,3 +600,178 @@ test('просмотр IFC по запросу, фильтр по этажу и 
   await theme.press('Escape');
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('Проверка IFC ведёт от непринятого листа к месту и не принимает его стрелками', async ({
+  page,
+  baseURL,
+}) => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const rev = '22222222-2222-4222-8222-222222222222';
+  const project = { id, name: 'Проверка КР', status: 'active' };
+  const doc = { id: '33333333-3333-4333-8333-333333333333', display_name: 'КР.pdf' };
+  const sheets = [1, 2, 3].map((n) => ({
+    id: 's' + n,
+    page_index: n,
+    revision_id: rev,
+    has_masks: true,
+    has_mask_3d: true,
+    mask_status: n === 1 ? 'approved' : 'needs_review',
+    title: 'План',
+    counts: { wall: 1 },
+    qa_notes: [],
+    building_keys: [],
+    updated_at: 'v1',
+    review_frames: [],
+  }));
+  const source = { sheets, filename: doc.display_name, revision_id: rev, job_id: 'j' };
+  const writes: string[] = [];
+  const shape = (key: string, x: number, reason?: string) => ({
+    id: key,
+    element_class: 'wall',
+    details: { view: '2.1', reason },
+    polygons_pt: [
+      [
+        [
+          [x, 100],
+          [x + 10, 100],
+          [x + 10, 165],
+          [x, 165],
+        ],
+      ],
+    ],
+  });
+  const answers: Record<string, unknown> = {
+    '/meta': {
+      api_version: 'v1',
+      features: { projects: true, viewer: true, 'cad.export': true, 'cad.ifc_export': true },
+    },
+    '/auth/session': {
+      authenticated: true,
+      auth_mode: 'dev',
+      user: { id, email: 'dev@localhost', display_name: 'Инженер' },
+      permissions: ['document.upload', 'document.read', 'project.read', 'jobs.read'],
+      workspaces: [],
+    },
+    ['/projects/' + id]: project,
+    ['/revisions/' + rev]: {
+      id: rev,
+      document_id: doc.id,
+      source_filename: doc.display_name,
+      source_mime: 'application/pdf',
+      source_sha256: 'a'.repeat(64),
+      geometry_status: 'ready',
+      processing_status: 'ready',
+      sheet_count: 3,
+      source_metadata: {},
+    },
+    ['/revisions/' + rev + '/content-url']: {
+      url: baseURL + '/e2e-sheet.pdf',
+      expires_in: 3600,
+      filename: doc.display_name,
+      content_type: 'application/pdf',
+    },
+    ['/revisions/' + rev + '/sheets']: {
+      items: sheets.map((s, i) => ({
+        ...s,
+        page_index: i,
+        page_label: String(i + 1),
+        rotation: 0,
+        region_count: 0,
+        width_px: 842,
+        height_px: 595,
+      })),
+    },
+    ['/documents/' + doc.id]: doc,
+    ['/projects/' + id + '/documents']: { items: [doc], total: 1 },
+    ['/projects/' + id + '/cad/floors']: {
+      sheets_done: 1,
+      sheets_total: 3,
+      groups: [],
+      unknown_floor: [],
+    },
+    ['/projects/' + id + '/cad/building3d/masks']: {
+      project_id: id,
+      sources: [source],
+      preview: null,
+    },
+    ['/projects/' + id + '/revisions/' + rev + '/cad/monolith/sheets']: {
+      revision_id: rev,
+      sheets,
+      latest_job: { job_id: 'j', status: 'succeeded', stage_mode: 'auto_masks' },
+      published_job_id: 'j',
+    },
+  };
+  await page.route('**/api/v1/**', (r) => {
+    const path = new URL(r.request().url()).pathname.slice('/api/v1'.length);
+    if (r.request().method() !== 'GET') {
+      writes.push(path);
+      if (writes.length === 1)
+        return r.fulfill({ status: 409, json: { code: 'CAD_RESULT_NOT_READY' } });
+      const selected = sheets[1]!;
+      expect(r.request().postDataJSON()).toEqual({
+        mask_status: 'approved',
+        expected_updated_at: 'v1',
+      });
+      selected.mask_status = 'approved';
+      selected.updated_at = 'v2';
+      return r.fulfill({ json: selected });
+    }
+    const match = path.match(/monolith\/sheets\/(\d+)\/masks$/);
+    const json = match
+      ? {
+          revision_id: rev,
+          page_index: Number(match[1]),
+          page_size_pt: [842, 595],
+          rotation: 0,
+          window_pt: null,
+          elements: [shape('W1', 120, 'edge_cut'), shape('W2', 370)],
+          axes: null,
+          scale_confirmed: false,
+        }
+      : (answers[path] ??
+        (path.endsWith('/pipeline') ? { sheets: [], revision_id: rev } : undefined));
+    return json ? r.fulfill({ json }) : r.fulfill({ status: 404, json: {} });
+  });
+  const pdf = SHEET_PDF.replace('/Kids[3 0 R]/Count 1', '/Kids[3 0 R 4 0 R 5 0 R]/Count 3').replace(
+    'trailer',
+    [4, 5]
+      .map((i) => i + ' 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 842 595]>>endobj')
+      .join('\n') + '\ntrailer',
+  );
+  await page.route('**/e2e-sheet.pdf', (r) =>
+    r.fulfill({ contentType: 'application/pdf', body: pdf }),
+  );
+  await page.goto('/projects/' + id + '/ifc');
+  await page.getByRole('button', { name: 'Проверить лист 2 →' }).click();
+  const panel = page.getByRole('region', { name: 'Проверка IFC' });
+  await expect(panel).toContainText('Этап 1 из 4', { timeout: 15000 });
+  await expect(page.getByTestId('scene-pane')).toBeVisible();
+  await expect(page.getByTestId('plan-pane')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Список листов' })).toBeHidden();
+  await expect(panel.getByText('Дальше →')).toBeEnabled();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await expect(panel).toContainText('Элемент W1');
+  await expect(panel).toContainText('Сверьте синий контур');
+  await page.keyboard.press('m');
+  const draft = page.getByRole('dialog', { name: /Комментарий к рамке/ });
+  await expect(draft).toBeVisible();
+  await draft.getByRole('textbox').fill('Сверить торец');
+  await page.keyboard.press('ArrowRight');
+  await expect(panel).toContainText('Этап 3 из 4');
+  await draft.getByText('Отмена').click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(panel.getByText('Принять лист', { exact: true })).toBeEnabled();
+  await page.keyboard.press('ArrowRight');
+  expect(writes).toEqual([]);
+  await panel.getByText('Принять лист', { exact: true }).click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  expect(writes).toEqual(['/projects/' + id + '/revisions/' + rev + '/cad/monolith/sheets/2']);
+  await expect(page).toHaveURL(/page=2/);
+  await panel.getByText('Принять лист', { exact: true }).click();
+  await expect(page).toHaveURL(/page=3/);
+  await expect(panel).toContainText('Лист 3');
+  await expect(panel).toContainText('Этап 1 из 4');
+  await expect(panel).toContainText('принято 2 из 3');
+  expect(writes).toHaveLength(2);
+});

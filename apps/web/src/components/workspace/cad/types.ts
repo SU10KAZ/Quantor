@@ -587,6 +587,7 @@ export interface IWorkspaceCadMonolith {
     readonly frameIssue?: IFrameIssue;
     readonly rechecking?: boolean;
     readonly startFrame: () => void;
+    readonly startFrameAt?: (rect: NormalizedRect | null) => void;
     readonly cancelFrame: () => void;
     readonly drawFrame: (rect: NormalizedRect) => void;
     readonly saveFrame: (comment: string) => void;

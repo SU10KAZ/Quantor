@@ -4,6 +4,7 @@ import { Suspense, use } from 'react';
 
 import { DeleteMeasurementDialog } from '@/components/workspace/DeleteMeasurementDialog';
 import { openablePanels } from '@/components/workspace/cad/WorkspaceCadPipeline';
+import { sheetGuideOf } from '@/components/workspace/sheet-frame/IfcWalkthrough';
 import { SheetCanvas } from '@/components/workspace/sheet-frame/SheetCanvas';
 import { SheetDecision } from '@/components/workspace/sheet-frame/SheetDecision';
 import { SheetHeader } from '@/components/workspace/sheet-frame/SheetHeader';
@@ -30,19 +31,14 @@ import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
 import { hasRunningStep } from '@/lib/cad/pipeline';
 import { REGIONS_FORMS, countOf, revisionTitle } from '@/lib/format';
 
-/**
- * Экран листа: чертёж, список листов слева и решение по листу.
- *
- * Что открыто — лист и выбранная область — живёт в адресе: ссылка на конкретный лист
- * должна работать. Всё остальное состояние эфемерно и лежит в небольшом хранилище.
- */
-
+/** Ревизия, лист и выбранная область остаются в адресе. */
 interface IPageProps {
   params: Promise<{ projectId: string }>;
 }
 
 const WorkspacePage = ({ params }: IPageProps) => {
   const { projectId } = use(params);
+  const screen = useSheetScreen(projectId);
   const {
     activatePointerTool,
     activateTab,
@@ -125,11 +121,12 @@ const WorkspacePage = ({ params }: IPageProps) => {
     viewportSheet,
     zonesWithAuto,
     zoomPercent,
-  } = useSheetScreen(projectId);
-
+  } = screen;
+  const { guided, footer, onAction } = sheetGuideOf(screen);
   const decisionBar = (
     <SheetDecision
       {...decision}
+      onAction={onAction}
       wide={phone}
       revoke={
         decision.revocable ? (
@@ -223,6 +220,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
   return (
     <>
       <WorkspaceShell
+        guided={guided}
         header={
           <SheetHeader
             project={{ id: projectId, name: project.data?.name }}
@@ -381,6 +379,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
             top={control?.top ?? null}
           >
             <SheetCanvas
+              guided={guided}
               projectId={projectId}
               revisionId={revisionId}
               backend={backend}
@@ -393,7 +392,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
               control={control}
               regions={overlayRegions}
               hiddenTypes={hiddenTypes}
-              regionsShown={overlayVisible}
+              regionsShown={!guided && overlayVisible}
               selectedRegionId={selectedRegionId}
               onSelectRegion={(id) => setQuery({ region: id })}
               measurements={measure.overlay}
@@ -408,14 +407,15 @@ const WorkspacePage = ({ params }: IPageProps) => {
               look={look}
               onMasksChange={setMasksShown}
               overlay={
+                !guided &&
                 viewportSheet && (
                   <CanvasOverlay strip={strip} over3d={planCovered}>
                     {phone || cad.beside || !cardShown ? null : cards('float')}
                   </CanvasOverlay>
                 )
               }
-              sceneTools={<SheetSourceSwitch floor3d={floor3d} />}
-              sceneFooter={phone || !cardShown ? null : cards('below3d')}
+              sceneTools={guided ? null : <SheetSourceSwitch floor3d={floor3d} />}
+              sceneFooter={guided || phone || !cardShown ? null : cards('below3d')}
             />
           </ViewportArea>
         }
@@ -460,7 +460,9 @@ const WorkspacePage = ({ params }: IPageProps) => {
         }
         onCloseRight={panel.close}
         footer={
-          phone ? (
+          guided ? (
+            footer
+          ) : phone ? (
             <>
               {panel.hidden && cards('sheet')}
               <div className="px-[var(--s-4)] pt-[var(--s-4)] empty:hidden">{decisionBar}</div>

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
+import { reviewState } from '@/lib/cad/manual-mask-review';
 import { useCadPipeline } from '@/lib/cad/pipeline-queries';
 import { cadCodeText } from '@/lib/cad/errors';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
@@ -58,7 +59,7 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
-  const { open, pending } = useOpenSheet(projectId);
+  const { open, pending } = useOpenSheet(projectId, true);
   const needle = search.trim().toLowerCase();
   const found = rows.filter(
     (r) =>
@@ -168,6 +169,20 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
       ),
     [floors.data, documents.data, volume, source],
   );
+  const guide = useOpenSheet(projectId, true);
+  const reviewable = (masks.data?.sources ?? [])
+    .filter((s) => !source || source.revisionId === s.revision_id)
+    .flatMap((s) =>
+      (s.sheets ?? []).map((sheet) => ({
+        sheet,
+        state: reviewState(sheet, s.job_id),
+        revision_id: s.revision_id,
+        page_index: sheet.page_index - 1,
+      })),
+    )
+    .filter((r) => r.state !== 'blocked');
+  const todo = reviewable.filter((r) => r.state !== 'approved');
+  const first = todo.find((r) => r.state !== 'returned') ?? todo[0];
   const pending = mode === null && (masks.isPending || floors.isPending);
   if (pending) return <p role="status">Проверяем листы и доступные модели…</p>;
   return (
@@ -228,6 +243,26 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
         )}
       </aside>
       <section className="q-ifc-check">
+        {reviewable.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
+            <div>
+              <strong>Проверка IFC · лист и 3D</strong>
+              <p>
+                Принято {reviewable.length - todo.length} из {reviewable.length} листов КР
+              </p>
+            </div>
+            {first && (
+              <button
+                type="button"
+                className="q-ifc-go"
+                disabled={guide.pending !== null}
+                onClick={() => guide.open(first)}
+              >
+                {guide.pending ? 'Открываем…' : 'Проверить лист ' + first.sheet.page_index + ' →'}
+              </button>
+            )}
+          </div>
+        )}
         <h2>{draft ? 'Что проверить в томе КР' : 'Что проверить в проекте'}</h2>
         {draft ? (
           <>

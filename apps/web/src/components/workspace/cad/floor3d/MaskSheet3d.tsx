@@ -26,7 +26,7 @@ export function MaskSheet3d({
   projectId: string;
   state: IWorkspaceCadMask3d;
 }) {
-  const { masks, layers, sheet } = state;
+  const { masks, layers, sheet, focusId } = state;
   const building = useBuildingMasks(projectId, true);
   const preview = building.data?.preview;
   const matching =
@@ -35,9 +35,23 @@ export function MaskSheet3d({
       (s) => s.revision_id === sheet.revision_id && s.job_id === state.latestJob?.job_id,
     );
   const views = useMemo(() => (masks ? sheetViews(masks) : []), [masks]);
-  const [chosen, setChosen] = useState('');
+  const focusView = useMemo(() => {
+    if (!focusId) return undefined;
+    const target = masks?.elements.find((el) => el.id === focusId)?.details?.view;
+    return typeof target === 'string' && views.includes(target) ? target : undefined;
+  }, [focusId, masks, views]);
+  const [chosen, setChosen] = useState(focusView ?? '');
   const [level, setLevel] = useState('');
   const view = views.includes(chosen) ? chosen : views[0];
+  // Маски могут прийти позже выбора. После перехода вид можно менять вручную.
+  const [seen, setSeen] = useState({ focusId, focusView });
+  if (seen.focusId !== focusId || seen.focusView !== focusView) {
+    setSeen({ focusId, focusView });
+    if (focusView && focusView !== view) {
+      setChosen(focusView);
+      setLevel('');
+    }
+  }
   const floors = useMemo(
     () => (matching ? preview?.floors.filter((f) => f.view === view) : undefined),
     [matching, preview, view],
@@ -52,12 +66,14 @@ export function MaskSheet3d({
     const elements =
       preview.verticals_m[view]?.filter((el) => layers[classifyMonolithLayer(el.kind)]) ?? [];
     if (!layers.slab && !elements.length) return null;
-    return slabPlan(
+    const assembled = slabPlan(
       { ...preview, verticals_m: { [view]: elements } },
       [row],
       layers.slab ? 'both' : 'verticals',
       true,
     );
+    // У разных видов на листе может совпадать номер этажа.
+    return { ...assembled, cameraKey: `${view}:${row.floor}` };
   }, [masks, view, row, preview, layers]);
   const viewer = useRef<IBuildingViewer | null>(null);
   const [failed, setFailed] = useState(false);
@@ -94,11 +110,18 @@ export function MaskSheet3d({
   useEffect(() => {
     viewer.current?.setColors(readBuildingViewerColors());
   }, [theme]);
-  // Смена выбора модель не пересобирает; после смены плана подсветку ставит сама сцена.
-  useEffect(() => {
-    viewer.current?.setElement(state.focusId || null);
-  }, [state.focusId, plan]);
   const floor = plan?.floors[0];
+  // В сборке плита может быть общей, без id отдельных масок.
+  const selectedId =
+    focusId &&
+    !failed &&
+    (floor?.maskVerticals?.some((part) => part.id === focusId) ||
+      (!floor?.hideSlab && floor?.levels.some((part) => part.id === focusId)))
+      ? focusId
+      : null;
+  useEffect(() => {
+    viewer.current?.setElement(selectedId);
+  }, [selectedId, plan]);
   const noTop = !!row && row.vertical_top_mm === null;
   const note = (
     <p className={narrow ? undefined : 'border-t border-border bg-surface p-3 text-xs'}>
@@ -174,6 +197,14 @@ export function MaskSheet3d({
         </div>
         {narrow && note}
       </Scene3dControls>
+      {focusId && !selectedId && !state.masksLoading && !state.masksError && (
+        <p role="status" className="bg-surface px-3 py-2 text-xs [overflow-wrap:anywhere]">
+          Контур {focusId}
+          {focusView && focusView !== view
+            ? ` относится к виду ${focusView}`
+            : ' выделен только на плане'}
+        </p>
+      )}
       <div className="relative min-h-0 flex-1">
         {!plan ? (
           <p role="status" className="p-4 text-sm">

@@ -497,6 +497,20 @@ export const useWorkspaceCadMonolith = ({
     );
   };
 
+  const startFrameAt = (rect: NormalizedRect | null) => {
+    if (
+      frame ||
+      !editable ||
+      jobActive ||
+      updateMutation.isPending ||
+      active.current.reviewKey !== reviewKey
+    )
+      return;
+    onOpenPlan?.();
+    if (updateMutation.isError) updateMutation.reset();
+    setFrame({ page: pageKey, sheet, key: reviewKey, rect });
+  };
+
   const showReview = maskMode || !!frame?.rect;
   const side: IWorkspaceCadMonolith = {
     sheet,
@@ -532,12 +546,8 @@ export const useWorkspaceCadMonolith = ({
           draft: frame?.rect ?? null,
           frameIssue: issue,
           rechecking: frame?.rechecking,
-          startFrame: () => {
-            if (frame || !editable || jobActive || updateMutation.isPending) return;
-            onOpenPlan?.();
-            if (updateMutation.isError) updateMutation.reset();
-            setFrame({ page: pageKey, sheet, key: reviewKey, rect: null });
-          },
+          startFrame: () => startFrameAt(null),
+          startFrameAt,
           cancelFrame: () => {
             if (updateMutation.isError) updateMutation.reset();
             setFrame(null);

@@ -24,6 +24,7 @@ import { MaskFramePopover } from '@/components/workspace/cad/MaskFramePopover';
 import type { IWorkspaceCad } from '@/components/workspace/cad/useWorkspaceCad';
 import { ScaleDialog } from '@/components/workspace/ScaleDialog';
 import { ScanBeam } from '@/components/workspace/ScanBeam';
+import { DEFAULT_MONOLITH_VISIBLE_LAYERS } from '@/lib/cad/monolith-painter';
 import type { RenderBackend } from '@/lib/viewer/backend';
 import type { Camera } from '@/lib/viewer/camera';
 import type { OverlayRegion } from '@/lib/viewer/overlay';
@@ -37,6 +38,7 @@ import type { SheetCalibration } from './useScaleCalibration';
 export type SheetControl = ReturnType<typeof useFloorCheck>;
 
 interface ISheetCanvasProps {
+  readonly guided?: boolean;
   readonly projectId: string;
   readonly revisionId: string | null;
   readonly backend: RenderBackend | null;
@@ -77,6 +79,7 @@ interface ISheetCanvasProps {
 /** Холст листа: чертёж, слои поверх него, рисование и 3D. */
 export const SheetCanvas: FC<ISheetCanvasProps> = ({
   projectId,
+  guided,
   revisionId,
   backend,
   page,
@@ -110,6 +113,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
   const { points } = calibration;
   return (
     <CanvasPanes
+      guided={guided}
       beside={cad.beside}
       overlay={overlay}
       sceneTools={sceneTools}
@@ -119,7 +123,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
           <MaskSheet3dLazy
             key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
             projectId={projectId}
-            state={cad.mask3d}
+            state={guided ? { ...cad.mask3d, layers: DEFAULT_MONOLITH_VISIBLE_LAYERS } : cad.mask3d}
           />
         ) : cad.floor3d || cad.floor3dPending ? (
           <CadFloor3dOverlay
@@ -148,7 +152,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
         measurements={control ? [] : measurements}
         tools={tools}
         extraPainter={control ? control.painter : cad.painter}
-        pageOpacity={control ? 1 : cad.pageOpacity}
+        pageOpacity={control || guided ? 1 : cad.pageOpacity}
         shared={!control && mode === 'cad' && cad.beside}
         compact={compact}
         onViewChange={(state) => onZoomChange(Math.round(state.scale * 100))}

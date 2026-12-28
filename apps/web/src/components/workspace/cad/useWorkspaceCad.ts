@@ -118,6 +118,7 @@ interface IUseWorkspaceCadInput {
   tenderParam?: string | null;
   /** Режим из адреса: `3d` открывает 3D этажа, `plan` - план; приоритетнее сохранённого выбора. */
   modeParam?: string | null;
+  guided?: boolean;
   /** `?remark=`: замечание из общего списка, к участку которого подвести план. */
   remarkParam?: string | null;
   /** `?group=`: группа ВОР из ссылки на лист, конструкции которой выбрать. */
@@ -206,6 +207,7 @@ export const useWorkspaceCad = ({
   viewParam,
   tenderParam = null,
   modeParam = null,
+  guided = false,
   remarkParam = null,
   groupParam = null,
   navigate,
@@ -221,7 +223,8 @@ export const useWorkspaceCad = ({
   // На узком экране точек калибровки не ставят: оставшийся с широкого инструмент ничего не держит.
   const calibrating = useWorkspaceStore((state) => state.tool === 'scale') && !compact;
   const [sliderOpacity, setSliderOpacity] = useStoredNumber(PDF_OPACITY_KEY, DEFAULT_PDF_OPACITY);
-  const [canvasMode, setCanvasMode] = useSheetView();
+  const [preferredMode, setCanvasMode] = useSheetView();
+  const canvasMode = guided ? 'split' : preferredMode;
   const view3d = canvasMode !== 'plan';
   const [source3d, setSource3d] = useState<'masks' | 'dxf' | null>(null);
 
@@ -888,13 +891,19 @@ export const useWorkspaceCad = ({
   const maskSheet =
     enabled &&
     (monolithState.side?.latestJob?.stage_mode === 'mask_snapshot' ||
+      (guided && monolithState.side?.latestJob?.stage_mode === 'auto_masks') ||
       monolithState.side?.sheet.has_mask_3d) &&
     monolithState.side.sheet.has_masks &&
     !sectionSheet
       ? monolithState.side
       : null;
   const bothSources = Boolean(maskSheet && diagnostics && params);
-  const source = bothSources ? (source3d ?? (jobParam ? 'dxf' : 'masks')) : undefined;
+  const source =
+    guided && maskSheet
+      ? 'masks'
+      : bothSources
+        ? (source3d ?? (jobParam ? 'dxf' : 'masks'))
+        : undefined;
   const mask3d = active && view3d && source !== 'dxf' ? maskSheet : null;
   // Лист с контурами КР принимают в этой строке и тогда, когда 3D у него нет.
   const maskDecision = enabled && monolithState.side?.sheet.has_masks === true;
