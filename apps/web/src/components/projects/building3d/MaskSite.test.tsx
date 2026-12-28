@@ -178,3 +178,42 @@ it('снимок для главной - со сборки, но не с отд�
   );
   expect(upload.mock.lastCall?.[1]).toBeNull();
 });
+
+vi.mock('@/components/consistency/SheetPagePreview', () => ({
+  SheetPagePreview: ({ revisionId, pageIndex }: { revisionId: string; pageIndex: number }) => (
+    <div>
+      PDF {revisionId} {pageIndex}
+    </div>
+  ),
+}));
+it('проверка открывает лист и уровень, затем замечание и отдельное решение', () => {
+  const { onOpen } = show();
+  fireEvent.click(screen.getByText(/^Что проверить вручную/));
+  const items = screen.getAllByText(/Лист и 3D/).filter((el) => el.tagName === 'BUTTON');
+  expect(items).toHaveLength(2);
+  expect(screen.queryByText('PDF rev 4')).toBeNull();
+  const first = items[0]!;
+  fireEvent.click(first.closest('details')!.querySelector('summary')!);
+  fireEvent.click(first);
+  const task = within(first.closest('details')!);
+  expect(task.getByText('PDF rev 4')).toBeInTheDocument();
+  expect(task.getByText('2. Замечание')).toBeInTheDocument();
+  expect(task.getByText('3. Решение')).toBeInTheDocument();
+  fireEvent.click(task.getByText('Открыть в просмотрщике · стр. 5'));
+  expect(onOpen).toHaveBeenCalledWith(5);
+  const status = task.getByLabelText('Результат сверки');
+  expect(status).toBeDisabled();
+  fireEvent.change(task.getByLabelText('Лист, оси и результат'), {
+    target: { value: 'Лист 5, сетка 1–3' },
+  });
+  fireEvent.change(status, { target: { value: 'change' } });
+  expect(screen.getByText('Показано 2 · записано 1 из 2')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Показать по результату'), {
+    target: { value: 'pending' },
+  });
+  expect(screen.getByText('Показано 1 · записано 1 из 2')).toBeInTheDocument();
+  const other = screen.getAllByText(/Лист и 3D/).find((el) => el.tagName === 'BUTTON')!;
+  fireEvent.click(other);
+  expect(screen.getByText('PDF rev 5')).toBeInTheDocument();
+  expect(screen.getByLabelText('Лист, оси и результат')).toHaveValue('');
+});

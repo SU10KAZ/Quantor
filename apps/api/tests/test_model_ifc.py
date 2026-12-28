@@ -142,3 +142,52 @@ def test_grid_is_written_on_every_storey_or_reported() -> None:
     half = export(axes[:2])
     assert _of(_entities(half.data), "IFCGRID") == []
     assert half.report.without_grid == ("Корпус 1",)
+
+
+def test_review_volume_preserves_element_identity_and_holes() -> None:
+    """Два профиля общей детали. В одном отверстие в 1 м². Высота 2 м."""
+    first = ModelSolid("part1", "floor_slab", SQUARE, 1000, 3000, [HOLE])
+    part = [(x + 7500, y) for x, y in HOLE]
+    report = ModelSolid(
+        "part1",
+        "floor_slab",
+        SQUARE,
+        1000,
+        3000,
+        [HOLE],
+        extra_profiles=[(part, ())],
+        report_shape_volume=True,
+    )
+    before = _entities(_export(first).data)
+    after = _entities(_export(report).data)
+    assert not _of(before, "IFCQUANTITYVOLUME")
+    assert len(_of(after, "IFCEXTRUDEDAREASOLID")) == 2
+    assert len(_of(after, "IFCSLAB")) == 1
+    assert _of(before, "IFCSLAB")[0].split(",")[0] == _of(after, "IFCSLAB")[0].split(",")[0]
+    assert ",48.000000000000," in _of(after, "IFCQUANTITYVOLUME")[0]
+    assert any("CUBIC_METRE" in row for row in _of(after, "IFCSIUNIT"))
+
+
+def test_bad_additional_profile_rejects_whole_element() -> None:
+    slab = ModelSolid("broken", "floor_slab", SQUARE, 1000, 3000, extra_profiles=[(SQUARE[:2], ())])
+    result = _export(slab)
+    assert len(result.report.skipped) == 1
+    assert not _of(_entities(result.data), "IFCSLAB")
+
+
+def test_review_only_preserves_valid_submillimetre_hole() -> None:
+    tiny = [(100, 100), (100.4, 100), (100.4, 100.4), (100, 100.4)]
+    for precise in (False, True):
+        sample = ModelSolid(
+            "tiny",
+            "floor_slab",
+            SQUARE,
+            0,
+            100,
+            [tiny],
+            report_shape_volume=True,
+            precise_voids=precise,
+        )
+        result = _export(sample)
+        assert bool(result.report.skipped) != precise
+        assert len(_of(_entities(result.data), "IFCARBITRARYPROFILEDEFWITHVOIDS")) == int(precise)

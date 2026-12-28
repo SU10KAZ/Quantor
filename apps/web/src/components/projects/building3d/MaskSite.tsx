@@ -491,7 +491,28 @@ export const MaskSite = ({
               )}
             </WholeCard>
           )}
-          <SiteReviewQueue groups={groups} onSelect={selectLevel} />
+          <SiteReviewQueue
+            key={JSON.stringify([
+              projectId,
+              site.revision_id,
+              site.job_id,
+              site.masks_sha256,
+              heights?.inputs_sha256,
+              trial,
+            ])}
+            groups={groups}
+            onSelect={selectLevel}
+            onOpen={onOpen}
+            origins={origins}
+            source={{
+              projectId,
+              revision: site.revision_id,
+              job: site.job_id,
+              masks: site.masks_sha256,
+              inputs: heights?.inputs_sha256,
+              trial,
+            }}
+          />
         </>
       }
     />

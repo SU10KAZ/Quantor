@@ -4,7 +4,7 @@
 взяты тела и что из них принято человеком, решает вызывающий. Каркас (участок, здание, этаж) - тот
 же, что у `coordination.ifc`, запись - `ifc_step`.
 
-Объёмов в файле нет: их считает движок, и без происхождения они в IFC не пишутся.
+В режиме сверки КР записывается геометрический объём профиля с источником.
 """
 
 from __future__ import annotations
@@ -73,6 +73,12 @@ class ModelSolid:
     holes: Sequence[Ring] = ()
     # Свойства набора `Quantor_Source`: источник, допущения. Пустые значения не пишутся.
     props: Mapping[str, str | bool] = field(default_factory=dict)
+    # Отдельные части того же профиля после проверки топологии в CAD. Общий GlobalId.
+    extra_profiles: Sequence[tuple[Ring, Sequence[Ring]]] = ()
+    # Только для контрольной выгрузки КР. Условные доли ВОР сюда не относятся.
+    report_shape_volume: bool = False
+    # Только проверенные в CAD отверстия из масок с точностью 0,001 мм.
+    precise_voids: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,9 +130,9 @@ def _signed_area(ring: Sequence[Point]) -> float:
     return total / 2.0
 
 
-def _usable(ring: Ring) -> list[Point] | None:
+def _usable(ring: Ring, *, min_area: float = 1.0) -> list[Point] | None:
     points = _clean_ring(ring)
-    if len(points) < MIN_RING_POINTS or abs(_signed_area(points)) < 1.0:
+    if len(points) < MIN_RING_POINTS or abs(_signed_area(points)) < min_area:
         return None
     return points
 
@@ -199,6 +205,7 @@ def model_ifc(
     written: Counter[str] = Counter()
     unmapped: set[str] = set()
     skipped: list[tuple[str, str]] = []
+    volume_unit: str | None = None
     without_grid: list[str] = []
     building_refs: list[str] = []
     for building in buildings:
@@ -248,20 +255,43 @@ def model_ifc(
                 if ifc_class is None:
                     unmapped.add(solid.kind)
                     ifc_class = UNKNOWN_CLASS
-                outer = _curve(step, shell, clockwise=False)
-                inner = [
-                    _curve(step, hole, clockwise=True)
-                    for hole in map(_usable, solid.holes)
-                    if hole is not None
-                ]
-                profile = step.add(
-                    f"IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,{outer},({','.join(inner)}))"
-                    if inner
-                    else f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"
-                )
-                extrusion = step.add(f"IFCEXTRUDEDAREASOLID({profile},{world},{up},{real(depth)})")
+                pieces = [(solid.shell, solid.holes), *solid.extra_profiles]
+                profiles: list[tuple[list[Point], list[list[Point]]]] = []
+                area = 0.0
+                for outer_ring, voids in pieces:
+                    contour = _usable(outer_ring)
+                    minimum = 0.001 if solid.precise_voids and solid.report_shape_volume else 1.0
+                    rings = [
+                        ring
+                        for hole in voids
+                        if (ring := _usable(hole, min_area=minimum)) is not None
+                    ]
+                    if contour is None or (
+                        (solid.report_shape_volume or solid.extra_profiles)
+                        and len(rings) != len(voids)
+                    ):
+                        break
+                    area += abs(_signed_area(contour)) - sum(
+                        abs(_signed_area(ring)) for ring in rings
+                    )
+                    profiles.append((contour, rings))
+                if len(profiles) != len(pieces) or (solid.report_shape_volume and area <= 0):
+                    skipped.append((name, "Проверьте контур и отверстия профиля"))
+                    continue
+                shapes = []
+                for contour, rings in profiles:
+                    outer = _curve(step, contour, clockwise=False)
+                    inner = [_curve(step, hole, clockwise=True) for hole in rings]
+                    profile = step.add(
+                        f"IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,{outer},({','.join(inner)}))"
+                        if inner
+                        else f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"
+                    )
+                    shapes.append(
+                        step.add(f"IFCEXTRUDEDAREASOLID({profile},{world},{up},{real(depth)})")
+                    )
                 shape = step.add(
-                    f"IFCSHAPEREPRESENTATION({body},'Body','SweptSolid',({extrusion}))"
+                    f"IFCSHAPEREPRESENTATION({body},'Body','SweptSolid',({','.join(shapes)}))"
                 )
                 product_shape = step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
                 # Низ тела - от отметки этажа: этаж в файле можно двигать вместе с конструкциями.
@@ -273,6 +303,23 @@ def model_ifc(
                     f"{place},{product_shape},{step_text(solid.key)},{ifc_class.predefined})"
                 )
                 elements.append(element)
+                if solid.report_shape_volume:
+                    if volume_unit is None:
+                        volume_unit = step.add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)")
+                    volume = area * round(depth, 3) / 1e9
+                    quantity = step.add(
+                        f"IFCQUANTITYVOLUME('NetVolume',$,{volume_unit},{volume:.12f},$)"
+                    )
+                    name_id = guid(*element_path, "geometry")
+                    method = step_text("Объём тела IFC с вычетом отверстий, м³. Не для ВОР.")
+                    group = step.add(
+                        f"IFCELEMENTQUANTITY({name_id},$,'Quantor_Geometry',$,"
+                        f"{method},({quantity}))"
+                    )
+                    step.add(
+                        f"IFCRELDEFINESBYPROPERTIES({guid(*element_path, 'geometry-rel')},$,$,$,"
+                        f"({element}),{group})"
+                    )
                 written[solid.kind] += 1
                 props = {
                     **{k: v for k, v in solid.props.items() if v != ""},

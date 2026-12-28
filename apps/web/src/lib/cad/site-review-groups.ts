@@ -51,7 +51,7 @@ export function siteReviewGroups(
         footprint: unknown,
         id = '',
       ) => ({
-        item: { row, id, detail },
+        item: { row, id, detail, type },
         priority,
         cause,
         // Геометрия уже привязана к общей системе сборки. Без привязки — только одиночные узлы.
