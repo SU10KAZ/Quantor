@@ -43,7 +43,12 @@ export interface RenderRequest {
   readonly pixelRatio?: number;
 }
 
+/** Текстовая подпись в координатах отображаемого листа, масштаб 1. */
+export type DrawingText = Readonly<{ x: number; y: number; t: string }>;
+
 export interface RenderBackend {
+  drawingText?(pageIndex: number): Promise<readonly DrawingText[]>;
+
   readonly name: string;
   readonly pageCount: number;
 

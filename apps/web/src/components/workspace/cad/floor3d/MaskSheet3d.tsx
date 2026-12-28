@@ -5,6 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MaskPlan } from '@/components/projects/building3d/SlabPreview';
 import { Button, cx } from '@/components/ui';
+import { readBeamCuts, type BeamCut } from '@/lib/cad/beam-cuts';
+import type { BeamSection } from '@/lib/cad/beam-sections';
+import type { RenderBackend } from '@/lib/viewer/backend';
 import { MASK_BEAM_COLOR, readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
@@ -29,10 +32,86 @@ type Display = 'masks' | 'beams' | 'assembly';
 
 const SELECT = 'rounded border border-border bg-surface p-2 text-text max-lg:min-h-[44px]';
 
+function elevation(mm: number) {
+  return (mm > 0 ? '+' : '') + (mm / 1000).toFixed(3).replace('.', ',');
+}
+
+function beamNote(
+  count: number,
+  sections: ReadonlyMap<string, BeamSection> | undefined,
+  selected: string | null,
+  outline: boolean,
+) {
+  const part = selected ? sections?.get(selected) : undefined;
+  if (part) {
+    const { width, height, step, top, cut } = part;
+    return [
+      part.previewOnly ? 'По PDF · без маски' : selected,
+      (part.range ? part.range.start + '…' + part.range.end : width) + '×' + height + ' мм',
+      step && 'выступ ' + step.width + '×' + step.height + ' мм',
+      top !== undefined
+        ? 'верх ' + elevation(top + (step?.height ?? 0)) + ' · низ ' + elevation(top - height)
+        : 'отметки требуют сверки',
+      cut && 'разрез ' + cut + '–' + cut,
+      part.continuation && 'продолжение по подписи',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (outline && (selected || !sections?.size))
+    return 'Показан контур без высоты. Сечение сверяйте по PDF.';
+  if (!sections?.size) return 'Высота и положение балок условные. Сечение сверяйте по PDF.';
+  const known = [...sections.values()];
+  const extra = known.filter((s) => s.previewOnly).length;
+  const linked = known.filter((s) => s.continuation).length;
+  const located = known.filter((s) => s.top !== undefined).length;
+  return [
+    'С подписью · ' + (known.length - linked - extra),
+    linked && 'продолжения · ' + linked,
+    extra && 'без маски · ' + extra,
+    located && 'по разрезам · ' + located,
+    known.length < count && 'без высоты · ' + (count - known.length),
+    located < known.length && 'сверить отметки · ' + (known.length - located),
+  ]
+    .filter(Boolean)
+    .join('   /   ');
+}
+
+function useBeamCuts(backend: RenderBackend | null, revision: string, page: number) {
+  const [loaded, setLoaded] = useState<{
+    backend: RenderBackend;
+    revision: string;
+    page: number;
+    cuts: BeamCut[];
+  }>();
+  useEffect(() => {
+    if (!backend?.drawingText || page < 1 || page > backend.pageCount) return;
+    let active = true;
+    void readBeamCuts(backend, page - 1)
+      .then((cuts) => {
+        if (active) setLoaded({ backend, revision, page, cuts });
+      })
+      .catch(() => {
+        /* PDF без текстового слоя: оставляем размеры из масок. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [backend, revision, page]);
+  return loaded &&
+    loaded.backend === backend &&
+    loaded.revision === revision &&
+    loaded.page === page
+    ? loaded.cuts
+    : undefined;
+}
+
 export function MaskSheet3d({
+  backend = null,
   projectId,
   state,
 }: {
+  backend?: RenderBackend | null;
   projectId: string;
   state: IWorkspaceCadMask3d;
 }) {
@@ -87,6 +166,21 @@ export function MaskSheet3d({
   // В preview есть контуры в метрах от осей, но нет преобразования PDF → сборка.
   // Весь вид с балками строим по маскам, сборку этажа можно открыть отдельно.
   const hasRow = !!row;
+  const canRead =
+    layers.beam &&
+    masks?.revision_id === sheet.revision_id &&
+    masks?.page_index === sheet.page_index &&
+    masks.scale_confirmed &&
+    masks.elements.some((e) => classifyMonolithLayer(e.element_class) === 'beam');
+  const cuts = useBeamCuts(canRead ? backend : null, sheet.revision_id, sheet.page_index);
+  const evidence = useMemo(() => {
+    const realView =
+      view === SHEET_WITH_BEAMS || view === UNASSIGNED_BEAMS
+        ? views.find((v) => v !== SHEET_WITH_BEAMS && v !== UNASSIGNED_BEAMS)
+        : view;
+    const rows = matching ? preview?.floors.filter((f) => f.view === realView) : undefined;
+    return { cuts, floor: rows?.length === 1 ? rows[0] : undefined };
+  }, [cuts, matching, preview, views, view]);
   const scheme = useMemo(() => {
     if (!masks || !view) return null;
     if (
@@ -98,8 +192,8 @@ export function MaskSheet3d({
         ))
     )
       return null;
-    return schematicPlan(masks, view, layers);
-  }, [masks, view, layers, hasRow]);
+    return schematicPlan(masks, view, layers, false, evidence);
+  }, [masks, view, layers, hasRow, evidence]);
   const beamCount = useMemo(
     () => new Set(scheme?.floors[0]?.maskBeams?.map((beam) => beam.id)).size,
     [scheme],
@@ -110,7 +204,7 @@ export function MaskSheet3d({
   const onlyBeams = !!beamCount && canIsolate && display === 'beams';
   const plan = useMemo(() => {
     if (!masks || !view) return null;
-    if (onlyBeams) return schematicPlan(masks, view, layers, true);
+    if (onlyBeams) return schematicPlan(masks, view, layers, true, evidence);
     if (!assembly || !row || !preview) return scheme;
     const elements =
       preview.verticals_m[view]?.filter((el) => layers[classifyMonolithLayer(el.kind)]) ?? [];
@@ -123,16 +217,33 @@ export function MaskSheet3d({
     );
     // У разных видов на листе может совпадать номер этажа.
     return { ...assembled, cameraKey: `${view}:${row.floor}` };
-  }, [masks, view, row, preview, layers, scheme, onlyBeams, assembly]);
+  }, [masks, view, row, preview, layers, scheme, onlyBeams, assembly, evidence]);
   const viewer = useRef<IBuildingViewer | null>(null);
   const [failed, setFailed] = useState(false);
   const narrow = useCompact();
   const [controlsOpen, setControlsOpen] = useState(false);
   const theme = useTheme();
   // Сцена живёт дольше рендера: выбор отдаётся в свежее состояние.
-  const pick = useRef(state.onPickElement);
+  const [localPick, setLocalPick] = useState<{
+    id: string;
+    focusId: typeof focusId;
+    scheme: typeof scheme;
+  } | null>(null);
+  const localId =
+    localPick && localPick.scheme === scheme && localPick.focusId === focusId && !assembly
+      ? localPick.id
+      : null;
+  const onPick: IWorkspaceCadMask3d['onPickElement'] = (id) => {
+    if (id && scheme?.sections.get(id)?.previewOnly) {
+      setLocalPick(localId === id ? null : { id, focusId, scheme });
+      return;
+    }
+    setLocalPick(null);
+    state.onPickElement(id);
+  };
+  const pick = useRef(onPick);
   useEffect(() => {
-    pick.current = state.onPickElement;
+    pick.current = onPick;
   });
   const host = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
@@ -162,29 +273,43 @@ export function MaskSheet3d({
   const floor = plan?.floors[0];
   // В сборке плита может быть общей, без id отдельных масок.
   const selectedId =
-    focusId &&
+    localId ??
+    (focusId &&
     (floor?.maskBeams?.some((part) => part.id === focusId) ||
       (!failed &&
         (floor?.maskVerticals?.some((part) => part.id === focusId) ||
           (!floor?.hideSlab && floor?.levels.some((part) => part.id === focusId)))))
       ? focusId
-      : null;
+      : null);
   useEffect(() => {
     viewer.current?.setElement(selectedId);
   }, [selectedId, plan]);
   const noTop = assembly && row?.vertical_top_mm === null;
+  const beamText = beamNote(
+    beamCount,
+    scheme?.sections,
+    selectedId,
+    !!floor?.maskBeams?.some((b) => b.depth === null && (!selectedId || b.id === selectedId)),
+  );
   const note = (
     <p className={narrow ? undefined : 'border-b border-border bg-surface px-3 py-1 text-xs'}>
       {failed && 'WebGL недоступен. Показан план. '}
-      {view === SHEET_WITH_BEAMS && 'Совмещение по PDF, без привязки балок к этажу. '}
+      {view === SHEET_WITH_BEAMS &&
+        !scheme?.sections.size &&
+        'Совмещение по PDF, без привязки балок к этажу. '}
       {view === UNASSIGNED_BEAMS && 'У этих балок нет привязки к виду. '}
-      {beamCount > 0 && !assembly
-        ? 'Высота балок и положение под плитой условные. Сечение сверяйте по PDF. Схема не меняет IFC и объёмы.'
-        : !assembly
-          ? 'Схема одного вида · высота и толщина условные, без расчёта объёмов.'
-          : noTop
-            ? 'Нет соседней плиты в сборке. Стены и колонны показаны контурами.'
-            : 'Стены и колонны показаны до низа следующей плиты. Высота условная.'}
+      {beamCount > 0 && !assembly ? (
+        <>
+          <span aria-live="polite">{beamText}</span>
+          {!selectedId && ' · Предпросмотр без изменения IFC и объёмов.'}
+        </>
+      ) : !assembly ? (
+        'Схема одного вида · высота и толщина условные, без расчёта объёмов.'
+      ) : noTop ? (
+        'Нет соседней плиты в сборке. Стены и колонны показаны контурами.'
+      ) : (
+        'Стены и колонны показаны до низа следующей плиты. Высота условная.'
+      )}
       {assembly && beamCount > 0 && ' Балки доступны на схеме по маскам.'}
     </p>
   );
@@ -203,7 +328,9 @@ export function MaskSheet3d({
         state.guideTools ? null : (
           <strong className={narrow ? 'min-w-0 truncate text-xs' : undefined}>
             {beamCount && !assembly
-              ? 'Условная схема по маскам'
+              ? scheme?.sections.size
+                ? 'Балки по сечениям'
+                : 'Условная схема по маскам'
               : `Лист ${sheet.page_index} · Контуры КР`}
           </strong>
         )
@@ -301,7 +428,9 @@ export function MaskSheet3d({
         ? note
         : beamCount > 0 &&
           !assembly && (
-            <p className="bg-surface px-2 py-1 text-xs">Балки · высота и положение условные</p>
+            <p aria-live="polite" className="bg-surface px-2 py-1 text-xs">
+              {beamText}
+            </p>
           )}
       {focusId && !selectedId && !state.masksLoading && !state.masksError && (
         <p role="status" className="bg-surface px-3 py-2 text-xs [overflow-wrap:anywhere]">
@@ -327,11 +456,7 @@ export function MaskSheet3d({
           <>
             <MaskPlan plan={plan} />
             {!!floor?.maskBeams?.length && (
-              <MaskSheet3dBeamOverlay
-                plan={plan}
-                focusId={selectedId}
-                onPick={state.onPickElement}
-              />
+              <MaskSheet3dBeamOverlay plan={plan} focusId={selectedId} onPick={onPick} />
             )}
           </>
         ) : (
@@ -365,30 +490,35 @@ function MaskSheet3dBeamOverlay({
       viewBox={`${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`}
       aria-label="Балки по маскам КР"
     >
-      {plan.floors[0]?.maskBeams?.map(({ id, shell, holes }, index) => (
-        <path
-          key={index}
-          role="button"
-          aria-label={`Балка ${id}`}
-          aria-pressed={id === focusId}
-          tabIndex={0}
-          className="cursor-pointer"
-          fill={id === focusId ? 'var(--cad-pick)' : MASK_BEAM_COLOR}
-          fillRule="evenodd"
-          stroke="var(--text)"
-          vectorEffect="non-scaling-stroke"
-          d={[shell, ...holes]
-            .map((ring) => `M${ring.map(([x, y]) => `${x} ${-y}`).join('L')}Z`)
-            .join(' ')}
-          onClick={() => onPick(id)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onPick(id);
-            }
-          }}
-        />
-      ))}
+      {plan.floors[0]?.maskBeams
+        ?.filter(
+          (part, i, all) =>
+            !all.some((other, j) => j < i && other.id === part.id && other.top < part.top),
+        )
+        .map(({ id, shell, holes }, index) => (
+          <path
+            key={index}
+            role="button"
+            aria-label={`Балка ${id}`}
+            aria-pressed={id === focusId}
+            tabIndex={0}
+            className="cursor-pointer"
+            fill={id === focusId ? 'var(--cad-pick)' : MASK_BEAM_COLOR}
+            fillRule="evenodd"
+            stroke="var(--text)"
+            vectorEffect="non-scaling-stroke"
+            d={[shell, ...holes]
+              .map((ring) => `M${ring.map(([x, y]) => `${x} ${-y}`).join('L')}Z`)
+              .join(' ')}
+            onClick={() => onPick(id)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onPick(id);
+              }
+            }}
+          />
+        ))}
     </svg>
   );
 }

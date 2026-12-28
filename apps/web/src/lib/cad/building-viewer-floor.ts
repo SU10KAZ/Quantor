@@ -117,7 +117,14 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
   }
   if (spec.maskBeams?.length) {
     const geometry = extrudeLevels(spec.maskBeams, null);
-    if (geometry) meshes.set('beam', makeMesh(geometry, spec.key));
+    if (geometry) {
+      const beam = makeMesh(geometry, spec.key);
+      // Верх балки может совпадать с гранью плиты. Не сдвигаем геометрию по Z.
+      beam.material.polygonOffset = true;
+      beam.material.polygonOffsetFactor = -1;
+      beam.material.polygonOffsetUnits = -1;
+      meshes.set('beam', beam);
+    }
   }
   if (spec.stairs?.length) {
     for (const inferred of [false, true]) {

@@ -1,5 +1,14 @@
 import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 
+import {
+  beamSections,
+  ledgeShell,
+  nominalShell,
+  spanPreviews,
+  plateDatum,
+  type BeamSection,
+  type SheetEvidence,
+} from './beam-sections';
 import type { Point2 } from './building3d-geometry';
 import type { ScenePlan } from './building-viewer-geometry';
 import {
@@ -61,20 +70,22 @@ function polygonRings(poly: number[][][], width: number, height: number, rotatio
 }
 
 /**
- * Отдельный вид в координатах PDF. Размеры по Z — пропорции иллюстрации,
- * не физические величины. Нет привязки между видами, корпусами или этажами.
+ * План листа в метрах при подтверждённом масштабе. Сечения не меняют
+ * маски, результат расчёта или связь между видами и этажами.
  */
 export function schematicPlan(
   masks: CadMonolithSheetMasksRead,
   view: string,
   layers: Layers,
   beamsOnly = false,
-): ScenePlan | null {
+  evidence: SheetEvidence = {},
+): (ScenePlan & { sections: ReadonlyMap<string, BeamSection> }) | null {
   const [width, height] = masks.page_size_pt;
   if (!width || !height || width < 0 || height < 0 || !Number.isFinite(width + height)) return null;
   const slabs: Part[] = [];
   const verticals: Part[] = [];
   const beams: Part[] = [];
+  const sources: CadMonolithMaskElementRead[] = [];
   let left = Infinity,
     bottom = Infinity,
     right = -Infinity,
@@ -84,7 +95,8 @@ export function schematicPlan(
     const source = maskView(masks, element);
     if (!source || (!whole && source !== view)) continue;
     const key = classifyMonolithLayer(element.element_class);
-    if (!layers[key] || !STRUCTURES.has(key) || (beamsOnly && key !== 'beam')) continue;
+    if (!layers[key] || !STRUCTURES.has(key)) continue;
+    if (key === 'beam') sources.push(element);
     const parts = key === 'slab' ? slabs : key === 'beam' ? beams : verticals;
     // Вертикаль вне сетки осей в 3D не берём, как и в сборке корпуса.
     if (parts === verticals && element.details?.outside_grid === true) continue;
@@ -97,12 +109,29 @@ export function schematicPlan(
         right = Math.max(right, a);
         top = Math.max(top, b);
       }
-      parts.push({ id: element.id, rings });
+      if (!beamsOnly || key === 'beam') parts.push({ id: element.id, rings });
     }
   }
   if (!(left < right && bottom < top)) return null;
-  const span = 50;
-  const scale = span / Math.max(right - left, top - bottom);
+  if (beamsOnly && !beams.length) return null;
+  const extent = Math.max(right - left, top - bottom);
+  const metric =
+    masks.scale_confirmed &&
+    masks.mm_per_pt &&
+    masks.mm_per_pt > 0 &&
+    Number.isFinite(masks.mm_per_pt)
+      ? masks.mm_per_pt / 1000
+      : undefined;
+  const scale = metric ?? 50 / extent;
+  const span = scale * extent;
+  const single =
+    sheetViews(masks).filter((v) => v !== UNASSIGNED_BEAMS && v !== SHEET_WITH_BEAMS).length === 1;
+  const plate = metric && single ? plateDatum(masks, evidence.floor, evidence.cuts) : undefined;
+  const sections = metric
+    ? beamSections(masks, sources, plate, evidence.cuts ?? [])
+    : new Map<string, BeamSection>();
+  if (plate && metric && evidence.cuts && sources.length)
+    beams.push(...spanPreviews(masks, sources, sections, plate, evidence.cuts, metric * 1000));
   const ring = (points: Point2[]) =>
     points.map(([x, y]): Point2 => [
       (x - (left + right) / 2) * scale,
@@ -115,30 +144,55 @@ export function schematicPlan(
       holes: holes.map(ring),
       top: elevation,
     }));
-  const wallTop = verticals.length ? span * 0.075 : 0;
-  const slabBottom = slabs.length ? -span * 0.007 : 0;
-  // Условный выступ под плитой нужен только для различимости в 3D.
-  const beamDepth = beams.length ? span * 0.015 : 0;
+  const basis = plate?.top ?? 0;
+  const wallTop = verticals.length
+    ? plate && evidence.floor?.vertical_top_mm != null
+      ? (evidence.floor.vertical_top_mm - basis) / 1000
+      : span * 0.075
+    : 0;
+  const slabBottom = slabs.length ? (plate ? -plate.thickness / 1000 : -span * 0.007) : 0;
   const levels = profiles(slabs, 0);
+  const maskBeams = profiles(beams, slabBottom).flatMap<
+    (typeof levels)[number] & { depth: number | null }
+  >((beam) => {
+    const section = sections.get(beam.id);
+    // При известном масштабе не придаём неизвестному сечению произвольную высоту.
+    if (!section)
+      return metric ? [{ ...beam, top: 0, depth: null }] : [{ ...beam, depth: span * 0.015 }];
+    const shell = section.range ? beam.shell : nominalShell(beam.shell, section.width);
+    const top = section.top === undefined ? 0 : (section.top - basis) / 1000;
+    const base = { ...beam, shell, top, depth: section.height / 1000 };
+    if (!section.step || beam.holes.length) return [base];
+    const edge = ledgeShell(shell, section.step.width);
+    const depth = section.step.height / 1000;
+    return edge.length < 3 ? [base] : [base, { ...base, shell: edge, depth, top: top + depth }];
+  });
+  const volumeTop = maskBeams.reduce((high, b) => Math.max(high, b.top), wallTop);
+  const volumeBottom = maskBeams.reduce(
+    (low, b) => Math.min(low, b.top - (b.depth ?? 0)),
+    slabBottom,
+  );
+
   return {
-    zCenterMm: 0,
+    sections,
+    zCenterMm: basis,
     cameraKey: `masks:${view}:${beamsOnly ? 'beams' : 'all'}`,
     labels: [],
     size: {
       width: (right - left) * scale,
       depth: (top - bottom) * scale,
-      height: wallTop - slabBottom + beamDepth,
+      height: volumeTop - volumeBottom,
     },
     floors: [
       {
         key: view,
-        floor: { base_z_mm: 0 },
+        floor: { base_z_mm: basis },
         slabTop: 0,
         slabBottom,
         wallTop,
-        volumeTop: wallTop,
+        volumeTop,
         maskVerticals: profiles(verticals, wallTop),
-        maskBeams: profiles(beams, slabBottom).map((beam) => ({ ...beam, depth: beamDepth })),
+        maskBeams,
         hideSlab: !levels.length,
         shell: levels[0]?.shell ?? [],
         levels,

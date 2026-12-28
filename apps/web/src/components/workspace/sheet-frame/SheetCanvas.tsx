@@ -126,6 +126,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
       scene={
         control || mode !== 'cad' ? null : cad.mask3d ? (
           <MaskSheet3dLazy
+            backend={revisionId === cad.mask3d.sheet.revision_id ? backend : null}
             key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
             projectId={projectId}
             state={

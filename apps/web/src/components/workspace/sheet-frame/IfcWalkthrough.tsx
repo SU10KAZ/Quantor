@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useCompact } from '@/lib/use-compact';
@@ -193,7 +193,9 @@ export function IfcWalkthrough({
     if (previous && previous === stop?.key && answers[previous] && !mask.updateError)
       go(todo?.key ?? 'finish');
   });
-  useEffect(() => {
+  // Новый контур уже виден после отрисовки. До неё меняем и обработчик M,
+  // иначе быстрое нажатие берёт рамку предыдущего вопроса или открывает обводку.
+  useLayoutEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('[role=menu]')) return;
       if (

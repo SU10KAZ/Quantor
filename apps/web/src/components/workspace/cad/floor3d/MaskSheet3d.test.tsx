@@ -376,3 +376,60 @@ it('при загрузке сборки оставляет видимую ба�
   expect(scene.setElement).toHaveBeenLastCalledWith('beam');
   expect(scene.create).toHaveBeenCalledTimes(1);
 });
+
+it('привязка по разрезу появляется после загрузки и не переносится между ревизиями', async () => {
+  stubWidth(false);
+  const state = beamState('beam');
+  const bar = {
+    ...beam,
+    details: {
+      section_source: 'own_label',
+      label: '220×800(h)',
+      b_mm: 220,
+      h_mm: 800,
+      slab_t_mm: [200],
+    },
+  };
+  const source = {
+    ...state.masks!,
+    revision_id: 'rev',
+    scale_confirmed: true,
+    mm_per_pt: 22,
+    elements: [bar, { ...secondWall, element_class: 'slab' }],
+  };
+  const drawingText = vi.fn(async () => [
+    { x: 10, y: 15, t: '7(1)' },
+    { x: 350, y: 30, t: '7-7' },
+    { x: 370, y: 50, t: '220×800(h)' },
+    { x: 330, y: 60, t: 'отм. верха плиты' },
+    { x: 10, y: 1, t: 'Схема плиты этажа на отм. +8,200' },
+  ]);
+  const backend = {
+    name: 'pdf',
+    pageCount: 1,
+    drawingText,
+    render: vi.fn(),
+    geometry: vi.fn(),
+    destroy: vi.fn(),
+  };
+  const show = (revision_id: string, matching = true) => (
+    <MaskSheet3d
+      projectId="p"
+      backend={backend}
+      state={{
+        ...state,
+        sheet: { ...state.sheet, revision_id },
+        masks: { ...source, revision_id: matching ? revision_id : 'rev' },
+      }}
+    />
+  );
+  const { rerender } = render(show('rev'));
+  expect(
+    await screen.findByText(/220×800 мм · верх \+8,200 · низ \+7,400 · разрез 7–7/),
+  ).toBeVisible();
+  expect(drawingText).toHaveBeenCalledWith(0);
+  rerender(show('other', false));
+  expect(screen.queryByText(/разрез 7–7/)).toBeNull();
+  expect(screen.getByText(/отметки требуют сверки/)).toBeVisible();
+  expect(drawingText).toHaveBeenCalledTimes(1);
+});

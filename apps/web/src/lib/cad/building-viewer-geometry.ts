@@ -112,8 +112,8 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
     Partial<Pick<CadBuilding3dFloorRead, 'floor_height_mm'>>;
   /** Маски КР с внутренними кольцами. При неизвестной высоте показываем только след. */
   readonly maskVerticals?: readonly IViewerLevel[];
-  /** Только схема листа КР. Высота балки под плитой условная, в единицах сцены. */
-  readonly maskBeams?: readonly (IViewerLevel & { id: string; depth: number })[];
+  /** Сечение в метрах от верха до низа. У ступенчатого сечения несколько частей с общим id. */
+  readonly maskBeams?: readonly (IViewerLevel & { id: string; depth: number | null })[];
   readonly stairs?: readonly IViewerStep[];
   /** Только индикатор промежутка между планами, не высота конструкций. */
   readonly intervalTop?: number;
@@ -315,8 +315,10 @@ export const explodeOffsets = (plan: ScenePlan): ReadonlyMap<string, number> => 
 };
 
 export const floorBottom = (floor: SceneFloor): number =>
-  floor.maskBeams?.reduce((low, beam) => Math.min(low, beam.top - beam.depth), floor.slabBottom) ??
-  floor.slabBottom;
+  floor.maskBeams?.reduce(
+    (low, beam) => Math.min(low, beam.top - (beam.depth ?? 0)),
+    floor.slabBottom,
+  ) ?? floor.slabBottom;
 
 /** Описанная сфера здания в координатах сцены; с `exploded` - с учётом раздвинутых этажей. */
 export const viewerBounds = (plan: ScenePlan, exploded: boolean): IViewerBounds => {
