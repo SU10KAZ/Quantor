@@ -791,12 +791,28 @@ async def estimate(
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
             document = await asyncio.to_thread(_document, raw, sha, pages)
             rows, excluded, review_plans = await asyncio.to_thread(plan_rows, document, models)
+            from app.services import cad_beam_model, cad_sheet_building, cad_sheet_grid
+
+            masked = {s.page_index for s in sheets.sheets if s.has_masks}
+            planned = {s.page_index for s in sheets.sheets if s.has_plan_region}
+            model = None
+            async with cad_beam_model.source(storage, revision, document) as pdf_path:
+                if pdf_path:
+                    grid, grid_note = await cad_sheet_grid.active(session, storage, project)
+                    model = await asyncio.to_thread(
+                        cad_sheet_building.assemble,
+                        document,
+                        masked,
+                        revision=revision,
+                        job_id=job.id,
+                        masks_sha256=sha,
+                        planned=planned,
+                        grid=grid,
+                        grid_note=grid_note,
+                        pdf_path=pdf_path,
+                    )
             sheet_volumes = await asyncio.to_thread(
-                cad_sheet_volumes.calculate,
-                document,
-                sha,
-                {s.page_index for s in sheets.sheets if s.has_masks},
-                {s.page_index for s in sheets.sheets if s.has_plan_region},
+                cad_sheet_volumes.calculate, document, sha, masked, planned, model=model
             )
             if any(row.floor and row.level_source for row in rows):
                 projected = await asyncio.to_thread(

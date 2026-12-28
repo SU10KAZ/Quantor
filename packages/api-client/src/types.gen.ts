@@ -5824,6 +5824,10 @@ export type CadMaskIfcRead = {
  */
 export type CadMaskIfcReport = {
     /**
+     * Beams M3
+     */
+    beams_m3?: number | null;
+    /**
      * Elements
      */
     elements: {
@@ -9848,6 +9852,49 @@ export type CadSectionCheckRead = {
 };
 
 /**
+ * CadSheetBeamRead
+ *
+ * Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия.
+ */
+export type CadSheetBeamRead = {
+    /**
+     * Bottom Mm
+     */
+    bottom_mm: number;
+    /**
+     * Height Mm
+     */
+    height_mm: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Polygons M
+     */
+    polygons_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+};
+
+/**
  * CadSheetBuildingRead
  *
  * Черновая 3D-модель одного тома по маскам КР. Корпус не назначается.
@@ -9857,6 +9904,10 @@ export type CadSheetBuildingRead = {
      * Accepted
      */
     accepted?: false;
+    /**
+     * Beams M3
+     */
+    beams_m3?: number;
     /**
      * Document Id
      */
@@ -9979,6 +10030,14 @@ export type CadSheetBuildingRead = {
  */
 export type CadSheetBuildingSplitRead = {
     /**
+     * Beams Accepted M3
+     */
+    beams_accepted_m3?: number | null;
+    /**
+     * Beams Review M3
+     */
+    beams_review_m3?: number | null;
+    /**
      * Slabs Accepted M3
      */
     slabs_accepted_m3: number | null;
@@ -10002,6 +10061,10 @@ export type CadSheetBuildingSplitRead = {
  * Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх.
  */
 export type CadSheetFloorRead = {
+    /**
+     * Beams
+     */
+    beams?: Array<CadSheetBeamRead>;
     /**
      * Floor
      *
@@ -10218,6 +10281,12 @@ export type CadSheetSlabRead = {
      * Area M2
      */
     area_m2: number;
+    /**
+     * Beam Deduction M3
+     *
+     * Часть бетона плиты, уже отнесённая к полному сечению балок
+     */
+    beam_deduction_m3?: number;
     /**
      * Holes
      */

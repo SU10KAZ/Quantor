@@ -11841,6 +11841,17 @@
       "CadMaskIfcReport": {
         "description": "Отчёт выгрузки одного тома: по нему видно, насколько файл полон.",
         "properties": {
+          "beams_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams M3"
+          },
           "elements": {
             "additionalProperties": {
               "type": "integer"
@@ -19701,6 +19712,77 @@
         "title": "CadSectionCheckRead",
         "type": "object"
       },
+      "CadSheetBeamRead": {
+        "description": "Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия.",
+        "properties": {
+          "bottom_mm": {
+            "title": "Bottom Mm",
+            "type": "integer"
+          },
+          "height_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height Mm",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "polygons_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Polygons M",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "volume_m3": {
+            "exclusiveMinimum": 0.0,
+            "title": "Volume M3",
+            "type": "number"
+          },
+          "width_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "polygons_m",
+          "top_mm",
+          "bottom_mm",
+          "width_mm",
+          "height_mm",
+          "volume_m3",
+          "source"
+        ],
+        "title": "CadSheetBeamRead",
+        "type": "object"
+      },
       "CadSheetBuildingRead": {
         "description": "Черновая 3D-модель одного тома по маскам КР. Корпус не назначается.",
         "properties": {
@@ -19709,6 +19791,11 @@
             "default": false,
             "title": "Accepted",
             "type": "boolean"
+          },
+          "beams_m3": {
+            "default": 0.0,
+            "title": "Beams M3",
+            "type": "number"
           },
           "document_id": {
             "format": "uuid",
@@ -19918,6 +20005,28 @@
       "CadSheetBuildingSplitRead": {
         "description": "Объёмы модели по приёмке листов; null — тел этого вида в части нет.",
         "properties": {
+          "beams_accepted_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams Accepted M3"
+          },
+          "beams_review_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams Review M3"
+          },
           "slabs_accepted_m3": {
             "anyOf": [
               {
@@ -19975,6 +20084,13 @@
       "CadSheetFloorRead": {
         "description": "Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх.",
         "properties": {
+          "beams": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetBeamRead"
+            },
+            "title": "Beams",
+            "type": "array"
+          },
           "floor": {
             "anyOf": [
               {
@@ -20372,6 +20488,13 @@
         "properties": {
           "area_m2": {
             "title": "Area M2",
+            "type": "number"
+          },
+          "beam_deduction_m3": {
+            "default": 0.0,
+            "description": "Часть бетона плиты, уже отнесённая к полному сечению балок",
+            "minimum": 0.0,
+            "title": "Beam Deduction M3",
             "type": "number"
           },
           "holes": {

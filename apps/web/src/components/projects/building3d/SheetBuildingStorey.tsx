@@ -5,6 +5,7 @@ import { storeyQuantities } from '@/lib/cad/floor-quantities';
 import type { ISheetStorey } from '@/lib/cad/sheet-building';
 import { sheetName, squareMetres } from '@/lib/cad/sheet-building-text';
 import type { SheetState } from '@/lib/cad/sheet-state';
+import { formatNumber } from '@/lib/cad/view-format';
 
 import { FloorCard } from './shell/FloorCard';
 import { QuantityList } from './shell/QuantityList';
@@ -57,6 +58,18 @@ export const SheetBuildingStorey: FC<ISheetBuildingStoreyProps> = ({
             </p>
           ))}
           {storey.verticals.length > 0 && <p>Высота стен и колонн {heights(storey)}</p>}
+          {storey.beams.length > 0 && (
+            <>
+              <p className="font-medium">Расчётные части балок</p>
+              {storey.beams.map((beam, index) => (
+                <p className="tabular" key={index}>
+                  Сечение {beam.widthMm} × {beam.heightMm} мм · верх части{' '}
+                  {elevationText(beam.topMm)} м · низ {elevationText(beam.bottomMm)} м ·{' '}
+                  {formatNumber(beam.volumeM3, 3, 'м³')} · {beam.source}
+                </p>
+              ))}
+            </>
+          )}
         </div>
       }
     >

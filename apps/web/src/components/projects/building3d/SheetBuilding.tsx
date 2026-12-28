@@ -49,7 +49,7 @@ export interface ISheetBuildingProps {
   readonly onOpen: (page: number, revisionId: string) => void;
 }
 
-const ALL_KINDS: ReadonlySet<SheetKind> = new Set(['slab', 'foundation', 'vertical']);
+const ALL_KINDS: ReadonlySet<SheetKind> = new Set(['slab', 'foundation', 'vertical', 'beam']);
 
 /**
  * Черновик здания по контурам КР: все тома на общей сетке осей в одной сцене. Том, который не привязан к
@@ -63,12 +63,19 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   onOpen,
 }) => {
   const volumes = useSheetBuilding(projectId, sources);
-  const solo = sources.some((item) => item.revisionId === requested) ? requested : null;
+  // Единственный том в своих осях можно открыть сразу. Разные системы не совмещаем.
+  const only = volumes.length === 1 ? volumes[0]?.volume : null;
+  const local =
+    only?.storeys.length && only.storeys.every((storey) => storey.frame === 'volume')
+      ? only.revisionId
+      : null;
+  const solo = sources.some((item) => item.revisionId === requested) ? requested : local;
   const { places, masksUnverified } = useBuildingChrome();
   const ifcEnabled = useModelIfcEnabled();
   // Живёт здесь: закрытие панели размонтирует выгрузку, а выбор должен дождаться возвращения.
   const [ifcChoice, setIfcChoice] = useState(NO_IFC_CHOICE);
   const [measuring, setMeasuring] = useState(false);
+  const [exploded, setExploded] = useState(false);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [kinds, setKinds] = useState(ALL_KINDS);
   const [floor, setFloor] = useState<FloorChoice>(undefined);
@@ -132,8 +139,17 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   const loaded = volumes.filter(({ volume }) => volume !== null).length;
   const loading = volumes.some((item) => item.loading);
   const visible = plan !== null && plan.labels.length > 0;
+  const canExplode =
+    !measuring &&
+    floor === undefined &&
+    new Set(
+      plan?.floors
+        .filter((item) => plan.hidden?.get(item.key) !== 'all')
+        .map((item) => item.floor.base_z_mm),
+    ).size > 1;
+  const spread = exploded && canExplode;
   const selected =
-    plan?.hidden?.get(selectedKey ?? '') === 'all'
+    !plan || plan.hidden?.get(selectedKey ?? '') === 'all'
       ? undefined
       : storeys.find((storey) => storey.key === selectedKey);
 
@@ -178,6 +194,9 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     viewer.current?.setColors(readBuildingViewerColors());
   }, [theme]);
   useEffect(() => {
+    viewer.current?.setExploded(spread);
+  }, [spread]);
+  useEffect(() => {
     viewer.current?.setMeasuring(measuring);
   }, [measuring]);
   const activeKey = selected?.key ?? null;
@@ -190,6 +209,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   // но готовый снимок такая модель не заменяет.
   const whole =
     visible &&
+    !spread &&
     solo === null &&
     off.size === 0 &&
     kinds.size === ALL_KINDS.size &&
@@ -222,7 +242,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   };
   const selectFloor = (key: string) => {
     // Этаж скрыт срезом или слоем: выбор из списка возвращает его на модель.
-    if (plan?.hidden?.get(key) === 'all') showAll();
+    if (!plan || plan.hidden?.get(key) === 'all') showAll();
     setSelectedKey(key);
   };
   const showWhole = () => {
@@ -248,10 +268,15 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     message =
       'Ни один вид не стоит на общей сетке здания. Откройте том отдельно в панели «Конструкции».';
 
+  const shownVolumes =
+    solo === null ? volumes : volumes.filter(({ source }) => source.revisionId === solo);
   // Вид, который стоит в модели не целиком, в число непостроенных не входит.
-  const gaps = volumes
+  const gaps = shownVolumes
     .flatMap(({ volume }) => volume?.notBuilt ?? [])
     .filter((item) => !item.partial).length;
+  const omittedBeams = shownVolumes
+    .flatMap(({ volume }) => volume?.omitted ?? [])
+    .reduce((sum, item) => sum + (item.kind === 'beams' ? item.count : 0), 0);
   const groups = [...names].flatMap(([id, name]) => {
     const own = storeys
       .filter((storey) => storey.revisionId === id)
@@ -272,8 +297,6 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           },
         ];
   });
-  const shownVolumes =
-    solo === null ? volumes : volumes.filter(({ source }) => source.revisionId === solo);
   return (
     <BuildingShell
       label="Черновая модель по листам КР"
@@ -282,7 +305,14 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
       whole={selected === undefined}
       onWhole={showWhole}
       measuring={measuring}
-      onMeasure={failed ? undefined : () => setMeasuring(!measuring)}
+      onMeasure={
+        failed
+          ? undefined
+          : () => {
+              setExploded(false);
+              setMeasuring(!measuring);
+            }
+      }
       notes={() => (
         <>
           {solo !== null && (
@@ -331,6 +361,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
         <div className="divide-y divide-border">
           <SheetBuildingFilters
             plan={plan}
+            hasBeams={storeys.some((storey) => storey.beams.length > 0)}
             kinds={kinds}
             onKinds={setKinds}
             floors={floors}
@@ -341,6 +372,9 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
             onCut={setCutMm}
           />
           <PanelGroup title="Вид">
+            <Check checked={spread} disabled={!canExplode} onChange={setExploded}>
+              Разнести этажи
+            </Check>
             <Check checked={labels} onChange={setLabels}>
               Подписи этажей на модели
             </Check>
@@ -417,9 +451,12 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           )}
           {loaded > 0 && (
             <div className="px-[var(--s-5)] py-[var(--s-2)]">
-              <Disclosure title={`Не построено, ${gaps}`}>
+              <Disclosure title={`Не построено видов, ${gaps}`}>
                 <SheetBuildingGaps projectId={projectId} volumes={shownVolumes} onOpen={onOpen} />
               </Disclosure>
+              {omittedBeams > 0 && (
+                <p className="text-xs text-muted">Пропущено балок в томах КР · {omittedBeams}</p>
+              )}
             </div>
           )}
         </>

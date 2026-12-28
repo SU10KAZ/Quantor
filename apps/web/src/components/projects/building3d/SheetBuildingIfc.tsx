@@ -135,6 +135,11 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
               Контуры обновились после выгрузки, подготовьте файл заново
             </p>
           )}
+          {file.report.beams_m3 == null && (
+            <p className="text-warning">
+              Этот файл подготовлен до добавления балок. Подготовьте IFC заново, чтобы включить их.
+            </p>
+          )}
           {gridChanged && (
             <p className="text-warning">
               Сетка здания у файла и у модели на экране разная: обновите модель и подготовьте файл
@@ -166,7 +171,7 @@ const VolumeFrames: FC<IVolumeFramesProps> = ({ projectId, state, alone, picked,
 
   if (volume === null || frame === undefined) {
     let reason = 'Модель тома не построена. Причина — в панели «Конструкции», раздел «Тома».';
-    if (volume !== null) reason = 'В модели тома нет ни одной плиты и вертикали, выгружать нечего.';
+    if (volume !== null) reason = 'В модели тома нет конструкций для выгрузки.';
     else if (loading) reason = 'Собираем модель тома, выгрузка станет доступна после неё.';
     return (
       <>

@@ -47,6 +47,7 @@ class CadMaskIfcReport(BaseModel):
     # Объём по маскам всего тома, а не тел файла.
     slabs_m3: float
     verticals_m3: float
+    beams_m3: float | None = None
     size: int
     sha256: str
 

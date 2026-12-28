@@ -10,6 +10,7 @@ import asyncio
 import math
 from collections import defaultdict
 from collections.abc import Collection
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +29,7 @@ from app.errors import DomainError, ErrorCode, not_found
 from app.models import DocumentRevision, Project
 from app.services import (
     cad,
+    cad_beam_model,
     cad_mask_site,
     cad_monolith,
     cad_monolith_estimates,
@@ -43,7 +45,8 @@ from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavaila
 
 _NOTE = (
     "Черновик: построено по контурам КР, человеком не проверено. "
-    "Участки другой толщины, балки, капители и лестницы в модель не входят."
+    "Балки строятся по маскам и разрезам. "
+    "Участки другой толщины, капители и лестницы в модель не входят."
 )
 
 
@@ -201,8 +204,11 @@ def _split(
         return math.fsum(v for view, v in rows if (view in accepted) is done and v) or None
 
     slabs = [(floor.view, slab.volume_m3) for floor in floors for slab in floor.slabs]
+    beams = [(floor.view, b.volume_m3) for floor in floors for b in floor.beams]
     verticals = list(uprights.items())
     return CadSheetBuildingSplitRead(
+        beams_accepted_m3=total(beams, True),
+        beams_review_m3=total(beams, False),
         slabs_accepted_m3=total(slabs, True),
         slabs_review_m3=total(slabs, False),
         verticals_accepted_m3=total(verticals, True),
@@ -221,6 +227,7 @@ def assemble(
     approved: Collection[int] = (),
     grid: CadProjectCoordinationContext | None = None,
     grid_note: str = cad_sheet_grid.NO_RELEASE,
+    pdf_path: Path | None = None,
 ) -> CadSheetBuildingRead:
     """Модель тома. `masked` — листы с масками, `planned` — с планом по распознаванию,
     `approved` — принятые человеком.
@@ -272,6 +279,10 @@ def assemble(
         verticals |= built.verticals
         upright_volumes[view.key] = built.verticals_m3
         excluded[view.key] += [f"{why}: {n} шт." for why, n in built.skipped.items()]
+    if pdf_path:
+        cad_beam_model.attach(
+            document, pdf_path, revision.source_sha256, views, seats, floors, verticals, shapes
+        )
     gaps = (gap.volume_gap_m3 for floor in floors for gap in floor.vertical_gaps)
     return CadSheetBuildingRead(
         revision_id=revision.id,
@@ -292,11 +303,14 @@ def assemble(
         shapes_m=shapes,
         verticals_m=verticals,
         excluded={key: excluded[key] for key in sorted(excluded, key=_order) if excluded[key]},
+        beams_m3=math.fsum(b.volume_m3 for f in floors for b in f.beams),
         slabs_m3=math.fsum(s.volume_m3 for f in floors for s in f.slabs),
         verticals_m3=math.fsum(upright_volumes.values()),
         split=_split(seated, floors, upright_volumes),
         volume_gap_m3=math.fsum(gap for gap in gaps if gap is not None),
-        **cad_sheet_bodies.omitted(document, masks_sha256, masked, planned),
+        **cad_sheet_bodies.omitted(
+            document, masks_sha256, masked, planned, floors if pdf_path else None
+        ),
     )
 
 
@@ -349,18 +363,20 @@ async def read(
         raw = await cad_mask_site.auto_artifact(storage, job, revision.id, sha)
         document = await asyncio.to_thread(cad_monolith_estimates._document, raw, sha, pages)
         grid, grid_note = await cad_sheet_grid.active(session, storage, project)
-        return await asyncio.to_thread(
-            assemble,
-            document,
-            masked,
-            revision=revision,
-            job_id=job.id,
-            masks_sha256=sha,
-            planned=planned,
-            approved=approved,
-            grid=grid,
-            grid_note=grid_note,
-        )
+        async with cad_beam_model.source(storage, revision, document) as pdf_path:
+            return await asyncio.to_thread(
+                assemble,
+                document,
+                masked,
+                pdf_path=pdf_path,
+                revision=revision,
+                job_id=job.id,
+                masks_sha256=sha,
+                planned=planned,
+                approved=approved,
+                grid=grid,
+                grid_note=grid_note,
+            )
     except (ValueError, ObjectNotFoundError) as exc:
         raise DomainError(
             ErrorCode.CAD_RESULT_NOT_READY,

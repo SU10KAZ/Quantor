@@ -33,6 +33,12 @@
     "pyparsing": "3.3.3",
     "typing-extensions": "4.16.0"
   },
+  "cad_beams": {
+    "generator_version": "cad_beams.v1",
+    "repo_ref": "669dc6277ce526dd004197420126554ec9ec2c64",
+    "params_path": "generators/cad_beams/params/v1.json",
+    "params_sha256": "8d5761ed42ffc06d8d4008b56824d049c02ce858dd98289300a881f9977d00ff"
+  },
   "generators": {
     "path": "generators",
     "cad_mep": {

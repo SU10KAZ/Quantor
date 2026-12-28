@@ -119,6 +119,9 @@ COPY deploy/cad-engine/generators/cad_facades ${CAD_ENGINE_HOME}/generators/cad_
 COPY deploy/cad-engine/generators/cad_monolith ${CAD_ENGINE_HOME}/generators/cad_monolith
 # Модель здания из IFC (`cad_model`): запускается интерпретатором из CAD_MODEL_HOME, не движка.
 COPY deploy/cad-engine/generators/cad_model ${CAD_ENGINE_HOME}/generators/cad_model
+COPY deploy/cad-engine/generators/cad_beams ${CAD_ENGINE_HOME}/generators/cad_beams
+# Тот же разбор PDF, что и у API, в изолированном venv модели с Shapely.
+COPY --from=api-code /usr/local/lib/python3.12/site-packages/pypdf/ /opt/cad-model/venv/lib/python3.12/site-packages/pypdf/
 
 # Архив движка кладёт в контекст сборки publish.yml (checkout приватного репозитория по
 # закреплённому коммиту, deploy-key только на чтение); здесь — повторная сверка SHA256 с pins.json.
@@ -158,6 +161,7 @@ ENV CAD_ENGINE_PYTHON=${CAD_ENGINE_HOME}/venv/bin/python \
     CAD_MODEL_PARAMS=${CAD_ENGINE_HOME}/generators/cad_model/params/v1.json \
     CAD_WORK_ROOT=/var/tmp/quantor-cad
 
+RUN install -d -m 700 -o quantor -g quantor /app/cad-ipc
 USER quantor
 
 # В образ попадают только явно перечисленные модули. Проверяем импорты без дерева исходников.

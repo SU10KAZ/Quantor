@@ -34,6 +34,7 @@ vi.mock('@/lib/cad/building-viewer-scene', () => ({
     setColors: vi.fn(),
     setStyle: vi.fn(),
     setMeasuring: vi.fn(),
+    setExploded: vi.fn(),
     fit: vi.fn(),
     dispose: vi.fn(),
   }),
@@ -107,6 +108,7 @@ const volume = (id: string, frames: readonly SheetFrame[]): ISheetVolume => ({
     topMm: 0,
     slabs: [],
     verticals: [],
+    beams: [],
     gaps: [],
   })),
   notBuilt: [],
@@ -224,7 +226,7 @@ describe('SheetBuildingIfc', () => {
   it.each([
     ['грузится', { volume: null, loading: true }, /Собираем модель тома/],
     ['не построена', { volume: null, error: new Error('нет') }, /Модель тома не построена/],
-    ['пуста', { volume: volume('a', []) }, /нет ни одной плиты и вертикали/],
+    ['пуста', { volume: volume('a', []) }, /нет конструкций для выгрузки/],
   ] as const)('модель тома %s: ставить нечего, причина названа', (_, changes, reason) => {
     show(READY, [state('a', [], changes)]);
     expect(screen.getByRole('button', { name: 'Подготовить IFC' })).toBeDisabled();

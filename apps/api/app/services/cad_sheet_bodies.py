@@ -288,9 +288,13 @@ def _unmasked_zones(document: MonolithPagesFile, masked: set[int]) -> int:
 
 
 def omitted(
-    document: MonolithPagesFile, masks_sha256: str, masked: set[int], planned: Collection[int]
+    document: MonolithPagesFile,
+    masks_sha256: str,
+    masked: set[int],
+    planned: Collection[int],
+    floors: list[CadSheetFloorRead] | None = None,
 ) -> dict[str, CadSheetOmittedRead]:
-    """Участки, балки и капители тома: в тела не идут. Объём — как на листах, без повторов."""
+    """Участки, неразмещённые балки и капители тома. Объём — как на листах, без повторов."""
     counted = cad_sheet_volumes.calculate(document, masks_sha256, masked, planned)
     parts = {
         (page.page, e.id)
@@ -301,6 +305,19 @@ def omitted(
     bare = {"zone": _unmasked_zones(document, masked)}
     found: dict[str, CadSheetOmittedRead] = {}
     for kind in ("zone", "beam", "capital"):
+        if kind == "beam" and floors is not None:
+            placed = {(int(f.view.partition(".")[0]), b.id) for f in floors for b in f.beams}
+            left = {
+                (p.page, e.id)
+                for p in document.pages
+                if p.page in masked
+                for e in p.elements
+                if e.element_class == "beam"
+            } - placed
+            found["omitted_beams"] = CadSheetOmittedRead(
+                count=len(left), without_volume=len(left), volume_m3=0
+            )
+            continue
         rows = [row for row in counted.rows if row.kind == kind]
         known = {(row.page, key) for row in rows for key in row.elements}
         unknown = {

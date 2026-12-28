@@ -310,7 +310,7 @@ export const createBuildingViewer = (
               ? GLASS_CANDIDATE_OPACITY
               : 1;
         // На схеме с балками оставляем видимыми контур плиты и конструкции под ней.
-        if (part === 'slab' && entry.meshes.has('beam')) opacity = 0.22;
+        if (part === 'slab' && entry.meshes.has('beam') && !plan?.siteModel) opacity = 0.22;
         else if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
         else if (part === 'estimate') opacity = dimmed ? 0.2 : selected || hovered ? 0.85 : 0.58;
         else if (part === 'volume')

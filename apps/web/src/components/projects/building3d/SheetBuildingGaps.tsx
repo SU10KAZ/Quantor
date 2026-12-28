@@ -33,7 +33,8 @@ const countText = (items: readonly ISheetNotBuilt[]): string => {
     .join(' · ');
 };
 
-const omissionText = ({ count, volumeM3, withoutVolume }: ISheetOmission): string => {
+const omissionText = ({ kind, count, volumeM3, withoutVolume }: ISheetOmission): string => {
+  if (kind === 'beams' && count === 0) return 'нет пропусков';
   if (count === 0) return 'на листах нет';
   if (withoutVolume === count) return `${count} шт., объём не определён`;
   const rest = withoutVolume > 0 ? `, ещё ${withoutVolume} шт. без объёма` : '';
@@ -131,7 +132,7 @@ export const SheetBuildingGaps: FC<ISheetBuildingGapsProps> = ({ volumes, onOpen
           {volume.notBuilt.length > 0 ? (
             <NotBuilt volume={volume} onOpen={(page) => onOpen(page, source.revisionId)} />
           ) : (
-            <p className="pb-3 text-xs text-muted">Все виды тома построены полностью.</p>
+            <p className="pb-3 text-xs text-muted">Нет исключённых видов тома.</p>
           )}
           {volume.omitted.some((item) => item.kind === 'beams' && item.count > 0) && (
             <Link

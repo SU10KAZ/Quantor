@@ -12,6 +12,7 @@ import { SheetBuilding } from './SheetBuilding';
 const scene = vi.hoisted(() => ({
   plan: null as ScenePlan | null,
   select: (() => undefined) as (key: string | null) => void,
+  setExploded: vi.fn(),
   dispose: vi.fn(),
 }));
 
@@ -26,6 +27,7 @@ vi.mock('@/lib/cad/building-viewer-scene', () => ({
       setColors: vi.fn(),
       setStyle: vi.fn(),
       setMeasuring: vi.fn(),
+      setExploded: scene.setExploded,
       fit: vi.fn(),
       dispose: scene.dispose,
     };
@@ -104,12 +106,51 @@ const model = (id: string, frame: SheetFrame = 'building'): ISheetBuildingWire =
   omitted_capitals: { count: 5, volume_m3: 1.5, without_volume: 3 },
 });
 
+const beamModel = (id: string, frame: SheetFrame = 'building'): ISheetBuildingWire => {
+  const data = model(id, frame);
+  const floor = data.floors[0]!;
+  const beam = {
+    id: 'b',
+    polygons_m: data.shapes_m.s!,
+    top_mm: 2800,
+    bottom_mm: 2400,
+    width_mm: 400,
+    height_mm: 600,
+    volume_m3: 1.2,
+    source: 'section',
+  };
+  return {
+    ...data,
+    beams_m3: 3.5,
+    floors: [
+      { ...floor, beams: [beam] },
+      {
+        ...floor,
+        floor: 3,
+        top_mm: 6000,
+        slabs: [],
+        beams: [{ ...beam, top_mm: 5800, bottom_mm: 5400, volume_m3: 2.3 }],
+      },
+    ],
+    omitted_beams: { count: 2, volume_m3: 9, without_volume: 1 },
+    split: {
+      slabs_accepted_m3: 1234.5,
+      slabs_review_m3: 0,
+      verticals_accepted_m3: 0,
+      verticals_review_m3: 67.8,
+      beams_accepted_m3: 1.2,
+      beams_review_m3: 2.3,
+    },
+  };
+};
+
 type Answer = () => Promise<unknown>;
 let answers: Record<string, Answer>;
 
 beforeEach(() => {
   scene.plan = null;
   scene.dispose.mockClear();
+  scene.setExploded.mockClear();
   answers = {};
   vi.spyOn(client, 'get').mockImplementation(((options: { query: { revision_id: string } }) =>
     answers[options.query.revision_id]!().then((data) => ({ data }))) as never);
@@ -182,6 +223,63 @@ it('нет ни одной вертикали - «не построены», а 
   expect(await screen.findByText(/стены и колонны не построены/)).toBeVisible();
 });
 
+it('балки в сводке и на этаже отделены от пропусков, фильтр не меняет объёмы', async () => {
+  answers = { a: () => Promise.resolve(beamModel('a')) };
+  show(['a']);
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'a:1']));
+  const card = within(screen.getByRole('region', { name: 'Всё здание' }));
+  expect(card.getByRole('region', { name: 'Принято' })).toHaveTextContent('Балки1,2 м³');
+  expect(card.getByRole('region', { name: 'На проверке' })).toHaveTextContent('Балки2,3 м³');
+  expect(screen.getByText('Пропущено балок в томах КР · 2')).toBeVisible();
+  fireEvent.click(screen.getByText('Не построено видов, 1'));
+  expect(screen.getByText('1 шт., 9,0 м³, ещё 1 шт. без объёма')).toBeVisible();
+  openLayers();
+  expect(row('Том a')).toHaveTextContent('балки 3,5 м³');
+  const beams = screen.getByRole('checkbox', { name: 'Балки' });
+  expect(beams).toBeChecked();
+  fireEvent.click(beams);
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0']));
+  expect(scene.plan?.floors[0]?.maskBeams).toEqual([]);
+  expect(row('Том a')).toHaveTextContent('балки 3,5 м³');
+  fireEvent.click(beams);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Плиты' }));
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'a:1']));
+  expect(scene.plan?.floors[0]?.levels).toEqual([]);
+  expect(scene.plan?.floors[0]?.maskBeams?.[0]).toMatchObject({ top: 2.8, depth: 0.4 });
+  act(() => scene.select('a:1'));
+  const floor = screen.getByRole('region', { name: 'Этаж' });
+  expect(floor).toHaveTextContent('Балки2,3 м³');
+  fireEvent.click(within(floor).getByText('Подробнее'));
+  expect(within(floor).getByText(/верх части \+5,800 м · низ \+5,400 м/)).toBeVisible();
+});
+
+it('балки тома в своих осях при разнесении, замере и выборе этажа', async () => {
+  answers = { b: () => Promise.resolve(beamModel('b', 'volume')) };
+  show(['b'], 'b');
+  openLayers();
+  await waitFor(() => expect(shownFloors()).toEqual(['b:0', 'b:1']));
+  const explode = screen.getByRole('checkbox', { name: 'Разнести этажи' });
+  fireEvent.click(explode);
+  expect(scene.setExploded).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Измерить' }));
+  expect(scene.setExploded).toHaveBeenLastCalledWith(false);
+  expect(explode).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Измерить' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Этаж' }), { target: { value: '3' } });
+  await waitFor(() => expect(shownFloors()).toEqual(['b:1']));
+  expect(scene.plan?.floors[1]?.maskBeams?.[0]).toMatchObject({ top: 5.8, depth: 0.4 });
+  expect(explode).toBeDisabled();
+});
+
+it('единственный том без сетки открывается сразу, без пустой общей сцены', async () => {
+  answers = { a: () => Promise.resolve(beamModel('a', 'volume')) };
+  show(['a']);
+  await waitFor(() => expect(scene.plan?.floors.length).toBeGreaterThan(0));
+  expect(screen.getByText('Только Том a, в своих осях')).toBeVisible();
+  openLayers();
+  expect(screen.queryByText('Назад к зданию')).not.toBeInTheDocument();
+});
+
 it('том в своих осях в общую сцену не ставится, открывается отдельно', async () => {
   answers = {
     a: () => Promise.resolve(model('a')),
@@ -232,7 +330,7 @@ it('том, виды конструкций и срез выключают те�
 it('«Не построено» называет лист и причину, «Не нарисовано» - числа без выдуманных нулей', async () => {
   answers = { a: () => Promise.resolve(model('a')) };
   const { onOpen } = show(['a']);
-  fireEvent.click(await screen.findByText('Не построено, 1'));
+  fireEvent.click(await screen.findByText('Не построено видов, 1'));
   expect(screen.getByText('не построено: 1 · частично: 1')).toBeVisible();
   expect(screen.getByText('край плиты не подтверждён, 118,4 м²')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Лист 7' }));
