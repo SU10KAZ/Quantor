@@ -36,7 +36,7 @@ const Row = ({ setting }: { setting: SettingStateRead }) => {
 
   return (
     <tr>
-      <td>
+      <td data-label="">
         <div className="flex flex-col gap-[var(--s-2)]">
           <span className="font-medium">{setting.title}</span>
           <span className="mono text-micro text-muted">{setting.key}</span>
@@ -44,10 +44,11 @@ const Row = ({ setting }: { setting: SettingStateRead }) => {
         </div>
       </td>
 
-      <td>
+      <td data-label="Значение">
         <div className="flex flex-col gap-[var(--s-3)]">
           {setting.value_type === 'enum' ? (
             <select
+              aria-label={setting.title}
               value={draft}
               disabled={!setting.editable || busy}
               onChange={(event) => setDraft(event.target.value)}
@@ -61,6 +62,7 @@ const Row = ({ setting }: { setting: SettingStateRead }) => {
             </select>
           ) : (
             <input
+              aria-label={setting.title}
               value={draft}
               disabled={!setting.editable || busy}
               inputMode={setting.value_type === 'integer' ? 'numeric' : 'text'}
@@ -76,7 +78,7 @@ const Row = ({ setting }: { setting: SettingStateRead }) => {
         </div>
       </td>
 
-      <td>
+      <td data-label="Источник">
         <div className="flex flex-col gap-[var(--s-2)]">
           <StatusBadge tone={sourceTone(setting.source)}>{sourceLabel(setting.source)}</StatusBadge>
           {setting.updated_at && (
@@ -95,7 +97,7 @@ const Row = ({ setting }: { setting: SettingStateRead }) => {
         </div>
       </td>
 
-      <td>
+      <td data-label="">
         <div className="flex flex-wrap gap-[var(--s-3)]">
           <Button
             compact
@@ -143,7 +145,7 @@ const Page = () => {
   return (
     <Section
       title="Настройки"
-      description="Значения, которыми управляет администратор. Определения живут в коде: изменить можно значение, но не набор и не пределы."
+      description="Значения и допустимые пределы задаёт сервер. Сброс возвращает исходное значение."
     >
       <div className="table-scroll rounded-[var(--radius-md)] border border-border bg-surface">
         <table className="admin-table">

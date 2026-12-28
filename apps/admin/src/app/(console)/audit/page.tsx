@@ -65,7 +65,7 @@ const Page = () => {
   return (
     <Section
       title="Журнал"
-      description="Кто и что менял. Записи не редактируются и не удаляются — ни отсюда, ни через API."
+      description="История действий администраторов. Записи доступны только для чтения."
     >
       <AuditFilters value={query} onChange={setQuery} />
 
@@ -95,17 +95,19 @@ const Page = () => {
               <tbody>
                 {items.map((event) => (
                   <tr key={event.id}>
-                    <td className="mono text-micro whitespace-nowrap">
+                    <td data-label="" className="mono text-micro whitespace-nowrap">
                       {new Date(event.created_at).toLocaleString('ru-RU')}
                     </td>
-                    <td>
+                    <td data-label="Кто">
                       <div className="flex flex-col gap-[2px]">
                         <span className="text-xs wrap-anywhere">{event.actor_label ?? '—'}</span>
                         <span className="text-micro text-muted">{event.actor_role ?? ''}</span>
                       </div>
                     </td>
-                    <td className="mono text-micro">{event.action}</td>
-                    <td>
+                    <td data-label="Действие" className="mono text-micro">
+                      {event.action}
+                    </td>
+                    <td data-label="Объект">
                       <div className="flex flex-col gap-[2px]">
                         <span className="text-xs">{event.resource_type}</span>
                         <span className="mono text-micro text-muted wrap-anywhere">
@@ -113,7 +115,7 @@ const Page = () => {
                         </span>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Итог">
                       <StatusBadge tone={RESULT_TONE[event.result]}>
                         {RESULT_LABEL[event.result]}
                       </StatusBadge>
@@ -123,7 +125,7 @@ const Page = () => {
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Изменение">
                       <div className="flex max-w-[36ch] flex-col gap-[var(--s-2)]">
                         <Summary label="было" value={event.before_summary} />
                         <Summary label="стало" value={event.after_summary} />

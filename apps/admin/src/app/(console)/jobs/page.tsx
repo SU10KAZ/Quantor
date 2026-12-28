@@ -2,6 +2,7 @@
 
 import type { AdminJobRead } from '@quantor/api-client';
 import { Button, EmptyState, ErrorState, SkeletonRows, StatusBadge } from '@quantor/ui';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
 import { Section } from '@/components/common/Section';
@@ -47,20 +48,20 @@ const Row = ({ job }: { job: AdminJobRead }) => {
 
   return (
     <tr>
-      <td>
+      <td data-label="">
         <div className="flex flex-col gap-[2px]">
           <span className="text-xs">{job.job_type}</span>
           <span className="mono text-micro text-muted wrap-anywhere">{job.id}</span>
         </div>
       </td>
-      <td>
+      <td data-label="Состояние">
         <StatusBadge tone={view.tone}>{view.label}</StatusBadge>
         {job.stage && <div className="mt-[var(--s-2)] text-micro text-muted">{job.stage}</div>}
       </td>
-      <td className="text-xs">
+      <td data-label="Попытка" className="text-xs">
         {job.attempt} из {job.max_attempts}
       </td>
-      <td>
+      <td data-label="Исполнитель">
         <div className="flex flex-col gap-[2px]">
           <span className="mono text-micro wrap-anywhere">{job.worker_id ?? NOT_MEASURED}</span>
           {job.lease_expires_at && (
@@ -68,7 +69,7 @@ const Row = ({ job }: { job: AdminJobRead }) => {
           )}
         </div>
       </td>
-      <td>
+      <td data-label="Отказ">
         {job.error_code ? (
           <div className="flex flex-col gap-[2px]">
             <span className="mono text-micro text-danger">{job.error_code}</span>
@@ -78,8 +79,10 @@ const Row = ({ job }: { job: AdminJobRead }) => {
           <span className="text-micro text-muted">—</span>
         )}
       </td>
-      <td className="mono text-micro whitespace-nowrap">{when(job.created_at)}</td>
-      <td>
+      <td data-label="Создано" className="mono text-micro whitespace-nowrap">
+        {when(job.created_at)}
+      </td>
+      <td data-label="">
         <div className="flex flex-wrap gap-[var(--s-3)]">
           <Button
             compact
@@ -113,8 +116,12 @@ const Row = ({ job }: { job: AdminJobRead }) => {
 };
 
 const Page = () => {
-  const [status, setStatus] = useState('');
-  const [offset, setOffset] = useState(0);
+  const params = useSearchParams();
+  const router = useRouter();
+  const status = FILTERS.find((filter) => filter.value === params.get('status'))?.value ?? '';
+  const [position, setPosition] = useState({ status, offset: 0 });
+  const offset = position.status === status ? position.offset : 0;
+  const setOffset = (value: number) => setPosition({ status, offset: value });
 
   const stats = useJobStats();
   const workers = useJobWorkers();
@@ -122,30 +129,46 @@ const Page = () => {
 
   return (
     <Section
+      actions={
+        <Button
+          loading={stats.isFetching || jobs.isFetching || workers.isFetching}
+          onClick={() => {
+            void stats.refetch();
+            void workers.refetch();
+            void jobs.refetch();
+          }}
+        >
+          Обновить
+        </Button>
+      }
       title="Задания и воркеры"
-      description="Очередь, ход работы и отказы. Повтор доступен там, где он что-то меняет; отмена — только для того, что ещё не начали."
+      description="Отменить можно только задание в очереди. Повтор доступен для устранимых ошибок."
     >
-      <div className="grid gap-[var(--s-4)] sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile label="В очереди" value={stats.data ? String(stats.data.queued) : NOT_MEASURED} />
         <Tile label="Выполняется" value={stats.data ? String(stats.data.running) : NOT_MEASURED} />
         <Tile
           label="Отказы за сутки"
           value={stats.data ? String(stats.data.failed_recently) : NOT_MEASURED}
           tone={stats.data && stats.data.failed_recently > 0 ? 'danger' : 'neutral'}
-          hint="Здесь ноль — это настоящий ноль: счётчик считается запросом"
         />
         <Tile
           label="Исполнители"
           value={
             stats.data ? `${stats.data.workers_alive} из ${stats.data.workers_total}` : NOT_MEASURED
           }
-          tone={stats.data && stats.data.workers_alive > 0 ? 'success' : 'danger'}
+          tone={!stats.data ? 'neutral' : stats.data.workers_alive > 0 ? 'success' : 'danger'}
           badge={
             stats.data && stats.data.workers_alive === 0 ? 'новые задания не начнутся' : undefined
           }
         />
       </div>
 
+      {(stats.isError || workers.isError) && (
+        <p role="alert" className="text-sm text-warning">
+          Не все данные об очереди и исполнителях доступны. Обновите сводку.
+        </p>
+      )}
       {workers.data && workers.data.length > 0 && (
         <div className="table-scroll rounded-[var(--radius-md)] border border-border bg-surface">
           <table className="admin-table">
@@ -160,7 +183,7 @@ const Page = () => {
             <tbody>
               {workers.data.map((worker) => (
                 <tr key={worker.id}>
-                  <td>
+                  <td data-label="">
                     <div className="flex flex-col gap-[2px]">
                       <span className="mono text-micro wrap-anywhere">{worker.id}</span>
                       <span className="text-micro text-muted">
@@ -168,13 +191,17 @@ const Page = () => {
                       </span>
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Состояние">
                     <StatusBadge tone={worker.is_alive ? 'success' : 'danger'}>
                       {worker.is_alive ? 'на связи' : 'молчит'}
                     </StatusBadge>
                   </td>
-                  <td className="mono text-micro whitespace-nowrap">{when(worker.heartbeat_at)}</td>
-                  <td className="mono text-micro wrap-anywhere">{worker.current_job_id ?? '—'}</td>
+                  <td data-label="Последний пульс" className="mono text-micro whitespace-nowrap">
+                    {when(worker.heartbeat_at)}
+                  </td>
+                  <td data-label="Занят" className="mono text-micro wrap-anywhere">
+                    {worker.current_job_id ?? '—'}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -182,14 +209,18 @@ const Page = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-[var(--s-3)]">
+      <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+        <h2 className="mr-auto text-lg font-semibold max-sm:w-full">Задания</h2>
         {FILTERS.map((filter) => (
           <Button
             key={filter.value}
+            aria-pressed={status === filter.value}
             compact
             variant={status === filter.value ? 'primary' : 'default'}
             onClick={() => {
-              setStatus(filter.value);
+              router.replace(filter.value ? '/jobs?status=' + filter.value : '/jobs', {
+                scroll: false,
+              });
               setOffset(0);
             }}
           >
@@ -209,7 +240,11 @@ const Page = () => {
       ) : jobs.data.items.length === 0 ? (
         <EmptyState
           title="Заданий нет"
-          description="Задания появляются при загрузке распознанных пакетов."
+          description={
+            status
+              ? 'Выберите другой статус или покажите все задания.'
+              : 'Задания появятся после загрузки документов.'
+          }
         />
       ) : (
         <>

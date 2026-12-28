@@ -36,7 +36,7 @@ const Page = () => {
   return (
     <Section
       title="TenderHUB"
-      description="Портал берёт из тендера только его удостоверение — номер, название и заказчика. Позиции ВОР и строки смет не читаются."
+      description="Из тендера загружаются только номер, название и заказчик. Сметы и позиции ВОР остаются в TenderHUB."
       actions={
         <Button
           variant="primary"
@@ -56,17 +56,16 @@ const Page = () => {
           value={configured ? 'настроена' : 'не настроена'}
           tone={configured ? 'success' : 'neutral'}
           badge={configured ? 'ключ задан' : 'ключа нет'}
-          hint="Возможность включается наличием ключа, а не флагом"
+          hint="Для подключения нужен ключ на сервере"
         />
         <Tile
           label="Ключ доступа"
           value={status.data.credential_state === 'configured' ? 'задан' : 'отсутствует'}
-          hint="Значение не показывается и не логируется: живёт только в окружении сервера"
+          hint="Значение не показывается и не логируется"
         />
         <Tile
           label="Адрес системы"
           value={<span className="mono text-sm">{status.data.base_url}</span>}
-          hint="Не секрет: адрес есть в документации вендора"
         />
         <Tile
           label="Связанных проектов"
