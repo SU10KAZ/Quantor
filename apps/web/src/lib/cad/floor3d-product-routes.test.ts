@@ -211,11 +211,11 @@ describe('изделия в сцене', () => {
       COLORS,
       frame,
     );
-    expect(hitScene(down(1, 0), null, routes)).toEqual({
+    expect(hitScene(down(1, 0), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 0 },
     });
-    expect(hitScene(down(1, -2), null, routes)).toEqual({
+    expect(hitScene(down(1, -2), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 1 },
     });
@@ -240,8 +240,8 @@ describe('изделия в сцене', () => {
     // Средняя шпилька - по горизонтали на середине высоты; планка - сверху.
     expect(
       hitScene(ray(new THREE.Vector3(-1, 2.25, 0), new THREE.Vector3(1, 0, 0)), null, hung),
-    ).toEqual(hit);
-    expect(hitScene(down(0, -0.3), null, hung)).toEqual(hit);
+    ).toMatchObject(hit);
+    expect(hitScene(down(0, -0.3), null, hung)).toMatchObject(hit);
     const counts = meshesOf(hung.group).map((mesh) => (mesh as THREE.InstancedMesh).count);
     expect(counts.sort()).toEqual([1, 3]);
     const before = hung.group.children.length;

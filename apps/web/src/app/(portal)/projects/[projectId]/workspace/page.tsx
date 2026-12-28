@@ -811,6 +811,15 @@ const WorkspacePage = ({ params }: IPageProps) => {
   const modeSwitch = cadOn ? (
     <WorkspaceModeSwitch mode={mode} onChange={(next) => guardDrafts(() => setMode(next))} />
   ) : null;
+  // Одна панель «Данные с листа» на оба режима: в CAD она заменяет приглашение преобразовать.
+  const sourceSheetPanel = sources.active ? (
+    <SourceSheetPanel
+      projectId={projectId}
+      panel={sources.panel}
+      // Без флага `cad.export` страницы здания нет - ссылки на 3D вели бы в никуда.
+      views={cadOn ? sources.sheet?.views : undefined}
+    />
+  ) : null;
   const pipelineBadge = (
     <WorkspacePipelineBadge
       pipeline={pipeline}
@@ -1416,6 +1425,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                     sideTab={editControls.sideTab}
                     onSideTabChange={editControls.onSideTabChange}
                     edit={editControls.side}
+                    sourcePanel={sourceSheetPanel}
                   />
                 </>
               ) : activeTab === 'takeoff' ? (
@@ -1444,7 +1454,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
                   sheetLabel={sheetLabel(sheet, pages.length)}
                 />
               ) : showSources ? (
-                <SourceSheetPanel projectId={projectId} panel={sources.panel} />
+                sourceSheetPanel
               ) : (
                 <InspectorSection title="Ничего не выбрано">
                   <p className="text-xs text-muted">

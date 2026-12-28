@@ -53,19 +53,26 @@ class ArtifactTooLargeError(Exception):
     pass
 
 
-async def read_json(storage: ObjectStorage, key: str) -> Any:
-    """JSON-артефакт целиком в память — только в пределах MAX_JSON_ARTIFACT_BYTES."""
+# `checks.json` большого листа превышает общий предел (41 МБ на подземном этаже), а из него берутся
+# только счётчики. Разбор идёт в потоке: около 0,2 с и 120 МБ памяти.
+MAX_CHECKS_JSON_BYTES: Final = 96 * 1024 * 1024
+
+
+async def read_json(storage: ObjectStorage, key: str, limit: int | None = None) -> Any:
+    """JSON-артефакт целиком в память — в пределах `limit`, по умолчанию общего предела."""
+    if limit is None:
+        limit = cad_service.MAX_JSON_ARTIFACT_BYTES
     stat = await storage.stat(key)
-    if stat.size > cad_service.MAX_JSON_ARTIFACT_BYTES:
+    if stat.size > limit:
         raise ArtifactTooLargeError(key)
     chunks: list[bytes] = []
     size = 0
     async for chunk in storage.iter_stream(key):
         size += len(chunk)
-        if size > cad_service.MAX_JSON_ARTIFACT_BYTES:
+        if size > limit:
             raise ArtifactTooLargeError(key)
         chunks.append(chunk)
-    # Разбор до 32 МБ — в потоке: на event loop он останавливал бы все запросы процесса.
+    # Разбор десятков мегабайт — в потоке: на event loop он останавливал бы все запросы процесса.
     return await asyncio.to_thread(json.loads, b"".join(chunks))
 
 

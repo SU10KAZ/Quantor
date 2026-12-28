@@ -50170,6 +50170,13 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/TenderSourceViewRead"
+            },
+            "title": "Views",
+            "type": "array"
           }
         },
         "required": [
@@ -50179,6 +50186,7 @@
           "kind",
           "disciplines",
           "places",
+          "views",
           "calcs",
           "rows",
           "marks"
@@ -50200,6 +50208,25 @@
           "sheets"
         ],
         "title": "TenderSourceSheetsRead",
+        "type": "object"
+      },
+      "TenderSourceViewRead": {
+        "description": "Вид базы, показанный на листе-источнике: по нему открывается этаж в 3D.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "view_key": {
+            "title": "View Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view_key",
+          "label"
+        ],
+        "title": "TenderSourceViewRead",
         "type": "object"
       },
       "TenderVersionCreate": {

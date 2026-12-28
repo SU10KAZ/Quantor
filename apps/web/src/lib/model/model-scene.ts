@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-import { attachPivotOrbit } from '@/lib/cad/pivot-orbit';
+import { attachCameraNav } from '@/lib/cad/camera-nav';
 
 /**
  * Рендер 3D этажа модели (ADR-0053): части GLB пакета QMP по дисциплинам. Геометрия уже в метрах и
@@ -171,7 +171,7 @@ export const createModelViewer = (
     return raycaster.intersectObjects(visibleTargets(), true)[0] ?? null;
   };
 
-  const pivotOrbit = attachPivotOrbit({
+  const nav = attachCameraNav({
     camera,
     controls,
     dom,
@@ -182,6 +182,8 @@ export const createModelViewer = (
   });
 
   let down: { x: number; y: number } | null = null;
+  /** Элемент под последним щелчком: точка вращения уже поставлена на нём. */
+  let clickedId: string | null = null;
   const onPointerDown = (event: PointerEvent): void => {
     down = { x: event.clientX, y: event.clientY };
   };
@@ -190,7 +192,10 @@ export const createModelViewer = (
     down = null;
     if (start === null || event.button !== 0 || event.shiftKey) return;
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;
-    options.onPick(elementIdOf(rayHit(event.clientX, event.clientY)?.object ?? null));
+    const hit = rayHit(event.clientX, event.clientY);
+    clickedId = elementIdOf(hit?.object ?? null);
+    nav.setPivot(clickedId === null ? null : (hit?.point ?? null));
+    options.onPick(clickedId);
   };
   dom.addEventListener('pointerdown', onPointerDown);
   dom.addEventListener('pointerup', onPointerUp);
@@ -230,9 +235,12 @@ export const createModelViewer = (
     const distance = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(FOV_DEG / 2))) * FIT_MARGIN;
     controls.target.copy(sphere.center);
     camera.position.copy(sphere.center).addScaledVector(START_DIRECTION, distance);
-    camera.near = Math.max(0.05, distance / 500);
     camera.far = distance * 20;
-    camera.updateProjectionMatrix();
+    nav.setRange({
+      near: Math.max(0.05, distance / 500),
+      maxDistance: distance * 6,
+      radius: sphere.radius,
+    });
     controls.update();
     requestRender();
   };
@@ -293,6 +301,17 @@ export const createModelViewer = (
     select: (id) => {
       selectedId = id;
       applySelection();
+      if (id === null) nav.setPivot(null);
+      else if (id !== clickedId) {
+        // Выбран в дереве: вращать вокруг середины элемента.
+        const box = new THREE.Box3();
+        for (const part of loaded.values()) {
+          const node = part.group.getObjectByName(id);
+          if (node) box.expandByObject(node);
+        }
+        if (!box.isEmpty()) nav.setPivot(box.getCenter(new THREE.Vector3()));
+      }
+      clickedId = null;
       requestRender();
     },
     fit,
@@ -304,7 +323,7 @@ export const createModelViewer = (
       observer.disconnect();
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointerup', onPointerUp);
-      pivotOrbit.dispose();
+      nav.dispose();
       controls.dispose();
       restoreSelection();
       for (const key of [...loaded.keys()]) removePart(key);

@@ -4,6 +4,7 @@ import type {
   TenderQuantityRowRead,
   TenderSourceCalcRead,
   TenderSourceSheetDetailRead,
+  TenderSourceViewRead,
 } from '@quantor/api-client';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type FC } from 'react';
@@ -12,6 +13,7 @@ import { SystemSwatch } from '@/components/tender/SystemSwatch';
 import { ErrorState, SkeletonRows, cx } from '@/components/ui';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
 import { layerTitle } from '@/lib/tender/geometry';
+import { isElectrical } from '@/lib/tender/mep-groups';
 import { BASIS_LABELS, formatQty } from '@/lib/tender/present';
 import { sourceMarkId } from '@/lib/tender/source-marks';
 
@@ -235,12 +237,62 @@ const CalcSection: FC<ICalcSectionProps> = ({ projectId, calc, panel, many }) =>
   );
 };
 
+/** Сколько ссылок «в 3D» видно до «ещё N». */
+export const VIEW_LINKS_LIMIT = 4;
+
+interface IViewLinksProps {
+  readonly projectId: string;
+  readonly views: readonly TenderSourceViewRead[];
+  /** Лист ЭОМ или СС: здание открывается на вкладке «ВИС», а не на конструкциях. */
+  readonly electrical: boolean;
+}
+
+const ViewLinks: FC<IViewLinksProps> = ({ projectId, views, electrical }) => {
+  const [all, setAll] = useState(false);
+  // Один вид бывает на листе дважды (план и фрагмент): ссылка вела бы в одно место.
+  const unique = views.filter(
+    (view, index) => views.findIndex((other) => other.view_key === view.view_key) === index,
+  );
+  if (unique.length === 0) return null;
+  const shown = all ? unique : unique.slice(0, VIEW_LINKS_LIMIT);
+  return (
+    <div className="flex flex-col items-start gap-[var(--s-2)]">
+      {shown.map((view) => (
+        <Link
+          key={view.view_key}
+          href={`/projects/${projectId}/building3d?${new URLSearchParams({
+            ...(electrical ? { source: 'mep' } : {}),
+            view_key: view.view_key,
+          }).toString()}`}
+          className={cx(
+            'press flex max-w-full items-center rounded-[var(--radius-sm)] border border-border px-[var(--s-4)] text-xs text-accent [overflow-wrap:anywhere] hover:bg-surface-muted',
+            TOUCH,
+          )}
+        >
+          {unique.length === 1 ? 'Открыть этаж в 3D' : `${view.label} — 3D`}
+        </Link>
+      ))}
+      {shown.length < unique.length && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className={cx('press text-xs text-accent hover:underline', TOUCH)}
+        >
+          ещё {unique.length - shown.length}
+        </button>
+      )}
+    </div>
+  );
+};
+
 interface ISourceSheetPanelProps {
   readonly projectId: string;
   readonly panel: ISourcePanel;
+  /** Виды планов листа; нет - ссылок на 3D нет. */
+  readonly views?: readonly TenderSourceViewRead[];
 }
 
-export const SourceSheetPanel: FC<ISourceSheetPanelProps> = ({ projectId, panel }) => {
+export const SourceSheetPanel: FC<ISourceSheetPanelProps> = ({ projectId, panel, views = [] }) => {
   const { detail } = panel;
   if (panel.isError) {
     return (
@@ -271,6 +323,11 @@ export const SourceSheetPanel: FC<ISourceSheetPanelProps> = ({ projectId, panel 
             ))}
           </ul>
         )}
+        <ViewLinks
+          projectId={projectId}
+          views={views}
+          electrical={detail.calcs.some(isElectrical)}
+        />
         <label className={cx('flex cursor-pointer items-center gap-[var(--s-3)] text-xs', TOUCH)}>
           <input
             type="checkbox"

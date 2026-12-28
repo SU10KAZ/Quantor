@@ -4,7 +4,7 @@ import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, use, useMemo } from 'react';
+import { Suspense, use, useEffect, useMemo } from 'react';
 
 import { ProjectNextStep } from '@/components/projects/ProjectSteps';
 import { TopBar } from '@/components/shell/TopBar';
@@ -16,6 +16,7 @@ import { MaskSheets } from '@/components/projects/building3d/MaskSheets';
 import { MonolithVolumes } from '@/components/projects/building3d/MonolithVolumes';
 import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition, useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
+import { viewKeyParams } from '@/lib/cad/building3d-view-key';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { volumeAssembly } from '@/lib/cad/volume-assembly';
@@ -36,6 +37,7 @@ const MaskSite = dynamic(
  * (как и вкладка CAD): при выключенном флаге страницы нет, пока мета не пришла — заглушка.
  * Здание (`group`, `all` - весь объект), выбранный этаж и детальный вид живут в адресе
  * (`?group=…&floor=<ключ этажа>&detail=1`), ссылку можно переслать; лист этажа в рабочей области открывает отдельная кнопка.
+ * Ссылка с листа-источника несёт `view_key` вида: после загрузки этажей она меняется на адрес этажа.
  */
 
 interface IPageProps {
@@ -60,7 +62,7 @@ const Building3dPage = ({ params }: IPageProps) => {
   // Обе вкладки - один просмотрщик по листам: маски КР ему не нужны.
   const bySheets = source === 'sheets' || mep;
   const masks = useBuildingMasks(projectId, access === 'open' && !quantities);
-  const sheetLink = ['group', 'floor', 'detail'].some((key) => searchParams.has(key));
+  const sheetLink = ['group', 'floor', 'detail', 'view_key'].some((key) => searchParams.has(key));
   const preview = masks.data?.preview;
   const assemblyHolds = Object.entries(masks.data?.assembly_holds ?? {});
   const drafts = masks.data?.drafts ?? [];
@@ -84,7 +86,18 @@ const Building3dPage = ({ params }: IPageProps) => {
   const showMasks = source === 'masks' || (!quantities && !bySheets && !sheetLink && hasSources);
   const showList = searchParams.get('list') === '1' || !(preview || site);
   const choosing = masks.isPending && !bySheets && !sheetLink;
-  useCadBuilding3dWalls(projectId, access === 'open' && !quantities && !showMasks && !choosing);
+  const walls = useCadBuilding3dWalls(
+    projectId,
+    access === 'open' && !quantities && !showMasks && !choosing,
+  );
+  const viewKey = searchParams.get('view_key');
+  const floors = walls.data?.floors;
+  const search = searchParams.toString();
+  useEffect(() => {
+    if (viewKey === null || floors === undefined) return;
+    const query = viewKeyParams(search, floors, viewKey).toString();
+    router.replace(query === '' ? pathname : `${pathname}?${query}`, { scroll: false });
+  }, [viewKey, floors, search, pathname, router]);
 
   const selection: IBuildingViewerSelection = {
     group: searchParams.get('group'),

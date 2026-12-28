@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { sourceBadge } from '@/lib/tender/sources';
+
 import { SheetList, type ISheetListPage } from './SheetList';
 
 /** Список листов: ярлыки «Распознан» и «CAD» независимы, без признака ярлыка нет. */
@@ -210,13 +212,16 @@ describe('SheetList', () => {
             id: 'a',
             index: 0,
             title: 'Штамп',
-            source: { caption: 'Секция 1', badges: ['ЭОМ', 'СС'] },
+            source: {
+              caption: 'Секция 1',
+              badges: [sourceBadge('eom', 'plan'), sourceBadge('ss', 'scheme')],
+            },
           }),
           page({
             id: 'b',
             index: 1,
             floorTitle: { corps: '9', section: '3', floors: ['14'] },
-            source: { caption: 'Паркинг', badges: ['ЭОМ'] },
+            source: { caption: 'Паркинг', badges: [sourceBadge('eom', 'text')] },
           }),
           page({ id: 'c', index: 2 }),
         ]}
@@ -227,7 +232,8 @@ describe('SheetList', () => {
     expect(screen.getByText('В расчётах листов: 2 из 3')).toBeInTheDocument();
     expect(screen.getByTitle('Секция 1')).toHaveTextContent(/^Лист 1 · Секция 1$/);
     expect(screen.getByTitle('Корпус 9, секция 3, 14 этаж')).not.toHaveTextContent('Паркинг');
-    expect(screen.getAllByText('ЭОМ')).toHaveLength(2);
-    expect(screen.getByText('СС')).toBeInTheDocument();
+    expect(screen.getByTitle('Сети расчётов показаны на листе')).toHaveTextContent('ЭОМ · план');
+    expect(screen.getByText('СС · схема')).toBeInTheDocument();
+    expect(screen.getByText('ЭОМ · текст')).toBeInTheDocument();
   });
 });

@@ -174,6 +174,8 @@ export interface IBuildingCalcCache {
   readonly find: (hit: THREE.Intersection) => IBuildingCalcSelection | null;
   /** Подсветить объект (`null` - снять); выбор переживает перестройку. */
   readonly highlight: (selection: IBuildingCalcSelection | null) => void;
+  /** Габарит выделенного объекта в координатах сцены; `null` - выбора нет или он не построен. */
+  readonly highlightBox: () => THREE.Box3 | null;
   readonly dispose: () => void;
 }
 
@@ -374,6 +376,13 @@ export const createBuildingCalcCache = (): IBuildingCalcCache => {
     highlight: (selection) => {
       selected = selection;
       applyHighlight();
+    },
+    highlightBox: () => {
+      for (const [, , cached] of entries()) {
+        const box = cached.lit ? (cached.built?.highlightBox() ?? null) : null;
+        if (box !== null) return box;
+      }
+      return null;
     },
     dispose: () => void sync(null, [], ''),
   };

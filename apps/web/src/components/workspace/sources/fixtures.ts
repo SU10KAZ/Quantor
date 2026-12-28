@@ -13,6 +13,7 @@ export const sourceRow = (patch: Partial<TenderSourceSheetRead> = {}): TenderSou
   kind: 'plan',
   disciplines: ['eom'],
   places: ['Секция 1', 'Секция 2', 'Паркинг'],
+  views: [{ view_key: 'r1:0:1', label: 'Секция 1' }],
   calcs: 1,
   rows: 2,
   marks: 2,

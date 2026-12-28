@@ -16,6 +16,8 @@ interface ICalcGroupsView {
   setCalcGroups: (groups: ReadonlyMap<string, THREE.Object3D> | null) => void;
   /** Изменить материалы или тела расчётов: вид «рентгена» снимается и возвращается вокруг правки. */
   updateCalc?: (change: () => void) => void;
+  /** Выбор объекта сменился: по габариту ставится точка вращения. */
+  setPivotObject?: (box: THREE.Box3 | null) => void;
 }
 
 export interface ICalcGroupsOptions {
@@ -79,6 +81,7 @@ export const useCalcGroups = (
 
   useEffect(() => {
     view.current?.updateCalc?.(() => cache.current?.highlight(selection));
+    view.current?.setPivotObject?.(cache.current?.highlightBox() ?? null);
   }, [view, cache, selection]);
 
   useEffect(

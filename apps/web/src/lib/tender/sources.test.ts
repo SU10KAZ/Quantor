@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { disciplineBadge, sourceCaption, sourceSheetsByRevision } from './sources';
+import { disciplineBadge, sourceBadge, sourceCaption, sourceSheetsByRevision } from './sources';
 
 describe('подписи листа-источника', () => {
   it('до двух планов через запятую, дальше «и ещё N», без планов - название', () => {
@@ -28,5 +28,13 @@ describe('подписи листа-источника', () => {
       ['a', 2],
       ['b', 1],
     ]);
+  });
+});
+
+describe('sourceBadge', () => {
+  it('раздел и вид листа; выделен только план', () => {
+    expect(sourceBadge('eom', 'plan')).toMatchObject({ label: 'ЭОМ · план', tone: 'accent' });
+    expect(sourceBadge('ss', 'scheme')).toMatchObject({ label: 'СС · схема', tone: 'neutral' });
+    expect(sourceBadge('mech', 'text')).toMatchObject({ label: 'ВИС · текст', tone: 'neutral' });
   });
 });

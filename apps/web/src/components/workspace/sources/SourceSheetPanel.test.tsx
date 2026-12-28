@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { sourceCalc, sourceDetail } from './fixtures';
-import { MARKS_LIMIT, SourceSheetPanel } from './SourceSheetPanel';
+import { MARKS_LIMIT, SourceSheetPanel, VIEW_LINKS_LIMIT } from './SourceSheetPanel';
 import type { ISourcePanel } from './useWorkspaceSources';
 
 const scroll = vi.fn();
@@ -55,6 +55,37 @@ describe('SourceSheetPanel', () => {
       'href',
       '/projects/p1/calcs?calc=calc-1&version=v-1',
     );
+  });
+
+  it('ссылка на этаж в 3D: один вид - одна, несколько - с подписями и «ещё N»', async () => {
+    const view = (n: number) => ({ view_key: `r1:0:${n}`, label: `К1 · ${n} этаж` });
+    const { rerender } = render(
+      <SourceSheetPanel projectId="p1" panel={panel()} views={[view(1), view(1)]} />,
+    );
+    expect(screen.getByRole('link', { name: 'Открыть этаж в 3D' })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d?source=mep&view_key=r1%3A0%3A1',
+    );
+    const detail = panel().detail!;
+    const mech = {
+      ...detail,
+      calcs: detail.calcs.map((calc) => ({ ...calc, discipline: 'mech' as const })),
+    };
+    rerender(<SourceSheetPanel projectId="p1" panel={panel({ detail: mech })} views={[view(1)]} />);
+    expect(screen.getByRole('link', { name: 'Открыть этаж в 3D' })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d?view_key=r1%3A0%3A1',
+    );
+    rerender(
+      <SourceSheetPanel
+        projectId="p1"
+        panel={panel()}
+        views={Array.from({ length: VIEW_LINKS_LIMIT + 2 }, (_, index) => view(index + 1))}
+      />,
+    );
+    expect(screen.getAllByRole('link', { name: /— 3D$/ })).toHaveLength(VIEW_LINKS_LIMIT);
+    await userEvent.click(screen.getByRole('button', { name: 'ещё 2' }));
+    expect(screen.getByRole('link', { name: 'К1 · 6 этаж — 3D' })).toBeInTheDocument();
   });
 
   it('отметка выбирается нажатием; флажки расчёта и листа; раздел сворачивается', async () => {

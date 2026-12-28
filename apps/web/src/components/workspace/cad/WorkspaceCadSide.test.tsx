@@ -89,6 +89,7 @@ import {
   type IWorkspaceCadSideEdit,
   type IWorkspaceCadSideJobs,
   type IWorkspaceCadSidePipeline,
+  type IWorkspaceCadSideSource,
 } from './WorkspaceCadSide';
 
 const DETAIL = { job_id: 'j1', attempt: 2, result_attempt: 1 } as CadJobRead;
@@ -173,7 +174,8 @@ const REVIEW: IWorkspaceCadSideEdit = { ...EDIT, editing: false };
 const mount = (
   patch: Partial<IWorkspaceCadSideProps> &
     IWorkspaceCadSideJobs &
-    IWorkspaceCadSidePipeline & { edit?: IWorkspaceCadSideEdit } = {},
+    IWorkspaceCadSidePipeline &
+    IWorkspaceCadSideSource & { edit?: IWorkspaceCadSideEdit } = {},
 ) =>
   render(
     <WorkspaceCadSide
@@ -819,6 +821,15 @@ describe('WorkspaceCadSide', () => {
     mount({ view: null, viewError: { code: 'CAD_JOB', text: 'не вышло' } });
     expect(screen.getByText('Результат CAD не загружен')).toBeInTheDocument();
     expect(screen.getByText('ход задания j1')).toBeInTheDocument();
+  });
+
+  it('лист-источник без преобразования: вместо приглашения - данные с листа', () => {
+    mount({ state: 'none', job: null, view: null, sourcePanel: <p>Панель листа</p> });
+    expect(screen.queryByText('Лист не преобразовывался')).toBeNull();
+    expect(
+      screen.getByText('Данные с листа уже в расчётах, преобразование в CAD ему не нужно.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Панель листа')).toBeInTheDocument();
   });
 
   it('лист не преобразовывался: подсказка, панели с разделами нет, запуска здесь нет', () => {

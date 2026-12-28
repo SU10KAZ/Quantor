@@ -6,8 +6,8 @@ import { pickOf, type IFloor3dPick, type IFloor3dScene } from './floor3d-scene';
 
 /** Что нашёл луч: конструкция, плита, проём, отверстие (`model`) либо трасса или элемент ВИС (`mep`). */
 export type Floor3dHit =
-  | { readonly kind: 'model'; readonly pick: IFloor3dPick }
-  | { readonly kind: 'mep'; readonly pick: IMepPick };
+  | { readonly kind: 'model'; readonly pick: IFloor3dPick; readonly point: THREE.Vector3 }
+  | { readonly kind: 'mep'; readonly pick: IMepPick; readonly point: THREE.Vector3 };
 
 /**
  * Ближайший выбираемый объект под лучом среди модели этажа и трасс. Скрытое (категорией, слоем или
@@ -24,9 +24,9 @@ export const hitScene = (
   );
   for (const hit of raycaster.intersectObjects(targets, false)) {
     const mep = mepPickOf(hit);
-    if (mep !== null) return { kind: 'mep', pick: mep };
+    if (mep !== null) return { kind: 'mep', pick: mep, point: hit.point };
     const pick = pickOf(hit.object, hit.faceIndex);
-    if (pick !== null) return { kind: 'model', pick };
+    if (pick !== null) return { kind: 'model', pick, point: hit.point };
   }
   return null;
 };

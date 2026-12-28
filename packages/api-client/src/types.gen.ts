@@ -25713,6 +25713,10 @@ export type TenderSourceSheetRead = {
      * Title
      */
     title: string;
+    /**
+     * Views
+     */
+    views: Array<TenderSourceViewRead>;
 };
 
 /**
@@ -25723,6 +25727,22 @@ export type TenderSourceSheetsRead = {
      * Sheets
      */
     sheets: Array<TenderSourceSheetRead>;
+};
+
+/**
+ * TenderSourceViewRead
+ *
+ * Вид базы, показанный на листе-источнике: по нему открывается этаж в 3D.
+ */
+export type TenderSourceViewRead = {
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * View Key
+     */
+    view_key: string;
 };
 
 /**

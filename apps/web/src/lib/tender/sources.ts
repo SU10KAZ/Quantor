@@ -100,6 +100,36 @@ const BADGES: Readonly<Record<TenderSourceSheetRead['disciplines'][number], stri
 export const disciplineBadge = (discipline: TenderSourceSheetRead['disciplines'][number]): string =>
   BADGES[discipline];
 
+export interface ISourceBadge {
+  readonly label: string;
+  readonly tone: 'accent' | 'neutral';
+  readonly title: string;
+}
+
+const KIND_BADGES: Readonly<
+  Record<TenderSourceSheetRead['kind'], { readonly word: string; readonly title: string }>
+> = {
+  plan: { word: 'план', title: 'Сети расчётов показаны на листе' },
+  scheme: {
+    word: 'схема',
+    title: 'Со схемы взяты марки, сечения и состав щитов; места обведены рамками',
+  },
+  text: { word: 'текст', title: 'Из текста взяты требования; места обведены рамками' },
+};
+
+/** Ярлык листа-источника: раздел и вид листа; выделены только планы. */
+export const sourceBadge = (
+  discipline: TenderSourceSheetRead['disciplines'][number],
+  kind: TenderSourceSheetRead['kind'],
+): ISourceBadge => ({
+  label: `${disciplineBadge(discipline)} · ${KIND_BADGES[kind].word}`,
+  tone: kind === 'plan' ? 'accent' : 'neutral',
+  title: KIND_BADGES[kind].title,
+});
+
+export const SOURCE_SHEET_NOTE =
+  'Данные с листа уже в расчётах, преобразование в CAD ему не нужно.';
+
 /** Сколько листов-источников у каждой ревизии. */
 export const sourceSheetsByRevision = (
   rows: readonly Pick<TenderSourceSheetRead, 'revision_id'>[],

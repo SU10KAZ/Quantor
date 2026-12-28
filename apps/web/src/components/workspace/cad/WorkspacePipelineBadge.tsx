@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 
 import { StatusBadge, type BadgeTone } from '@/components/ui';
 import { shortStateLabel } from '@/lib/cad/pipeline';
+import { SOURCE_SHEET_NOTE } from '@/lib/tender/sources';
 import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
@@ -66,6 +67,8 @@ interface IPipelinePopoverProps {
   readonly onClose: (restoreFocus: boolean) => void;
   readonly onOpenPanel: (id: string) => void;
   readonly canEdit: boolean;
+  /** Строка над шагами: лист уже в расчётах. */
+  readonly note: string | null;
 }
 
 /**
@@ -82,6 +85,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
   onClose,
   onOpenPanel,
   canEdit,
+  note,
 }) => {
   const element = useRef<HTMLDivElement>(null);
 
@@ -158,6 +162,7 @@ const PipelinePopover: FC<IPipelinePopoverProps> = ({
           </svg>
         </button>
       </header>
+      {note !== null && <p className="m-0 text-xs text-muted">{note}</p>}
       <WorkspaceCadPipeline
         pipeline={pipeline}
         convert={convert}
@@ -209,9 +214,10 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
   if (!cadOn || pipeline.isPending || pipeline.isError) return null;
   const hasCadConvert = pipeline.sheet !== null && pipeline.sheet.convert !== null;
   const monolithBadge = !hasCadConvert ? monolithBadgeOf(monolith) : null;
+  const inCalcs = !hasCadConvert && sources !== null && sources.calcs > 0;
   // Лист без CAD и масок, но взятый в расчёты: это важнее, чем «не обрабатывался».
   const taken =
-    !hasCadConvert && monolithBadge === null && sources !== null && sources.calcs > 0
+    inCalcs && monolithBadge === null
       ? { label: `Взято в расчёты: ${sources.calcs}`, tone: 'success' as const }
       : null;
   const tone = monolithBadge?.tone ?? taken?.tone ?? pipeline.summary?.tone ?? 'neutral';
@@ -239,6 +245,7 @@ export const WorkspacePipelineBadge: FC<IWorkspacePipelineBadgeProps> = ({
           trigger={trigger}
           titleId={titleId}
           canEdit={canEdit}
+          note={inCalcs && !monolith?.has_masks ? SOURCE_SHEET_NOTE : null}
           onClose={close}
           onOpenPanel={(id) => {
             useWorkspaceStore.setState({ mode: 'cad' });

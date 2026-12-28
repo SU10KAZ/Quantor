@@ -12,7 +12,7 @@ import {
   type SlabTone,
 } from './building-viewer-colors';
 import { createGroupLabels } from './building-viewer-labels';
-import { attachPivotOrbit } from './pivot-orbit';
+import { attachCameraNav } from './camera-nav';
 
 /**
  * Рендер просмотрщика объекта: перспективная камера и `OrbitControls` вокруг здания из настоящих
@@ -72,6 +72,8 @@ export interface IBuildingViewer {
   setCalcGroups: (groups: ReadonlyMap<string, THREE.Object3D> | null) => void;
   /** Правка материалов или тел расчётов вне `setCalcGroups`: «рентген» применяется заново, кадр строится. */
   updateCalc: (change: () => void) => void;
+  /** Выбор объекта расчёта сменился: выбранный не щелчком (из панели) вращается вокруг своей середины. */
+  setPivotObject: (box: THREE.Box3 | null) => void;
   /** Здание целиком в кадре, направление взгляда сохраняется. */
   fit: () => void;
   dispose: () => void;
@@ -87,11 +89,12 @@ const CALC_RING = Array.from({ length: 8 }, (_, i) => [
 /** Порог, после которого нажатие считается перетаскиванием, px. */
 const CLICK_SLOP_PX = 6;
 const DOUBLE_TAP_MS = 350;
+/** Сколько ждать из React выбор, вызванный щелчком. */
+const CLICK_ECHO_MS = 2000;
 /** Разнесение этажей идёт не дольше 250 мс. */
 const EXPLODE_MS = 220;
 /** Камера не опускается ниже горизонта цели: под землю не уйти. */
 const MAX_POLAR = Math.PI / 2 - 0.03;
-const MIN_DISTANCE_M = 2;
 /** Изометрия по умолчанию: с юга (+Z сцены) и сверху, как «лист». */
 const START_DIRECTION = new THREE.Vector3(0.7, 0.8, 1).normalize();
 /** Непрозрачность плит и стен здания, не поставленного на объект. */
@@ -216,9 +219,10 @@ export const createBuildingViewer = (
     frame = requestAnimationFrame(render);
   }
   controls.addEventListener('change', () => {
-    // Панорама не уводит цель ниже низа здания.
-    if (controls.target.y < groundY) {
-      const lift = groundY - controls.target.y;
+    // Панорама не уводит вид под здание. Одна цель ниже низа не мешает: при приближении она уходит вперёд.
+    const highest = Math.max(controls.target.y, camera.position.y);
+    if (highest < groundY) {
+      const lift = groundY - highest;
       controls.target.y += lift;
       camera.position.y += lift;
     }
@@ -244,11 +248,8 @@ export const createBuildingViewer = (
   };
 
   const limitCamera = (distance: number, radius: number): void => {
-    camera.near = Math.max(0.05, distance * 0.01);
     camera.far = (distance + radius) * 10;
-    camera.updateProjectionMatrix();
-    controls.minDistance = MIN_DISTANCE_M;
-    controls.maxDistance = distance * 6;
+    nav.setRange({ near: Math.max(0.05, distance * 0.01), maxDistance: distance * 6, radius });
   };
 
   const fit = (direction: THREE.Vector3 | null): void => {
@@ -440,15 +441,37 @@ export const createBuildingViewer = (
   };
   const rayHit = (clientX: number, clientY: number): THREE.Intersection | null =>
     rayHits(clientX, clientY)[0] ?? null;
-  const pivotOrbit = attachPivotOrbit({
+  /** Ближайшее видимое под точкой; при скрытых стенах тело расчёта важнее едва видной плиты. */
+  const surfaceAt = (clientX: number, clientY: number): THREE.Vector3 | null => {
+    const wall = rayHit(clientX, clientY);
+    const targets = options.calc?.targets().filter(isEffectivelyVisible) ?? [];
+    const body =
+      targets.length > 0 && aim(clientX, clientY)
+        ? raycaster.intersectObjects(targets, false)[0]
+        : undefined;
+    if (body && (wall === null || wallsHidden || body.distance <= wall.distance)) return body.point;
+    return wall?.point ?? null;
+  };
+  const nav = attachCameraNav({
     camera,
     controls,
     dom,
     scene,
-    pickPoint: (clientX, clientY) => rayHit(clientX, clientY)?.point.clone() ?? null,
+    pickPoint: surfaceAt,
     markerColor: () => colors.accent,
     onChange: requestRender,
   });
+  /** Точка вращения поставлена щелчком: выбор, который придёт следом из React, её не переносит. */
+  let clickedAt = -Infinity;
+  const pivotAtClick = (point: THREE.Vector3 | null): void => {
+    nav.setPivot(point);
+    clickedAt = point === null ? -Infinity : performance.now();
+  };
+  const takeClick = (): boolean => {
+    const fresh = performance.now() - clickedAt < CLICK_ECHO_MS;
+    clickedAt = -Infinity;
+    return fresh;
+  };
   const pickAt = (clientX: number, clientY: number): string | null => {
     const key: unknown = rayHit(clientX, clientY)?.object.userData.floorKey;
     return typeof key === 'string' ? key : null;
@@ -472,6 +495,14 @@ export const createBuildingViewer = (
       if (hit !== null && (best === null || hit.distance < best.distance)) best = hit;
     }
     return best;
+  };
+
+  const floorCentre = (key: string): THREE.Vector3 | null => {
+    const box = new THREE.Box3();
+    root.updateMatrixWorld(true);
+    for (const mesh of entries.find((entry) => entry.key === key)?.meshes.values() ?? [])
+      if (mesh.visible) box.expandByObject(mesh);
+    return box.isEmpty() ? null : box.getCenter(new THREE.Vector3());
   };
 
   let down: { x: number; y: number; moved: boolean } | null = null;
@@ -505,18 +536,24 @@ export const createBuildingViewer = (
     down = null;
     if (start === null || start.moved) return;
     if (options.onSelectElement) {
-      options.onSelectElement(elementAtHits(rayHits(event.clientX, event.clientY)));
+      const hits = rayHits(event.clientX, event.clientY);
+      const element = elementAtHits(hits);
+      pivotAtClick(element === null ? null : (hits[0]?.point ?? null));
+      options.onSelectElement(element);
       return;
     }
     const calcHit = calcHitAt(event.clientX, event.clientY);
     if (calcHit !== null) {
       lastTap = null;
+      pivotAtClick(calcHit.point);
       options.calc?.onPick(calcHit);
       return;
     }
     const key = pickAt(event.clientX, event.clientY);
+    const point = key === null ? null : (rayHit(event.clientX, event.clientY)?.point ?? null);
     if (options.calc?.hasSelection()) {
       // Сначала снимается объект расчёта, этаж - следующим щелчком.
+      pivotAtClick(point);
       options.calc.onPick(null);
       if (key === null || key === selectedKey) {
         lastTap = key === null ? null : { target: key, at: performance.now() };
@@ -526,6 +563,7 @@ export const createBuildingViewer = (
     if (key === null) {
       // Щелчок в пустоту снимает выбор этажа.
       lastTap = null;
+      pivotAtClick(null);
       if (selectedKey !== null) options.onSelect(null);
       return;
     }
@@ -537,6 +575,7 @@ export const createBuildingViewer = (
     }
     lastTap = { target: key, at: now };
     // Повторный щелчок по уже выбранному этажу снимает выбор.
+    pivotAtClick(key === selectedKey ? null : point);
     options.onSelect(key === selectedKey ? null : key);
   };
   const onCancel = (): void => {
@@ -600,6 +639,9 @@ export const createBuildingViewer = (
       requestRender();
     },
     setStyle: (nextSelected, nextHover) => {
+      // Этаж выбран в списке или выбор снят не щелчком. Выбранный объект расчёта важнее этажа.
+      if (nextSelected !== selectedKey && !options.calc?.hasSelection() && !takeClick())
+        nav.setPivot(nextSelected === null ? null : floorCentre(nextSelected));
       selectedKey = nextSelected;
       hoverKey = nextHover;
       applyStyle();
@@ -622,12 +664,21 @@ export const createBuildingViewer = (
       revealCalc();
       requestRender();
     },
+    setPivotObject: (box) => {
+      if (disposed) return;
+      const nothing = box === null && selectedKey === null;
+      if (takeClick() && !nothing) return;
+      if (box !== null && !box.isEmpty()) nav.setPivot(box.getCenter(new THREE.Vector3()));
+      else nav.setPivot(selectedKey === null ? null : floorCentre(selectedKey));
+    },
     setExploded: (next) => {
       if (next === exploded) return;
       exploded = next;
       if (plan?.explodedLabels) labels.set(next ? plan.explodedLabels : plan.labels);
       const to = framing(next);
       if (to === null || entries.length === 0) return;
+      // Этажи разъезжаются: прежняя точка вращения уже не на объекте.
+      nav.setPivot(null);
       limitCamera(to.distance, to.radius);
       if (options.reducedMotion) {
         factor = next ? 1 : 0;
@@ -665,7 +716,7 @@ export const createBuildingViewer = (
       dom.removeEventListener('pointerup', onUp);
       dom.removeEventListener('pointercancel', onCancel);
       dom.removeEventListener('pointerleave', onLeave);
-      pivotOrbit.dispose();
+      nav.dispose();
       controls.dispose();
       highlight.clear();
       entries = reconcile(null);

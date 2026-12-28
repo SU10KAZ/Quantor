@@ -35,6 +35,7 @@ from app.contracts.tender_exchange import (
     TenderSourcePlaceRead,
     TenderSourceSheetDetailRead,
     TenderSourceSheetRead,
+    TenderSourceViewRead,
 )
 from app.models import TenderCalc, TenderCalcVersion
 from app.models.tender_exchange import TENDER_DISCIPLINES
@@ -63,6 +64,7 @@ class _Summary:
     kind: SourceKind
     disciplines: set[str]
     places: dict[str, None]
+    views: dict[tuple[str, str], None]
     calcs: int = 0
     rows: int = 0
     marks: int = 0
@@ -99,9 +101,15 @@ async def source_sheets(
                     kind=_KIND.validate_python(entry["kind"]),
                     disciplines=set(),
                     places={},
+                    views={},
                 )
             sheet.disciplines.add(discipline)
             sheet.places.update(dict.fromkeys(str(place["label"]) for place in entry["places"]))
+            sheet.views.update(
+                dict.fromkeys(
+                    (str(place["view_key"]), str(place["label"])) for place in entry["places"]
+                )
+            )
             sheet.calcs += 1
             sheet.rows += int(entry["codes"])
             sheet.marks += int(entry["marks"])
@@ -117,6 +125,10 @@ async def source_sheets(
                 if name in sheet.disciplines
             ],
             places=list(sheet.places),
+            views=[
+                TenderSourceViewRead(view_key=view_key, label=label)
+                for view_key, label in sheet.views
+            ],
             calcs=sheet.calcs,
             rows=sheet.rows,
             marks=sheet.marks,

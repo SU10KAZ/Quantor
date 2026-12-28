@@ -306,6 +306,11 @@ async def test_sheet_list_sums_active_calcs_and_filters_by_revision(
         "kind": "plan",
         "disciplines": ["mech"],
         "places": ["К9 · 4 эт.", "К9 · 5 эт."],
+        # Один вид с одной подписью из двух расчётов - один раз.
+        "views": [
+            {"view_key": VIEW_KEY, "label": "К9 · 4 эт."},
+            {"view_key": VIEW_KEY, "label": "К9 · 5 эт."},
+        ],
         "calcs": 2,
         "rows": 4,
         "marks": 2,

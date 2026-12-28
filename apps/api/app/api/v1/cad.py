@@ -45,6 +45,7 @@ from app.contracts.cad import (
     summary_of,
 )
 from app.contracts.cad_mep import view_mep_read
+from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, http_error, not_found
 from app.models import CadRemark, DocumentRevision, Job, Project
@@ -407,8 +408,16 @@ def _succeeded_view(
 
 
 async def _read_artifact_json(
-    storage: ObjectStorage, job: Job, revision_id: uuid.UUID, attempt: int, name: str
+    storage: ObjectStorage,
+    job: Job,
+    revision_id: uuid.UUID,
+    attempt: int,
+    name: str,
+    *,
+    limit: int | None = None,
+    skip_oversized: bool = False,
 ) -> Any:
+    """Разобранный артефакт попытки; `None` - файла нет или, при `skip_oversized`, он велик."""
     artifact = cad_service.find_artifact(job, name, attempt)
     if artifact is None:
         return None
@@ -416,12 +425,15 @@ async def _read_artifact_json(
     if artifact.get("key") != key:
         raise not_found("Файл")
     try:
-        return await cad_views.read_json(storage, key)
+        return await cad_views.read_json(storage, key, limit)
     except ObjectNotFoundError as error:
         raise http_error(ErrorCode.CONTENT_NOT_AVAILABLE) from error
     except StorageUnavailableError as error:
         raise http_error(ErrorCode.STORAGE_UNAVAILABLE) from error
     except (cad_views.ArtifactTooLargeError, ValueError) as error:
+        if skip_oversized and isinstance(error, cad_views.ArtifactTooLargeError):
+            get_logger(__name__).warning("cad.artifact_too_large", job_id=str(job.id), name=name)
+            return None
         raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "файл диагностики не читается") from error
 
 
@@ -470,7 +482,15 @@ async def read_cad_view(
     checks = (
         None
         if is_route
-        else await _read_artifact_json(storage, job, revision_id, attempt, f"{folder}/checks.json")
+        else await _read_artifact_json(
+            storage,
+            job,
+            revision_id,
+            attempt,
+            f"{folder}/checks.json",
+            limit=cad_views.MAX_CHECKS_JSON_BYTES,
+            skip_oversized=True,
+        )
     )
     dxf_name = f"{folder}/{cad_mep_service.ROUTES_DXF if is_route else 'plan_candidates.dxf'}"
     mep = view_mep_read(

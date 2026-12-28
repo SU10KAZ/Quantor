@@ -5,6 +5,7 @@ import { useEffect, useRef, type FC } from 'react';
 
 import { StatusBadge, cx, type BadgeTone } from '@/components/ui';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
+import type { ISourceBadge } from '@/lib/tender/sources';
 import { opensInNewTab } from '@/lib/viewer/sheet-tabs';
 
 export interface ISheetListPage {
@@ -21,7 +22,7 @@ export interface ISheetListPage {
   /** Все виды листа с DXF одобрены человеком, открытых замечаний нет. */
   approved?: boolean;
   /** Что взято с листа в расчёты TENDER; `null` или нет — лист не источник. */
-  source?: { readonly caption: string; readonly badges: readonly string[] } | null;
+  source?: { readonly caption: string; readonly badges: readonly ISourceBadge[] } | null;
   /** Разметка маски монолита КР листа; `null` или нет — масок нет. */
   monolith?: { readonly status: string; readonly hasMasks: boolean } | null;
 }
@@ -63,7 +64,10 @@ interface ISheetListProps {
  * Показываются только видимые строки: у документа их 77, и держать в разметке все
  * вместе с миниатюрами значило бы рисовать весь документ ради панели шириной 264 px.
  * Ярлыки справа независимы: «Распознан» — есть регионы, «CAD» — есть готовый DXF.
- * «ЭОМ», «СС», «ВИС» — с листа взяты данные расчётов этих разделов. Нет признака — нет ярлыка. «Одобрен» заменяет «CAD»: виды листа проверил человек. Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
+ * «ЭОМ · план», «СС · схема», «ВИС · текст» — с листа взяты данные расчётов этих разделов, после
+ * точки — вид листа; выделены только планы. У такого листа ярлыки стоят столбиком: подпись не
+ * сжимается. Нет признака — нет ярлыка. «Одобрен» заменяет «CAD»: виды листа проверил человек.
+ * Ctrl + щелчок и средняя кнопка открывают лист в новой вкладке.
  */
 export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect }) => {
   const container = useRef<HTMLDivElement>(null);
@@ -145,7 +149,12 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
               <span className="tabular flex-none text-micro text-muted">{page.regionCount}</span>
             )}
             {(recognized || page.cad || monolithBadge !== null || sourceBadges.length > 0) && (
-              <span className="flex flex-none flex-wrap items-center justify-end gap-[var(--s-2)]">
+              <span
+                className={cx(
+                  'flex flex-none justify-end gap-[var(--s-2)]',
+                  sourceBadges.length > 0 ? 'flex-col items-end' : 'flex-wrap items-center',
+                )}
+              >
                 {monolithBadge !== null && (
                   <StatusBadge tone={monolithBadge.tone} dot={false}>
                     {monolithBadge.label}
@@ -162,9 +171,11 @@ export const SheetList: FC<ISheetListProps> = ({ pages, activeIndex, onSelect })
                   </StatusBadge>
                 )}
                 {sourceBadges.map((badge) => (
-                  <StatusBadge key={badge} tone="accent" dot={false}>
-                    {badge}
-                  </StatusBadge>
+                  <span key={badge.label} title={badge.title}>
+                    <StatusBadge tone={badge.tone} dot={false}>
+                      {badge.label}
+                    </StatusBadge>
+                  </span>
                 ))}
               </span>
             )}

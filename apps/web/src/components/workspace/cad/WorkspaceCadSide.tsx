@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FC } from 'react';
+import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
 
 import { CadJobList } from '@/components/cad/CadJobList';
 import { CadMepPanel } from '@/components/cad/mep/CadMepPanel';
@@ -67,6 +67,11 @@ interface IWorkspaceCadSideMode {
   readonly edit?: IWorkspaceCadSideEdit;
 }
 
+/** Лист-источник расчётов: его данные показываются вместо приглашения преобразовать. */
+export interface IWorkspaceCadSideSource {
+  readonly sourcePanel?: ReactNode;
+}
+
 const REVIEW_ONLY: IWorkspaceCadSideEdit = {
   editing: false,
   available: false,
@@ -88,7 +93,11 @@ const HINT = 'p-[var(--s-5)] text-xs text-muted';
  * Состав разделов зависит от режима (`CAD_SIDE_TABS`); разделы другого режима скрыты, но живы.
  */
 export const WorkspaceCadSide: FC<
-  IWorkspaceCadSideProps & IWorkspaceCadSideJobs & IWorkspaceCadSidePipeline & IWorkspaceCadSideMode
+  IWorkspaceCadSideProps &
+    IWorkspaceCadSideJobs &
+    IWorkspaceCadSidePipeline &
+    IWorkspaceCadSideMode &
+    IWorkspaceCadSideSource
 > = ({
   state,
   sheetLabel,
@@ -113,6 +122,7 @@ export const WorkspaceCadSide: FC<
   sideTab: sideTabProp = null,
   onSideTabChange,
   edit: pageEdit,
+  sourcePanel = null,
 }) => {
   const [innerTab, setInnerTab] = useState<string | null>(null);
   const isSectionPage = sections?.isSectionPage ?? false;
@@ -256,6 +266,7 @@ export const WorkspaceCadSide: FC<
         sheetLabel={sheetLabel}
         floorTitle={floorTitle}
         job={state === 'none' ? null : job}
+        sourcePanel={sourcePanel}
         viewLoading={viewLoading}
         viewError={viewError}
         view={shownView}

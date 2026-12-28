@@ -10,6 +10,7 @@ import { CadScaleSection } from '@/components/cad/viewer/CadScaleSection';
 import { CadViewHeader } from '@/components/cad/viewer/CadViewHeader';
 import { ErrorState, Skeleton } from '@/components/ui';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
+import { SOURCE_SHEET_NOTE } from '@/lib/tender/sources';
 
 import { CadMonolithLayers, CadMonolithPanel, hasMonolithLayers } from './CadMonolithPanel';
 import { CadMonolithSheetSpec } from './CadMonolithSheetSpec';
@@ -28,6 +29,8 @@ type IWorkspaceCadSheetTabProps = Pick<
 > & {
   /** Роль без права на запись не видит запуск и пересчёт масок КР. */
   readonly canEdit?: boolean;
+  /** Панель «Данные с листа» у листа-источника расчётов; нет - лист не источник. */
+  readonly sourcePanel?: ReactNode;
 };
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
@@ -62,6 +65,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   monolith = null,
   monolithVolume = null,
   canEdit = true,
+  sourcePanel = null,
 }) => {
   const volumeLaunch =
     !monolith && monolithVolume ? (
@@ -91,6 +95,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
   );
 
   if (job === null) {
+    const fromSource = sourcePanel !== null && !monolith?.sheet.has_masks;
     return (
       <div className="flex min-w-0 flex-col gap-[var(--s-6)]">
         <div className="flex flex-col gap-[var(--s-3)]" data-testid="workspace-cad-none">
@@ -108,7 +113,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
             </p>
           )}
           {monolithSpec}
-          {!monolith && (
+          {!fromSource && !monolith && (
             <>
               <p className="text-sm">Лист не преобразовывался</p>
               <p className="text-xs text-muted">
@@ -118,6 +123,12 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
             </>
           )}
         </div>
+        {fromSource && (
+          <div className="flex min-w-0 flex-col gap-[var(--s-4)]">
+            <p className="text-xs text-muted">{SOURCE_SHEET_NOTE}</p>
+            {sourcePanel}
+          </div>
+        )}
       </div>
     );
   }

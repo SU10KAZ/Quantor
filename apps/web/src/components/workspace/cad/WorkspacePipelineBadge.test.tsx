@@ -141,6 +141,14 @@ describe('WorkspacePipelineBadge', () => {
     expect(popover()).toBeInTheDocument();
   });
 
+  it('окно листа-источника без CAD напоминает, что данные уже взяты', () => {
+    mount({ pipeline: pipelineOfSheet(null), sources: { calcs: 2 } });
+    open();
+    expect(
+      screen.getByText('Данные с листа уже в расчётах, преобразование в CAD ему не нужно.'),
+    ).toBeInTheDocument();
+  });
+
   it('маска КР и CAD главнее расчётов', () => {
     const { rerender, props } = mount({
       pipeline: pipelineOfSheet(null),

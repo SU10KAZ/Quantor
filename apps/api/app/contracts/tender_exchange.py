@@ -1030,6 +1030,14 @@ class TenderViewLayersRead(BaseModel):
     layers: list[TenderViewLayerRead]
 
 
+class TenderSourceViewRead(BaseModel):
+    """Вид базы, показанный на листе-источнике: по нему открывается этаж в 3D."""
+
+    # `<ревизия>:<страница с 0>:<вид>`, как `CalcSourcePlace.view_key`.
+    view_key: str
+    label: str
+
+
 class TenderSourceSheetRead(BaseModel):
     """Лист проекта, с которого взяты данные действующих расчётов: строка списка листов."""
 
@@ -1040,6 +1048,8 @@ class TenderSourceSheetRead(BaseModel):
     disciplines: list[CalcDiscipline]
     # Подписи планов листа («К5 · 2 эт.»), без повторов, в порядке листа.
     places: list[str]
+    # Виды планов листа, без повторов по паре (view_key, label), в порядке листа.
+    views: list[TenderSourceViewRead]
     calcs: int
     rows: int
     marks: int

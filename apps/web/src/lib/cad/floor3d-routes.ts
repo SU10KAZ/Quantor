@@ -141,6 +141,8 @@ export interface IFloor3dRoutes {
   readonly pickables: readonly THREE.Object3D[];
   /** Выделить трассу или элемент оверлеем; `null` - снять. Переживает смену видимости слоя. */
   setHighlight: (pick: IMepPick | null) => void;
+  /** Габарит выделенного в координатах сцены; `null` - ничего не выделено. */
+  highlightBox: () => THREE.Box3 | null;
   setLayerVisible: (layer: string, visible: boolean) => void;
   setAllVisible: (visible: boolean) => void;
   dispose: () => void;
@@ -611,6 +613,11 @@ export const buildFloor3dRoutes = (
       const disposeInner = addInner(highlight.group, target.layer, target.inner);
       group.add(highlight.group);
       overlay = { highlight, layer: target.layer, disposeInner };
+    },
+    highlightBox: () => {
+      if (overlay === null) return null;
+      overlay.highlight.group.updateWorldMatrix(true, true);
+      return new THREE.Box3().setFromObject(overlay.highlight.group);
     },
     setLayerVisible: (layer, visible) => {
       if (visible) hiddenLayers.delete(layer);

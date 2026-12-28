@@ -69,7 +69,8 @@ describe('useWorkspaceSources', () => {
     await waitFor(() => expect(result.current.painter).not.toBeNull());
     expect(result.current.pages.get(0)).toMatchObject({
       label: 'Секция 1, Секция 2 и ещё 1',
-      badges: ['ЭОМ'],
+      badges: [{ label: 'ЭОМ · план', tone: 'accent' }],
+      views: [{ view_key: 'r1:0:1', label: 'Секция 1' }],
       calcs: 1,
     });
     expect(result.current.active).toBe(true);

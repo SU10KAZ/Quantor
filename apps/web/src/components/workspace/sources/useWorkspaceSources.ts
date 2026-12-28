@@ -1,6 +1,6 @@
 'use client';
 
-import type { TenderSourceSheetDetailRead } from '@quantor/api-client';
+import type { TenderSourceSheetDetailRead, TenderSourceViewRead } from '@quantor/api-client';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import type { ICadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
@@ -19,10 +19,11 @@ import {
   type ISourceMarkData,
 } from '@/lib/tender/source-marks';
 import {
-  disciplineBadge,
+  sourceBadge,
   sourceCaption,
   useTenderSourceSheet,
   useTenderSourceSheets,
+  type ISourceBadge,
 } from '@/lib/tender/sources';
 import { useTheme } from '@/lib/theme';
 import type { Camera, Viewport } from '@/lib/viewer/camera';
@@ -37,7 +38,9 @@ export interface ISourceSheetEntry {
   /** Подпись листа в списке и на вкладке. */
   readonly label: string;
   readonly title: string;
-  readonly badges: readonly string[];
+  readonly badges: readonly ISourceBadge[];
+  /** Виды базы с планов листа: по ним открывается этаж в 3D. */
+  readonly views: readonly TenderSourceViewRead[];
   readonly calcs: number;
 }
 
@@ -114,7 +117,8 @@ export const useWorkspaceSources = ({
             {
               label: sourceCaption(row),
               title: row.title,
-              badges: row.disciplines.map(disciplineBadge),
+              badges: row.disciplines.map((discipline) => sourceBadge(discipline, row.kind)),
+              views: row.views,
               calcs: row.calcs,
             },
           ]),

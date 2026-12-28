@@ -58,15 +58,15 @@ describe('выбор трасс кликом', () => {
       frame,
     );
     expect(routes.pickables).toHaveLength(2);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 0), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 0 },
     });
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 2000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 1 },
     });
-    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 4000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 2 },
     });
@@ -90,7 +90,7 @@ describe('выбор трасс кликом', () => {
     };
     const routes = buildFloor3dRoutes([empty, line, pipe(2000)], COLORS, frame);
     expect(hitScene(rayDown(500, 2000), null, routes)?.kind).toBe('mep');
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 2000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 2 },
     });
@@ -116,7 +116,7 @@ describe('выбор трасс кликом', () => {
       (object) => object instanceof THREE.Mesh && (object.material as THREE.Material).transparent,
     );
     expect(transparent).toHaveLength(0);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 0), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'route', index: 0 },
     });
@@ -153,19 +153,19 @@ describe('выбор элементов ВИС кликом', () => {
       terminal(4000, { layer: 'M-SAN-WC' }),
     ];
     const routes = buildFloor3dRoutes([], COLORS, frame, elements);
-    expect(hitScene(rayDown(500, 0), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 0), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'element', index: 1 },
     });
-    expect(hitScene(rayDown(500, 2000), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 2000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'element', index: 2 },
     });
-    expect(hitScene(rayDown(500, 4000), null, routes)).toEqual({
+    expect(hitScene(rayDown(500, 4000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'element', index: 3 },
     });
-    expect(hitScene(rayDown(5000, 5000), null, routes)).toEqual({
+    expect(hitScene(rayDown(5000, 5000), null, routes)).toMatchObject({
       kind: 'mep',
       pick: { kind: 'element', index: 0 },
     });

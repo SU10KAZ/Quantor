@@ -17,6 +17,7 @@ import {
   type HostCategoryOf,
   type IFloor3dPlan,
 } from '@/lib/cad/floor3d-geometry';
+import { highlightBounds } from '@/lib/cad/floor3d-bounds';
 import type { IFloor3dMepElement } from '@/lib/cad/floor3d-mep-elements';
 import type { IMepPick } from '@/lib/cad/floor3d-mep-pick';
 import {
@@ -244,6 +245,16 @@ export const CadFloor3dCanvas: FC<ICadFloor3dCanvasProps> = ({
     hiddenConstructionIds,
     hostCategoryOf,
   ]);
+
+  // Точка вращения - у выбранного: после выделения (эффекты выше), чтобы габарит трассы уже был.
+  useEffect(() => {
+    const targets = [...highlightsOf(plan, selectedIds), ...highlightListOf(plan, selected)];
+    engine.current?.setPivotBox(
+      selectedMep === null
+        ? highlightBounds(targets)
+        : (routeScene.current?.highlightBox() ?? highlightBounds(targets)),
+    );
+  }, [plan, selected, selectedIds, selectedMep]);
 
   useEffect(() => {
     engine.current?.setMeasuring(measuring);

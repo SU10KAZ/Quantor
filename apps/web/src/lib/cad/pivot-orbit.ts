@@ -60,7 +60,14 @@ export interface IPivotOrbitOptions {
   onChange: () => void;
 }
 
-export const attachPivotOrbit = (options: IPivotOrbitOptions): { dispose: () => void } => {
+export interface IPivotOrbit {
+  /** Показать точку вращения; `hideMarker` её прячет. */
+  showMarker: (point: THREE.Vector3) => void;
+  hideMarker: () => void;
+  dispose: () => void;
+}
+
+export const attachPivotOrbit = (options: IPivotOrbitOptions): IPivotOrbit => {
   const { camera, controls, dom, scene, pickPoint, markerColor, onChange } = options;
   controls.zoomToCursor = true;
 
@@ -81,9 +88,9 @@ export const attachPivotOrbit = (options: IPivotOrbitOptions): { dispose: () => 
   let pivot = new THREE.Vector3();
   let last = { x: 0, y: 0 };
 
-  const placeMarker = (): void => {
-    marker.position.copy(pivot);
-    marker.scale.setScalar(Math.max(1e-4, camera.position.distanceTo(pivot) * MARKER_SCALE));
+  const placeMarker = (at: THREE.Vector3 = pivot): void => {
+    marker.position.copy(at);
+    marker.scale.setScalar(Math.max(1e-4, camera.position.distanceTo(at) * MARKER_SCALE));
   };
 
   const stop = (): void => {
@@ -157,6 +164,14 @@ export const attachPivotOrbit = (options: IPivotOrbitOptions): { dispose: () => 
   dom.addEventListener('lostpointercapture', onEnd);
 
   return {
+    showMarker: (point) => {
+      if (!marker.visible) markerMaterial.color.set(markerColor());
+      placeMarker(point);
+      marker.visible = true;
+    },
+    hideMarker: () => {
+      if (!rotating) marker.visible = false;
+    },
     dispose: () => {
       dom.removeEventListener('pointerdown', onDown, true);
       dom.removeEventListener('pointermove', onMove);

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+import { attachCameraNav } from './camera-nav';
 import { createClickTracker } from './floor3d-click';
 import type { IFloor3dHighlight } from './floor3d-geometry';
 import { hitScene } from './floor3d-hit';
-import type { IMepPick } from './floor3d-mep-pick';
+import { isEffectivelyVisible, type IMepPick } from './floor3d-mep-pick';
 import type { IFloor3dRoutes } from './floor3d-routes';
 import type { CadLayerCategory } from './layer-categories';
-import { attachPivotOrbit } from './pivot-orbit';
 import {
   buildFeatureEdges,
   midpoint,
@@ -49,6 +49,11 @@ export interface IFloor3dEngine {
   setHiddenIds: (ids: ReadonlySet<string>) => void;
   /** Трассы механики: отдельная группа вне модели, в клик входят тела трасс и элементы; прежняя освобождается, `null` - снять. */
   setRoutes: (routes: IFloor3dRoutes | null) => void;
+  /**
+   * Выбор сменился: габарит выбранного, `null` - ничего не выбрано. Вращение идёт вокруг точки щелчка, а у
+   * выбранного из списка - вокруг середины габарита.
+   */
+  setPivotBox: (box: THREE.Box3 | null) => void;
   /** Перерисовать кадр после смены видимости трасс. */
   refresh: () => void;
   /** Режим измерения: клики ставят точки, а не выбирают элемент; выход очищает замер. */
@@ -90,6 +95,8 @@ export interface IFloor3dMeasureState {
 }
 
 const FOV_DEG = 45;
+/** Сколько ждать из React выбор, вызванный щелчком. */
+const CLICK_ECHO_MS = 2000;
 /** Сверху камера чуть смещена к югу: ось «вверх по экрану» = север плана, без вырождения. */
 export const TOP_DIRECTION = new THREE.Vector3(0, 1, 0.012).normalize();
 /**
@@ -173,7 +180,7 @@ export const createFloor3dEngine = (
   controls.addEventListener('change', requestRender);
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  const pivotOrbit = attachPivotOrbit({
+  const nav = attachCameraNav({
     camera,
     controls,
     dom,
@@ -186,10 +193,8 @@ export const createFloor3dEngine = (
         -((clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects(
-        model.pickables.filter((mesh) => mesh.visible),
-        false,
-      )[0];
+      const targets = [...model.pickables, ...(routes?.pickables ?? [])];
+      const hit = raycaster.intersectObjects(targets.filter(isEffectivelyVisible), false)[0];
       return hit === undefined ? null : hit.point.clone();
     },
     markerColor: () => readFloor3dColors().accent,
@@ -287,11 +292,8 @@ export const createFloor3dEngine = (
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 0.1);
     const distance = fitDistance(radius, camera.aspect);
-    camera.near = Math.max(0.01, distance * 0.01);
     camera.far = (distance + radius) * 10;
-    camera.updateProjectionMatrix();
-    controls.minDistance = radius * 0.05;
-    controls.maxDistance = distance * 6;
+    nav.setRange({ near: Math.max(0.01, distance * 0.01), maxDistance: distance * 6, radius });
     controls.target.copy(sphere.center);
     camera.position.copy(sphere.center).addScaledVector(direction, distance);
     camera.lookAt(sphere.center);
@@ -324,6 +326,7 @@ export const createFloor3dEngine = (
 
   // Щелчок отличается от перетаскивания смещением указателя; им же определяется «камера пошла».
   const clicks = createClickTracker();
+  let clickedAt = -Infinity;
   const onDown = (event: PointerEvent): void => clicks.down(event.clientX, event.clientY);
   const onDrag = (event: PointerEvent): void => {
     if (clicks.move(event.clientX, event.clientY)) options.onMove();
@@ -345,6 +348,8 @@ export const createFloor3dEngine = (
     raycaster.setFromCamera(ndc, camera);
     const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const hit = hitScene(raycaster, model, routes);
+    nav.setPivot(hit?.point ?? null);
+    clickedAt = hit === null ? -Infinity : performance.now();
     if (hit?.kind === 'mep') options.onPickMep(hit.pick, anchor);
     else options.onPick(hit === null ? null : hit.pick, anchor);
   };
@@ -584,6 +589,13 @@ export const createFloor3dEngine = (
       if (next !== null) scene.add(next.group);
       requestRender();
     },
+    setPivotBox: (box) => {
+      const fresh = performance.now() - clickedAt < CLICK_ECHO_MS;
+      clickedAt = -Infinity;
+      // Выбор пришёл следом за щелчком: точка щелчка точнее середины габарита.
+      if (box === null || !fresh)
+        nav.setPivot(box === null ? null : box.getCenter(new THREE.Vector3()));
+    },
     refresh: requestRender,
     setHighlight: (targets) => {
       highlight = targets;
@@ -634,7 +646,7 @@ export const createFloor3dEngine = (
       disposeHoverObjects();
       scene.remove(hoverGroup);
       controls.removeEventListener('change', requestRender);
-      pivotOrbit.dispose();
+      nav.dispose();
       controls.dispose();
       clearMeasureObjects();
       scene.remove(measureGroup);
