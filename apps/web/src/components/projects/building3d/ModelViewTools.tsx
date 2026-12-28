@@ -9,6 +9,9 @@ interface IModelViewToolsProps {
   onExplode?: () => void;
   wallsHidden?: boolean;
   onToggleWalls?: (() => void) | undefined;
+  /** «Показать внутри»: оболочки изделий расчётов полупрозрачны. */
+  inside?: boolean;
+  onToggleInside?: (() => void) | undefined;
   onFit: () => void;
   onBack?: () => void;
   labels?: boolean;
@@ -22,6 +25,8 @@ export const ModelViewTools = ({
   onExplode,
   wallsHidden = false,
   onToggleWalls,
+  inside = false,
+  onToggleInside,
   onFit,
   onBack,
   labels,
@@ -34,6 +39,7 @@ export const ModelViewTools = ({
     aria-label="Управление видом"
     className={cx(
       'flex items-center gap-1',
+      inline && 'flex-wrap max-sm:justify-center',
       !inline &&
         'absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-[var(--radius-lg)] border border-border bg-surface/95 p-1 shadow-[var(--shadow-1)]',
     )}
@@ -67,6 +73,18 @@ export const ModelViewTools = ({
         {wallsHidden ? 'Показать стены' : 'Скрыть стены'}
       </Button>
     )}
+    {onToggleInside && (
+      <Button
+        variant="ghost"
+        className="aria-pressed:bg-accent-soft aria-pressed:text-accent"
+        icon={inside ? <IconEye /> : <IconEyeOff />}
+        aria-pressed={inside}
+        disabled={disabled}
+        onClick={onToggleInside}
+      >
+        Показать внутри
+      </Button>
+    )}
     {onLabels && (
       <Button
         variant="ghost"
@@ -78,7 +96,9 @@ export const ModelViewTools = ({
         onClick={onLabels}
       />
     )}
-    {(onExplode || onToggleWalls || onBack) && <span className="h-5 w-px bg-border" />}
+    {(onExplode || onToggleWalls || onToggleInside || onBack) && (
+      <span className="h-5 w-px bg-border" />
+    )}
     <Button
       variant="ghost"
       onClick={onFit}

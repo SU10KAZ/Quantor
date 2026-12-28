@@ -6,12 +6,15 @@ import { cx } from '@/components/ui';
 import { groupMepRows, type IMepSystem } from '@/lib/tender/mep-groups';
 import { systemColorToken } from '@/lib/tender/systems';
 
+import { ClipsOverflowNote } from './BuildingCalcPanel';
 import type { IBuildingCalc, IBuildingCalcRow } from './useBuildingCalc';
 
 interface IBuildingMepPanelProps extends Pick<IBuildingCalc, 'rows' | 'onToggle'> {
   /** Стены этажей показаны; по умолчанию на вкладке скрыты. */
   readonly wallsShown: boolean;
   readonly onWalls: (shown: boolean) => void;
+  /** Крепления не построены из-за предела. */
+  readonly clipsOverflow?: boolean;
 }
 
 interface IGroupCheckProps {
@@ -113,6 +116,7 @@ export const BuildingMepPanel: FC<IBuildingMepPanelProps> = ({
   onToggle,
   wallsShown,
   onWalls,
+  clipsOverflow = false,
 }) => {
   // На телефоне панель закрыла бы модель: там она открывается нажатием.
   const [open, setOpen] = useState(
@@ -143,6 +147,7 @@ export const BuildingMepPanel: FC<IBuildingMepPanelProps> = ({
           {done >= total && failed > 0 ? `не загружено: ${failed}` : null}
         </span>
       </button>
+      {clipsOverflow && <ClipsOverflowNote />}
       <div
         id={bodyId}
         hidden={!open}

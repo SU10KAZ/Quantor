@@ -23,9 +23,21 @@ export interface IMepInfoRow {
   readonly value: string;
 }
 
+/** Раздел карточки объекта расчёта. */
+export interface IMepInfoSection {
+  readonly title: string;
+  readonly rows: readonly IMepInfoRow[];
+  /** Список («Внутри»): длинный показывается свёрнутым. */
+  readonly items?: readonly string[];
+  /** Что требует внимания: текстом, а не только цветом. */
+  readonly warning?: string;
+}
+
 export interface IMepInfo {
   readonly title: string;
   readonly rows: readonly IMepInfoRow[];
+  /** Разделы вместо общего списка строк; нет - показываются `rows`. */
+  readonly sections?: readonly IMepInfoSection[];
 }
 
 const positive = (value: number | null | undefined): value is number =>
@@ -112,6 +124,11 @@ const sizeRows = (element: IFloor3dMepElement): IMepInfoRow[] => {
     if (positive(element.w_mm) && positive(element.h_mm) && positive(element.d_mm)) {
       rows.push(rowOf('Размеры', `${element.w_mm}×${element.h_mm}×${element.d_mm} мм`));
     }
+    return rows;
+  }
+  if (element.type === 'support') {
+    if (positive(element.w_mm)) rows.push(rowOf('Длина планки', `${element.w_mm} мм`));
+    if (positive(element.h_mm)) rows.push(rowOf('До плиты или стены', `${element.h_mm} мм`));
     return rows;
   }
   if (element.type === 'terminal') {

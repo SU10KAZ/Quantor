@@ -3,6 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, type FC } from 'react';
 import { createPortal } from 'react-dom';
 
+import { MepInfoBody } from '@/components/workspace/cad/floor3d/MepInfoBody';
+
 import type { IMepInfo } from '@/lib/cad/floor3d-mep-info';
 import { POPOVER_OFFSET_PX, placePopover } from '@/lib/cad/constructions';
 
@@ -81,12 +83,7 @@ export const TenderInfoPopover: FC<ITenderInfoPopoverProps> = ({ info, anchor, o
           <span aria-hidden="true">×</span>
         </button>
       </div>
-      {info.rows.map((row) => (
-        <p key={row.label} className="m-0 text-xs [overflow-wrap:anywhere]">
-          <span className="text-muted">{row.label}: </span>
-          {row.value}
-        </p>
-      ))}
+      <MepInfoBody key={info.title} info={info} />
     </div>,
     document.body,
   );

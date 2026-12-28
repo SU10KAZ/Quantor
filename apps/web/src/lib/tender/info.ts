@@ -1,13 +1,15 @@
-import type { CalcElement, CalcPolyline } from '@quantor/api-client';
+import type { CalcElement, CalcPolyline, CalcProduct } from '@quantor/api-client';
 
-import type { IMepInfo, IMepInfoRow } from '@/lib/cad/floor3d-mep-info';
+import type { IMepInfo, IMepInfoRow, IMepInfoSection } from '@/lib/cad/floor3d-mep-info';
 import { formatNumber } from '@/lib/cad/view-format';
 
+import type { ITenderProducts } from './products';
 import { disciplineLabel, systemLabel } from './systems';
 
 /**
- * Плашка объекта расчёта (2D и 3D): расчёт, версия, система, `id`, Ø или сечение, марка, квартира,
- * примечание. Чистые функции без React; в 3D плашка собирается тем же видом `IMepInfo`.
+ * Карточка объекта расчёта (2D и 3D) разделами: к чему относится, изделие, крышка, содержимое,
+ * заполнение, фасонная деталь, крепление, откуда выбор, примечание. Чистые функции без React; в 3D
+ * карточка собирается тем же видом `IMepInfo`.
  */
 
 /** Откуда объект: действующая версия расчёта. */
@@ -34,6 +36,8 @@ export type TenderObject =
 export interface ITenderRef {
   readonly source: ITenderSource;
   readonly object: TenderObject;
+  /** Изделия ADR-0072, раскрытые по справочнику вида; у старых расчётов пусто. */
+  readonly products?: ITenderProducts | undefined;
 }
 
 const KIND_LABELS: Readonly<Record<string, string>> = {
@@ -44,6 +48,8 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   cable: 'Кабель',
   tray: 'Лоток',
   duct: 'Воздуховод',
+  pipe: 'Труба',
+  box: 'Огнезащитный короб',
 };
 
 const ELEMENT_LABELS: Readonly<Record<string, string>> = {
@@ -52,6 +58,7 @@ const ELEMENT_LABELS: Readonly<Record<string, string>> = {
   sleeve: 'Гильза',
   terminal: 'Прибор',
   equipment: 'Оборудование',
+  support: 'Крепление',
 };
 
 /** Подтипы приборов ЭОМ и СС (`docs/tender-exchange/01-format.md`); незнакомый показывается как есть. */
@@ -75,6 +82,17 @@ const SUBTYPE_LABELS: Readonly<Record<string, string>> = {
   damper: 'Клапан',
   outlet: 'Вывод',
   network: 'Оборудование связи',
+  hanger: 'Подвес',
+  bracket: 'Кронштейн',
+  console: 'Консоль',
+};
+
+const BASIS_LABELS: Readonly<Record<CalcProduct['basis'], string>> = {
+  project: 'по проекту',
+  working_docs: 'по рабочей документации',
+  norm: 'по норме',
+  calc: 'по расчёту',
+  assumption: 'принято',
 };
 
 const positive = (value: number | null | undefined): value is number =>
@@ -118,32 +136,144 @@ const sourceRows = (source: ITenderSource): IMepInfoRow[] => [
   ...(source.baseStale ? [rowOf('База', 'устарела: вид перестроен после выпуска')] : []),
 ];
 
-/** Плашка объекта расчёта. */
-export const tenderInfo = (ref: ITenderRef): IMepInfo => {
-  const { source, object } = ref;
-  const rows: IMepInfoRow[] = [...sourceRows(source), rowOf('Объект', object.data.id)];
+/** Размер из справочника: без разделителя разрядов, дробная часть - через запятую. */
+const size = (value: number): string => String(value).replace('.', ',');
+
+const optionalRow = (label: string, value: string | null | undefined): IMepInfoRow[] =>
+  value ? [rowOf(label, value)] : [];
+
+const mmRow = (label: string, value: number | null | undefined): IMepInfoRow[] =>
+  positive(value) ? [rowOf(label, formatNumber(value, 2, 'мм'))] : [];
+
+/** Характеристики изделия; `sized` - габарит объекта уже показан, повторять его незачем. */
+const productRows = (product: CalcProduct, sized: boolean): IMepInfoRow[] => {
+  const rows = fieldRows(product, sized);
+  // Свойство, уже показанное полем изделия, второй раз не выводится.
+  const shown = new Set(rows.map((row) => row.label));
+  const props = (product.props ?? []).filter((prop) => !shown.has(prop.name));
+  return [...rows, ...props.map((prop) => rowOf(prop.name, prop.value))];
+};
+
+const fieldRows = (product: CalcProduct, sized: boolean): IMepInfoRow[] => [
+  ...optionalRow('Материал', product.material),
+  ...optionalRow('Покрытие', product.coating),
+  ...mmRow('Толщина металла или стенки', product.thickness_mm),
+  ...(!sized && positive(product.w_mm) && positive(product.h_mm)
+    ? [rowOf('Размеры', `${size(product.w_mm)}×${size(product.h_mm)} мм`)]
+    : []),
+  ...mmRow('Наружный диаметр', product.od_mm),
+  ...mmRow('Внутренний диаметр', product.id_mm),
+  ...mmRow('Шаг перекладин', product.pitch_mm),
+  ...optionalRow('Артикул', product.article),
+  ...optionalRow('Изготовитель', product.maker),
+];
+
+const basisRows = (product: CalcProduct): IMepInfoRow[] => [
+  rowOf('Основание', BASIS_LABELS[product.basis] ?? product.basis),
+  rowOf('Источник', product.source),
+];
+
+const section = (
+  title: string,
+  rows: readonly IMepInfoRow[],
+  extra: Pick<IMepInfoSection, 'items' | 'warning'> = {},
+): IMepInfoSection[] => (rows.length > 0 || extra.items?.length ? [{ title, rows, ...extra }] : []);
+
+const namedSection = (title: string, product: CalcProduct | null | undefined): IMepInfoSection[] =>
+  product ? section(title, [rowOf('Изделие', product.title), ...productRows(product, false)]) : [];
+
+const percent = (value: number): string => formatNumber(value, 1, '%');
+
+const fillSection = (line: CalcPolyline): IMepInfoSection[] => {
+  const { fill_pct: fill, fill_limit_pct: limit } = line;
+  if (typeof fill !== 'number') return [];
+  const value = typeof limit === 'number' ? `${percent(fill)} из ${percent(limit)}` : percent(fill);
+  return section(
+    'Заполнение',
+    [rowOf(typeof limit === 'number' ? 'Заполнено из предела' : 'Заполнено', value)],
+    typeof limit === 'number' && fill > limit ? { warning: 'Предел заполнения превышен' } : {},
+  );
+};
+
+const contentLine = ({ product, mark, count }: ITenderProducts['contents'][number]): string =>
+  `${product.title}${mark ? `, линия ${mark}` : ''} - ${count} шт.`;
+
+const elementSizeRows = (element: CalcElement): IMepInfoRow[] => {
+  if (element.type === 'support') {
+    return [...mmRow('Длина планки', element.w_mm), ...mmRow('До плиты или стены', element.h_mm)];
+  }
+  if (positive(element.w_mm) && positive(element.length_mm) && positive(element.h_mm)) {
+    return [rowOf('Размеры', `${element.w_mm}×${element.length_mm}×${element.h_mm} мм`)];
+  }
+  const row = sectionRow(null, element.dn_mm, element.w_mm, element.h_mm);
+  return row === null ? [] : [row];
+};
+
+export interface ITenderInfoOptions {
+  /** Номер вершины `pts` с фасонной деталью рядом с точкой щелчка. */
+  readonly joint?: number | null | undefined;
+}
+
+const card = (title: string, sections: readonly IMepInfoSection[]): IMepInfo => ({
+  title,
+  rows: sections.flatMap((item) => item.rows),
+  sections,
+});
+
+/** Карточка объекта расчёта. */
+export const tenderInfo = (ref: ITenderRef, options: ITenderInfoOptions = {}): IMepInfo => {
+  const { source, object, products } = ref;
+  const product = products?.product ?? null;
+  const about: IMepInfoRow[] = [...sourceRows(source), rowOf('Объект', object.data.id)];
+  const note = object.data.note ? [rowOf('Примечание', object.data.note)] : [];
+  const basis = product ? basisRows(product) : [];
+
   if (object.kind === 'polyline') {
     const line = object.data;
     const kind = KIND_LABELS[line.kind];
-    if (kind !== undefined) rows.push(rowOf('Вид', kind));
-    const section = sectionRow(line.shape, line.dn_mm, line.w_mm, line.h_mm);
-    if (section !== null) rows.push(section);
-    if (line.mark) rows.push(rowOf('Марка', line.mark));
-    if (line.apt) rows.push(rowOf('Квартира', line.apt));
-    rows.push(rowOf('Длина', formatNumber(lengthM(line.pts), 2, 'м')));
-    if (line.note) rows.push(rowOf('Примечание', line.note));
-    return { title: kind ?? 'Трасса', rows };
+    if (kind !== undefined) about.push(rowOf('Вид', kind));
+    if (line.mark) about.push(rowOf('Марка', line.mark));
+    if (line.apt) about.push(rowOf('Квартира', line.apt));
+    if (line.laid_in) about.push(rowOf('Где лежит', line.laid_in));
+    about.push(rowOf('Длина', formatNumber(lengthM(line.pts), 2, 'м')));
+    const geometry = sectionRow(line.shape, line.dn_mm, line.w_mm, line.h_mm);
+    // Наружный диаметр изделия точнее условного диаметра линии: одна строка вместо двух.
+    const own = geometry !== null && !(geometry.label === 'Диаметр' && positive(product?.od_mm));
+    const joint =
+      options.joint === null || options.joint === undefined
+        ? undefined
+        : products?.joints.find((item) => item.at === options.joint);
+    const inside = (products?.contents ?? []).map(contentLine);
+    return card(product?.title ?? kind ?? 'Трасса', [
+      ...section('К чему относится', about),
+      ...section('Изделие', [
+        ...(own ? [geometry] : []),
+        ...(product ? productRows(product, own) : []),
+      ]),
+      ...namedSection('Крышка', products?.cover),
+      ...section('Внутри', [], inside.length > 0 ? { items: inside } : {}),
+      ...fillSection(line),
+      ...namedSection('Фасонная деталь', joint?.product),
+      ...section(
+        'Крепление',
+        products?.clip
+          ? [rowOf('Изделие', products.clip.title), ...mmRow('Шаг', line.clip_step_mm)]
+          : [],
+      ),
+      ...section('Откуда выбор', basis),
+      ...section('Примечание', note),
+    ]);
   }
+
   const element = object.data;
-  if (element.subtype) rows.push(rowOf('Тип', SUBTYPE_LABELS[element.subtype] ?? element.subtype));
-  if (positive(element.w_mm) && positive(element.length_mm) && positive(element.h_mm)) {
-    rows.push(rowOf('Размеры', `${element.w_mm}×${element.length_mm}×${element.h_mm} мм`));
-  } else {
-    const section = sectionRow(null, element.dn_mm, element.w_mm, element.h_mm);
-    if (section !== null) rows.push(section);
-  }
-  if (element.mark) rows.push(rowOf('Марка', element.mark));
-  if (element.apt) rows.push(rowOf('Квартира', element.apt));
-  if (element.note) rows.push(rowOf('Примечание', element.note));
-  return { title: ELEMENT_LABELS[element.type] ?? 'Элемент', rows };
+  if (element.subtype) about.push(rowOf('Тип', SUBTYPE_LABELS[element.subtype] ?? element.subtype));
+  if (element.mark) about.push(rowOf('Марка', element.mark));
+  if (element.apt) about.push(rowOf('Квартира', element.apt));
+  const sizes = elementSizeRows(element);
+  return card(product?.title ?? ELEMENT_LABELS[element.type] ?? 'Элемент', [
+    ...section('К чему относится', about),
+    ...section('Изделие', [...sizes, ...(product ? productRows(product, sizes.length > 0) : [])]),
+    ...section('Откуда выбор', basis),
+    ...section('Примечание', note),
+  ]);
 };

@@ -8,7 +8,12 @@ import { buildViewerPlan } from '@/lib/cad/building-viewer-geometry';
 import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { buildAllGroupsPlan } from '@/lib/cad/building-viewer-layout';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
-import type { IBuildingCalcItem } from '@/lib/tender/building-calc-layer';
+import type { ShellMode } from '@/lib/cad/floor3d-product-materials';
+import type {
+  IBuildingCalcCache,
+  IBuildingCalcItem,
+  IBuildingCalcSelection,
+} from '@/lib/tender/building-calc-layer';
 import { useTheme } from '@/lib/theme';
 
 import { useCalcGroups } from './useCalcGroups';
@@ -27,6 +32,16 @@ interface IBuildingViewerCanvasProps {
   readonly fitSeq: number;
   /** Геометрия расчётов TENDER по этажам (слой «Расчёты», ADR-0051); нет - слоя нет. */
   readonly calcItems?: readonly IBuildingCalcItem[];
+  /** `ghost` - «Показать внутри». */
+  readonly calcShells?: ShellMode;
+  /** Выбранный объект расчёта: подсвечивается. */
+  readonly calcSelection?: IBuildingCalcSelection | null;
+  /** Содержимое труб и коробов на всех этажах (вкладка «ВИС»). */
+  readonly calcContentsEverywhere?: boolean;
+  /** Крепления расчётов не построены из-за предела. */
+  readonly onClipsOverflow?: (overflow: boolean) => void;
+  /** Щелчок по объекту расчёта; `null` - выбор объекта снят. */
+  readonly onCalcSelect?: (next: IBuildingCalcSelection | null) => void;
   readonly onHover: (key: string | null) => void;
   /** Щелчок по этажу - выбрать его; `null` - выбор снят (повторный щелчок по нему или щелчок в пустоту). */
   readonly onSelect: (key: string | null) => void;
@@ -52,6 +67,11 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   wallsHidden,
   fitSeq,
   calcItems,
+  calcShells = 'ghost',
+  calcSelection = null,
+  calcContentsEverywhere = false,
+  onClipsOverflow,
+  onCalcSelect,
   onHover,
   onSelect,
   onOpenDetail,
@@ -68,12 +88,13 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   const [tip, setTip] = useState<{ key: string; x: number; y: number } | null>(null);
 
   // Колбэки читаются в момент события: смена пропсов движок не пересоздаёт.
-  const handlers = useRef({ onHover, onSelect, onOpenDetail, onError });
-  const state = useRef({ selectedKey, hoverKey, exploded, wallsHidden });
+  const handlers = useRef({ onHover, onSelect, onOpenDetail, onError, onCalcSelect });
+  const state = useRef({ selectedKey, hoverKey, exploded, wallsHidden, calcSelection });
   useEffect(() => {
-    handlers.current = { onHover, onSelect, onOpenDetail, onError };
-    state.current = { selectedKey, hoverKey, exploded, wallsHidden };
+    handlers.current = { onHover, onSelect, onOpenDetail, onError, onCalcSelect };
+    state.current = { selectedKey, hoverKey, exploded, wallsHidden, calcSelection };
   });
+  const calcCache = useRef<IBuildingCalcCache | null>(null);
 
   useEffect(() => {
     const element = host.current;
@@ -87,6 +108,14 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
         },
         onSelect: (key) => handlers.current.onSelect(key),
         onOpenDetail: (key) => handlers.current.onOpenDetail(key),
+        calc: {
+          targets: () => calcCache.current?.pickables() ?? [],
+          hasSelection: () => state.current.calcSelection !== null,
+          onPick: (hit) =>
+            handlers.current.onCalcSelect?.(
+              hit === null ? null : (calcCache.current?.find(hit) ?? null),
+            ),
+        },
       });
     } catch {
       handlers.current.onError('Не удалось запустить 3D: в браузере недоступен WebGL.');
@@ -113,7 +142,14 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   }, [theme]);
 
   // Расчёты TENDER: после модели (эффект выше), разнос этажей двигает их вместе с этажом.
-  useCalcGroups(view, plan, calcItems, theme);
+  useCalcGroups(view, plan, calcItems, theme, {
+    cache: calcCache,
+    shells: calcShells,
+    clipFloor: selectedKey,
+    selection: calcSelection,
+    allContents: calcContentsEverywhere,
+    onClipsOverflow,
+  });
 
   useEffect(() => {
     view.current?.setStyle(selectedKey, hoverKey);

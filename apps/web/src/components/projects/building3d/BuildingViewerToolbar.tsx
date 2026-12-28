@@ -22,6 +22,9 @@ interface IBuildingViewerToolbarProps {
   readonly onToggleExploded: () => void;
   /** Нет - кнопки стен нет: ими управляет панель вкладки. */
   readonly onToggleWalls?: (() => void) | undefined;
+  readonly inside?: boolean;
+  /** Нет - кнопки нет: расчётов на этажах здания нет. */
+  readonly onToggleInside?: (() => void) | undefined;
   readonly onFit: () => void;
   readonly onBack: () => void;
 }
@@ -36,6 +39,8 @@ export const BuildingViewerToolbar: FC<IBuildingViewerToolbarProps> = ({
   disabled,
   onToggleExploded,
   onToggleWalls,
+  inside,
+  onToggleInside,
   onFit,
   onBack,
 }) => (
@@ -63,6 +68,8 @@ export const BuildingViewerToolbar: FC<IBuildingViewerToolbarProps> = ({
         onExplode={onToggleExploded}
         wallsHidden={wallsHidden}
         onToggleWalls={onToggleWalls}
+        inside={inside}
+        onToggleInside={onToggleInside}
         onFit={onFit}
       />
     )}

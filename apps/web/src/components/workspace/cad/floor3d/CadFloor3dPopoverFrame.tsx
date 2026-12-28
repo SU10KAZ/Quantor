@@ -1,6 +1,6 @@
 'use client';
 
-import type { FC, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type FC, type ReactNode } from 'react';
 
 /** Оболочка карточки у курсора: положение в пределах холста, заголовок и кнопка «Закрыть». */
 
@@ -25,11 +25,29 @@ export const CadFloor3dPopoverFrame: FC<ICadFloor3dPopoverFrameProps> = ({
   onClose,
   children,
 }) => {
+  const card = useRef<HTMLDivElement>(null);
   const left = Math.max(EDGE_PX, Math.min(anchor.x + GAP_PX, bounds.width - WIDTH_PX - EDGE_PX));
   const top = Math.max(EDGE_PX, Math.min(anchor.y + GAP_PX, bounds.height - HEIGHT_ESTIMATE_PX));
 
+  // Высота карточки зависит от изделия: после замера низ не уходит за край холста.
+  useLayoutEffect(() => {
+    const node = card.current;
+    if (!node) return undefined;
+    const apply = () => {
+      const height = node.offsetHeight;
+      if (height === 0) return;
+      const limit = bounds.height - height - EDGE_PX;
+      node.style.top = `${Math.max(EDGE_PX, Math.min(anchor.y + GAP_PX, limit))}px`;
+    };
+    apply();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : null;
+    observer?.observe(node);
+    return () => observer?.disconnect();
+  }, [anchor.y, bounds.height]);
+
   return (
     <div
+      ref={card}
       role="dialog"
       aria-label={title}
       data-testid="floor3d-popover"

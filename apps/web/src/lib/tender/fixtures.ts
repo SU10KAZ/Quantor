@@ -1,4 +1,9 @@
-import type { CalcElement, CalcPolyline, TenderViewLayerRead } from '@quantor/api-client';
+import type {
+  CalcElement,
+  CalcPolyline,
+  CalcProduct,
+  TenderViewLayerRead,
+} from '@quantor/api-client';
 
 /** Синтетические расчёты для тестов слоя «Расчёты» (данных объектов нет). */
 
@@ -43,5 +48,17 @@ export const layer = (patch: Partial<TenderViewLayerRead> = {}): TenderViewLayer
   base_stale: false,
   polylines: [polyline()],
   elements: [element()],
+  ...patch,
+});
+
+/** Изделие справочника вида (ADR-0072). */
+export const product = (patch: Partial<CalcProduct> = {}): CalcProduct => ({
+  key: 'tray',
+  form: 'tray_ladder',
+  title: 'Лоток лестничный 300×100×3000',
+  basis: 'working_docs',
+  source: 'РД, лист 5',
+  w_mm: 300,
+  h_mm: 100,
   ...patch,
 });

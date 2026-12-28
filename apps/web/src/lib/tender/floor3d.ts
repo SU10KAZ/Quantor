@@ -5,6 +5,13 @@ import type { IFloor3dRoutePolyline } from '@/lib/cad/floor3d-routes';
 
 import { sourceOf, type ITenderLayerData } from './geometry';
 import type { ITenderRef, ITenderSource } from './info';
+import {
+  NO_PRODUCTS,
+  elementProducts,
+  polylineProducts,
+  productIndex,
+  type IProductIndex,
+} from './products';
 import { systemColorToken } from './systems';
 import { tenderLayerKey } from './view-key';
 
@@ -12,6 +19,8 @@ import { tenderLayerKey } from './view-key';
  * Геометрия расчёта -> вход построителей 3D этажа (`floor3d-routes.ts`, `floor3d-mep-elements.ts`):
  * формат расчёта - надмножество `routes3d.v2`, поэтому перевод почти тождественный. Слой в сцене -
  * `tender:<calc_id>` (один слой на расчёт: по нему же скрытие и цвет системы).
+ *
+ * Ключи изделий (ADR-0072) раскрываются здесь по справочнику слоя.
  *
  * Постановка в здание: точка объекта = `R(rotation_deg) · точка вида + offset_mm`, `z` - от чистого
  * пола этажа, отметка этажа прибавляется построителем (`baseZMm`).
@@ -79,8 +88,11 @@ export const polylineOf = (
   polyline: CalcPolyline,
   source: ITenderSource,
   placement: ITenderPlacement,
+  index: IProductIndex = NO_PRODUCTS,
 ): IFloor3dRoutePolyline => {
-  const ref: ITenderRef = { source, object: { kind: 'polyline', data: polyline } };
+  const products = polylineProducts(polyline, index);
+  const ref: ITenderRef = { source, object: { kind: 'polyline', data: polyline }, products };
+  const up = polyline.up ?? null;
   return {
     layer: tenderLayerKey(source.calcId),
     pts: isIdentity(placement) ? polyline.pts : polyline.pts.map((p) => placeVertex(placement, p)),
@@ -93,6 +105,13 @@ export const polylineOf = (
     mark: polyline.mark ?? null,
     slope: polyline.slope ?? null,
     apt: polyline.apt ?? null,
+    product: products.product,
+    cover: products.cover,
+    clip: products.clip,
+    contents: products.contents,
+    joints: products.joints,
+    clip_step_mm: polyline.clip_step_mm ?? null,
+    up: up === null ? null : placeAxis(placement, up),
     tender: ref,
   };
 };
@@ -101,10 +120,14 @@ export const elementOf = (
   element: CalcElement,
   source: ITenderSource,
   placement: ITenderPlacement,
+  index: IProductIndex = NO_PRODUCTS,
 ): IFloor3dMepElement => {
-  const ref: ITenderRef = { source, object: { kind: 'element', data: element } };
-  const rotation = bodyRotation(placement);
-  const swap = rotation === 0 && quarterTurned(placement);
+  const products = elementProducts(element, index);
+  const ref: ITenderRef = { source, object: { kind: 'element', data: element }, products };
+  // У крепления `w_mm` идёт вдоль `axis`, а ось уже повёрнута: стороны не меняются.
+  const support = element.type === 'support';
+  const rotation = support ? 0 : bodyRotation(placement);
+  const swap = !support && rotation === 0 && quarterTurned(placement);
   return {
     type: element.type,
     subtype: element.subtype ?? '',
@@ -118,6 +141,7 @@ export const elementOf = (
     h_mm: element.h_mm ?? null,
     apt: element.apt ?? null,
     mark: element.mark ?? null,
+    product: products.product,
     tender: ref,
   };
 };
@@ -140,8 +164,13 @@ export const tenderFloor3dInput = (
   for (const layer of layers) {
     const source = sourceOf(layer);
     layerTokens[tenderLayerKey(layer.calc_id)] = systemColorToken(layer.system);
-    for (const polyline of layer.polylines) polylines.push(polylineOf(polyline, source, placement));
-    for (const element of layer.elements) elements.push(elementOf(element, source, placement));
+    const index = productIndex(layer.products);
+    for (const polyline of layer.polylines) {
+      polylines.push(polylineOf(polyline, source, placement, index));
+    }
+    for (const element of layer.elements) {
+      elements.push(elementOf(element, source, placement, index));
+    }
   }
   return { polylines, elements, layerTokens };
 };

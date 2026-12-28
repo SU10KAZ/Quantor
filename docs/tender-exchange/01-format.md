@@ -421,9 +421,10 @@ views/<любое>.json    # геометрия по видам; один фай
 - `polylines[].floors`, `elements[].floors` — необязательный перечень этажей (`["2", "4"]`), если на типовом листе объект
   есть не на всех этажах: стояк кончается, щит только на двух этажах. Поля нет — объект на всех этажах листа. В 3D здания
   объект рисуется на своих этажах, на самом листе — если перечень включает первый этаж из `floors` файла.
-- `polylines[].kind`: `route` | `jumper` | `riser` | `leadin` | `cable` | `tray` | `duct`.
+- `polylines[].kind`: `route` | `jumper` | `riser` | `leadin` | `cable` | `tray` | `duct` | `pipe` (труба
+  электропроводки) | `box` (огнезащитный короб).
   `shape`: `round` (Ø `dn_mm` — наружный) | `rect` (`w_mm` × `h_mm`) | `null` — линия.
-- `elements[].type`: `fitting` | `valve` | `sleeve` | `terminal` | `equipment`. `subtype` — свободная строка
+- `elements[].type`: `fitting` | `valve` | `sleeve` | `terminal` | `equipment` | `support`. `subtype` — свободная строка
   ≤ 32 знаков; для ЭОМ/СС: `panel`, `luminaire`, `socket`, `switch`, `junction_box`, `detector`,
   `camera`, `reader`, `speaker`, `sign`, `sounder`, `module`, `meter`, `lock`, `button`, `damper`, `outlet`,
   `network`, `bonding_box`. Прибор записывается элементом, а не короткой линией `cable`. `note` — необязательное
@@ -433,6 +434,34 @@ views/<любое>.json    # геометрия по видам; один фай
   `T-PD-DU`, `T-KV-FR`, `T-EOM-CAB`, `T-EOM-TRAY`, `T-EOM-LIGHT`, `T-SS-CAB`… Префикс `T-` отличает расчёт от
   трасс движка (`M-`).
 - `id` — уникален внутри файла; ссылки из `quantities.json` и вопросов — по нему.
+
+Изделия кабельных трасс ([ADR-0072](../adr/0072-izdeliya-kabelnyh-trass-v-raschyote.md)) — все поля необязательны,
+размеры паспортные и в обмер не входят, цен нет:
+
+| Поле                                     | Что это                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `products[]`                             | справочник изделий вида, до 500; `key` уникален внутри файла            |
+| `ceilings[]`                             | `zone`, `slab_mm`, `low_mm`, `object_id`, `note`; до 50                 |
+| `polylines[].product`, `cover`           | ключ изделия и ключ крышки                                              |
+| `polylines[].contents[]`                 | `{product, count 1–500, mark}`, до 200                                  |
+| `polylines[].fill_pct`, `fill_limit_pct` | заполнение и предел, %                                                  |
+| `polylines[].joints[]`                   | `{at, product}`: номер вершины `pts` (с нуля) и фасонная деталь, до 500 |
+| `polylines[].clip`, `clip_step_mm`       | чем и с каким шагом закреплена труба или кабель                         |
+| `polylines[].up`                         | куда открыт лоток, единичный вектор × 1000                              |
+| `polylines[].laid_in`                    | где лежит кабель, до 200 знаков                                         |
+| `elements[].product`                     | ключ изделия                                                            |
+
+- Изделие: `key` (`^[a-z0-9][a-z0-9_.-]{0,63}$`), `form`, `title`, `basis`, `source` — обязательны; `material`,
+  `coating`, `thickness_mm`, `w_mm`, `h_mm`, `od_mm`, `id_mm`, `pitch_mm`, `article`, `maker`,
+  `props[]` (`{name, value}`, до 24) — по наличию.
+- `form`: `tray_ladder`, `tray_perforated`, `tray_sheet`, `tray_wire`, `busbar`, `pipe_corrugated`, `pipe_smooth`,
+  `cable`, `strip`, `cover`, `partition`, `fire_box`, `bend`, `tee`, `reducer`, `hanger`, `bracket`, `console`,
+  `clip`, `other`. `basis`: `project` | `working_docs` | `norm` | `calc` | `assumption`.
+- `support`: `subtype` — `hanger`, `bracket`, `console`; `pos` — середина опорной планки, `axis` — вдоль планки,
+  `w_mm` — её длина, `h_mm` — от планки до плиты или стены.
+- Ссылки `product`, `cover`, `clip`, `joints[].product`, `contents[].product` обязаны быть в `products[]` того же файла,
+  `joints[].at` — номер существующей вершины; иначе отказ.
+- Пределы: `pitch_mm` не меньше 20, `clip_step_mm` не меньше 50, в `ceilings[]` `low_mm` не выше `slab_mm`; иначе отказ.
 
 ### quantities.json — объёмы (без цен)
 

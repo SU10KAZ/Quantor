@@ -24,6 +24,7 @@ from app.contracts.tender_exchange import (
     CalcDiscipline,
     CalcElement,
     CalcPolyline,
+    CalcProduct,
     CalcSourcePlace,
     CalcSourceSheet,
     CalcViewFile,
@@ -230,8 +231,41 @@ def _unique_id(item_id: str, used: set[str], counters: dict[str, int]) -> str:
     return candidate
 
 
+# Старый ключ изделия -> ключ в ответе листа; по `view_key` в нижнем регистре.
+ProductRenames = dict[str, dict[str, str]]
+_KEY_STEM = 56
+
+
+def _renamed_line(line: CalcPolyline, keys: dict[str, str]) -> CalcPolyline:
+    """Линия вида со ссылками на переименованные изделия."""
+    if not keys:
+        return line
+
+    def new(key: str | None) -> str | None:
+        return None if key is None else keys.get(key, key)
+
+    return line.model_copy(
+        update={
+            "product": new(line.product),
+            "cover": new(line.cover),
+            "clip": new(line.clip),
+            "contents": [
+                c.model_copy(update={"product": keys.get(c.product, c.product)})
+                for c in line.contents
+            ],
+            "joints": [
+                j.model_copy(update={"product": keys.get(j.product, j.product)})
+                for j in line.joints
+            ],
+        }
+    )
+
+
 def _sheet_geometry(
-    places: Sequence[CalcSourcePlace], files: dict[str, CalcViewFile], mm_per_pt: float
+    places: Sequence[CalcSourcePlace],
+    files: dict[str, CalcViewFile],
+    mm_per_pt: float,
+    renames: ProductRenames,
 ) -> tuple[list[CalcPolyline], list[CalcElement]]:
     """Геометрия планов листа в кадре листа; `files` - по `view_key` в нижнем регистре."""
     polylines: list[CalcPolyline] = []
@@ -244,32 +278,65 @@ def _sheet_geometry(
             continue
         frame = _PlaceMap(place, mm_per_pt)
         turned = frame.turned()
+        keys = renames.get(place.view_key.lower(), {})
         for line in file.polylines:
             if frame.shows(line.floors) and frame.crosses_area(line.pts):
                 polylines.append(
-                    line.model_copy(
+                    _renamed_line(line, keys).model_copy(
                         update={
                             "id": _unique_id(line.id, used, counters),
                             "pts": [frame.point(point) for point in line.pts],
+                            "up": None if line.up is None else frame.vector(line.up),
                             "floors": None,
                         }
                     )
                 )
         for element in file.elements:
             if frame.shows(element.floors) and frame.in_area(element.pos):
+                # У опоры `w_mm` идёт вдоль `axis`, а ось уже повёрнута: стороны не меняются.
+                swap = turned and element.type != "support"
                 elements.append(
                     element.model_copy(
                         update={
                             "id": _unique_id(element.id, used, counters),
                             "pos": frame.point(element.pos),
                             "axis": None if element.axis is None else frame.vector(element.axis),
-                            "w_mm": element.length_mm if turned else element.w_mm,
-                            "length_mm": element.w_mm if turned else element.length_mm,
+                            "w_mm": element.length_mm if swap else element.w_mm,
+                            "length_mm": element.w_mm if swap else element.length_mm,
+                            "product": None
+                            if element.product is None
+                            else keys.get(element.product, element.product),
                             "floors": None,
                         }
                     )
                 )
     return polylines, elements
+
+
+def _sheet_products(
+    places: Sequence[CalcSourcePlace], files: dict[str, CalcViewFile]
+) -> tuple[list[CalcProduct], ProductRenames]:
+    """Справочники изделий видов листа в порядке планов и переименования ключей.
+
+    Одинаковое изделие - один раз. Тот же ключ с другим содержимым получает новый ключ.
+    """
+    found: dict[str, CalcProduct] = {}
+    renames: ProductRenames = {}
+    for place in places:
+        view = place.view_key.lower()
+        file = files.get(view)
+        if file is None or view in renames:
+            continue
+        keys = renames[view] = {}
+        for product in file.products:
+            candidate, number = product, 1
+            while found.setdefault(candidate.key, candidate) != candidate:
+                number += 1
+                key = f"{product.key[:_KEY_STEM]}.{number}"
+                candidate = product.model_copy(update={"key": key})
+            if candidate.key != product.key:
+                keys[product.key] = candidate.key
+    return list(found.values()), renames
 
 
 async def source_sheet(
@@ -347,8 +414,9 @@ async def source_sheet(
         codes = set(sheet.codes).union(*(mark.codes for mark in sheet.marks))
         files = {key: file for (version_id, key), file in views.items() if version_id == version.id}
         # Тысячи объектов переводятся вне цикла событий.
+        products, renames = _sheet_products(sheet.places, files)
         polylines, elements = await asyncio.to_thread(
-            _sheet_geometry, sheet.places, files, mm_per_pt
+            _sheet_geometry, sheet.places, files, mm_per_pt, renames
         )
         calcs.append(
             TenderSourceCalcRead(
@@ -381,6 +449,7 @@ async def source_sheet(
                 ],
                 polylines=polylines,
                 elements=elements,
+                products=products,
             )
         )
     return TenderSourceSheetDetailRead(

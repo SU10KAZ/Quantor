@@ -1,9 +1,16 @@
-import type { CalcElement, CalcPolyline, TenderViewLayerRead } from '@quantor/api-client';
+import type {
+  CalcCeiling,
+  CalcElement,
+  CalcPolyline,
+  CalcProduct,
+  TenderViewLayerRead,
+} from '@quantor/api-client';
 
 import { cadToNormalized, type ICadFrame, type IPageSize } from '@/lib/cad/frame';
 
 import type { ITenderRef, ITenderSource } from './info';
 import type { ITenderMark, ITenderPaintData, ITenderPath } from './painter';
+import { elementProducts, polylineProducts, productIndex } from './products';
 
 /**
  * Геометрия слоя «Расчёты» в кадре вида: перевод в нормализованные координаты листа для наложения
@@ -21,6 +28,9 @@ export type TenderSourceFields = Pick<
 export interface ITenderLayerData extends TenderSourceFields {
   readonly polylines: readonly CalcPolyline[];
   readonly elements: readonly CalcElement[];
+  /** Изделия вида и отнятый у потолка объём (ADR-0072); у старых расчётов их нет. */
+  readonly products?: readonly CalcProduct[] | undefined;
+  readonly ceilings?: readonly CalcCeiling[] | undefined;
 }
 
 /** Источник объектов слоя: версия и репозиторий расчёта. */
@@ -142,13 +152,22 @@ export const buildTenderPaintData = (input: ITenderPaintInput): ITenderPaintData
   for (const layer of input.layers) {
     const source = sourceOf(layer);
     const color = input.colorOf(layer.system);
+    const index = productIndex(layer.products);
     for (const polyline of layer.polylines) {
-      const ref: ITenderRef = { source, object: { kind: 'polyline', data: polyline } };
+      const ref: ITenderRef = {
+        source,
+        object: { kind: 'polyline', data: polyline },
+        products: polylineProducts(polyline, index),
+      };
       const path = pathOf(polyline, ref, color, frame, page);
       if (path !== null) paths.push(path);
     }
     for (const element of layer.elements) {
-      const ref: ITenderRef = { source, object: { kind: 'element', data: element } };
+      const ref: ITenderRef = {
+        source,
+        object: { kind: 'element', data: element },
+        products: elementProducts(element, index),
+      };
       const mark = markOfElement(element, ref, color, frame, page);
       if (mark !== null) marks.push(mark);
     }

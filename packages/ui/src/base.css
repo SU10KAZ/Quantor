@@ -121,6 +121,8 @@
   --cad-ss-dev: #7e22ce;
   --cad-mep-insulation: #d9c68a;
   --cad-mep-sleeve: #7f8792;
+  --cad-mep-metal: #8a939e;
+  --cad-mep-firebox: #b7a593;
   --cad-mep-vk-k2: #8f7350;
   --cad-mep-vk-k4: #567a8e;
   --cad-mep-kv-dr: #7f86b0;
@@ -357,6 +359,8 @@
     --cad-ss-dev: #c084fc;
     --cad-mep-insulation: #eadba5;
     --cad-mep-sleeve: #a3abb6;
+    --cad-mep-metal: #b6bec8;
+    --cad-mep-firebox: #cbb9a5;
     --cad-mep-vk-k2: #c2a27a;
     --cad-mep-vk-k4: #7fa3b8;
     --cad-mep-kv-dr: #a3a9d1;
@@ -518,6 +522,8 @@
   --cad-ss-dev: #c084fc;
   --cad-mep-insulation: #eadba5;
   --cad-mep-sleeve: #a3abb6;
+  --cad-mep-metal: #b6bec8;
+  --cad-mep-firebox: #cbb9a5;
   --cad-mep-vk-k2: #c2a27a;
   --cad-mep-vk-k4: #7fa3b8;
   --cad-mep-kv-dr: #a3a9d1;

@@ -1536,6 +1536,180 @@ def test_object_base_slab_parts_only_when_there_are_several() -> None:
         assert "parts" not in ObjectBaseSlab(shell=main, parts=empty).model_dump()
 
 
+# --------------------------------------------------------------------------- изделия (ADR-0072)
+
+
+def _product(key: str, form: str = "tray_ladder", **patch: Any) -> dict[str, Any]:
+    return {
+        "key": key,
+        "form": form,
+        "title": "Лоток лестничный 300×100×3000",
+        "basis": "project",
+        "source": "ИОС1, лист 5",
+        **patch,
+    }
+
+
+def _view_with_products() -> dict[str, Any]:
+    base = _view_file()
+    (line,), (element,) = base["polylines"], base["elements"]
+    products = [
+        _product(
+            "tray",
+            material="сталь",
+            coating="оцинковка по методу Сендзимира",
+            thickness_mm=1.2,
+            w_mm=300,
+            h_mm=100,
+            pitch_mm=300,
+            article="LL-300",
+            maker="Изготовитель",
+            props=[{"name": "Нагрузка", "value": "80 кг/м"}],
+        ),
+        _product("cover", "cover"),
+        _product("bend", "bend"),
+        _product("cable", "cable", od_mm=18.5, id_mm=0),
+        _product("clip", "clip"),
+        _product("hanger", "hanger"),
+    ]
+    return {
+        **base,
+        "products": products,
+        "ceilings": [
+            {
+                "zone": "МОП жилого этажа",
+                "slab_mm": 3000,
+                "low_mm": 2650,
+                "object_id": "T1-1-a",
+                "note": "под лотком",
+            }
+        ],
+        "polylines": [
+            {
+                **line,
+                "kind": "tray",
+                "product": "tray",
+                "cover": "cover",
+                "contents": [{"product": "cable", "count": 10, "mark": "ВВГ 1×95"}],
+                "fill_pct": 35.5,
+                "fill_limit_pct": 40,
+                "joints": [{"at": 1, "product": "bend"}],
+                "clip": "clip",
+                "clip_step_mm": 500,
+                "up": [0, 1000, 0],
+                "laid_in": "лоток Л-1",
+            },
+            {**line, "id": "pipe-1", "kind": "pipe"},
+            {**line, "id": "box-1", "kind": "box"},
+        ],
+        "elements": [
+            element,
+            {**element, "id": "S-1", "type": "support", "subtype": "hanger", "product": "hanger"},
+        ],
+    }
+
+
+def test_view_file_without_products_is_read_as_before() -> None:
+    file = CalcViewFile.model_validate(_view_file())
+    assert file.products == [] and file.ceilings == []
+    (line,) = file.polylines
+    assert line.product is None and line.contents == [] and line.joints == []
+
+
+def _break_view(patch: Callable[[dict[str, Any]], None]) -> str:
+    view = _view_with_products()
+    patch(view)
+    with pytest.raises(ValidationError) as error:
+        CalcViewFile.model_validate(view)
+    return str(error.value)
+
+
+@pytest.mark.parametrize("field", ["product", "cover", "clip"])
+def test_unknown_product_key_is_refused(field: str) -> None:
+    message = _break_view(lambda view: view["polylines"][0].update({field: "nothing"}))
+    assert "T1-1-a" in message and "«nothing»" in message
+
+
+def test_unknown_product_key_inside_lists_and_elements_is_refused() -> None:
+    contents = [{"product": "nothing", "count": 1}]
+    joints = [{"at": 0, "product": "nothing"}]
+    assert "contents.product" in _break_view(
+        lambda view: view["polylines"][0].update(contents=contents)
+    )
+    assert "joints.product" in _break_view(lambda view: view["polylines"][0].update(joints=joints))
+    message = _break_view(lambda view: view["elements"][1].update(product="nothing"))
+    assert "S-1" in message and "«nothing»" in message
+
+
+def test_repeated_product_key_and_joint_past_the_end_are_refused() -> None:
+    repeated = _break_view(lambda view: view["products"].append(_product("tray")))
+    assert "«tray» повторяется" in repeated
+    joints = [{"at": 2, "product": "bend"}]
+    outside = _break_view(lambda view: view["polylines"][0].update(joints=joints))
+    assert "T1-1-a" in outside and "joints.at" in outside
+
+
+def test_too_fine_pitches_and_low_above_slab_are_refused() -> None:
+    pitch = _break_view(lambda view: view["products"][0].update(pitch_mm=19))
+    assert "pitch_mm" in pitch
+    step = _break_view(lambda view: view["polylines"][0].update(clip_step_mm=49))
+    assert "clip_step_mm" in step
+    low = _break_view(lambda view: view["ceilings"][0].update(low_mm=3001))
+    assert "low_mm выше" in low
+
+
+def test_pitch_limits_are_inclusive() -> None:
+    view = _view_with_products()
+    view["products"][0]["pitch_mm"] = 20
+    view["polylines"][0]["clip_step_mm"] = 50
+    view["ceilings"][0]["low_mm"] = view["ceilings"][0]["slab_mm"]
+    assert CalcViewFile.model_validate(view).ceilings[0].low_mm == 3000
+
+
+async def test_products_are_returned_by_view_routes(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    project, release = await _project_with_release(db_session)
+    view = _view_with_products()
+    expected = CalcViewFile.model_validate(view).model_dump(mode="json")
+    async with build_api(make_context(), settings=_settings()) as api:
+        created = await _upload(api, project, build_package(project, release, view=view))
+        assert created.status_code == 201, created.text
+        geometry = (
+            await api.get(
+                _url(project.id, f"calc-versions/{created.json()['id']}/views/{REVISION}/0/1")
+            )
+        ).json()
+        (layer,) = (
+            await api.get(
+                _url(project.id, f"view-layers?revision_id={REVISION}&page_index=0&view=1")
+            )
+        ).json()["layers"]
+    for body in (geometry, layer):
+        for name in ("polylines", "elements", "products", "ceilings"):
+            assert body[name] == expected[name], name
+    assert geometry["products"][0]["props"] == [{"name": "Нагрузка", "value": "80 кг/м"}]
+
+
+async def test_price_in_product_is_refused(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    project, release = await _project_with_release(db_session)
+    patches: list[dict[str, Any]] = [
+        {"props": [{"name": "Цена", "value": "100"}]},
+        {"props": [{"name": "Прочее", "value": "1200 руб."}]},
+        {"title": "Лоток, стоимость по запросу"},
+        {"source": "прайс, 500 ₽"},
+    ]
+    async with build_api(make_context(), settings=_settings()) as api:
+        for patch in patches:
+            view = _view_with_products()
+            view["products"][0].update(patch)
+            response = await _upload(api, project, build_package(project, release, view=view))
+            assert response.status_code == 422, patch
+            assert response.json()["detail"]["code"] == "TENDER_PRICE_FORBIDDEN", patch
+
+
 def test_published_json_schemas_match_contracts() -> None:
     """Схемы в docs/tender-exchange/schemas порождены из контрактов (app.tender_schemas_export)."""
     from app.tender_schemas_export import OUTPUT_DIR, schema_files

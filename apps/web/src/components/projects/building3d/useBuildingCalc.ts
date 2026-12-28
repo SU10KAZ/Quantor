@@ -40,6 +40,8 @@ export interface IBuildingCalc {
   readonly onToggle: (calcId: string, selected: boolean) => void;
   /** Геометрия включённых расчётов по этажам для холста; пока ничего не загружено - пусто. */
   readonly items: readonly IBuildingCalcItem[];
+  /** Этажи, где геометрия включённых расчётов ещё не загружена. */
+  readonly pendingFloors: ReadonlySet<string>;
 }
 
 interface IWanted {
@@ -162,10 +164,22 @@ export const useBuildingCalc = (
               base_stale: data.base_stale,
               polylines: data.polylines,
               elements: data.elements,
+              products: data.products,
+              ceilings: data.ceilings,
             },
           },
         ];
       }),
+    [wanted, loaded.data],
+  );
+
+  const pendingFloors = useMemo<ReadonlySet<string>>(
+    () =>
+      new Set(
+        wanted
+          .filter((item) => loaded.data[geometryKey(item)] === undefined)
+          .map(({ floor }) => floorKey(floor)),
+      ),
     [wanted, loaded.data],
   );
 
@@ -190,5 +204,6 @@ export const useBuildingCalc = (
     rows: state,
     onToggle: (calcId, on) => setChosen((current) => new Map(current).set(calcId, on)),
     items,
+    pendingFloors,
   };
 };

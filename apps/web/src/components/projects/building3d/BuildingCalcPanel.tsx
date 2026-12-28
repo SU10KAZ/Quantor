@@ -7,14 +7,23 @@ import { systemColorToken } from '@/lib/tender/systems';
 
 import type { IBuildingCalc } from './useBuildingCalc';
 
+/** Почему на выбранном этаже нет держателей. */
+export const ClipsOverflowNote: FC = () => (
+  <p
+    role="status"
+    className="m-0 border-t border-border px-[var(--s-3)] py-[var(--s-2)] text-xs text-warning"
+  >
+    Держатели не показаны: их больше 40 000. Количество — в объёмах
+  </p>
+);
+
 /**
  * Переключатель расчётов TENDER в панели просмотрщика объекта (ADR-0051): список расчётов с геометрией на
  * этажах здания, галочка - показать на этажах. Виды грузятся по включению.
  */
-export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = ({
-  rows,
-  onToggle,
-}) => {
+export const BuildingCalcPanel: FC<
+  Pick<IBuildingCalc, 'rows' | 'onToggle'> & { readonly clipsOverflow?: boolean }
+> = ({ rows, onToggle, clipsOverflow = false }) => {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const shown = rows.filter((row) => row.selected).length;
@@ -36,6 +45,7 @@ export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = (
           {shown} / {rows.length}
         </span>
       </button>
+      {clipsOverflow && <ClipsOverflowNote />}
       <div
         id={bodyId}
         hidden={!open}
@@ -44,7 +54,7 @@ export const BuildingCalcPanel: FC<Pick<IBuildingCalc, 'rows' | 'onToggle'>> = (
         {rows.map((row) => (
           <label
             key={row.layer.calc_id}
-            className="flex min-h-[44px] items-center gap-[var(--s-3)] text-sm"
+            className="flex min-h-[44px] flex-none items-center gap-[var(--s-3)] py-[var(--s-1)] text-sm"
           >
             <input
               type="checkbox"

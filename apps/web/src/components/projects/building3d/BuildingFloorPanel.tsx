@@ -4,9 +4,17 @@ import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { Button } from '@/components/ui';
-import { alignmentNote, alignmentQuality, formatElevation } from '@/lib/cad/building3d-geometry';
+import {
+  alignmentNote,
+  alignmentQuality,
+  floorKey,
+  formatElevation,
+} from '@/lib/cad/building3d-geometry';
 import { countWalls } from '@/lib/cad/building-viewer-geometry';
 import { formatNumber } from '@/lib/cad/view-format';
+import type { IBuildingCalcItem, IBuildingCalcSelection } from '@/lib/tender/building-calc-layer';
+
+import { BuildingCeiling } from './BuildingCeiling';
 
 import { BuildingFloorTotals } from './BuildingFloorTotals';
 import type { IFloorViewParams } from './useFloorViewParams';
@@ -21,6 +29,11 @@ interface IBuildingFloorPanelProps {
   readonly detail: boolean;
   readonly onOpenDetail: () => void;
   readonly onOpenSheet: (floor: CadBuilding3dFloorRead) => void;
+  /** Включённые расчёты выбранного этажа: по ним раздел «Потолок». */
+  readonly calcItems?: readonly IBuildingCalcItem[];
+  readonly onSelectCalc?: (selection: IBuildingCalcSelection) => void;
+  /** Геометрия включённых расчётов этажа ещё не вся загружена. */
+  readonly calcPending?: boolean;
 }
 
 const Row: FC<{ label: string; value: string }> = ({ label, value }) => (
@@ -50,6 +63,9 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
   detail,
   onOpenDetail,
   onOpenSheet,
+  calcItems = [],
+  onSelectCalc,
+  calcPending = false,
 }) => {
   if (floor === null) {
     return <p className="p-[var(--s-4)] text-sm text-muted">Нажмите на этаж</p>;
@@ -119,6 +135,15 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
           Участков стен без высоты: {pendingHeights}. Эти контуры видны на листе, но не показаны в
           3D. Проверьте помещения и высоты в CAD.
         </p>
+      )}
+      {onSelectCalc && (
+        <BuildingCeiling
+          items={calcItems}
+          floorKey={floorKey(floor)}
+          floorLabel={floor.label}
+          onSelect={onSelectCalc}
+          pending={calcPending}
+        />
       )}
       <div className="flex flex-wrap gap-[var(--s-3)]">
         {!detail && (

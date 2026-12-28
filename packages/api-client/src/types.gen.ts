@@ -11633,6 +11633,34 @@ export type CalcCardinality = {
 };
 
 /**
+ * CalcCeiling
+ *
+ * Сколько сети расчёта отнимают у потолка в зоне.
+ */
+export type CalcCeiling = {
+    /**
+     * Low Mm
+     */
+    low_mm: number;
+    /**
+     * Note
+     */
+    note?: string | null;
+    /**
+     * Object Id
+     */
+    object_id?: string | null;
+    /**
+     * Slab Mm
+     */
+    slab_mm: number;
+    /**
+     * Zone
+     */
+    zone: string;
+};
+
+/**
  * CalcCollectableDocumentRead
  *
  * Ревизия документа проекта глазами сбора фактов.
@@ -11740,6 +11768,26 @@ export type CalcConflictRead = {
  * Состояние конфликта ключа факта.
  */
 export type CalcConflictStatus = 'OPEN' | 'RESOLVED' | 'REOPENED' | 'OBSOLETE';
+
+/**
+ * CalcContent
+ *
+ * Что лежит внутри лотка, трубы или короба.
+ */
+export type CalcContent = {
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Mark
+     */
+    mark?: string | null;
+    /**
+     * Product
+     */
+    product: string;
+};
 
 /**
  * CalcConversion
@@ -12056,6 +12104,10 @@ export type CalcElement = {
         number
     ];
     /**
+     * Product
+     */
+    product?: string | null;
+    /**
      * Subtype
      */
     subtype?: string | null;
@@ -12066,7 +12118,7 @@ export type CalcElement = {
     /**
      * Type
      */
-    type: 'fitting' | 'valve' | 'sleeve' | 'terminal' | 'equipment';
+    type: 'fitting' | 'valve' | 'sleeve' | 'terminal' | 'equipment' | 'support';
     /**
      * W Mm
      */
@@ -13126,6 +13178,24 @@ export type CalcInspectionSummary = {
 };
 
 /**
+ * CalcJoint
+ *
+ * Фасонная деталь в вершине полилинии.
+ */
+export type CalcJoint = {
+    /**
+     * At
+     *
+     * Номер вершины `pts`
+     */
+    at: number;
+    /**
+     * Product
+     */
+    product: string;
+};
+
+/**
  * CalcLegacyAction
  *
  * Предложенное аудитом действие.
@@ -13991,9 +14061,33 @@ export type CalcPolyline = {
      */
     apt?: string | null;
     /**
+     * Clip
+     */
+    clip?: string | null;
+    /**
+     * Clip Step Mm
+     */
+    clip_step_mm?: number | null;
+    /**
+     * Contents
+     */
+    contents?: Array<CalcContent>;
+    /**
+     * Cover
+     */
+    cover?: string | null;
+    /**
      * Dn Mm
      */
     dn_mm?: number | null;
+    /**
+     * Fill Limit Pct
+     */
+    fill_limit_pct?: number | null;
+    /**
+     * Fill Pct
+     */
+    fill_pct?: number | null;
     /**
      * Floors
      */
@@ -14011,9 +14105,17 @@ export type CalcPolyline = {
      */
     insulation_mm?: number | null;
     /**
+     * Joints
+     */
+    joints?: Array<CalcJoint>;
+    /**
      * Kind
      */
-    kind: 'route' | 'jumper' | 'riser' | 'leadin' | 'cable' | 'tray' | 'duct';
+    kind: 'route' | 'jumper' | 'riser' | 'leadin' | 'cable' | 'tray' | 'duct' | 'pipe' | 'box';
+    /**
+     * Laid In
+     */
+    laid_in?: string | null;
     /**
      * Layer
      */
@@ -14026,6 +14128,10 @@ export type CalcPolyline = {
      * Note
      */
     note?: string | null;
+    /**
+     * Product
+     */
+    product?: string | null;
     /**
      * Pts
      */
@@ -14047,6 +14153,14 @@ export type CalcPolyline = {
      */
     system: string;
     /**
+     * Up
+     */
+    up?: [
+        number,
+        number,
+        number
+    ] | null;
+    /**
      * W Mm
      */
     w_mm?: number | null;
@@ -14066,6 +14180,92 @@ export type CalcPrimitiveRef = {
      * Title
      */
     title: string;
+};
+
+/**
+ * CalcProduct
+ *
+ * Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0072).
+ */
+export type CalcProduct = {
+    /**
+     * Article
+     */
+    article?: string | null;
+    /**
+     * Basis
+     */
+    basis: 'project' | 'working_docs' | 'norm' | 'calc' | 'assumption';
+    /**
+     * Coating
+     */
+    coating?: string | null;
+    /**
+     * Form
+     */
+    form: 'tray_ladder' | 'tray_perforated' | 'tray_sheet' | 'tray_wire' | 'busbar' | 'pipe_corrugated' | 'pipe_smooth' | 'cable' | 'strip' | 'cover' | 'partition' | 'fire_box' | 'bend' | 'tee' | 'reducer' | 'hanger' | 'bracket' | 'console' | 'clip' | 'other';
+    /**
+     * H Mm
+     */
+    h_mm?: number | null;
+    /**
+     * Id Mm
+     */
+    id_mm?: number | null;
+    /**
+     * Key
+     */
+    key: string;
+    /**
+     * Maker
+     */
+    maker?: string | null;
+    /**
+     * Material
+     */
+    material?: string | null;
+    /**
+     * Od Mm
+     */
+    od_mm?: number | null;
+    /**
+     * Pitch Mm
+     */
+    pitch_mm?: number | null;
+    /**
+     * Props
+     */
+    props?: Array<CalcProductProp>;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * W Mm
+     */
+    w_mm?: number | null;
+};
+
+/**
+ * CalcProductProp
+ */
+export type CalcProductProp = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Value
+     */
+    value: string;
 };
 
 /**
@@ -24848,6 +25048,10 @@ export type TenderCalcViewRead = {
      */
     base_stale: boolean;
     /**
+     * Ceilings
+     */
+    ceilings?: Array<CalcCeiling>;
+    /**
      * Elements
      */
     elements: Array<CalcElement>;
@@ -24859,6 +25063,10 @@ export type TenderCalcViewRead = {
      * Polylines
      */
     polylines: Array<CalcPolyline>;
+    /**
+     * Products
+     */
+    products?: Array<CalcProduct>;
     /**
      * Version Id
      */
@@ -25362,6 +25570,10 @@ export type TenderSourceCalcRead = {
      */
     polylines: Array<CalcPolyline>;
     /**
+     * Products
+     */
+    products?: Array<CalcProduct>;
+    /**
      * Rows
      */
     rows: Array<TenderQuantityRowRead>;
@@ -25784,6 +25996,10 @@ export type TenderViewLayerRead = {
      */
     calc_id: string;
     /**
+     * Ceilings
+     */
+    ceilings?: Array<CalcCeiling>;
+    /**
      * Discipline
      */
     discipline: 'mech' | 'eom' | 'ss';
@@ -25807,6 +26023,10 @@ export type TenderViewLayerRead = {
      * Polylines
      */
     polylines: Array<CalcPolyline>;
+    /**
+     * Products
+     */
+    products?: Array<CalcProduct>;
     /**
      * System
      */

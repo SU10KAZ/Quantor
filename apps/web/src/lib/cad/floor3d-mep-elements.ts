@@ -1,3 +1,4 @@
+import type { CalcProduct } from '@quantor/api-client';
 import * as THREE from 'three';
 
 import type { ITenderRef } from '@/lib/tender/info';
@@ -9,6 +10,7 @@ import {
   MM_IN_M,
   PIPE_RADIAL_SEGMENTS,
   axisBasis,
+  mergeSolids,
   normalizeAxis,
 } from './floor3d-mep-geometry';
 import { MEP_PICK_KEY, type IMepElementPickData } from './floor3d-mep-pick';
@@ -23,7 +25,9 @@ import { MEP_PICK_KEY, type IMepElementPickData } from './floor3d-mep-pick';
 
 export interface IFloor3dMepElement {
   /** `device` и `box` - щиты, приборы и коробки ЭОМ и СС (`cad_eom`): короб w×h×d, ось - нормаль. */
-  readonly type: 'fitting' | 'valve' | 'sleeve' | 'terminal' | 'device' | 'box' | 'equipment';
+  /** `support` - подвес или крепление (ADR-0072): `pos` - середина планки, `axis` - вдоль неё. */
+  readonly type:
+    'fitting' | 'valve' | 'sleeve' | 'terminal' | 'device' | 'box' | 'equipment' | 'support';
   readonly subtype: string;
   readonly layer: string;
   readonly pos: readonly number[];
@@ -44,6 +48,8 @@ export interface IFloor3dMepElement {
   readonly rotation_deg?: number;
   /** Объект расчёта TENDER (ADR-0051): источник и исходная запись для плашки; у элементов движка нет. */
   readonly tender?: ITenderRef | null;
+  /** Изделие из справочника вида (ADR-0072). */
+  readonly product?: CalcProduct | null;
 }
 
 export interface IMepElementColors {
@@ -52,6 +58,8 @@ export interface IMepElementColors {
   readonly fallback: string;
   /** Цвет гильз (токен `--cad-mep-sleeve`). */
   readonly sleeve: string;
+  /** Цвет креплений (токен `--cad-mep-metal`). */
+  readonly metal?: string;
 }
 
 export interface IMepElementsFrame {
@@ -62,8 +70,8 @@ export interface IMepElementsFrame {
 
 export type MepElementKind =
   'sphere' | 'reducer' | 'cleanout' | 'box' | 'damper' | 'sleeve' | 'cylinder';
-/** Цвет детали: слоя, слоя темнее (арматура) или токен гильзы. */
-export type MepElementTone = 'layer' | 'dark' | 'sleeve';
+/** Цвет детали: слоя, слоя темнее (арматура), токен гильзы или металла крепления. */
+export type MepElementTone = 'layer' | 'dark' | 'sleeve' | 'metal';
 
 export interface IMepElementPlan {
   readonly layer: string;
@@ -155,6 +163,9 @@ export const planMepElement = (
   const position = new THREE.Vector3(u, h, v);
   const dn = positive(element.dn_mm) ? element.dn_mm / MM_IN_M : null;
   const layer = element.layer;
+
+  // Крепление - из нескольких деталей: `planMepElementParts`.
+  if (element.type === 'support') return null;
 
   if (element.type === 'terminal' || element.type === 'equipment') {
     // Корпус по осям вида (X сцены = x DXF, Z сцены = -y DXF, Y = высота): ось элемента не нужна.
@@ -300,6 +311,80 @@ export const planMepElement = (
   };
 };
 
+/** Крепления, мм. */
+export const SUPPORT_BAR = { w: 30, h: 20 } as const;
+export const SUPPORT_ROD_D_MM = 8;
+/** Шпилька отступает от конца планки. */
+export const SUPPORT_ROD_INSET_MM = 20;
+/** Планка длиннее получает третью шпильку посередине. */
+export const SUPPORT_MIDDLE_FROM_MM = 1000;
+export const BRACKET_SECTION = { height: 40, depth: 20 } as const;
+export const CONSOLE_HEEL = { t: 6, h: 120, w: 60 } as const;
+
+/**
+ * Детали крепления: планка вдоль `axis`; у подвеса - шпильки вверх на `h_mm`, у консоли - пята у
+ * начала планки (`axis` направлен от стены).
+ */
+const planSupport = (element: IFloor3dMepElement, frame: IMepElementsFrame): IMepElementPlan[] => {
+  const [x, y, z] = element.pos;
+  if (x === undefined || y === undefined || z === undefined) return [];
+  if (![x, y, z].every(Number.isFinite) || !positive(element.w_mm)) return [];
+  const axis = normalizeAxis(element.axis);
+  if (axis === null) return [];
+  const [u, h, v] = toScenePoint(x, y, frame.baseZMm + z, frame.center);
+  const position = new THREE.Vector3(u, h, v);
+  const length = element.w_mm / MM_IN_M;
+  const up = new THREE.Vector3(0, 1, 0).addScaledVector(axis, -axis.y);
+  if (up.lengthSq() < 1e-6) up.set(1, 0, 0);
+  up.normalize();
+  const basis = new THREE.Matrix4().makeBasis(axis, up, new THREE.Vector3().crossVectors(axis, up));
+  const part = (kind: MepElementKind, matrix: THREE.Matrix4): IMepElementPlan => ({
+    layer: element.layer,
+    kind,
+    tone: 'metal',
+    matrix,
+  });
+  const box = (center: THREE.Vector3, sx: number, sy: number, sz: number): IMepElementPlan =>
+    part('box', compose(center, basis, sx / MM_IN_M, sy / MM_IN_M, sz / MM_IN_M));
+
+  if (element.subtype === 'bracket') {
+    return [box(position, element.w_mm, BRACKET_SECTION.height, BRACKET_SECTION.depth)];
+  }
+  const own = element.product;
+  const fits = (value: number | null | undefined): value is number =>
+    positive(value) && value <= 100;
+  const section =
+    own && fits(own.w_mm) && fits(own.h_mm) ? { w: own.w_mm, h: own.h_mm } : SUPPORT_BAR;
+  const bar = box(position, element.w_mm, section.h, section.w);
+  if (element.subtype === 'console') {
+    const heel = position.clone().addScaledVector(axis, -length / 2);
+    return [bar, box(heel, CONSOLE_HEEL.t, CONSOLE_HEEL.h, CONSOLE_HEEL.w)];
+  }
+  if (!positive(element.h_mm)) return [bar];
+  const drop = element.h_mm / MM_IN_M;
+  const reach = Math.max(0, length / 2 - SUPPORT_ROD_INSET_MM / MM_IN_M);
+  const offsets = element.w_mm > SUPPORT_MIDDLE_FROM_MM ? [-reach, 0, reach] : [-reach, reach];
+  const rod = SUPPORT_ROD_D_MM / MM_IN_M;
+  return [
+    bar,
+    ...offsets.map((offset) => {
+      const center = position.clone().addScaledVector(axis, offset);
+      center.y += drop / 2;
+      return part('cylinder', compose(center, null, rod, drop, rod));
+    }),
+  ];
+};
+
+/** Все детали элемента; пусто - данных не хватает. */
+export const planMepElementParts = (
+  element: IFloor3dMepElement,
+  frame: IMepElementsFrame,
+): IMepElementPlan[] => {
+  if (element.type === 'support') return planSupport(element, frame);
+  const plan = planMepElement(element, frame);
+  return plan === null ? [] : [plan];
+};
+
 /**
  * Индекс фасонин: стоит ли фасонина того же слоя рядом с точкой (мм, в системе файла).
  * Нужен трассам, чтобы не ставить сферу стыка там, где уже есть фасонина.
@@ -376,17 +461,20 @@ const unitGeometry = (kind: MepElementKind): THREE.BufferGeometry => {
   }
 };
 
-/** Тело одного элемента в координатах сцены (для оверлея выделения); `null` - данных не хватает. */
+/** Тело элемента в координатах сцены (для оверлея выделения); `null` - данных не хватает. */
 export const mepElementGeometry = (
   element: IFloor3dMepElement,
   frame: IMepElementsFrame,
-): THREE.BufferGeometry | null => {
-  const plan = planMepElement(element, frame);
-  return plan === null ? null : unitGeometry(plan.kind).applyMatrix4(plan.matrix);
-};
+): THREE.BufferGeometry | null =>
+  mergeSolids(
+    planMepElementParts(element, frame).map((plan) =>
+      unitGeometry(plan.kind).applyMatrix4(plan.matrix),
+    ),
+  );
 
 const toneColor = (tone: MepElementTone, layer: string, colors: IMepElementColors): THREE.Color => {
   if (tone === 'sleeve') return new THREE.Color(colors.sleeve);
+  if (tone === 'metal') return new THREE.Color(colors.metal ?? colors.fallback);
   const base = new THREE.Color(colors.layers[layer] ?? colors.fallback);
   return tone === 'dark' ? base.multiplyScalar(DARK_TONE_K) : base;
 };
@@ -405,12 +493,12 @@ export const buildMepElements = (
   }
   const groups = new Map<string, IPlanned[]>();
   elements.forEach((element, index) => {
-    const plan = planMepElement(element, frame);
-    if (plan === null) return;
-    const key = `${plan.layer}|${plan.kind}|${plan.tone}`;
-    const list = groups.get(key);
-    if (list === undefined) groups.set(key, [{ plan, index }]);
-    else list.push({ plan, index });
+    for (const plan of planMepElementParts(element, frame)) {
+      const key = `${plan.layer}|${plan.kind}|${plan.tone}`;
+      const list = groups.get(key);
+      if (list === undefined) groups.set(key, [{ plan, index }]);
+      else list.push({ plan, index });
+    }
   });
 
   const geometries = new Map<MepElementKind, THREE.BufferGeometry>();
@@ -432,6 +520,7 @@ export const buildMepElements = (
       material = new THREE.MeshStandardMaterial({
         color: toneColor(first.tone, first.layer, colors),
         side: first.kind === 'sleeve' ? THREE.DoubleSide : THREE.FrontSide,
+        ...(first.tone === 'metal' ? { metalness: 0.35, roughness: 0.55 } : {}),
         // Прибор расчёта бывает на том же месте, что прибор движка: грани не должны мерцать.
         ...(elements[planned[0]?.index ?? -1]?.tender
           ? { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }

@@ -21,8 +21,15 @@ import { useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
 import { useCanEditSitePins } from '@/lib/cad/site-pin-queries';
+import {
+  calcRefOf,
+  sameCalcObject,
+  type IBuildingCalcSelection,
+} from '@/lib/tender/building-calc-layer';
+import { tenderInfo } from '@/lib/tender/info';
 import { isElectrical } from '@/lib/tender/mep-groups';
 
+import { BuildingCalcCard } from './BuildingCalcCard';
 import { BuildingCalcPanel } from './BuildingCalcPanel';
 import { BuildingFloorList } from './BuildingFloorList';
 import { BuildingFloorPanel } from './BuildingFloorPanel';
@@ -84,7 +91,8 @@ const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert
  * этажи по вертикали. «Весь объект» показывает корпуса на своих местах; не поставленные на объект стоят
  * отдельным блоком, полупрозрачные, с причиной в списке. Повторный клик по выбранному этажу, клик в
  * пустоту или Esc снимают выбор. Конструкции выбираются только в детальном 3D этажа. Правая панель
- * тянется разделителем, внизу неё - замечания сборки и служебные листы.
+ * тянется разделителем, внизу неё - замечания сборки и служебные листы. Щелчок по изделию расчёта
+ * открывает его карточку (ADR-0072).
  */
 export const BuildingViewer: FC<IBuildingViewerProps> = ({
   projectId,
@@ -131,6 +139,27 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     calc.rows.some((row) => row.selected && row.loaded + row.failed < row.floors),
   );
   const view = useFloorViewParams(projectId, selected);
+  const [inside, setInside] = useState(true);
+  const [clipsOverflow, setClipsOverflow] = useState(false);
+  const [calcPick, setCalcPick] = useState<IBuildingCalcSelection | null>(null);
+  // По всем загруженным расчётам, а не по порциям холста: иначе догрузка снимала бы выбор.
+  const calcRef = useMemo(
+    () => (calcPick === null ? null : calcRefOf(calc.items, calcPick)),
+    [calc.items, calcPick],
+  );
+  // Расчёт выключен, корпус сменён или объект исчез из данных - выбор снят.
+  if (calcPick !== null && calcRef === null) setCalcPick(null);
+  const calcInfo = useMemo(
+    () => (calcRef === null ? null : tenderInfo(calcRef, { joint: calcPick?.joint })),
+    [calcRef, calcPick],
+  );
+  const floorItems = useMemo(
+    () => calc.items.filter((item) => item.floorKey === selection.floor),
+    [calc.items, selection.floor],
+  );
+  // Повторный щелчок в то же место снимает выбор.
+  const pickCalc = (next: IBuildingCalcSelection | null): void =>
+    setCalcPick((current) => (sameCalcObject(current, next) ? null : next));
   const detail = selection.detail && selected !== null;
   const groupSheetCount = useMemo(
     () =>
@@ -150,19 +179,21 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     onSelectionChange({ ...selection, floor: key, detail: true });
   };
 
-  // Esc снимает выбор этажа. Детальный вид Esc обрабатывает сам. Фокус на переключателе здания Esc не
-  // мешает: открытый список закрывается браузером и до страницы нажатие не доходит.
+  // Esc снимает сначала объект расчёта, потом этаж. Детальный вид Esc обрабатывает сам. Фокус на
+  // переключателе здания Esc не мешает: открытый список закрывается браузером и до страницы нажатие не
+  // доходит.
   useEffect(() => {
-    if (detail || selection.floor === null) return undefined;
+    if (detail || (selection.floor === null && calcPick === null)) return undefined;
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)
         return;
-      onSelectionChange({ ...selection, floor: null, detail: false });
+      if (calcPick !== null) setCalcPick(null);
+      else onSelectionChange({ ...selection, floor: null, detail: false });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detail, selection, onSelectionChange]);
+  }, [detail, selection, onSelectionChange, calcPick]);
 
   const sideStyle: Record<string, string> = { '--bv-side': `${sideWidth}px` };
 
@@ -192,6 +223,11 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           wallsHidden={wallsHidden}
           fitSeq={fitSeq}
           calcItems={calcItems}
+          calcShells={inside ? 'ghost' : 'solid'}
+          calcSelection={calcPick}
+          calcContentsEverywhere={mep}
+          onClipsOverflow={setClipsOverflow}
+          onCalcSelect={pickCalc}
           onHover={setHoverKey}
           onSelect={select}
           onOpenDetail={openDetail}
@@ -202,11 +238,16 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
             <BuildingMepPanel
               rows={calc.rows}
               onToggle={calc.onToggle}
+              clipsOverflow={clipsOverflow}
               wallsShown={!wallsHidden}
               onWalls={(shown) => setWallsHidden(!shown)}
             />
           ) : (
-            <BuildingCalcPanel rows={calc.rows} onToggle={calc.onToggle} />
+            <BuildingCalcPanel
+              rows={calc.rows}
+              onToggle={calc.onToggle}
+              clipsOverflow={clipsOverflow}
+            />
           ))}
         {mep && calc.loaded && !calc.available && (
           <p
@@ -221,7 +262,14 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
             Полупрозрачные корпуса не поставлены на объект: их место условное
           </p>
         )}
-        {selected !== null && (
+        {calcInfo !== null && calcPick !== null && (
+          <BuildingCalcCard
+            key={`${calcPick.floorKey}:${calcPick.calcId}:${calcPick.id}`}
+            info={calcInfo}
+            onClose={() => setCalcPick(null)}
+          />
+        )}
+        {selected !== null && calcInfo === null && (
           <div className="pointer-events-none absolute right-[var(--s-3)] bottom-[var(--s-3)] left-[var(--s-3)] flex items-center justify-between gap-[var(--s-3)] rounded-[var(--radius-sm)] border border-border bg-surface/90 px-[var(--s-3)] py-[var(--s-2)] text-sm lg:hidden">
             <span className="min-w-0 [overflow-wrap:anywhere]">{selected.label}</span>
             <Button
@@ -284,6 +332,9 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
             detail={detail}
             onOpenDetail={() => selected !== null && openDetail(floorKey(selected))}
             onOpenSheet={onOpenSheet}
+            calcItems={floorItems}
+            calcPending={selection.floor !== null && calc.pendingFloors.has(selection.floor)}
+            onSelectCalc={setCalcPick}
           />
           {createdPin !== null && (
             <BuildingSitePinResult pin={createdPin} onDismiss={() => setCreatedPin(null)} />
@@ -334,6 +385,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
         onToggleExploded={() => setExploded((value) => !value)}
         // На вкладке «ВИС» стены включает галочка «Архитектура» в панели.
         onToggleWalls={mep ? undefined : () => setWallsHidden((value) => !value)}
+        inside={inside}
+        onToggleInside={calc.available ? () => setInside((value) => !value) : undefined}
         onFit={() => setFitSeq((value) => value + 1)}
         onBack={() => onSelectionChange({ ...selection, detail: false })}
       />

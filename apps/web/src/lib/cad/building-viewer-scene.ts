@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { createElementHighlight, elementAtHits } from './building-viewer-element';
+import { isEffectivelyVisible, mepPickOf } from './floor3d-mep-pick';
 import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import type { IFloorEntry, Part } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
@@ -23,7 +24,18 @@ import { attachPivotOrbit } from './pivot-orbit';
  * Выбор - этаж целиком: щелчок по другому этажу выбирает его, по уже выбранному или в пустоту -
  * снимает выбор. Конструкции выбираются в детальном 3D этажа. С `onSelectElement` (маски КР листа)
  * щелчок вместо этажа отдаёт элемент.
+ *
+ * С `calc` щелчок сначала идёт по телам расчётов: объект ближе конструкций (или стены скрыты) выбирается
+ * вместо этажа. Щелчок мимо расчётов снимает выбор объекта, и только потом действует на этаж.
  */
+
+/** Выбор объектов расчётов щелчком (ADR-0072). */
+export interface IBuildingCalcPicking {
+  readonly targets: () => readonly THREE.Object3D[];
+  readonly hasSelection: () => boolean;
+  /** Попадание в тело расчёта; `null` - снять выбор объекта. */
+  readonly onPick: (hit: THREE.Intersection | null) => void;
+}
 
 export interface IBuildingViewerOptions {
   readonly reducedMotion: boolean;
@@ -38,6 +50,7 @@ export interface IBuildingViewerOptions {
   readonly onOpenDetail: (key: string) => void;
   /** Выбор элемента вместо этажа: id под щелчком или `null` (пустота, элемент без id). */
   readonly onSelectElement?: (id: string | null) => void;
+  readonly calc?: IBuildingCalcPicking;
 }
 
 export interface IBuildingViewer {
@@ -57,12 +70,20 @@ export interface IBuildingViewer {
    * при разнесении; владелец групп освобождает их сам. `null` - слоя нет.
    */
   setCalcGroups: (groups: ReadonlyMap<string, THREE.Object3D> | null) => void;
+  /** Правка материалов или тел расчётов вне `setCalcGroups`: «рентген» применяется заново, кадр строится. */
+  updateCalc: (change: () => void) => void;
   /** Здание целиком в кадре, направление взгляда сохраняется. */
   fit: () => void;
   dispose: () => void;
 }
 
 const FOV_DEG = 40;
+/** Тонкие трубы мельче пикселя: мимо точного луча ищем по кольцу этого радиуса, px. */
+const CALC_RING_PX = 5;
+const CALC_RING = Array.from({ length: 8 }, (_, i) => [
+  Math.cos((i * Math.PI) / 4) * CALC_RING_PX,
+  Math.sin((i * Math.PI) / 4) * CALC_RING_PX,
+]);
 /** Порог, после которого нажатие считается перетаскиванием, px. */
 const CLICK_SLOP_PX = 6;
 const DOUBLE_TAP_MS = 350;
@@ -399,15 +420,20 @@ export const createBuildingViewer = (
   // Выбор мышью: луч по мешам этажей -> ключ этажа.
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  const rayHits = (clientX: number, clientY: number): THREE.Intersection[] => {
+  /** Навести луч на точку окна; `false` - у холста нет размеров. */
+  const aim = (clientX: number, clientY: number): boolean => {
     const rect = dom.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0 || pickTargets.length === 0) return [];
+    if (rect.width === 0 || rect.height === 0) return false;
     ndc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     root.updateMatrixWorld(true);
     raycaster.setFromCamera(ndc, camera);
+    return true;
+  };
+  const rayHits = (clientX: number, clientY: number): THREE.Intersection[] => {
+    if (pickTargets.length === 0 || !aim(clientX, clientY)) return [];
     // `Raycaster` не смотрит на `visible`: скрытые стены убираются из целей здесь.
     const targets = pickTargets.filter((target) => target.visible);
     return raycaster.intersectObjects(targets, false);
@@ -426,6 +452,26 @@ export const createBuildingViewer = (
   const pickAt = (clientX: number, clientY: number): string | null => {
     const key: unknown = rayHit(clientX, clientY)?.object.userData.floorKey;
     return typeof key === 'string' ? key : null;
+  };
+
+  /** Тело расчёта под точкой: ближе конструкций, а при скрытых стенах - любое. */
+  const calcHitAt = (clientX: number, clientY: number): THREE.Intersection | null => {
+    const targets = options.calc?.targets().filter(isEffectivelyVisible) ?? [];
+    if (targets.length === 0) return null;
+    const at = (x: number, y: number): THREE.Intersection | null => {
+      const wall = wallsHidden ? Infinity : (rayHit(x, y)?.distance ?? Infinity);
+      if (!aim(x, y)) return null;
+      const hit = raycaster.intersectObjects(targets, false).find((item) => mepPickOf(item));
+      return hit !== undefined && hit.distance <= wall ? hit : null;
+    };
+    const exact = at(clientX, clientY);
+    if (exact !== null) return exact;
+    let best: THREE.Intersection | null = null;
+    for (const [dx = 0, dy = 0] of CALC_RING) {
+      const hit = at(clientX + dx, clientY + dy);
+      if (hit !== null && (best === null || hit.distance < best.distance)) best = hit;
+    }
+    return best;
   };
 
   let down: { x: number; y: number; moved: boolean } | null = null;
@@ -462,7 +508,21 @@ export const createBuildingViewer = (
       options.onSelectElement(elementAtHits(rayHits(event.clientX, event.clientY)));
       return;
     }
+    const calcHit = calcHitAt(event.clientX, event.clientY);
+    if (calcHit !== null) {
+      lastTap = null;
+      options.calc?.onPick(calcHit);
+      return;
+    }
     const key = pickAt(event.clientX, event.clientY);
+    if (options.calc?.hasSelection()) {
+      // Сначала снимается объект расчёта, этаж - следующим щелчком.
+      options.calc.onPick(null);
+      if (key === null || key === selectedKey) {
+        lastTap = key === null ? null : { target: key, at: performance.now() };
+        return;
+      }
+    }
     if (key === null) {
       // Щелчок в пустоту снимает выбор этажа.
       lastTap = null;
@@ -552,6 +612,13 @@ export const createBuildingViewer = (
       }
       calcGroups = next;
       attachCalc();
+      revealCalc();
+      requestRender();
+    },
+    updateCalc: (change) => {
+      if (disposed) return;
+      restoreCalc();
+      change();
       revealCalc();
       requestRender();
     },

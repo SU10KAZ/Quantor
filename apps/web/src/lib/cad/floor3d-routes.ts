@@ -1,4 +1,4 @@
-import type { CadFloor3dRead } from '@quantor/api-client';
+import type { CadFloor3dRead, CalcProduct } from '@quantor/api-client';
 import * as THREE from 'three';
 
 import type { ITenderRef } from '@/lib/tender/info';
@@ -13,6 +13,7 @@ import {
 } from './floor3d-mep-elements';
 import {
   MM_IN_M,
+  axisBasis,
   mergeSolids,
   polylineSolids,
   routeSection,
@@ -26,6 +27,16 @@ import {
   type IMepPick,
   type IMepRoutePickData,
 } from './floor3d-mep-pick';
+import {
+  contentBodies,
+  createBudget,
+  productBodies,
+  productShape,
+  type ProductMaterialKind,
+} from './floor3d-product-bodies';
+import { createProductMaterials, type ShellMode } from './floor3d-product-materials';
+import type { IRouteContent, IRouteJoint } from './floor3d-products';
+import { clipCountOf, clipStations, type IStation } from './floor3d-profiles';
 import { readMepColors } from './mep-layers';
 
 /**
@@ -43,6 +54,9 @@ import { readMepColors } from './mep-layers';
  * Выбор кликом (`floor3d-mep-pick.ts`): слитый меш слоя хранит диапазоны треугольников по полилиниям,
  * `InstancedMesh` элементов - соответствие экземпляра элементу; оболочка изоляции и линии v1 в выбор
  * не входят. Выделение - оверлей из тел выбранной трассы или элемента.
+ *
+ * Полилиния с изделием (`product`, ADR-0072) рисуется лотком, трубой, коробом или кабелем
+ * (`floor3d-product-bodies.ts`): меш на пару (слой, вид материала), в каждом - та же карта выбора.
  */
 
 /** Чистый пол модели этажа, мм: отметка листа, а без неё - база модели (`base_z_mm`). */
@@ -67,6 +81,12 @@ export interface IFloor3dRouteColors {
   readonly sleeve: string;
   /** Выделение выбранной трассы или элемента (`--accent`). */
   readonly accent: string;
+  /** Металл лотков, крышек и креплений (`--cad-mep-metal`). */
+  readonly metal?: string;
+  /** Плита огнезащитного короба (`--cad-mep-firebox`). */
+  readonly firebox?: string;
+  /** Фон сцены (`--surface`): к нему осветляется цвет трубы. */
+  readonly background?: string;
 }
 
 export interface IFloor3dRoutePolyline {
@@ -79,7 +99,8 @@ export interface IFloor3dRoutePolyline {
   readonly h_mm?: number | null;
   readonly insulation_mm?: number | null;
   /** С v15: вид полилинии, источник Ø, марка стояка, уклон, квартира; у старых файлов пусто. */
-  readonly kind?: 'route' | 'jumper' | 'riser' | 'leadin' | 'cable' | 'tray' | 'duct' | null;
+  readonly kind?:
+    'route' | 'jumper' | 'riser' | 'leadin' | 'cable' | 'tray' | 'duct' | 'pipe' | 'box' | null;
   readonly dn_source?: 'line' | 'registry' | 'rule' | null;
   readonly mark?: string | null;
   readonly slope?: number | null;
@@ -88,9 +109,31 @@ export interface IFloor3dRoutePolyline {
   readonly item?: string | null;
   /** Объект расчёта TENDER (ADR-0051): источник и исходная запись для плашки; у трасс движка нет. */
   readonly tender?: ITenderRef | null;
+  /** Изделия ADR-0072: ключи справочника вида уже раскрыты. */
+  readonly product?: CalcProduct | null;
+  readonly cover?: CalcProduct | null;
+  readonly clip?: CalcProduct | null;
+  readonly contents?: readonly IRouteContent[] | null;
+  readonly joints?: readonly IRouteJoint[] | null;
+  readonly clip_step_mm?: number | null;
+  /** Куда открыт лоток: единичный вектор × 1000, система плана. */
+  readonly up?: readonly number[] | null;
+}
+
+export interface IFloor3dRoutesOptions {
+  /** `ghost` - трубы, крышки и короба полупрозрачны, видно содержимое. По умолчанию `solid`. */
+  readonly shells?: ShellMode;
+  /** Строить мелкие крепления (`clip` через `clip_step_mm`). */
+  readonly clips?: boolean;
+  /** Строить содержимое труб и коробов (в режиме `ghost`). По умолчанию да. */
+  readonly contents?: boolean;
 }
 
 export interface IFloor3dRoutes {
+  /** Сменить вид оболочек без перестройки сцены. */
+  setShells: (mode: ShellMode) => void;
+  /** Крепления не построены: их больше `MAX_CLIPS`. */
+  readonly clipsOverflow: boolean;
   readonly group: THREE.Group;
   /** Слои, у которых есть трассы или элементы: по ним применяется видимость. */
   readonly layers: readonly string[];
@@ -108,6 +151,11 @@ export const ROUTES_RENDER_ORDER = 5;
 /** Оболочка изоляции - после самих труб. */
 export const INSULATION_RENDER_ORDER = 6;
 export const INSULATION_OPACITY = 0.35;
+/** Предел скоб на один вызов. */
+export const MAX_CLIPS = 40_000;
+/** Предел перекладин лестничных лотков на один вызов. */
+export const MAX_RUNGS = 200_000;
+export const CLIP_MARGIN_MM = 60;
 
 const FALLBACK_COLOR = 'gray';
 
@@ -128,6 +176,9 @@ export const readFloor3dRouteColors = (
       insulation: FALLBACK_COLOR,
       sleeve: FALLBACK_COLOR,
       accent: FALLBACK_COLOR,
+      metal: FALLBACK_COLOR,
+      firebox: FALLBACK_COLOR,
+      background: FALLBACK_COLOR,
     };
   }
   const style = getComputedStyle(document.documentElement);
@@ -143,6 +194,9 @@ export const readFloor3dRouteColors = (
     insulation: token('--cad-mep-insulation'),
     sleeve: token('--cad-mep-sleeve'),
     accent: token('--accent'),
+    metal: token('--cad-mep-metal'),
+    firebox: token('--cad-mep-firebox'),
+    background: token('--surface'),
   };
 };
 
@@ -179,6 +233,7 @@ export const buildFloor3dRoutes = (
   colors: IFloor3dRouteColors,
   frame: IFloor3dRoutesFrame,
   elements: readonly IFloor3dMepElement[] = [],
+  options: IFloor3dRoutesOptions = {},
 ): IFloor3dRoutes => {
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
@@ -218,6 +273,84 @@ export const buildFloor3dRoutes = (
     depthWrite: false,
   });
 
+  const metal = colors.metal ?? colors.fallback;
+  let shellMode: ShellMode = options.shells ?? 'solid';
+  const productMaterials = createProductMaterials(
+    {
+      metal,
+      firebox: colors.firebox ?? metal,
+      background: colors.background ?? FALLBACK_COLOR,
+      layer: layerColor,
+    },
+    shellMode,
+  );
+  interface IProductGroup {
+    readonly layer: string;
+    readonly material: ProductMaterialKind;
+    /** Тела по полилиниям: у одного объекта - один диапазон треугольников на меш. */
+    readonly items: Map<number, THREE.BufferGeometry[]>;
+  }
+  const productGroups = new Map<string, IProductGroup>();
+  const edgePoints = new Map<string, THREE.Vector3[]>();
+  /** Трубы и коробы с кабелями внутри: строятся при первом показе. */
+  const filled = new Map<string, number[]>();
+  const clips = new Map<string, (IStation & { readonly radius: number })[]>();
+  let clipCount = 0;
+  const allowRungs = createBudget(MAX_RUNGS);
+
+  const fittingAt =
+    (
+      polyline: IFloor3dRoutePolyline,
+      source: readonly (readonly [number, number, number])[],
+      toleranceMm: number,
+    ) =>
+    (index: number): boolean => {
+      const at = source[index];
+      return at !== undefined && hasFittingNear(polyline.layer, at[0], at[1], at[2], toleranceMm);
+    };
+
+  const addProduct = (
+    polyline: IFloor3dRoutePolyline,
+    index: number,
+    points: readonly THREE.Vector3[],
+    source: readonly (readonly [number, number, number])[],
+  ): boolean => {
+    const shape = productShape(polyline);
+    if (shape === null) return false;
+    const toleranceMm = ('r' in shape ? shape.r * MM_IN_M : 0) + 10;
+    const hasFittingAt = fittingAt(polyline, source, toleranceMm);
+    const bodies = productBodies(polyline, points, hasFittingAt, allowRungs);
+    if (bodies === null) return false;
+    const { layer } = polyline;
+    for (const part of bodies.parts) {
+      const key = `${layer}|${part.material}`;
+      const target = productGroups.get(key) ?? {
+        layer,
+        material: part.material,
+        items: new Map<number, THREE.BufferGeometry[]>(),
+      };
+      productGroups.set(key, target);
+      const list = target.items.get(index);
+      if (list === undefined) target.items.set(index, [part.geometry]);
+      else list.push(part.geometry);
+    }
+    for (const point of bodies.edges) push(edgePoints, layer, point);
+    if (options.contents !== false && polyline.contents?.length) push(filled, layer, index);
+    const step = polyline.clip_step_mm;
+    if (options.clips && polyline.clip && typeof step === 'number' && step > 0) {
+      const margin = CLIP_MARGIN_MM / MM_IN_M;
+      // Счёт до построения: при переборе массив мест не создаётся.
+      clipCount += clipCountOf(points, step / MM_IN_M, margin);
+      const radius = 'r' in shape ? shape.r : Math.min(shape.w, shape.h) / 2;
+      if (clipCount <= MAX_CLIPS) {
+        for (const station of clipStations(points, step / MM_IN_M, margin)) {
+          push(clips, layer, { ...station, radius });
+        }
+      }
+    }
+    return true;
+  };
+
   // Тела полилинии (и её изоляции при `inflateM`): сферы стыка ставятся там, где нет фасонины.
   const bodiesOf = (
     polyline: IFloor3dRoutePolyline,
@@ -238,7 +371,9 @@ export const buildFloor3dRoutes = (
     const { points, source } = scenePoints(polyline, frame);
     if (points.length < 2) return;
     const section = routeSection(polyline);
+    const asProduct = addProduct(polyline, index, points, source);
     if (section === null) {
+      if (asProduct) return;
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
       geometries.push(geometry);
       const line = new THREE.Line(geometry, lineMaterialOf(polyline.layer));
@@ -247,7 +382,9 @@ export const buildFloor3dRoutes = (
       push(byLayer, polyline.layer, line);
       return;
     }
-    push(solids, polyline.layer, { index, parts: bodiesOf(polyline, points, source, section) });
+    if (!asProduct) {
+      push(solids, polyline.layer, { index, parts: bodiesOf(polyline, points, source, section) });
+    }
     const insulation = polyline.insulation_mm;
     if (typeof insulation === 'number' && Number.isFinite(insulation) && insulation > 0) {
       for (const part of bodiesOf(polyline, points, source, section, insulation / MM_IN_M)) {
@@ -271,8 +408,12 @@ export const buildFloor3dRoutes = (
       push(byLayer, layer, mesh);
     }
   };
-  // Тела трасс: один меш на слой, у меша - карта «диапазон треугольников -> полилиния».
-  for (const [layer, items] of solids) {
+  // Слитое тело с картой «диапазон треугольников -> полилиния» для выбора.
+  const addPickMesh = (
+    layer: string,
+    material: THREE.Material,
+    items: Iterable<{ readonly index: number; readonly parts: THREE.BufferGeometry[] }>,
+  ): void => {
     const flat: THREE.BufferGeometry[] = [];
     const starts: number[] = [];
     const indices: number[] = [];
@@ -287,21 +428,91 @@ export const buildFloor3dRoutes = (
       }
     }
     const merged = mergeSolids(flat);
-    if (merged === null) continue;
+    if (merged === null) return;
     geometries.push(merged);
-    const mesh = new THREE.Mesh(merged, solidMaterialOf(layer));
+    const mesh = new THREE.Mesh(merged, material);
     mesh.renderOrder = ROUTES_RENDER_ORDER;
     const pickData: IMepRoutePickData = { kind: 'route', starts, indices, total };
     mesh.userData[MEP_PICK_KEY] = pickData;
     group.add(mesh);
     push(byLayer, layer, mesh);
     pickables.push(mesh);
+  };
+  // Тела трасс: один меш на слой.
+  for (const [layer, items] of solids) addPickMesh(layer, solidMaterialOf(layer), items);
+  for (const { layer, material, items } of productGroups.values()) {
+    addPickMesh(
+      layer,
+      productMaterials.materialOf(material, layer),
+      [...items].map(([index, parts]) => ({ index, parts })),
+    );
+  }
+  for (const [layer, list] of edgePoints) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(list);
+    geometries.push(geometry);
+    const lines = new THREE.LineSegments(geometry, productMaterials.edgeMaterial());
+    lines.renderOrder = INSULATION_RENDER_ORDER;
+    group.add(lines);
+    push(byLayer, layer, lines);
   }
   addMeshes(shells, () => shellMaterial, INSULATION_RENDER_ORDER);
 
+  // Скобы: `InstancedMesh` на слой, в выбор не входят.
+  const clipMeshes: THREE.InstancedMesh[] = [];
+  const clipsOverflow = clipCount > MAX_CLIPS;
+  if (!clipsOverflow && clipCount > 0) {
+    const ring = new THREE.TorusGeometry(1.12, 0.18, 4, 10);
+    geometries.push(ring);
+    for (const [layer, stations] of clips) {
+      const mesh = new THREE.InstancedMesh(
+        ring,
+        productMaterials.materialOf('metal', layer),
+        stations.length,
+      );
+      stations.forEach(({ position, dir, radius }, i) => {
+        const size = new THREE.Vector3(radius, radius, radius);
+        mesh.setMatrixAt(i, axisBasis(dir).scale(size).setPosition(position));
+      });
+      mesh.renderOrder = ROUTES_RENDER_ORDER;
+      clipMeshes.push(mesh);
+      group.add(mesh);
+      push(byLayer, layer, mesh);
+    }
+  }
+
+  // Содержимое труб и коробов: только в режиме `ghost`, строится при первом его включении.
+  const hiddenLayers = new Set<string>();
+  let contents: THREE.Group | null = null;
+  const showContents = (): void => {
+    if (contents !== null) {
+      contents.visible = shellMode === 'ghost';
+      return;
+    }
+    if (shellMode !== 'ghost' || filled.size === 0) return;
+    contents = new THREE.Group();
+    group.add(contents);
+    for (const [layer, indices] of filled) {
+      const bodies = indices.flatMap((index) => {
+        const polyline = polylines[index];
+        return polyline === undefined
+          ? []
+          : contentBodies(polyline, scenePoints(polyline, frame).points);
+      });
+      const merged = mergeSolids(bodies);
+      if (merged === null) continue;
+      geometries.push(merged);
+      const mesh = new THREE.Mesh(merged, productMaterials.materialOf('cable', layer));
+      mesh.renderOrder = ROUTES_RENDER_ORDER;
+      mesh.visible = !hiddenLayers.has(layer);
+      contents.add(mesh);
+      push(byLayer, layer, mesh);
+    }
+  };
+  showContents();
+
   const mepElements: IMepElements = buildMepElements(
     elements,
-    { layers: colors.layers, fallback: colors.fallback, sleeve: colors.sleeve },
+    { layers: colors.layers, fallback: colors.fallback, sleeve: colors.sleeve, metal },
     frame,
     ROUTES_RENDER_ORDER,
   );
@@ -310,36 +521,85 @@ export const buildFloor3dRoutes = (
   const layers = [...new Set([...byLayer.keys(), ...mepElements.layers])];
 
   // Выделение: оверлей тел выбранной трассы или элемента; скрывается вместе со своим слоем.
-  const hiddenLayers = new Set<string>();
-  let overlay: { readonly highlight: IMepHighlight; readonly layer: string } | null = null;
+  let overlay: {
+    readonly highlight: IMepHighlight;
+    readonly layer: string;
+    readonly disposeInner: () => void;
+  } | null = null;
   const clearOverlay = (): void => {
     if (overlay === null) return;
     group.remove(overlay.highlight.group);
     overlay.highlight.dispose();
+    overlay.disposeInner();
     overlay = null;
   };
   const highlightBodies = (
     pick: IMepPick,
-  ): { readonly layer: string; readonly bodies: THREE.BufferGeometry[] } | null => {
+  ): {
+    readonly layer: string;
+    readonly bodies: THREE.BufferGeometry[];
+    readonly inner: THREE.BufferGeometry[];
+  } | null => {
     if (pick.kind === 'element') {
       const element = elements[pick.index];
       const body = element === undefined ? null : mepElementGeometry(element, frame);
       return element === undefined || body === null
         ? null
-        : { layer: element.layer, bodies: [body] };
+        : { layer: element.layer, bodies: [body], inner: [] };
     }
     const polyline = polylines[pick.index];
     if (polyline === undefined) return null;
     const section = routeSection(polyline);
     const { points, source } = scenePoints(polyline, frame);
-    if (section === null || points.length < 2) return null;
-    return { layer: polyline.layer, bodies: bodiesOf(polyline, points, source, section) };
+    if (points.length < 2) return null;
+    const product = productBodies(polyline, points);
+    if (product !== null) {
+      return {
+        layer: polyline.layer,
+        bodies: product.parts.map((part) => part.geometry),
+        inner: contentBodies(polyline, points),
+      };
+    }
+    if (section === null) return null;
+    return {
+      layer: polyline.layer,
+      bodies: bodiesOf(polyline, points, source, section),
+      inner: [],
+    };
+  };
+  // Содержимое выбранной трубы или короба - поверх оболочки.
+  const addInner = (
+    parent: THREE.Group,
+    layer: string,
+    bodies: THREE.BufferGeometry[],
+  ): (() => void) => {
+    const merged = mergeSolids(bodies);
+    if (merged === null) return () => undefined;
+    const material = new THREE.MeshBasicMaterial({
+      color: layerColor(layer),
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.renderOrder = 9;
+    parent.add(mesh);
+    return () => {
+      merged.dispose();
+      material.dispose();
+    };
   };
 
   return {
     group,
     layers,
     pickables,
+    clipsOverflow,
+    setShells: (mode) => {
+      shellMode = mode;
+      productMaterials.setShells(mode);
+      showContents();
+    },
     setHighlight: (pick) => {
       clearOverlay();
       if (pick === null) return;
@@ -348,8 +608,9 @@ export const buildFloor3dRoutes = (
       const highlight = createMepHighlight(target.bodies, colors.accent);
       if (highlight === null) return;
       highlight.group.visible = !hiddenLayers.has(target.layer);
+      const disposeInner = addInner(highlight.group, target.layer, target.inner);
       group.add(highlight.group);
-      overlay = { highlight, layer: target.layer };
+      overlay = { highlight, layer: target.layer, disposeInner };
     },
     setLayerVisible: (layer, visible) => {
       if (visible) hiddenLayers.delete(layer);
@@ -367,6 +628,8 @@ export const buildFloor3dRoutes = (
       for (const material of lineMaterials.values()) material.dispose();
       for (const material of solidMaterials.values()) material.dispose();
       shellMaterial.dispose();
+      for (const mesh of clipMeshes) mesh.dispose();
+      productMaterials.dispose();
       mepElements.dispose();
       group.clear();
     },

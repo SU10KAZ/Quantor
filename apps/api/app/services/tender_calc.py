@@ -414,6 +414,8 @@ async def view_read(
         floors=file.floors,
         polylines=file.polylines,
         elements=file.elements,
+        products=file.products,
+        ceilings=file.ceilings,
         base_stale=flags[(version.id, str(entry["view_key"]))],
     )
 
@@ -488,6 +490,8 @@ async def view_layers(
                 floors=file.floors,
                 polylines=file.polylines,
                 elements=file.elements,
+                products=file.products,
+                ceilings=file.ceilings,
                 base_stale=flags[(version.id, str(entry["view_key"]))],
             )
         )

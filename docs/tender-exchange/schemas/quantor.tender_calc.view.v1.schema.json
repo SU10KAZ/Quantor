@@ -1,5 +1,94 @@
 {
   "$defs": {
+    "CalcCeiling": {
+      "additionalProperties": false,
+      "description": "Сколько сети расчёта отнимают у потолка в зоне.",
+      "properties": {
+        "low_mm": {
+          "title": "Low Mm",
+          "type": "integer"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "object_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Object Id"
+        },
+        "slab_mm": {
+          "title": "Slab Mm",
+          "type": "integer"
+        },
+        "zone": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Zone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "zone",
+        "slab_mm",
+        "low_mm"
+      ],
+      "title": "CalcCeiling",
+      "type": "object"
+    },
+    "CalcContent": {
+      "additionalProperties": false,
+      "description": "Что лежит внутри лотка, трубы или короба.",
+      "properties": {
+        "count": {
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "mark": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mark"
+        },
+        "product": {
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Product",
+          "type": "string"
+        }
+      },
+      "required": [
+        "product",
+        "count"
+      ],
+      "title": "CalcContent",
+      "type": "object"
+    },
     "CalcElement": {
       "additionalProperties": false,
       "properties": {
@@ -137,6 +226,19 @@
           "title": "Pos",
           "type": "array"
         },
+        "product": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Product"
+        },
         "subtype": {
           "anyOf": [
             {
@@ -162,7 +264,8 @@
             "valve",
             "sleeve",
             "terminal",
-            "equipment"
+            "equipment",
+            "support"
           ],
           "title": "Type",
           "type": "string"
@@ -191,6 +294,29 @@
       "title": "CalcElement",
       "type": "object"
     },
+    "CalcJoint": {
+      "additionalProperties": false,
+      "description": "Фасонная деталь в вершине полилинии.",
+      "properties": {
+        "at": {
+          "description": "Номер вершины `pts`",
+          "minimum": 0,
+          "title": "At",
+          "type": "integer"
+        },
+        "product": {
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Product",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "product"
+      ],
+      "title": "CalcJoint",
+      "type": "object"
+    },
     "CalcPolyline": {
       "additionalProperties": false,
       "properties": {
@@ -207,6 +333,53 @@
           "default": null,
           "title": "Apt"
         },
+        "clip": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clip"
+        },
+        "clip_step_mm": {
+          "anyOf": [
+            {
+              "minimum": 50,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clip Step Mm"
+        },
+        "contents": {
+          "items": {
+            "$ref": "#/$defs/CalcContent"
+          },
+          "maxItems": 200,
+          "title": "Contents",
+          "type": "array"
+        },
+        "cover": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cover"
+        },
         "dn_mm": {
           "anyOf": [
             {
@@ -219,6 +392,32 @@
           ],
           "default": null,
           "title": "Dn Mm"
+        },
+        "fill_limit_pct": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Limit Pct"
+        },
+        "fill_pct": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Pct"
         },
         "floors": {
           "anyOf": [
@@ -270,6 +469,14 @@
           "default": null,
           "title": "Insulation Mm"
         },
+        "joints": {
+          "items": {
+            "$ref": "#/$defs/CalcJoint"
+          },
+          "maxItems": 500,
+          "title": "Joints",
+          "type": "array"
+        },
         "kind": {
           "enum": [
             "route",
@@ -278,10 +485,25 @@
             "leadin",
             "cable",
             "tray",
-            "duct"
+            "duct",
+            "pipe",
+            "box"
           ],
           "title": "Kind",
           "type": "string"
+        },
+        "laid_in": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Laid In"
         },
         "layer": {
           "maxLength": 64,
@@ -314,6 +536,19 @@
           ],
           "default": null,
           "title": "Note"
+        },
+        "product": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Product"
         },
         "pts": {
           "items": {
@@ -363,6 +598,23 @@
           "title": "System",
           "type": "string"
         },
+        "up": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Up"
+        },
         "w_mm": {
           "anyOf": [
             {
@@ -386,6 +638,234 @@
       ],
       "title": "CalcPolyline",
       "type": "object"
+    },
+    "CalcProduct": {
+      "additionalProperties": false,
+      "description": "Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0072).",
+      "properties": {
+        "article": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Article"
+        },
+        "basis": {
+          "enum": [
+            "project",
+            "working_docs",
+            "norm",
+            "calc",
+            "assumption"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "coating": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coating"
+        },
+        "form": {
+          "enum": [
+            "tray_ladder",
+            "tray_perforated",
+            "tray_sheet",
+            "tray_wire",
+            "busbar",
+            "pipe_corrugated",
+            "pipe_smooth",
+            "cable",
+            "strip",
+            "cover",
+            "partition",
+            "fire_box",
+            "bend",
+            "tee",
+            "reducer",
+            "hanger",
+            "bracket",
+            "console",
+            "clip",
+            "other"
+          ],
+          "title": "Form",
+          "type": "string"
+        },
+        "h_mm": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "H Mm"
+        },
+        "id_mm": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id Mm"
+        },
+        "key": {
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+          "title": "Key",
+          "type": "string"
+        },
+        "maker": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maker"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "od_mm": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Od Mm"
+        },
+        "pitch_mm": {
+          "anyOf": [
+            {
+              "minimum": 20,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pitch Mm"
+        },
+        "props": {
+          "items": {
+            "$ref": "#/$defs/CalcProductProp"
+          },
+          "maxItems": 24,
+          "title": "Props",
+          "type": "array"
+        },
+        "source": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "thickness_mm": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thickness Mm"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "w_mm": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "W Mm"
+        }
+      },
+      "required": [
+        "key",
+        "form",
+        "title",
+        "basis",
+        "source"
+      ],
+      "title": "CalcProduct",
+      "type": "object"
+    },
+    "CalcProductProp": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 200,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "CalcProductProp",
+      "type": "object"
     }
   },
   "$id": "quantor.tender_calc.view.v1",
@@ -393,6 +873,14 @@
   "additionalProperties": false,
   "description": "Геометрия одного вида: надмножество `routes3d.v2` движка (портал рисует тем же кодом).",
   "properties": {
+    "ceilings": {
+      "items": {
+        "$ref": "#/$defs/CalcCeiling"
+      },
+      "maxItems": 50,
+      "title": "Ceilings",
+      "type": "array"
+    },
     "dxf_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "title": "Dxf Sha256",
@@ -420,6 +908,14 @@
       },
       "maxItems": 100000,
       "title": "Polylines",
+      "type": "array"
+    },
+    "products": {
+      "items": {
+        "$ref": "#/$defs/CalcProduct"
+      },
+      "maxItems": 500,
+      "title": "Products",
       "type": "array"
     },
     "schema": {

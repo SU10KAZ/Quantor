@@ -64,6 +64,8 @@ export const LINE_WIDTHS: Readonly<Record<CalcPolyline['kind'], number>> = {
   cable: 1,
   tray: 4,
   duct: 4,
+  pipe: 2,
+  box: 5,
 };
 const SELECTED_EXTRA_PX = 2;
 const GLYPH_HALF_PX = 5;
@@ -276,7 +278,8 @@ const drawPath = (
   context.fillStyle = color;
   context.lineWidth = width;
   context.lineJoin = 'round';
-  context.lineCap = path.kind === 'tray' || path.kind === 'duct' ? 'butt' : 'round';
+  context.lineCap =
+    path.kind === 'tray' || path.kind === 'duct' || path.kind === 'box' ? 'butt' : 'round';
   if (flat || path.kind === 'riser') {
     context.beginPath();
     context.arc(px(0), py(0), RISER_RADIUS_PX + (selected ? 1 : 0), 0, Math.PI * 2);

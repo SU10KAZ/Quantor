@@ -473,10 +473,13 @@ async def test_sheet_geometry_is_built_outside_the_event_loop(
     original = tender_sources._sheet_geometry
 
     def spy(
-        places: Sequence[CalcSourcePlace], files: dict[str, CalcViewFile], mm_per_pt: float
+        places: Sequence[CalcSourcePlace],
+        files: dict[str, CalcViewFile],
+        mm_per_pt: float,
+        renames: tender_sources.ProductRenames,
     ) -> tuple[list[CalcPolyline], list[CalcElement]]:
         threads.append(threading.get_ident())
-        return original(places, files, mm_per_pt)
+        return original(places, files, mm_per_pt, renames)
 
     monkeypatch.setattr(tender_sources, "_sheet_geometry", spy)
     await _uploaded_sheet(db_session, build_api, view=_view(), places=[_place()])
@@ -746,3 +749,79 @@ async def test_two_calcs_with_different_plan_scales_share_the_sheet_frame(
     assert len(body["calcs"]) == 2
     for calc in body["calcs"]:
         assert _close(calc["elements"][0]["pos"], expected)
+
+
+async def test_sheet_returns_products_once_and_turns_tray_and_support(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    project, release = await _project_with_release(db_session)
+    revision = await _revision(db_session, project)
+    view = _view()
+    product = {
+        "key": "tray",
+        "form": "tray_ladder",
+        "title": "Лоток",
+        "basis": "project",
+        "source": "ИОС1",
+    }
+    view["products"] = [product]
+    axis = view["elements"][0]["axis"]
+    view["polylines"][0].update(product="tray", up=axis)
+    view["elements"][0].update(type="support", product="tray", w_mm=400, length_mm=None)
+    # План повёрнут на 90°: у прибора стороны меняются местами, у опоры - нет.
+    turned = [0.0, SCALE, 0.0, SCALE, 0.0, 0.0]
+    view["elements"].append(
+        {**view["elements"][0], "id": "S-90", "pos": [round(SCALE * 100), round(SCALE * 100), 0]}
+    )
+    sheet = _sheet(revision, places=[_place(), _place("Фрагмент", mm_from_pt=turned)])
+    data = build_package(project, release, view=view, sources=[sheet])
+    async with build_api(make_context(), settings=_settings()) as api:
+        created = await _upload(api, project, data)
+        assert created.status_code == 201, created.text
+        response = await api.get(_sheet_url(project.id, revision))
+    assert response.status_code == 200, response.text
+    (calc,) = response.json()["calcs"]
+    assert [item["key"] for item in calc["products"]] == ["tray"]
+    assert _close(calc["polylines"][0]["up"], [1000, 0, 0])
+    supports = [item for item in calc["elements"] if item["type"] == "support"]
+    assert supports and all((i["w_mm"], i["length_mm"]) == (400, None) for i in supports)
+    assert any(item["id"].startswith("S-90") for item in supports)
+
+
+def test_sheet_products_rename_conflicting_keys_and_their_references() -> None:
+    def file(title: str) -> CalcViewFile:
+        product = {"form": "other", "title": title, "basis": "norm", "source": "СП"}
+        base = _view_file()
+        line = {
+            **base["polylines"][0],
+            "pts": [_view_point(100, 100), _view_point(200, 100)],
+            "floors": None,
+            "product": "tray",
+            "cover": "tray",
+            "clip": "tray",
+            "contents": [{"product": "tray", "count": 1}],
+            "joints": [{"at": 0, "product": "tray"}],
+        }
+        element = {**base["elements"][0], "pos": _view_point(150, 120), "product": "tray"}
+        return CalcViewFile.model_validate(
+            {
+                **base,
+                "products": [{**product, "key": "tray"}],
+                "polylines": [line],
+                "elements": [element],
+            }
+        )
+
+    views = [VIEW_KEY, f"{VIEW_KEY}0", f"{VIEW_KEY}1"]
+    places = [CalcSourcePlace.model_validate(_place(view_key=key)) for key in views]
+    # Третий вид повторяет второй: изделие то же, что уже переименованное.
+    files = {views[0]: file("первый"), views[1]: file("второй"), views[2]: file("второй")}
+    products, renames = tender_sources._sheet_products(places, files)
+    assert [(p.key, p.title) for p in products] == [("tray", "первый"), ("tray.2", "второй")]
+    lines, elements = tender_sources._sheet_geometry(places, files, SCALE, renames)
+    refs = [
+        {line.product, line.cover, line.clip, line.contents[0].product, line.joints[0].product}
+        for line in lines
+    ]
+    assert refs == [{"tray"}, {"tray.2"}, {"tray.2"}]
+    assert [element.product for element in elements] == ["tray", "tray.2", "tray.2"]

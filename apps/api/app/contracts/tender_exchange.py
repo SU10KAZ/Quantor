@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -64,6 +64,16 @@ MAX_SOURCE_SHIFT_MM: Final = 1e9
 MAX_POLYLINES_PER_VIEW: Final = 100_000
 MAX_ELEMENTS_PER_VIEW: Final = 100_000
 MAX_POLYLINE_POINTS: Final = 20_000
+# Изделия кабельных трасс (ADR-0072).
+MAX_VIEW_PRODUCTS: Final = 500
+MAX_VIEW_CEILINGS: Final = 50
+# Мельче - десятки тысяч деталей на линию: отрисовка зависает.
+MIN_RUNG_PITCH_MM = 20
+MIN_CLIP_STEP_MM = 50
+MAX_PRODUCT_PROPS: Final = 24
+MAX_POLYLINE_CONTENTS: Final = 200
+MAX_POLYLINE_JOINTS: Final = 500
+MAX_CONTENT_COUNT: Final = 500
 MAX_BASE_VIEWS: Final = 400
 
 # Привязка к осям: больше — предупреждение, больше второго — отказ.
@@ -403,8 +413,34 @@ class CalcManifest(_Strict):
         return self
 
 
-PolylineKind = Literal["route", "jumper", "riser", "leadin", "cable", "tray", "duct"]
-ElementType = Literal["fitting", "valve", "sleeve", "terminal", "equipment"]
+PolylineKind = Literal["route", "jumper", "riser", "leadin", "cable", "tray", "duct", "pipe", "box"]
+ElementType = Literal["fitting", "valve", "sleeve", "terminal", "equipment", "support"]
+ProductForm = Literal[
+    "tray_ladder",
+    "tray_perforated",
+    "tray_sheet",
+    "tray_wire",
+    "busbar",
+    "pipe_corrugated",
+    "pipe_smooth",
+    "cable",
+    "strip",
+    "cover",
+    "partition",
+    "fire_box",
+    "bend",
+    "tee",
+    "reducer",
+    "hanger",
+    "bracket",
+    "console",
+    "clip",
+    "other",
+]
+# Откуда выбрано изделие: П, РД, норма, расчёт, допущение.
+CalcProductBasis = Literal["project", "working_docs", "norm", "calc", "assumption"]
+# Ключ изделия, уникальный внутри файла вида.
+ProductKey = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")]
 # `T-<РАЗДЕЛ>-<СИСТЕМА>`: префикс отличает расчёт от трасс движка (`M-`).
 LayerName = Annotated[
     str, StringConstraints(pattern=r"^T-[A-Z0-9_]+(-[A-Z0-9_]+)+$", max_length=64)
@@ -416,6 +452,65 @@ ItemFloors = Annotated[
     list[Annotated[str, StringConstraints(pattern=r"^-?\d{1,3}$")]],
     Field(min_length=1, max_length=200),
 ]
+
+
+class CalcProductProp(_Strict):
+    name: str = Field(max_length=80)
+    value: str = Field(max_length=200)
+
+
+class CalcProduct(_Strict):
+    """Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0072)."""
+
+    key: ProductKey
+    form: ProductForm
+    title: str = Field(min_length=1, max_length=200)
+    material: str | None = Field(default=None, max_length=120)
+    coating: str | None = Field(default=None, max_length=120)
+    thickness_mm: float | None = Field(default=None, ge=0)
+    w_mm: float | None = Field(default=None, ge=0)
+    h_mm: float | None = Field(default=None, ge=0)
+    od_mm: float | None = Field(default=None, ge=0)
+    id_mm: float | None = Field(default=None, ge=0)
+    pitch_mm: float | None = Field(default=None, ge=MIN_RUNG_PITCH_MM)
+    article: str | None = Field(default=None, max_length=64)
+    maker: str | None = Field(default=None, max_length=80)
+    props: Annotated[list[CalcProductProp], Field(max_length=MAX_PRODUCT_PROPS)] = Field(
+        default_factory=list
+    )
+    basis: CalcProductBasis
+    source: str = Field(min_length=1, max_length=300)
+
+
+class CalcContent(_Strict):
+    """Что лежит внутри лотка, трубы или короба."""
+
+    product: ProductKey
+    count: int = Field(ge=1, le=MAX_CONTENT_COUNT)
+    mark: str | None = Field(default=None, max_length=128)
+
+
+class CalcJoint(_Strict):
+    """Фасонная деталь в вершине полилинии."""
+
+    at: int = Field(ge=0, description="Номер вершины `pts`")
+    product: ProductKey
+
+
+class CalcCeiling(_Strict):
+    """Сколько сети расчёта отнимают у потолка в зоне."""
+
+    zone: str = Field(min_length=1, max_length=80)
+    slab_mm: int
+    low_mm: int
+    object_id: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def _below_slab(self) -> Self:
+        if self.low_mm > self.slab_mm:
+            raise ValueError("low_mm выше низа плиты slab_mm")
+        return self
 
 
 class CalcPolyline(_Strict):
@@ -434,6 +529,21 @@ class CalcPolyline(_Strict):
     apt: str | None = Field(default=None, max_length=32)
     note: str | None = Field(default=None, max_length=500)
     floors: ItemFloors | None = None
+    product: ProductKey | None = None
+    cover: ProductKey | None = None
+    contents: Annotated[list[CalcContent], Field(max_length=MAX_POLYLINE_CONTENTS)] = Field(
+        default_factory=list
+    )
+    fill_pct: float | None = Field(default=None, ge=0)
+    fill_limit_pct: float | None = Field(default=None, ge=0)
+    joints: Annotated[list[CalcJoint], Field(max_length=MAX_POLYLINE_JOINTS)] = Field(
+        default_factory=list
+    )
+    clip: ProductKey | None = None
+    clip_step_mm: float | None = Field(default=None, ge=MIN_CLIP_STEP_MM)
+    # Куда открыт лоток: единичный вектор × 1000; нет у горизонтального - вверх.
+    up: Point3 | None = None
+    laid_in: str | None = Field(default=None, max_length=200)
 
 
 class CalcElement(_Strict):
@@ -452,6 +562,7 @@ class CalcElement(_Strict):
     apt: str | None = Field(default=None, max_length=32)
     note: str | None = Field(default=None, max_length=500)
     floors: ItemFloors | None = None
+    product: ProductKey | None = None
 
 
 class CalcViewFile(_Strict):
@@ -463,6 +574,12 @@ class CalcViewFile(_Strict):
     floors: list[str] = Field(max_length=500)
     polylines: Annotated[list[CalcPolyline], Field(max_length=MAX_POLYLINES_PER_VIEW)]
     elements: Annotated[list[CalcElement], Field(max_length=MAX_ELEMENTS_PER_VIEW)]
+    products: Annotated[list[CalcProduct], Field(max_length=MAX_VIEW_PRODUCTS)] = Field(
+        default_factory=list
+    )
+    ceilings: Annotated[list[CalcCeiling], Field(max_length=MAX_VIEW_CEILINGS)] = Field(
+        default_factory=list
+    )
 
     @model_validator(mode="after")
     def _unique_ids(self) -> CalcViewFile:
@@ -471,6 +588,37 @@ class CalcViewFile(_Strict):
             if item_id in seen:
                 raise ValueError(f"id «{item_id}» повторяется: id уникален внутри файла")
             seen.add(item_id)
+        return self
+
+    @model_validator(mode="after")
+    def _known_products(self) -> CalcViewFile:
+        keys: set[str] = set()
+        for product in self.products:
+            if product.key in keys:
+                raise ValueError(
+                    f"key «{product.key}» повторяется: ключ изделия уникален внутри файла"
+                )
+            keys.add(product.key)
+
+        def check(item_id: str, field: str, key: str | None) -> None:
+            if key is not None and key not in keys:
+                raise ValueError(f"id «{item_id}»: {field} - изделия «{key}» нет в products")
+
+        for line in self.polylines:
+            check(line.id, "product", line.product)
+            check(line.id, "cover", line.cover)
+            check(line.id, "clip", line.clip)
+            for content in line.contents:
+                check(line.id, "contents.product", content.product)
+            for joint in line.joints:
+                check(line.id, "joints.product", joint.product)
+                if joint.at >= len(line.pts):
+                    raise ValueError(
+                        f"id «{line.id}»: joints.at - вершины {joint.at} нет, "
+                        f"точек {len(line.pts)} (изделие «{joint.product}»)"
+                    )
+        for element in self.elements:
+            check(element.id, "product", element.product)
         return self
 
 
@@ -855,6 +1003,8 @@ class TenderCalcViewRead(BaseModel):
     floors: list[str]
     polylines: list[CalcPolyline]
     elements: list[CalcElement]
+    products: list[CalcProduct] = []
+    ceilings: list[CalcCeiling] = []
     base_stale: bool
 
 
@@ -871,6 +1021,8 @@ class TenderViewLayerRead(BaseModel):
     floors: list[str]
     polylines: list[CalcPolyline]
     elements: list[CalcElement]
+    products: list[CalcProduct] = []
+    ceilings: list[CalcCeiling] = []
     base_stale: bool
 
 
@@ -929,6 +1081,8 @@ class TenderSourceCalcRead(BaseModel):
     # Геометрия планов листа в кадре листа (см. `TenderSourceSheetDetailRead.mm_per_pt`).
     polylines: list[CalcPolyline]
     elements: list[CalcElement]
+    # Изделия видов этих планов; при разном содержимом одного ключа - первое.
+    products: list[CalcProduct] = []
 
 
 class TenderSourceSheetDetailRead(BaseModel):

@@ -9,6 +9,8 @@ export const ROUTE_KIND_LABELS: Readonly<Record<string, string>> = {
   route: 'Трасса',
   jumper: 'Перемычка',
   leadin: 'Подводка',
+  pipe: 'Труба',
+  box: 'Короб',
 };
 
 /** Источник Ø или сечения (`dn_source`); `null` - не определён (файлы до v15). */
@@ -64,6 +66,12 @@ export const TERMINAL_LABELS: Readonly<Record<string, string>> = {
   ac_inlet: 'Ввод фреона',
 };
 
+export const SUPPORT_LABELS: Readonly<Record<string, string>> = {
+  hanger: 'Подвес',
+  bracket: 'Настенное крепление',
+  console: 'Консоль',
+};
+
 const ELEMENT_LABELS: Readonly<
   Record<string, { readonly labels: Readonly<Record<string, string>>; readonly fallback: string }>
 > = {
@@ -71,6 +79,7 @@ const ELEMENT_LABELS: Readonly<
   valve: { labels: VALVE_LABELS, fallback: 'Арматура' },
   sleeve: { labels: SLEEVE_LABELS, fallback: 'Гильза' },
   terminal: { labels: TERMINAL_LABELS, fallback: 'Прибор' },
+  support: { labels: SUPPORT_LABELS, fallback: 'Крепление' },
 };
 
 /** Название элемента по-русски: «Тройник», «Кран шаровой», «Гильза в стене», «Унитаз». */
