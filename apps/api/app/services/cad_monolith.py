@@ -9,7 +9,7 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy import delete, select
+from sqlalchemy import String, cast, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -48,7 +48,7 @@ from app.contracts.cad_monolith import (
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, not_found
-from app.models import DocumentRevision, Job, Project
+from app.models import Document, DocumentRevision, Job, Project
 from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad as cad_service
 from app.services import cad_pins
@@ -241,18 +241,24 @@ def normalized_pages(page_indexes: list[int] | None) -> list[int] | None:
     return sorted(page_indexes)
 
 
-async def published_masks(session: AsyncSession, latest: Job | None) -> Job | None:
+def _publication_id(latest: Job) -> uuid.UUID | None:
     """Во время повторного прохода и после ошибки открывается прежняя публикация."""
-    if latest is None or latest.payload.get("stage_mode") not in MASK_MODES:
+    if latest.payload.get("stage_mode") not in MASK_MODES:
+        return None
+    if latest.status == JobStatus.SUCCEEDED:
+        return latest.id
+    previous = latest.payload.get("previous_job_id")
+    return uuid.UUID(previous) if previous else None
+
+
+async def published_masks(session: AsyncSession, latest: Job | None) -> Job | None:
+    if latest is None or (publication_id := _publication_id(latest)) is None:
         return None
     if latest.status == JobStatus.SUCCEEDED:
         return latest
-    previous = latest.payload.get("previous_job_id")
-    if not previous:
-        return None
     result = await session.scalars(
         select(Job).where(
-            Job.id == uuid.UUID(previous),
+            Job.id == publication_id,
             Job.job_type == JobType.CAD_MONOLITH,
             Job.status == JobStatus.SUCCEEDED,
             Job.workspace_id == latest.workspace_id,
@@ -1518,6 +1524,87 @@ async def _confirmed_convert_scale_pages(
     return confirmed_pages
 
 
+async def _sheet_rows(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    revision_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, list[CadMonolithSheet]]:
+    stmt = (
+        select(CadMonolithSheet)
+        .where(
+            CadMonolithSheet.workspace_id == workspace_id,
+            CadMonolithSheet.project_id == project_id,
+            CadMonolithSheet.revision_id.in_(revision_ids),
+        )
+        .order_by(CadMonolithSheet.revision_id, CadMonolithSheet.page_index)
+    )
+    rows: dict[uuid.UUID, list[CadMonolithSheet]] = {rid: [] for rid in revision_ids}
+    for row in await session.scalars(stmt):
+        rows[row.revision_id].append(row)
+    return rows
+
+
+async def project_mask_sheets(
+    session: AsyncSession, project: Project
+) -> AsyncIterator[tuple[Job, DocumentRevision, CadMonolithRevisionRead]]:
+    """Последний успешный снимок каждой актуальной ревизии, от новых к старым."""
+    # Новая ревизия скрывает старую даже до первого разбора масок.
+    current_ids = (
+        select(DocumentRevision.id)
+        .join(Document, Document.id == DocumentRevision.document_id)
+        .where(Document.project_id == project.id)
+        .distinct(DocumentRevision.document_id)
+        .order_by(
+            DocumentRevision.document_id,
+            DocumentRevision.created_at.desc(),
+            DocumentRevision.id.desc(),
+        )
+    )
+    revision_key = Job.payload["revision_id"].astext
+    jobs = (
+        select(Job)
+        .where(
+            Job.workspace_id == project.workspace_id,
+            Job.project_id == project.id,
+            Job.job_type == JobType.CAD_MONOLITH,
+        )
+        .distinct(revision_key)
+        .order_by(revision_key, Job.created_at.desc(), Job.id.desc())
+        .execution_options(populate_existing=True)
+    )
+    snapshot_ids = jobs.with_only_columns(Job.id).where(
+        Job.status == JobStatus.SUCCEEDED,
+        Job.payload["stage_mode"].astext.in_(MASK_MODES),
+    )
+    result = await session.execute(
+        select(Job, DocumentRevision)
+        .join_from(Job, DocumentRevision, revision_key == cast(DocumentRevision.id, String))
+        .where(Job.id.in_(snapshot_ids), DocumentRevision.id.in_(current_ids))
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .execution_options(populate_existing=True)
+    )
+    snapshots = result.tuples().all()
+    if not snapshots:
+        return
+    rows = await _sheet_rows(
+        session,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        revision_ids=[revision.id for _, revision in snapshots],
+    )
+    # Проверяем и последнее задание любого режима, в том числе незавершённый пересчёт.
+    latest_jobs = await session.scalars(jobs.where(revision_key.in_([str(rid) for rid in rows])))
+    latest_by_revision = {job.payload["revision_id"]: job for job in latest_jobs}
+    for snapshot, revision in snapshots:
+        latest = latest_by_revision.get(str(revision.id))
+        if latest is None or _publication_id(latest) != snapshot.id:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
+        report = _published_report(revision.id, rows[revision.id], latest, snapshot)
+        yield snapshot, revision, report
+
+
 async def list_revision_sheets(
     session: AsyncSession,
     *,
@@ -1526,16 +1613,9 @@ async def list_revision_sheets(
     revision_id: uuid.UUID,
 ) -> CadMonolithRevisionRead:
     """Вернуть сводку, список листов монолита, профиль тома и прогресс 4 этапов."""
-    stmt = (
-        select(CadMonolithSheet)
-        .where(
-            CadMonolithSheet.workspace_id == workspace_id,
-            CadMonolithSheet.project_id == project_id,
-            CadMonolithSheet.revision_id == revision_id,
-        )
-        .order_by(CadMonolithSheet.page_index.asc())
+    rows = await _sheet_rows(
+        session, workspace_id=workspace_id, project_id=project_id, revision_ids=[revision_id]
     )
-    rows = list((await session.scalars(stmt)).all())
 
     jobs_stmt = (
         select(Job)
@@ -1551,27 +1631,45 @@ async def list_revision_sheets(
     monolith_jobs = list((await session.scalars(jobs_stmt)).all())
     latest = monolith_jobs[0] if monolith_jobs else None
     published = await published_masks(session, latest)
+    if published is not None and latest is not None:
+        return _published_report(revision_id, rows[revision_id], latest, published)
+
+    region_contexts = await load_revision_region_contexts(session, revision_id=revision_id)
+    plan_region_pages = {p for p, ctx in region_contexts.items() if ctx.plan_regions_norm}
+    convert_scaled_pages = await _confirmed_convert_scale_pages(
+        session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+    )
+    return _revision_report(
+        revision_id, rows[revision_id], monolith_jobs, None, plan_region_pages, convert_scaled_pages
+    )
+
+
+def _published_report(
+    revision_id: uuid.UUID, rows: list[CadMonolithSheet], latest: Job, published: Job
+) -> CadMonolithRevisionRead:
     # Во время пересчёта и после его ошибки листы описывает действующая публикация.
+    plan_region_pages = (
+        {r.page_index for r in rows}
+        if published.payload.get("stage_mode") == "mask_snapshot"
+        else _int_pages(cad_service.current_result(published).get("region_axis_pages"))
+    )
+    jobs = [published] if latest.id == published.id else [latest, published]
+    return _revision_report(revision_id, rows, jobs, published, plan_region_pages, set())
+
+
+def _revision_report(
+    revision_id: uuid.UUID,
+    rows: list[CadMonolithSheet],
+    monolith_jobs: list[Job],
+    published: Job | None,
+    plan_region_pages: set[int],
+    convert_scaled_pages: set[int],
+) -> CadMonolithRevisionRead:
+    latest = monolith_jobs[0] if monolith_jobs else None
     shown_job = published or latest
     shown_mode = shown_job.payload.get("stage_mode") if shown_job is not None else None
     snapshot = shown_mode == "mask_snapshot"
     auto = shown_mode == "auto_masks"
-    if published is not None:
-        plan_region_pages = (
-            {r.page_index for r in rows}
-            if snapshot
-            else _int_pages(cad_service.current_result(published).get("region_axis_pages"))
-        )
-        convert_scaled_pages: set[int] = set()
-        monolith_jobs = [published]
-        if latest and latest.id != published.id:
-            monolith_jobs.insert(0, latest)
-    else:
-        region_contexts = await load_revision_region_contexts(session, revision_id=revision_id)
-        plan_region_pages = {p for p, ctx in region_contexts.items() if ctx.plan_regions_norm}
-        convert_scaled_pages = await _confirmed_convert_scale_pages(
-            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
-        )
 
     running_modes: set[str] = set()
     axes_pages_set: set[int] = set()

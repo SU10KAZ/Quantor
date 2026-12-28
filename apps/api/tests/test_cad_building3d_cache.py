@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import uuid
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_building3d import CadBuilding3dRead
 from app.contracts.cad_constructions import CadSheetLevelsRead, WallsDocument
 from app.contracts.cad_floor3d import WallsFloorExtras
+from app.domain import JobStatus
+from app.models import Job
 from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_grid,
@@ -208,3 +211,97 @@ async def test_object_bigger_than_cache_keeps_part_of_its_floors(
 async def _no_model(*_args: object, **_kwargs: object) -> None:
     """Утверждённой модели здания нет: сборка как без IFC."""
     return None
+
+
+async def _load(
+    storage: CountingStorage, sheet: b3d.SheetRef, walls: bool = True
+) -> b3d._SheetFloor:
+    return await b3d._load_sheet_floor(
+        storage, sheet, None, walls, asyncio.Semaphore(1), b3d.floor_cache.begin()
+    )
+
+
+async def test_concurrent_requests_share_only_matching_sheet_inputs() -> None:
+    storage = CountingStorage()
+    await storage.put_bytes(WALLS_KEY, _walls_bytes(), content_type="application/json")
+    changed = _sheet(overrides=NO_LEVELS.model_copy(update={"slab_thickness_mm": 260}))
+    previous = dataclasses.replace(_sheet(), previous_run_note="Прежний результат")
+    first, same, other, light = await asyncio.gather(
+        _load(storage, _sheet()),
+        _load(storage, previous),
+        _load(storage, changed),
+        _load(storage, _sheet(), False),
+    )
+    assert storage.reads == [WALLS_KEY] * 3
+    assert first.floor is not None and same.floor is first.floor
+    assert same.warnings[-1].code == "floor_previous_run"
+    assert all(w.code != "floor_previous_run" for w in first.warnings)
+    assert other.floor is not None and other.floor.slab_thickness_mm == 260
+    assert light.floor is not None and not light.floor.walls
+    assert not b3d._pending_floors
+
+
+async def test_cancel_first_waiter_keeps_shared_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    storage = CountingStorage()
+    await storage.put_bytes(WALLS_KEY, _walls_bytes(), content_type="application/json")
+    started, resume = asyncio.Event(), asyncio.Event()
+    read = b3d.read_walls
+
+    async def blocked(
+        store: CountingStorage, sheet: b3d.SheetRef, gate: asyncio.Semaphore
+    ) -> object:
+        started.set()
+        await resume.wait()
+        return await read(store, sheet, gate)
+
+    monkeypatch.setattr(b3d, "read_walls", blocked)
+    first = asyncio.create_task(_load(storage, _sheet()))
+    await asyncio.wait_for(started.wait(), timeout=3)
+    second = asyncio.create_task(_load(storage, _sheet()))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    resume.set()
+    assert (await second).floor is not None
+    assert storage.reads == [WALLS_KEY]
+    assert not b3d._pending_floors
+
+
+async def test_shared_floor_failure_allows_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    storage = CountingStorage()
+    await storage.put_bytes(WALLS_KEY, _walls_bytes(), content_type="application/json")
+    failed = AsyncMock(side_effect=RuntimeError("test"))
+    with monkeypatch.context() as patch:
+        patch.setattr(b3d, "read_walls", failed)
+        results = await asyncio.gather(
+            _load(storage, _sheet()), _load(storage, _sheet()), return_exceptions=True
+        )
+    assert all(isinstance(item, RuntimeError) for item in results)
+    failed.assert_awaited_once()
+    assert not b3d._pending_floors
+    assert (await _load(storage, _sheet())).floor is not None
+
+
+def test_view_index_uses_only_current_dxf_and_preserves_order() -> None:
+    result = {
+        "attempt": 2,
+        "pages": [
+            {"index": 1, "views": [{"view": 2}, {"view": 1}, {"view": 3}, {"view": True}]},
+            {"index": 0, "views": [{"view": 1}, {"view": 100}]},
+            {"index": 999, "views": [{"view": 1}]},
+        ],
+        "artifacts": [
+            {"name": f"views/{key}/plan_candidates.dxf"}
+            for key in ["p001_v01", "p002_v01", "p002_v02", "p002_v02"]
+        ],
+    }
+    job = Job(
+        id=uuid.uuid4(), status=JobStatus.SUCCEEDED, attempt=2, payload={"cad_result": result}
+    )
+    index: b3d._ViewIndex = {}
+    views = b3d._views_by_page(job, index)
+    assert list(views.items()) == [(1, [2, 1]), (0, [1])]
+    assert b3d._views_by_page(job, index) is views
+    job.attempt = 3
+    assert b3d._views_by_page(job, {}) == {}

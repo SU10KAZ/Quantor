@@ -3189,22 +3189,36 @@ def _revision_of(job: Job) -> uuid.UUID | None:
         return None
 
 
-def _view_numbers(job: Job, page_index: int) -> list[int]:
-    """Виды страницы текущего итога, у которых есть DXF."""
-    views: list[int] = []
-    for page in cad_service.current_result(job).get("pages", []):
-        if not isinstance(page, dict) or page.get("index") != page_index:
+type _ViewIndex = dict[uuid.UUID, dict[int, list[int]]]
+
+
+def _views_by_page(job: Job, index: _ViewIndex) -> dict[int, list[int]]:
+    """Один обход текущей попытки на задание, включая прежние прогоны той же ревизии."""
+    if job.id in index:
+        return index[job.id]
+    result = cad_service.current_result(job)
+    artifacts = result.get("artifacts")
+    names = {
+        file["name"]
+        for file in (artifacts if isinstance(artifacts, list) else [])
+        if isinstance(file, dict) and isinstance(file.get("name"), str)
+    }
+    by_page: dict[int, list[int]] = {}
+    for page in result.get("pages", []):
+        if not isinstance(page, dict) or type(number := page.get("index")) is not int:
             continue
         for row in page.get("views", []):
             view = row.get("view") if isinstance(row, dict) else None
-            if type(view) is int and cad_walls.view_has_dxf(job, page_index, view) is not None:
-                views.append(view)
-    return views
-
-
-def _pages_of(job: Job) -> list[int]:
-    pages = cad_service.current_result(job).get("pages", [])
-    return [p["index"] for p in pages if isinstance(p, dict) and type(p.get("index")) is int]
+            if type(view) is not int:
+                continue
+            try:
+                folder = cad_service.view_folder(number, view)
+            except ValueError:
+                continue
+            if f"{folder}/plan_candidates.dxf" in names:
+                by_page.setdefault(number, []).append(view)
+    index[job.id] = by_page
+    return by_page
 
 
 def _walls_key(job: Job | None, revision_id: uuid.UUID, page_index: int, view: int) -> str | None:
@@ -3329,13 +3343,11 @@ async def collect_sheets(
         older_by_revision.setdefault(rid, []).append(job)
     taken: set[tuple[uuid.UUID, int]] = set()
     sheets: list[SheetRef] = []
+    view_index: _ViewIndex = {}
     for job, revision_id in ordered:
         revision, document = revisions[revision_id]
-        for page_index in _pages_of(job):
+        for page_index, views in _views_by_page(job, view_index).items():
             if (document.id, page_index) in taken:
-                continue
-            views = _view_numbers(job, page_index)
-            if not views:
                 continue
             taken.add((document.id, page_index))
             passport = passports.get((revision_id, page_index))
@@ -3356,6 +3368,7 @@ async def collect_sheets(
                     view,
                     walls_by_view,
                     walls_latest,
+                    view_index,
                     label,
                 )
                 folder = cad_service.view_folder(page_index, view)
@@ -3425,6 +3438,7 @@ def _pick_run(
     view: int,
     walls_by_view: dict[tuple[str, int, int], Job],
     walls_latest: dict[tuple[str, int, int], Job],
+    view_index: _ViewIndex,
     label: str,
 ) -> tuple[Job, str | None, str | None]:
     """Прогон вида для сборки: самый новый с успешными конструкциями, иначе самый новый.
@@ -3440,7 +3454,7 @@ def _pick_run(
     for older in revision_jobs:
         if older.id == head.id or older.created_at >= head.created_at:
             continue
-        if view not in _view_numbers(older, page_index):
+        if view not in _views_by_page(older, view_index).get(page_index, []):
             continue
         key = _walls_key(
             walls_by_view.get((str(older.id), page_index, view)), revision_id, page_index, view
@@ -3562,6 +3576,17 @@ _SheetKey = tuple[object, ...]
 # 300 тыс. точек - ~45 МБ на процесс (в бою 4 процесса uvicorn в общем лимите памяти).
 FLOOR_CACHE_MAX_ENTRIES: Final = 512
 FLOOR_CACHE_MAX_POINTS: Final = 300_000
+
+
+@dataclass(slots=True)
+class _PendingFloor:
+    task: asyncio.Task[_SheetFloor]
+    waiters: int = 0
+
+
+# Только в текущем цикле событий и у одного хранилища. Сам ключ содержит UUID задания,
+# ревизии и документа, артефакты попытки, высоты и режим выдачи. Сессии БД сюда не попадают.
+_pending_floors: dict[tuple[asyncio.AbstractEventLoop, int, _SheetKey], _PendingFloor] = {}
 
 
 class _FloorCache:
@@ -3798,6 +3823,41 @@ async def _load_sheet_floor_cached(
     cached = floor_cache.get(key, generation)
     if cached is not None:
         return cached
+    request_key = (asyncio.get_running_loop(), id(storage), key)
+    pending = _pending_floors.get(request_key)
+    if pending is None:
+        pending = _PendingFloor(
+            asyncio.create_task(
+                _read_sheet_floor(
+                    storage, sheet, project_slab, include_walls, gate, key, generation
+                )
+            )
+        )
+        _pending_floors[request_key] = pending
+    pending.waiters += 1
+    try:
+        # Закрытие одной вкладки не прерывает расчёт для остальных.
+        return await asyncio.shield(pending.task)
+    finally:
+        pending.waiters -= 1
+        if not pending.waiters:
+            del _pending_floors[request_key]
+            if not pending.task.done():
+                pending.task.cancel()
+            elif not pending.task.cancelled():
+                # Последний клиент мог уйти одновременно с ошибкой задачи.
+                pending.task.exception()
+
+
+async def _read_sheet_floor(
+    storage: ObjectStorage,
+    sheet: SheetRef,
+    project_slab: ProjectSlab | None,
+    include_walls: bool,
+    gate: asyncio.Semaphore,
+    key: _SheetKey,
+    generation: int,
+) -> _SheetFloor:
     try:
         raw, problem = await read_walls(storage, sheet, gate)
     except StorageUnavailableError:

@@ -11,18 +11,22 @@ from httpx import AsyncClient
 from openpyxl import load_workbook
 from pydantic import ValidationError
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.contracts.cad_monolith import MonolithPlanEvidence, MonolithScaleMeta
 from app.contracts.cad_slab_preview import CadBaseSlabRead, CadSlabEstimateRead
-from app.models import DocumentRevision, Sheet, Workspace
+from app.domain import JobStatus, JobType
+from app.models import CadMonolithSheet, DocumentRevision, Sheet, Workspace
 from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
 from app.services.cad_monolith_estimates import _isolated_slabs, _line_candidate, _plans, _suggested
 from app.services.cad_slab_export import workbook
 from app.services.cad_slab_preview import assemble
 from tests.conftest import FakeObjectStorage, make_context
+from tests.doc_questions_support import add_pdf, make_project
 from tests.test_cad_monolith_api import FLAG_OFF, FLAG_ON, _seed_revision
+from tests.test_cad_queue import add_job
+from tests.test_performance import count_queries
 
 
 def _data(**changes: object) -> bytes:
@@ -193,6 +197,87 @@ async def test_slab_building(
         assert (await client.get(url)).status_code == 404
         assert (await client.get(volumes)).status_code == 404
         assert (await client.post(f"{volumes}.xlsx", json=export)).status_code == 404
+
+
+async def test_building_masks_batches_revisions_during_refresh(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+    fake_storage: FakeObjectStorage,
+    build_api: Callable[..., AsyncClient],
+    workspace_id: uuid.UUID,
+) -> None:
+    async with build_api(make_context(), settings=FLAG_ON) as client:
+        project_id = uuid.UUID(await make_project(client))
+        url = f"/api/v1/projects/{project_id}/cad/building3d/masks"
+        expected: list[tuple[str, str]] = []
+        counts: list[int] = []
+        for n in range(1, 17):
+            revision = await add_pdf(db_session, fake_storage, str(project_id), f"КР-{n}.pdf")
+            for page in (3, 1):
+                db_session.add(
+                    CadMonolithSheet(
+                        workspace_id=workspace_id,
+                        project_id=project_id,
+                        revision_id=revision.id,
+                        page_index=page,
+                        sheet_kind="horizontal",
+                        extraction_mode="vector_fill",
+                    )
+                )
+            snapshot_id = uuid.UUID(int=n)
+            add_job(
+                db_session,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                job_type=JobType.CAD_MONOLITH,
+                status=JobStatus.SUCCEEDED,
+                id=snapshot_id,
+                minutes=(n - 1) // 2,  # При одном времени порядок задаёт UUID.
+                attempt=1,
+                payload={
+                    "revision_id": str(revision.id),
+                    "stage_mode": "mask_snapshot",
+                    "cad_result": {
+                        "attempt": 1,
+                        "input_sha256": revision.source_sha256,
+                        "mask_inputs_sha256": "b" * 64,
+                        "processed_pages": [1, 3],
+                        "axes_pages": [3],
+                    },
+                },
+            )
+            refresh = add_job(
+                db_session,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                job_type=JobType.CAD_MONOLITH,
+                status=JobStatus.QUEUED if n % 2 else JobStatus.FAILED,
+                minutes=40 - n,
+                payload={
+                    "revision_id": str(revision.id),
+                    "stage_mode": "auto_masks",
+                    "previous_job_id": str(snapshot_id),
+                },
+            )
+            expected.insert(0, (str(snapshot_id), str(revision.id)))
+            if n in (1, 16):
+                await db_session.commit()
+                await client.get(url)  # Прогрев кеша флагов перед каждым замером.
+                with count_queries(db_engine) as statements:
+                    response = await client.get(url)
+                counts.append(len(statements))
+                assert response.status_code == 200, response.text
+                sources = response.json()["sources"]
+                assert [(s["job_id"], s["revision_id"]) for s in sources] == expected
+                for source in sources:
+                    assert [s["page_index"] for s in source["sheets"]] == [1, 3]
+                    assert [s["has_axes"] for s in source["sheets"]] == [False, True]
+        assert 0 < counts[0] == counts[1] <= 12, counts
+
+        # Ссылка на снимок другого тома не разрешает показать последнюю удачную попытку.
+        refresh.payload = {**refresh.payload, "previous_job_id": expected[-1][0]}
+        await db_session.commit()
+        assert (await client.get(url)).status_code == 409
 
 
 def test_directed_estimate_uses_local_scale_holes_and_excludes_conflicts() -> None:
