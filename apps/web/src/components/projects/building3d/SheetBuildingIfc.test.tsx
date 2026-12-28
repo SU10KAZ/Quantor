@@ -72,6 +72,7 @@ const READY: CadMaskIfcRead = {
       notes: ['Сетки осей в файле нет.'],
       slabs_m3: 1,
       verticals_m3: 2,
+      beams_m3: 0,
       size: 10,
       sha256: 'x',
     },
@@ -204,6 +205,17 @@ describe('SheetBuildingIfc', () => {
     expect(api.readCadMaskIfc).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { revision_id: 'x' },
+    { masks_job_id: 'past' },
+    { frame: 'volume' as const },
+    { beams_m3: null },
+  ])('другая версия или система %o не выдаётся за текущую', async (consequence) => {
+    show(ready(consequence));
+    expect(await screen.findByRole('button', { name: 'Подготовить заново' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Скачать IFC' })).toBeNull();
+    expect(screen.queryByText(/Видов в файле/)).toBeNull();
+  });
   it('смена системы не показывает файл прежней', async () => {
     api.readCadMaskIfc.mockImplementation(({ query }: { query: { frame: SheetFrame } }) =>
       Promise.resolve({ data: query.frame === 'building' ? READY : null }),
@@ -243,7 +255,8 @@ describe('SheetBuildingIfc', () => {
     ['volume', null, true],
   ] as const)('файл в системе %s от выпуска %s: предупреждение %s', async (frame, id, warned) => {
     show(ready({ frame, grid_release_id: id }), [state('a', [frame])]);
-    await screen.findByRole('button', { name: 'Скачать IFC' });
+    await screen.findByRole('button', { name: 'Подготовить заново' });
+    expect(screen.queryAllByRole('button', { name: 'Скачать IFC' })).toHaveLength(warned ? 0 : 1);
     expect(screen.queryAllByText(/Сетка здания у файла и у модели на экране разная/)).toHaveLength(
       warned ? 1 : 0,
     );

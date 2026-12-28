@@ -131,7 +131,7 @@ export const useSheetScreen = (projectId: string) => {
   const pages = sheets.data?.items ?? [];
   const address = useSheetAddress({ projectId, pages, mode, guardDrafts });
   const { pageIndex, sheet, activePosition, openTabs, setQuery, goToPage } = address;
-  const { openSheet, activateTab, closeTab, openBuildingFloor } = address;
+  const { openSheet, activateTab, closeTab } = address;
 
   const geometry = usePageGeometry(backend, sheet ? sheet.page_index : null);
 
@@ -443,7 +443,6 @@ export const useSheetScreen = (projectId: string) => {
     measure,
     measuring,
     mode,
-    openBuildingFloor,
     openSheet,
     openTabs,
     openedDocument,

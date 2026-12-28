@@ -257,8 +257,8 @@ describe('первый запуск', () => {
     expect(links).toEqual(
       enabled
         ? [
-            ['Проверка IFC', '/projects/p1/ifc?check=1'],
-            ['Получить IFC', '/projects/p1/ifc'],
+            ['Проверка IFC', '/projects/p1/building3d?check=1'],
+            ['Получить IFC', '/projects/p1/building3d?download=ifc'],
           ]
         : [],
     );

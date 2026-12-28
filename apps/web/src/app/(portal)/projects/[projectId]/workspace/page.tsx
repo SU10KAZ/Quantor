@@ -75,7 +75,6 @@ const WorkspacePage = ({ params }: IPageProps) => {
     measure,
     measuring,
     mode,
-    openBuildingFloor,
     openSheet,
     openTabs,
     openedDocument,
@@ -411,7 +410,6 @@ const WorkspacePage = ({ params }: IPageProps) => {
               canCalibrate={canCalibrate && sheetId !== null}
               scanning={!editControls.editing && hasRunningStep(pipeline.steps)}
               marking={marking}
-              onSelectFloor={(floor) => void openBuildingFloor(floor)}
               onZoomChange={setZoomPercent}
               onError={setRenderError}
               look={look}

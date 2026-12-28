@@ -328,11 +328,11 @@ describe('«Обзор» проекта', () => {
     expect(steps.getByRole('button', { name: /Проверка листов/ })).toBeEnabled();
     expect(steps.getByRole('link', { name: 'Проверка IFC' })).toHaveAttribute(
       'href',
-      '/projects/p1/ifc?check=1',
+      '/projects/p1/building3d?check=1',
     );
     expect(steps.getByRole('link', { name: 'Получить IFC' })).toHaveAttribute(
       'href',
-      '/projects/p1/ifc',
+      '/projects/p1/building3d?download=ifc',
     );
   });
 

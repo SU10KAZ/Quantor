@@ -74,6 +74,14 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
   const file = data?.file ?? null;
   // И для своих осей: в них остаётся то, что не село на сетку, а null значит, что сетки не было.
   const gridChanged = file !== null && (file.report.grid_release_id ?? null) !== gridReleaseId;
+  const wrongSource =
+    file !== null && (file.report.revision_id !== source.revisionId || file.report.frame !== frame);
+  const current =
+    file !== null &&
+    !wrongSource &&
+    !gridChanged &&
+    file.report.masks_job_id === source.jobId &&
+    file.report.beams_m3 != null;
   const jobId = data?.job_id ?? null;
   const [before, setBefore] = useState<string | null>(null);
   // Ответ мог потеряться, а задание на сервере появиться: тогда ошибка постановки уже неверна.
@@ -99,10 +107,8 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
         >
           {active ? 'Готовим файл…' : file === null ? 'Подготовить IFC' : 'Подготовить заново'}
         </Button>
-        {file !== null && (
-          <IfcPreview model={{ projectId, jobId: file.job_id, preliminary: true }} />
-        )}
-        {file !== null && (
+        {current && <IfcPreview model={{ projectId, jobId: file.job_id, preliminary: true }} />}
+        {current && (
           <Button
             variant="primary"
             className="min-h-[44px]"
@@ -118,7 +124,7 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
       </div>
       <p role="status" className="sr-only">
         {active && 'Готовим файл'}
-        {!active && data?.status === 'succeeded' && 'Файл готов'}
+        {!active && current && data?.status === 'succeeded' && 'Файл готов'}
       </p>
       {failure !== null && (
         <p role="alert" className="text-danger [overflow-wrap:anywhere]">
@@ -130,6 +136,11 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
           <p className="[overflow-wrap:anywhere]">
             Файл от {formatWhen(file.created_at)}, том {file.report.filename}
           </p>
+          {wrongSource && (
+            <p className="text-warning">
+              Файл относится к другому тому или системе координат. Подготовьте IFC заново.
+            </p>
+          )}
           {file.report.masks_job_id !== source.jobId && (
             <p className="text-warning">
               Контуры обновились после выгрузки, подготовьте файл заново
@@ -146,7 +157,7 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
               заново
             </p>
           )}
-          <Report report={file.report} />
+          {current && <Report report={file.report} />}
         </>
       )}
     </>

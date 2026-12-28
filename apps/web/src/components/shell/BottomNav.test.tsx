@@ -62,13 +62,13 @@ describe('нижняя полоса', () => {
     expect(screen.queryByRole('navigation', { name: 'Разделы портала' })).toBeNull();
   });
 
-  it('страница IFC: подпись короткая, имя полное, пункт отмечен', () => {
+  it('старый адрес IFC отмечает «Здание»', () => {
     mocks.ifc = true;
     mocks.pathname = '/projects/p1/ifc';
     render(<BottomNav />);
-    const link = screen.getByRole('link', { name: 'Проверка IFC' });
-    expect(link).toHaveTextContent('IFC');
-    expect(link).toHaveAttribute('href', '/projects/p1/ifc?check=1');
+    const link = screen.getByRole('link', { name: 'Здание' });
+    expect(link).toHaveTextContent('Здание');
+    expect(link).toHaveAttribute('href', '/projects/p1/building3d');
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Обзор' })).not.toHaveAttribute('aria-current');
   });

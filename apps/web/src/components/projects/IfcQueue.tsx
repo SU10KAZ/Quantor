@@ -1,10 +1,10 @@
 'use client';
 
-import { reviewSheets } from '@/lib/cad/ifc-review-queue';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
+import { reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { reviewLabels } from '@/lib/cad/manual-mask-review';
 import type { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { sheetKey } from '@/lib/overview/floor-groups';
@@ -25,7 +25,10 @@ export function IfcQueue({
   const [limit, setLimit] = useState(Math.max(10, Number(params.get('limit')) || 0));
   const { open, pending, error } = useOpenSheet(projectId, true);
   const write = useHasPermission('document.upload');
-  const rows = reviewSheets(masks.data?.sources ?? []);
+  const selected = params.get('volume');
+  const rows = reviewSheets(
+    (masks.data?.sources ?? []).filter((s) => !selected || s.revision_id === selected),
+  );
   const approved = rows.filter((r) => r.state === 'approved').length;
   const needle = query.trim().toLowerCase();
   const found = rows.filter(
@@ -63,6 +66,7 @@ export function IfcQueue({
           {!write && <p>Только просмотр</p>}
         </div>
         <nav className="flex flex-wrap gap-4" aria-label="Связанные разделы">
+          {selected && <Link href={root + '/building3d?check=1'}>Все тома КР</Link>}
           <Link href={root + '/building3d?source=masks&list=1'}>Здание и тома</Link>
           <Link href={root + '/remarks?tab=ifc'}>Рамки КР</Link>
         </nav>

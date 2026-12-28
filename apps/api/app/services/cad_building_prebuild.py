@@ -8,8 +8,8 @@ from uuid import UUID
 
 from app.core.logging import get_logger
 from app.db.session import get_session_factory
-from app.services import cad_building3d_assembly, cad_monolith, cad_sheet_building, projects
 from app.services import cad_geometry_cache as cache
+from app.services import cad_monolith, cad_sheet_building, projects
 from app.storage import get_object_storage
 
 log = get_logger(__name__)
@@ -18,7 +18,7 @@ _task: asyncio.Task[None] | None = None
 
 def schedule(workspace_id: UUID, project_id: UUID, *, has_kr: bool) -> None:
     global _task
-    if cache.enabled() and (_task is None or _task.done()):
+    if has_kr and cache.enabled() and (_task is None or _task.done()):
         _task = asyncio.create_task(_run(workspace_id, project_id, has_kr))
 
 
@@ -49,6 +49,8 @@ async def _run(workspace_id: UUID, project_id: UUID, has_kr: bool) -> None:
 
 async def _prepare(workspace_id: UUID, project_id: UUID, has_kr: bool) -> None:
     # Не переносим соединение, ORM-объекты и контекст авторизации из запроса.
+    if not has_kr:
+        return
     storage = get_object_storage()
     async with get_session_factory()() as session:
         project = await projects.get_project(
@@ -56,16 +58,10 @@ async def _prepare(workspace_id: UUID, project_id: UUID, has_kr: bool) -> None:
         )
         if project is None:
             return
-        if has_kr:
-            revisions = [
-                revision.id
-                async for job, revision, _ in cad_monolith.project_mask_sheets(session, project)
-                if job.payload.get("stage_mode") == "auto_masks"
-            ]
-            for revision_id in revisions[:3]:
-                await cad_sheet_building.read(session, storage, project, revision_id)
-            if revisions:
-                return
-        await cad_building3d_assembly.prepared_json(
-            session, storage, workspace_id=workspace_id, project_id=project_id
-        )
+        revisions = [
+            revision.id
+            async for job, revision, _ in cad_monolith.project_mask_sheets(session, project)
+            if job.payload.get("stage_mode") == "auto_masks"
+        ]
+        for revision_id in revisions[:3]:
+            await cad_sheet_building.read(session, storage, project, revision_id)

@@ -53,8 +53,10 @@ def cad_mask_ifc_key(project_id: uuid.UUID, job_id: uuid.UUID, attempt: int) -> 
     return f"models/{project_id}/ifc-masks/{job_id}/attempt-{attempt}/model-preliminary.ifc"
 
 
-def building_snapshot_key(project_id: uuid.UUID) -> str:
-    """Ключ снимка модели здания: один на проект, новый заменяет прежний (ADR-0077)."""
+def building_snapshot_key(project_id: uuid.UUID, *, kr: bool = False) -> str:
+    """Вкладки до перехода на единое здание не могут перезаписать снимок КР."""
+    if kr:
+        return f"models/{project_id}/building-snapshot-kr-v1"
     return f"models/{project_id}/building-snapshot"
 
 

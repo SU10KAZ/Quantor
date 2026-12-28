@@ -59,7 +59,7 @@ async def test_warmup_has_one_slot_and_cooldown(monkeypatch: pytest.MonkeyPatch)
     assert prep.await_count == 2
 
 
-async def test_portal_warmup_reuses_response_and_rechecks_inputs(
+async def test_portal_skips_ar_warmup_and_direct_read_rechecks_inputs(
     db_session: AsyncSession,
     build_api: Callable[..., AsyncClient],
     fake_storage: FakeObjectStorage,
@@ -81,7 +81,8 @@ async def test_portal_warmup_reuses_response_and_rechecks_inputs(
 
         monkeypatch.setattr(warm, "get_session_factory", lambda: lambda: nullcontext(db_session))
         await warm._prepare(make_context().tenant, uuid.UUID(project), False)
-        assert spy.call_count == 1
+        await warm._prepare(make_context().tenant, uuid.UUID(project), True)
+        assert spy.call_count == 0
         b3d.floor_cache.clear()
         first = await api.get(url)
         assert first.status_code == 200 and first.json()["floors"]

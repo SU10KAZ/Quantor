@@ -1,6 +1,5 @@
 'use client';
 
-import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import type { FC, ReactNode } from 'react';
 
 import { CadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
@@ -66,7 +65,6 @@ interface ISheetCanvasProps {
   readonly scanning: boolean;
   /** Идёт отметка участка: на узком экране подсказка и отмена стоят на плане. */
   readonly marking: boolean;
-  readonly onSelectFloor: (floor: CadBuilding3dFloorRead) => void;
   readonly onZoomChange: (percent: number) => void;
   readonly onError: (code: string) => void;
   readonly look: IDrawingLook;
@@ -104,7 +102,6 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
   canCalibrate,
   scanning,
   marking,
-  onSelectFloor,
   onZoomChange,
   onError,
   look,
@@ -140,8 +137,6 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
             projectId={projectId}
             params={cad.floor3d?.params ?? null}
             link={cad.floor3d?.link ?? null}
-            compact={cad.beside}
-            onSelectFloor={onSelectFloor}
             onExit={() => cad.floor3dPending?.onExit()}
           />
         ) : null

@@ -48,10 +48,12 @@ export const isIfcEnabled = (features: Features): boolean =>
   features[CAD_FEATURE] === true && features['cad.ifc_export'] === true;
 
 /** Выгрузка: «Получить IFC». */
-export const ifcExportHref = (projectId: string): string => `/projects/${projectId}/ifc`;
+export const ifcExportHref = (projectId: string): string =>
+  `/projects/${projectId}/building3d?download=ifc`;
 
 /** «Проверка IFC»: один адрес для списка, обзора и разделов проекта. */
-export const ifcCheckHref = (projectId: string): string => `${ifcExportHref(projectId)}?check=1`;
+export const ifcCheckHref = (projectId: string): string =>
+  `/projects/${projectId}/building3d?check=1`;
 
 export const projectSections = (
   projectId: string,
@@ -64,7 +66,6 @@ export const projectSections = (
     ['summary', base],
     ['sheets', sheetsHref],
     ['building', cad ? `${base}/building3d` : null],
-    ['ifc', isIfcEnabled(features) ? ifcCheckHref(projectId) : null],
     ['volumes', cad ? `${base}/vor` : null],
     ['remarks', cad ? `${base}/remarks` : null],
   ];
@@ -76,7 +77,6 @@ export const projectSections = (
             key,
             label: PROJECT_SECTION_LABELS[key],
             href,
-            ...(key === 'ifc' ? { shortLabel: 'IFC' } : {}),
           },
         ],
   );
@@ -133,7 +133,7 @@ const SECTION_BY_SEGMENT: Readonly<Record<string, ProjectSectionKey>> = {
   '': 'summary',
   workspace: 'sheets',
   building3d: 'building',
-  ifc: 'ifc',
+  ifc: 'building',
   vor: 'volumes',
   remarks: 'remarks',
 };

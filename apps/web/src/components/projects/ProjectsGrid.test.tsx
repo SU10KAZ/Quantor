@@ -185,11 +185,11 @@ describe('список проектов', () => {
     await mount([project()]);
     expect(screen.getByRole('link', { name: /^Проверка IFC · ЖК/ })).toHaveAttribute(
       'href',
-      '/projects/p1/ifc?check=1',
+      '/projects/p1/building3d?check=1',
     );
     expect(screen.getByRole('link', { name: /^Получить IFC · ЖК/ })).toHaveAttribute(
       'href',
-      '/projects/p1/ifc',
+      '/projects/p1/building3d?download=ifc',
     );
   });
 

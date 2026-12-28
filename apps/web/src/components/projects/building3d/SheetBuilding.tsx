@@ -23,7 +23,6 @@ import { useSheetBuilding } from '@/lib/cad/sheet-building-queries';
 import { floorState, sheetRefOfPage } from '@/lib/cad/sheet-places';
 import { useTheme } from '@/lib/theme';
 
-import { BuildingIfcExport } from './BuildingIfcExport';
 import { useBuildingChrome } from './shell/building-chrome';
 import { BuildingShell } from './shell/BuildingShell';
 import { Check } from './shell/Check';
@@ -34,6 +33,7 @@ import { QuantityList } from './shell/QuantityList';
 import { WholeCard } from './shell/WholeCard';
 import { SheetBuildingFilters, type FloorChoice } from './SheetBuildingFilters';
 import { SheetBuildingGaps } from './SheetBuildingGaps';
+import { useBuildingFrame } from './useBuildingFrame';
 import { NO_IFC_CHOICE, SheetBuildingIfc } from './SheetBuildingIfc';
 import { SheetBuildingStorey, storeyName } from './SheetBuildingStorey';
 import { SheetBuildingVolumes } from './SheetBuildingVolumes';
@@ -42,8 +42,9 @@ import { useSnapshotUpload } from './useSnapshotUpload';
 export interface ISheetBuildingProps {
   readonly projectId: string;
   readonly sources: readonly ISheetSource[];
-  /** Том, открытый отдельно в своих осях (живёт в адресе страницы); `null` - общая сцена. */
+  /** Том, открытый отдельно (живёт в адресе страницы); `null` - общая сцена. */
   readonly solo: string | null;
+  readonly soloFrame?: 'building' | 'volume';
   readonly onSolo: (revisionId: string | null) => void;
   /** Открыть лист тома: номер страницы PDF с 1. */
   readonly onOpen: (page: number, revisionId: string) => void;
@@ -59,6 +60,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   projectId,
   sources,
   solo: requested,
+  soloFrame = 'volume',
   onSolo,
   onOpen,
 }) => {
@@ -70,6 +72,11 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
       ? only.revisionId
       : null;
   const solo = sources.some((item) => item.revisionId === requested) ? requested : local;
+  const selectedVolume = volumes.find((v) => v.source.revisionId === solo)?.volume;
+  const frame = useBuildingFrame(
+    requested ? selectedVolume : null,
+    solo === null ? 'building' : soloFrame,
+  );
   const { places, masksUnverified } = useBuildingChrome();
   const ifcEnabled = useModelIfcEnabled();
   // Живёт здесь: закрытие панели размонтирует выгрузку, а выбор должен дождаться возвращения.
@@ -99,8 +106,8 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           solo === null ? volume.gridReleaseId === release : volume.revisionId === solo,
         )
         .flatMap((volume) => volume.storeys)
-        .filter((storey) => storey.frame === (solo === null ? 'building' : 'volume')),
-    [volumes, solo, release],
+        .filter((storey) => storey.frame === frame),
+    [volumes, solo, release, frame],
   );
   const names = useMemo(
     () => new Map(sources.map((source) => [source.revisionId, source.name])),
@@ -210,7 +217,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   const whole =
     visible &&
     !spread &&
-    solo === null &&
+    (solo === null || (local !== null && requested === null)) &&
     off.size === 0 &&
     kinds.size === ALL_KINDS.size &&
     floor === undefined &&
@@ -263,7 +270,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     );
   else if (loading) message = 'Собираем модель по листам…';
   else if (loaded === 0) message = 'Модель не построена. Причины — в панели «Конструкции».';
-  else if (solo !== null) message = 'Видов в своих осях у этого тома нет.';
+  else if (solo !== null) message = 'В выбранной системе координат нет построенных видов.';
   else
     message =
       'Ни один вид не стоит на общей сетке здания. Откройте том отдельно в панели «Конструкции».';
@@ -317,7 +324,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
         <>
           {solo !== null && (
             <StatusBadge dot={false} wrap>
-              Только {names.get(solo)}, в своих осях
+              Только {names.get(solo)}, {frame === 'building' ? 'на сетке здания' : 'в своих осях'}
             </StatusBadge>
           )}
           {loading && (
@@ -401,10 +408,9 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
               projectId={projectId}
               volumes={volumes}
               solo={solo}
-              choice={ifcChoice}
+              choice={ifcChoice.volume === null && solo ? { volume: solo, frame } : ifcChoice}
               onChoice={setIfcChoice}
             />
-            <BuildingIfcExport projectId={projectId} />
           </div>
         )
       }

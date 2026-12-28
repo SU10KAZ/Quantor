@@ -1,6 +1,6 @@
 import * as client from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Suspense, type ComponentType } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ import type * as queries from '@/lib/queries';
 
 import Building3dPage from './page';
 
-const url = vi.hoisted(() => ({ query: '', replace: vi.fn() }));
+const url = vi.hoisted(() => ({ query: '', replace: vi.fn(), ifc: false }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: url.replace }),
@@ -60,12 +60,17 @@ vi.mock('@/components/projects/building3d/MonolithVolumes', () => ({
 vi.mock('@/components/projects/building3d/MonolithSourceReport', () => ({
   MonolithSourceReport: () => <p>Отчёт АР и КР</p>,
 }));
+vi.mock('@/components/projects/ProjectIfc', () => ({
+  ProjectIfc: ({ checking }: { checking: boolean }) => (
+    <p>{checking ? 'Очередь КР' : 'Выгрузка КР'}</p>
+  ),
+}));
 vi.mock('@/components/projects/ProjectSections', () => ({ ProjectSections: () => null }));
 vi.mock('@/components/shell/TopBar', () => ({ TopBar: () => null }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof queries>()),
   useMeta: () => ({ isSuccess: true }),
-  useFeatures: () => ({ 'cad.export': true }),
+  useFeatures: () => ({ 'cad.export': true, 'cad.ifc_export': url.ifc }),
   useProject: () => ({ data: { name: 'ЖК Пример' } }),
 }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
@@ -102,6 +107,7 @@ const open = async (query: string, masks: Partial<client.CadBuildingMasksRead>) 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  url.ifc = false;
   vi.mocked(client.readCadFloorStates).mockResolvedValue({ data: testFloors([]) } as never);
 });
 
@@ -134,17 +140,11 @@ const openMenu = async () => {
   return within(screen.getByRole('menu'));
 };
 
-it('прежние вкладки лежат в «Ещё»: модели, таблицы монолита, листы КР', async () => {
+it('в «Ещё» остались таблицы, сверка и листы без второй модели', async () => {
   await open('source=masks&list=1', { preview: { floors: [], revision_id: 'а' } as never });
   const menu = await openMenu();
-  expect(menu.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
-    'Модель по листам КР',
-    'Модель по листам АР',
-  ]);
-  fireEvent.click(menu.getByRole('menuitemradio', { name: 'Модель по листам АР' }));
-  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=sheets', {
-    scroll: false,
-  });
+  expect(menu.queryByRole('menuitemradio')).toBeNull();
+  expect(menu.queryByText('Модель по листам АР')).toBeNull();
   fireEvent.click(menu.getByRole('menuitem', { name: 'Таблицы монолита' }));
   expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=monolith', {
     scroll: false,
@@ -173,7 +173,7 @@ it('состояния листов не прочитались - сообщен
   await open('source=sheets', {});
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('Не удалось прочитать, какие листы приняты');
-  expect(screen.getByText('Конструкции по листам АР')).toBeVisible();
+  expect(await screen.findByText(/Черновик по листам/)).toBeVisible();
   fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(client.readCadFloorStates).toHaveBeenCalledTimes(2);
@@ -189,14 +189,44 @@ it.each(['monolith', 'compare'])('раздел %s об ошибке состоя
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('модель АР: сама - основной снимок, из меню - запасной, с выбором - никакого', async () => {
-  await open('', { sources: [], assemblies: [] });
-  expect(await screen.findByText('Снимок: p1')).toBeVisible();
-  cleanup();
-  // Тома КР есть, но построится ли по ним модель, страница не знает.
-  await open('source=sheets', {});
-  expect(await screen.findByText('Снимок: p1, запасной')).toBeVisible();
-  cleanup();
-  await open('source=sheets&floor=1', {});
-  expect(await screen.findByText('Снимок: нет')).toBeVisible();
+it.each(['source=sheets', 'group=7&floor=1&detail=1', 'source=sheets&floor=1'])(
+  'старый адрес %s открывает КР',
+  async (query) => {
+    await open(query, {});
+    expect(await screen.findByText(/Черновик по листам/)).toBeVisible();
+    expect(screen.queryByText(/Конструкции по листам АР/)).toBeNull();
+  },
+);
+it('при отсутствии КР нет перехода на запасную геометрию АР', async () => {
+  await open('source=sheets', { sources: [], assemblies: [] });
+  expect(await screen.findByText('Модель КР ещё не построена')).toBeVisible();
+  expect(screen.queryByText(/Конструкции по листам АР/)).toBeNull();
+});
+it.each([
+  ['check=1', 'Очередь КР', 'Проверка IFC'],
+  ['download=ifc', 'Выгрузка КР', 'Получить IFC'],
+])('режим %s сохраняет том и сетку для 3D', async (query, title, label) => {
+  url.ifc = true;
+  await open(query + '&volume=kr2&frame=volume', {});
+  expect(await screen.findByText(title)).toBeVisible();
+  expect(screen.getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page');
+  expect(screen.getByRole('link', { name: '3D-модель' })).toHaveAttribute(
+    'href',
+    '/projects/p1/building3d?source=masks&volume=kr2&frame=volume',
+  );
+  expect(client.readCadBuildingMasks).not.toHaveBeenCalled();
+});
+it('переход в режим IFC сохраняет том при наличии старой сборки', async () => {
+  url.ifc = true;
+  await open('volume=а&frame=building', { preview: { floors: [], revision_id: 'б' } as never });
+  expect(await screen.findByText('Черновик по листам: а,б / а')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Получить IFC' })).toHaveAttribute(
+    'href',
+    '/projects/p1/building3d?download=ifc&volume=%D0%B0&frame=building',
+  );
+});
+it('флаг выгрузки действует и для прямой ссылки', async () => {
+  await open('download=ifc', {});
+  expect(await screen.findByText('Выгрузка IFC недоступна')).toBeVisible();
+  expect(screen.queryByText('Выгрузка КР')).toBeNull();
 });
