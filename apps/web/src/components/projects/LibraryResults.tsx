@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { Button, EmptyState } from '@/components/ui';
 import { formatWhen } from '@/lib/format';
 import { COUNTS_BATCH } from '@/lib/overview/queries';
+import { ifcCheckHref, PROJECT_SECTION_LABELS } from '@/lib/project-sections';
 import { unwrap } from '@/lib/queries';
 import { IfcPreview } from './IfcPreview';
 import { ProjectsGrid } from './ProjectsGrid';
@@ -100,6 +101,14 @@ export const LibraryResults = ({ projects, rows, tab }: IProps) => {
               {p.name}
             </Link>
             <span className="text-sm text-muted">{formatWhen(file.created_at)}</span>
+            <Link
+              className="q-ifc-go"
+              prefetch={false}
+              href={ifcCheckHref(p.id)}
+              aria-label={`${PROJECT_SECTION_LABELS.ifc} · ${p.name}`}
+            >
+              {PROJECT_SECTION_LABELS.ifc}
+            </Link>
             <IfcPreview model={{ projectId: p.id, jobId: file.job_id }} />
           </div>
         ))}

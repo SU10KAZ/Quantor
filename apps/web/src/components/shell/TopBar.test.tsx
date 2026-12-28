@@ -45,6 +45,12 @@ describe('шапка в проекте', () => {
     expect(screen.getByRole('button', { name: 'Учётная запись' })).toBeInTheDocument();
   });
 
+  it('раздел IFC: заголовок «Проверка IFC», раздел передан полосе', () => {
+    render(<TopBar project={PROJECT} section="ifc" />);
+    expect(headings()).toEqual(['Проверка IFC']);
+    expect(screen.getByRole('navigation', { name: 'Разделы проекта' })).toHaveTextContent('ifc');
+  });
+
   it('у страницы свой h1 - шапка второго не ставит', () => {
     render(<TopBar project={PROJECT} section="sheets" ownHeading />);
     expect(screen.queryByRole('heading')).toBeNull();

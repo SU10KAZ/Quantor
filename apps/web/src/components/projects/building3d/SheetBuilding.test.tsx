@@ -239,6 +239,9 @@ it('«Не построено» называет лист и причину, «�
   expect(onOpen).toHaveBeenLastCalledWith(7, 'a');
   const omitted = (title: string) => screen.getByText(title).nextSibling?.textContent;
   expect(omitted('Участки другой толщины, разница с плитой')).toBe('на листах нет');
+  expect(
+    screen.getByRole('link', { name: 'Проверить балки на листах в 3D' }).getAttribute('href'),
+  ).toContain('list=1&revision=a&filter=beam');
   expect(omitted('Балки')).toBe('5 шт., объём не определён');
   expect(omitted('Капители')).toBe('2 шт., 1,5 м³, ещё 3 шт. без объёма');
   expect(omitted('Недостающий объём стен и колонн')).toBe('4,2 м³ и неизвестный остаток');

@@ -17,6 +17,7 @@ export type Part =
   | SlabTone
   | 'stairGap'
   | 'monolith'
+  | 'beam'
   | 'masonry'
   | 'sill'
   | 'glass'
@@ -46,7 +47,8 @@ export const visibleMeshes = (entry: IFloorEntry, hidden: ScenePlan['hidden']): 
   for (const [name, mesh] of entry.meshes)
     mesh.visible =
       part === undefined ||
-      (part !== 'all' && part !== (name === 'monolith' ? 'verticals' : 'slabs'));
+      (part !== 'all' &&
+        (name === 'beam' || part !== (name === 'monolith' ? 'verticals' : 'slabs')));
   return [...entry.meshes.values()].filter((mesh) => mesh.visible);
 };
 
@@ -113,6 +115,10 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
       meshes.set(tone, mesh);
     }
   }
+  if (spec.maskBeams?.length) {
+    const geometry = extrudeLevels(spec.maskBeams, null);
+    if (geometry) meshes.set('beam', makeMesh(geometry, spec.key));
+  }
   if (spec.stairs?.length) {
     for (const inferred of [false, true]) {
       const geometry = stairSurface(spec.stairs.filter((s) => !!s.inferred === inferred));
@@ -159,7 +165,12 @@ export const buildFloor = (spec: SceneFloor, offset: number): IFloorEntry | null
     meshes.set(material, makeMesh(merged.geometry, spec.key));
   }
   addWindows(meshes, spec);
-  if (!spec.maskVerticals && !meshes.has('monolith') && !meshes.has('masonry')) {
+  if (
+    !spec.maskVerticals &&
+    !meshes.has('beam') &&
+    !meshes.has('monolith') &&
+    !meshes.has('masonry')
+  ) {
     const volume = mergeShells(
       [spec.shell, ...(spec.extraShells ?? [])],
       spec.slabTop,

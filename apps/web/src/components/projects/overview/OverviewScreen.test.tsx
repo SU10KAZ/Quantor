@@ -14,6 +14,7 @@ import { OverviewScreen } from './OverviewScreen';
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   cad: true,
+  ifc: false,
   canUpload: true,
   /** Что рисовала сводка: заготовки или сами данные. */
   overview: [] as string[],
@@ -32,7 +33,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof queries>()),
-  useFeatures: () => ({ 'cad.export': mocks.cad }),
+  useFeatures: () => ({ 'cad.export': mocks.cad, 'cad.ifc_export': mocks.ifc }),
   useMeta: () => ({ isPending: false, failureCount: 0 }),
 }));
 vi.mock('@/lib/session', () => ({ useHasPermission: () => mocks.canUpload }));
@@ -69,6 +70,7 @@ const show = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.cad = true;
+  mocks.ifc = false;
   mocks.canUpload = true;
   mocks.overview = [];
   vi.mocked(client.listProjectDocuments).mockReturnValue(
@@ -242,6 +244,24 @@ describe('первый запуск', () => {
     const list = await screen.findByRole('region', { name: 'Документы' });
     const link = within(list).getByRole('link', { name: 'Указать масштаб: АР1.pdf' });
     expect(link.getAttribute('href')).toContain('r1');
+  });
+
+  it.each([true, false])('флаг IFC %s - проверка и выгрузка по нему', async (enabled) => {
+    mocks.ifc = enabled;
+    vi.mocked(client.readCadFirstRun).mockReturnValue(ok(testFirstRun([testRunDocument()])));
+    show();
+    await screen.findByRole('button', { name: 'Обычный обзор проекта' });
+    const links = screen
+      .queryAllByRole('link', { name: /IFC/ })
+      .map((link) => [link.textContent, link.getAttribute('href')]);
+    expect(links).toEqual(
+      enabled
+        ? [
+            ['Проверка IFC', '/projects/p1/ifc?check=1'],
+            ['Получить IFC', '/projects/p1/ifc'],
+          ]
+        : [],
+    );
   });
 
   it('без права запуска кнопок запуска нет, причина - словами', async () => {

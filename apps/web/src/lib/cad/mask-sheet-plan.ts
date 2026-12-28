@@ -1,4 +1,4 @@
-import type { CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
 
 import type { Point2 } from './building3d-geometry';
 import type { ScenePlan } from './building-viewer-geometry';
@@ -9,62 +9,95 @@ import {
 } from './monolith-painter';
 
 type Layers = Readonly<Record<MonolithLayerKey, boolean>>;
+type Part = { id: string; rings: Point2[][] };
+const STRUCTURES = new Set<MonolithLayerKey>(['slab', 'column', 'wall', 'vertical', 'beam']);
+export const SHEET_WITH_BEAMS = 'Лист с балками';
+export const UNASSIGNED_BEAMS = 'Балки без привязки';
+
+export function maskView(masks: CadMonolithSheetMasksRead, element: CadMonolithMaskElementRead) {
+  const view = element.details?.view;
+  // У балки без roi может не быть view. Не приписываем её первому виду или этажу.
+  if (view == null && classifyMonolithLayer(element.element_class) === 'beam')
+    return UNASSIGNED_BEAMS;
+  return typeof view === 'string' && view.startsWith(`${masks.page_index}.`) ? view : undefined;
+}
 
 export function sheetViews(masks: CadMonolithSheetMasksRead): string[] {
   const views = new Set<string>();
   for (const element of masks.elements) {
-    const view = element.details?.view;
-    if (typeof view !== 'string' || !view.startsWith(`${masks.page_index}.`)) continue;
-    if (
-      ['slab', 'column', 'wall', 'vertical'].includes(classifyMonolithLayer(element.element_class))
-    )
-      views.add(view);
+    const view = maskView(masks, element);
+    if (view && STRUCTURES.has(classifyMonolithLayer(element.element_class))) views.add(view);
   }
+  // Старые публикации: плита с номером вида, балки только в координатах PDF.
+  // Совмещаем их на схеме всего листа, не приписывая балки этажу или виду сборки.
+  if (views.size === 2 && views.has(UNASSIGNED_BEAMS)) return [SHEET_WITH_BEAMS, ...views];
   return [...views];
 }
 
+// В выдаче встречаются как замкнутые кольца, так и открытые. Неверный полигон
+// пропускаем целиком вместе с отверстиями, сохраняя остальные части маски.
+function polygonRings(poly: number[][][], width: number, height: number, rotation: number) {
+  const rings: Point2[][] = [];
+  for (const ring of poly) {
+    const points: Point2[] = [];
+    for (const [x, y] of ring) {
+      if (x === undefined || y === undefined || !Number.isFinite(x + y)) return null;
+      const [u, v] = normalizeMonolithPoint(x, y, width, height, rotation);
+      points.push([u * width, -v * height]);
+    }
+    const first = points[0];
+    const last = points.at(-1);
+    if (!first || !last) return null;
+    if (first[0] === last[0] && first[1] === last[1]) points.pop();
+    if (points.length < 3) return null;
+    const area = points.reduce((sum, [x, y], i) => {
+      const [a, b] = points[(i + 1) % points.length]!;
+      return sum + x * b - y * a;
+    }, 0);
+    if (!area || !Number.isFinite(area)) return null;
+    rings.push(points);
+  }
+  return rings;
+}
+
 /**
- * Отдельный вид без проверенной пары отметок. Размеры по Z — пропорции иллюстрации,
+ * Отдельный вид в координатах PDF. Размеры по Z — пропорции иллюстрации,
  * не физические величины. Нет привязки между видами, корпусами или этажами.
  */
 export function schematicPlan(
   masks: CadMonolithSheetMasksRead,
   view: string,
   layers: Layers,
+  beamsOnly = false,
 ): ScenePlan | null {
   const [width, height] = masks.page_size_pt;
-  if (!width || !height || width < 0 || height < 0) return null;
-  const slabs: { id: string; rings: Point2[][] }[] = [];
-  const verticals: { id: string; rings: Point2[][] }[] = [];
+  if (!width || !height || width < 0 || height < 0 || !Number.isFinite(width + height)) return null;
+  const slabs: Part[] = [];
+  const verticals: Part[] = [];
+  const beams: Part[] = [];
   let left = Infinity,
     bottom = Infinity,
     right = -Infinity,
     top = -Infinity;
+  const whole = view === SHEET_WITH_BEAMS && sheetViews(masks).includes(view);
   for (const element of masks.elements) {
-    if (element.details?.view !== view) continue;
+    const source = maskView(masks, element);
+    if (!source || (!whole && source !== view)) continue;
     const key = classifyMonolithLayer(element.element_class);
-    if (!layers[key] || !['slab', 'wall', 'column', 'vertical'].includes(key)) continue;
-    // Вертикаль вне сетки осей в 3D не берём, как и в сборке корпуса; на плане листа она видна.
-    if (key !== 'slab' && element.details?.outside_grid === true) continue;
+    if (!layers[key] || !STRUCTURES.has(key) || (beamsOnly && key !== 'beam')) continue;
+    const parts = key === 'slab' ? slabs : key === 'beam' ? beams : verticals;
+    // Вертикаль вне сетки осей в 3D не берём, как и в сборке корпуса.
+    if (parts === verticals && element.details?.outside_grid === true) continue;
     for (const poly of element.polygons_pt) {
-      const rings: Point2[][] = [];
-      for (const ring of poly) {
-        const points: Point2[] = [];
-        for (const [x, y] of ring.slice(0, -1)) {
-          if (x === undefined || y === undefined) return null;
-          const [u, v] = normalizeMonolithPoint(x, y, width, height, masks.rotation);
-          const a = u * width,
-            b = -v * height;
-          left = Math.min(left, a);
-          bottom = Math.min(bottom, b);
-          right = Math.max(right, a);
-          top = Math.max(top, b);
-          points.push([a, b]);
-        }
-        if (points.length < 3) return null;
-        rings.push(points);
+      const rings = polygonRings(poly, width, height, masks.rotation);
+      if (!rings?.[0]) continue;
+      for (const [a, b] of rings[0]) {
+        left = Math.min(left, a);
+        bottom = Math.min(bottom, b);
+        right = Math.max(right, a);
+        top = Math.max(top, b);
       }
-      if (rings.length) (key === 'slab' ? slabs : verticals).push({ id: element.id, rings });
+      parts.push({ id: element.id, rings });
     }
   }
   if (!(left < right && bottom < top)) return null;
@@ -75,7 +108,7 @@ export function schematicPlan(
       (x - (left + right) / 2) * scale,
       (y - (bottom + top) / 2) * scale,
     ]);
-  const profiles = (parts: typeof slabs, elevation: number) =>
+  const profiles = (parts: Part[], elevation: number) =>
     parts.map(({ id, rings: [shell, ...holes] }) => ({
       id,
       shell: ring(shell ?? []),
@@ -84,14 +117,17 @@ export function schematicPlan(
     }));
   const wallTop = verticals.length ? span * 0.075 : 0;
   const slabBottom = slabs.length ? -span * 0.007 : 0;
+  // Условный выступ под плитой нужен только для различимости в 3D.
+  const beamDepth = beams.length ? span * 0.015 : 0;
   const levels = profiles(slabs, 0);
   return {
     zCenterMm: 0,
+    cameraKey: `masks:${view}:${beamsOnly ? 'beams' : 'all'}`,
     labels: [],
     size: {
       width: (right - left) * scale,
       depth: (top - bottom) * scale,
-      height: wallTop - slabBottom,
+      height: wallTop - slabBottom + beamDepth,
     },
     floors: [
       {
@@ -102,6 +138,7 @@ export function schematicPlan(
         wallTop,
         volumeTop: wallTop,
         maskVerticals: profiles(verticals, wallTop),
+        maskBeams: profiles(beams, slabBottom).map((beam) => ({ ...beam, depth: beamDepth })),
         hideSlab: !levels.length,
         shell: levels[0]?.shell ?? [],
         levels,

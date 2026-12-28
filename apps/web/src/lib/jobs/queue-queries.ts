@@ -31,8 +31,9 @@ export const JOB_QUEUE_LIMIT = 500;
 
 export const jobQueueKey = (projectId?: string) => ['jobs', 'queue', projectId ?? 'all'] as const;
 
-export const useJobQueue = (projectId?: string): UseQueryResult<PageAdminJobRead> =>
+export const useJobQueue = (projectId?: string, enabled = true): UseQueryResult<PageAdminJobRead> =>
   useQuery({
+    enabled,
     queryKey: jobQueueKey(projectId),
     queryFn: async () =>
       unwrap(

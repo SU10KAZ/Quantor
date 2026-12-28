@@ -4,7 +4,7 @@ import { Suspense, use } from 'react';
 
 import { DeleteMeasurementDialog } from '@/components/workspace/DeleteMeasurementDialog';
 import { openablePanels } from '@/components/workspace/cad/WorkspaceCadPipeline';
-import { sheetGuideOf } from '@/components/workspace/sheet-frame/IfcWalkthrough';
+import { useSheetGuide } from '@/components/workspace/sheet-frame/useSheetGuide';
 import { SheetCanvas } from '@/components/workspace/sheet-frame/SheetCanvas';
 import { SheetDecision } from '@/components/workspace/sheet-frame/SheetDecision';
 import { SheetHeader } from '@/components/workspace/sheet-frame/SheetHeader';
@@ -122,7 +122,14 @@ const WorkspacePage = ({ params }: IPageProps) => {
     zonesWithAuto,
     zoomPercent,
   } = screen;
-  const { guided, footer, onAction } = sheetGuideOf(screen);
+  const {
+    guided,
+    footer,
+    header: guideHeader,
+    guideTools,
+    view: guideView,
+    onAction,
+  } = useSheetGuide(screen, projectId);
   const decisionBar = (
     <SheetDecision
       {...decision}
@@ -221,6 +228,7 @@ const WorkspacePage = ({ params }: IPageProps) => {
     <>
       <WorkspaceShell
         guided={guided}
+        guideHeader={guideHeader}
         header={
           <SheetHeader
             project={{ id: projectId, name: project.data?.name }}
@@ -380,6 +388,8 @@ const WorkspacePage = ({ params }: IPageProps) => {
           >
             <SheetCanvas
               guided={guided}
+              guideTools={guideTools}
+              guideView={guideView}
               projectId={projectId}
               revisionId={revisionId}
               backend={backend}

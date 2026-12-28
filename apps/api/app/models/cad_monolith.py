@@ -72,6 +72,8 @@ class CadMonolithSheet(TimestampMixin, Base):
         pg.JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list
     )
 
+    guide_progress: Mapped[dict[str, object] | None] = mapped_column(pg.JSONB, nullable=True)
+
     __table_args__ = (
         UniqueConstraint(
             "revision_id",

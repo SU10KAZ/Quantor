@@ -10638,6 +10638,63 @@
         "title": "CadGapAxesRead",
         "type": "object"
       },
+      "CadGuideAnswer": {
+        "additionalProperties": false,
+        "description": "Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой.",
+        "properties": {
+          "expected_version": {
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "question": {
+            "maxLength": 32,
+            "pattern": "^(step|frame|mask):[0-9]+$",
+            "title": "Question",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "question",
+          "expected_version"
+        ],
+        "title": "CadGuideAnswer",
+        "type": "object"
+      },
+      "CadGuideProgress": {
+        "description": "Ноль — сверено, положительное число — номер сохранённой рамки.",
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "version",
+          "answers"
+        ],
+        "title": "CadGuideProgress",
+        "type": "object"
+      },
       "CadHeightsRead": {
         "description": "Высоты листа с источниками. Не определилось — `None` («требует ввода»), не 0.",
         "properties": {
@@ -13960,6 +14017,16 @@
             "title": "Extraction Mode",
             "type": "string"
           },
+          "guide_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadGuideProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "has_axes": {
             "default": false,
             "title": "Has Axes",
@@ -14094,6 +14161,16 @@
               }
             ],
             "title": "Expected Updated At"
+          },
+          "guide_answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadGuideAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mask_status": {
             "enum": [

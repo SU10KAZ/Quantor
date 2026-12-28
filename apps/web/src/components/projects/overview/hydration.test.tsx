@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ProjectRoute from '@/app/(portal)/projects/[projectId]/page';
 import ProjectsRoute from '@/app/(portal)/projects/page';
+import { SESSION_QUERY_KEY } from '@/lib/shell-query-keys';
 import { queryKeys } from '@/lib/queries';
 
 /**
@@ -29,6 +30,10 @@ const client = (loaded: boolean): QueryClient => {
     defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
   });
   if (loaded) {
+    queryClient.setQueryData(SESSION_QUERY_KEY, {
+      authenticated: true,
+      permissions: ['project.create', 'document.upload', 'tender_import.create_project'],
+    });
     queryClient.setQueryData(queryKeys.meta, {
       features: { 'cad.export': true, 'integrations.tenderhub': true },
       auth_mode: 'local',

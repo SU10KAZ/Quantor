@@ -775,6 +775,23 @@ class CadMonolithFrameRead(CadMonolithFrame):
     resolved: bool = False
 
 
+class CadGuideAnswer(BaseModel):
+    """Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой."""
+
+    model_config = ConfigDict(extra="forbid")
+    snapshot_id: UUID
+    question: str = Field(pattern=r"^(step|frame|mask):[0-9]+$", max_length=32)
+    expected_version: int = Field(ge=0)
+
+
+class CadGuideProgress(BaseModel):
+    """Ноль — сверено, положительное число — номер сохранённой рамки."""
+
+    snapshot_id: UUID
+    version: int
+    answers: dict[str, int]
+
+
 class CadMonolithSheetRead(BaseModel):
     """Статус конструктива и маскирования монолита по одному листу ревизии."""
 
@@ -796,6 +813,7 @@ class CadMonolithSheetRead(BaseModel):
     has_plan_region: bool = False
     ai_reviewed: bool = False
     qa_notes: list[str]
+    guide_progress: CadGuideProgress | None = None
     review_frames: list[CadMonolithFrameRead] = Field(default_factory=list)
     marks: list[str] = Field(
         default_factory=list,
@@ -938,6 +956,7 @@ class CadMonolithSheetUpdate(BaseModel):
     mask_status: Literal["ready", "needs_review", "approved"]
     expected_updated_at: datetime | None = None
     qa_notes: list[str] | None = None
+    guide_answer: CadGuideAnswer | None = None
     add_frame: CadMonolithFrame | None = None
     clear_marks: bool = Field(
         default=False, description="Снять отметки человека с листа, на котором нет масок"
@@ -945,6 +964,14 @@ class CadMonolithSheetUpdate(BaseModel):
 
     @model_validator(mode="after")
     def check_comment(self) -> CadMonolithSheetUpdate:
+        if self.guide_answer and (
+            self.mask_status == "approved"
+            or self.expected_updated_at is None
+            or self.qa_notes is not None
+            or self.clear_marks
+            or (self.add_frame and self.add_frame.snapshot_id != self.guide_answer.snapshot_id)
+        ):
+            raise ValueError("Укажите версию листа и ответ для той же публикации без приёмки")
         if self.clear_marks and (
             self.mask_status != "needs_review"
             or self.expected_updated_at is None

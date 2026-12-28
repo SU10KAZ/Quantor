@@ -39,6 +39,8 @@ export type SheetControl = ReturnType<typeof useFloorCheck>;
 
 interface ISheetCanvasProps {
   readonly guided?: boolean;
+  readonly guideTools?: HTMLElement | null;
+  readonly guideView?: 'plan' | 'split' | '3d';
   readonly projectId: string;
   readonly revisionId: string | null;
   readonly backend: RenderBackend | null;
@@ -80,6 +82,8 @@ interface ISheetCanvasProps {
 export const SheetCanvas: FC<ISheetCanvasProps> = ({
   projectId,
   guided,
+  guideTools,
+  guideView,
   revisionId,
   backend,
   page,
@@ -114,6 +118,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
   return (
     <CanvasPanes
       guided={guided}
+      guideView={guideView}
       beside={cad.beside}
       overlay={overlay}
       sceneTools={sceneTools}
@@ -123,7 +128,11 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
           <MaskSheet3dLazy
             key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
             projectId={projectId}
-            state={guided ? { ...cad.mask3d, layers: DEFAULT_MONOLITH_VISIBLE_LAYERS } : cad.mask3d}
+            state={
+              guided
+                ? { ...cad.mask3d, guideTools, layers: DEFAULT_MONOLITH_VISIBLE_LAYERS }
+                : cad.mask3d
+            }
           />
         ) : cad.floor3d || cad.floor3dPending ? (
           <CadFloor3dOverlay
@@ -194,6 +203,8 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
             !!control ||
             (!cad.beside && (!!cad.mask3d || !!cad.floor3d || !!cad.floor3dPending))
           }
+          initialText={guided ? mask.review.recovered?.text : undefined}
+          onText={guided ? mask.review.rememberText : undefined}
           onSave={mask.review.saveFrame}
           onCancel={mask.review.cancelFrame}
         />

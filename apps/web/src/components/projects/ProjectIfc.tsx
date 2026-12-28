@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
-import { reviewState } from '@/lib/cad/manual-mask-review';
+import { useSearchParams } from 'next/navigation';
 import { useCadPipeline } from '@/lib/cad/pipeline-queries';
+import { extractCode } from '@/lib/errors';
 import { cadCodeText } from '@/lib/cad/errors';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { sheetSources } from '@/lib/cad/sheet-building';
@@ -13,9 +14,12 @@ import { allSheets } from '@/lib/overview/document-counts';
 import { sheetKey } from '@/lib/overview/floor-groups';
 import { ifcIssues, labels, type IIfcIssue } from '@/lib/overview/ifc-issues';
 import { useProjectFloors } from '@/lib/overview/queries';
+import { useHasPermission } from '@/lib/session';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useProjectDocuments } from '@/lib/queries';
 
+import { reviewSheets } from '@/lib/cad/ifc-review-queue';
+import { IfcQueue } from './IfcQueue';
 import { BuildingIfcExport } from './building3d/BuildingIfcExport';
 import { NO_IFC_CHOICE, SheetBuildingIfc } from './building3d/SheetBuildingIfc';
 
@@ -55,11 +59,20 @@ const Failure = ({ projectId, row }: { projectId: string; row: IIfcIssue }) => {
   return <p className="q-ifc-tip">{pipeline.isPending ? 'Уточняем причину…' : row.action}</p>;
 };
 
-const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }) => {
-  const [filter, setFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const { open, pending } = useOpenSheet(projectId, true);
+const SheetList = ({
+  rows,
+  projectId,
+  available,
+}: {
+  rows: IIfcIssue[];
+  projectId: string;
+  available: ReadonlySet<string>;
+}) => {
+  const params = useSearchParams();
+  const [filter, setFilter] = useState(params.get('filter') ?? '');
+  const [search, setSearch] = useState(params.get('q') ?? '');
+  const [limit, setLimit] = useState(Math.max(PAGE_SIZE, Number(params.get('limit')) || 0));
+  const { open, pending, error } = useOpenSheet(projectId, true);
   const needle = search.trim().toLowerCase();
   const found = rows.filter(
     (r) =>
@@ -105,6 +118,7 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
           }}
         />
       </div>
+      {error && <p role="alert">{error}</p>}
       {!found.length && <p role="status">Ничего не найдено. Измените запрос или фильтр.</p>}
       <ol>
         {found.slice(0, limit).map((r) => (
@@ -116,7 +130,10 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
                 type="button"
                 className="q-ifc-go"
                 disabled={pending !== null}
-                onClick={() => open(r)}
+                onClick={() => {
+                  rememberQueue({ filter, q: search, limit: String(limit) });
+                  open(r, available.has(sheetKey(r)));
+                }}
               >
                 {pending === sheetKey(r) ? 'Открываем…' : 'Открыть лист'}
               </button>
@@ -143,12 +160,42 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
   );
 };
 
-export const ProjectIfc = ({ projectId }: { projectId: string }) => {
+function rememberQueue(state: Record<string, string>) {
+  const params = new URLSearchParams(location.search);
+  for (const [k, v] of Object.entries(state))
+    if (v) params.set(k, v);
+    else params.delete(k);
+  window.history.replaceState(null, '', location.pathname + '?' + params.toString());
+}
+
+export const ProjectIfc = ({
+  projectId,
+  checking = false,
+}: {
+  projectId: string;
+  checking?: boolean;
+}) => {
   const masks = useBuildingMasks(projectId, true);
+  return checking ? (
+    <IfcQueue projectId={projectId} masks={masks} />
+  ) : (
+    <IfcExport projectId={projectId} masks={masks} />
+  );
+};
+const IfcExport = ({
+  projectId,
+  masks,
+}: {
+  projectId: string;
+  masks: ReturnType<typeof useBuildingMasks>;
+}) => {
+  const params = useSearchParams();
   const floors = useProjectFloors(projectId, true);
   const documents = useProjectDocuments(projectId);
-  const [mode, setMode] = useState<'draft' | 'model' | null>(null);
-  const [choice, setChoice] = useState(NO_IFC_CHOICE);
+  const [mode, setMode] = useState<'draft' | 'model' | null>(
+    params.get('mode') === 'draft' ? 'draft' : params.get('mode') === 'model' ? 'model' : null,
+  );
+  const [choice, setChoice] = useState({ ...NO_IFC_CHOICE, volume: params.get('volume') });
   const sources = useMemo(() => sheetSources(masks.data?.sources ?? []), [masks.data]);
   const selected = sources.find((s) => s.revisionId === choice.volume) ?? sources[0];
   const draft =
@@ -169,18 +216,11 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
       ),
     [floors.data, documents.data, volume, source],
   );
+  const canWrite = useHasPermission('document.upload');
   const guide = useOpenSheet(projectId, true);
-  const reviewable = (masks.data?.sources ?? [])
-    .filter((s) => !source || source.revisionId === s.revision_id)
-    .flatMap((s) =>
-      (s.sheets ?? []).map((sheet) => ({
-        sheet,
-        state: reviewState(sheet, s.job_id),
-        revision_id: s.revision_id,
-        page_index: sheet.page_index - 1,
-      })),
-    )
-    .filter((r) => r.state !== 'blocked');
+  const reviewable = reviewSheets(masks.data?.sources ?? []).filter(
+    (r) => !source || r.revision_id === source.revisionId,
+  );
   const todo = reviewable.filter((r) => r.state !== 'approved');
   const first = todo.find((r) => r.state !== 'returned') ?? todo[0];
   const pending = mode === null && (masks.isPending || floors.isPending);
@@ -190,10 +230,24 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
       <aside>
         {sources.length > 0 && (
           <div className="q-ifc-switch">
-            <button type="button" aria-pressed={!draft} onClick={() => setMode('model')}>
+            <button
+              type="button"
+              aria-pressed={!draft}
+              onClick={() => {
+                setMode('model');
+                rememberQueue({ mode: 'model', filter: '', q: '', limit: '' });
+              }}
+            >
               Модель здания
             </button>
-            <button type="button" aria-pressed={draft} onClick={() => setMode('draft')}>
+            <button
+              type="button"
+              aria-pressed={draft}
+              onClick={() => {
+                setMode('draft');
+                rememberQueue({ mode: 'draft', filter: '', q: '', limit: '' });
+              }}
+            >
               Черновик КР
             </button>
           </div>
@@ -209,7 +263,10 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
               <select
                 aria-label="Том КР"
                 value={source.revisionId}
-                onChange={(e) => setChoice({ volume: e.target.value, frame: null })}
+                onChange={(e) => {
+                  setChoice({ volume: e.target.value, frame: null });
+                  rememberQueue({ volume: e.target.value, filter: '', q: '', limit: '' });
+                }}
               >
                 {sources.map((s) => (
                   <option key={s.revisionId} value={s.revisionId}>
@@ -243,6 +300,7 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
         )}
       </aside>
       <section className="q-ifc-check">
+        {guide.error && <p role="alert">{guide.error}</p>}
         {reviewable.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
             <div>
@@ -256,9 +314,19 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
                 type="button"
                 className="q-ifc-go"
                 disabled={guide.pending !== null}
-                onClick={() => guide.open(first)}
+                onClick={() => {
+                  rememberQueue({
+                    mode: draft ? 'draft' : 'model',
+                    volume: source?.revisionId ?? '',
+                  });
+                  guide.open(first);
+                }}
               >
-                {guide.pending ? 'Открываем…' : 'Проверить лист ' + first.sheet.page_index + ' →'}
+                {guide.pending
+                  ? 'Открываем…'
+                  : (canWrite ? 'Проверить лист ' : 'Открыть лист ') +
+                    first.sheet.page_index +
+                    ' →'}
               </button>
             )}
           </div>
@@ -306,17 +374,40 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
             Листы не загружены · Повторить
           </button>
         )}
-        {state?.error && (
-          <button className="q-ifc-go" type="button" onClick={() => state.retry()}>
-            Не удалось собрать том · Повторить
-          </button>
-        )}
+        {state?.error &&
+          (extractCode(state.error) === 'CAD_RESULT_NOT_READY' ? (
+            <div role="status">
+              <p>
+                Для сборки тома нужны готовые автоматически построенные контуры. Проверьте обработку
+                КР в разделе «Здание».
+              </p>
+              <Link
+                className="q-ifc-go"
+                href={
+                  path +
+                  '?source=masks&list=1&revision=' +
+                  encodeURIComponent(source?.revisionId ?? '')
+                }
+              >
+                Открыть том КР
+              </Link>
+            </div>
+          ) : (
+            <button className="q-ifc-go" type="button" onClick={() => state.retry()}>
+              Не удалось собрать том · Повторить
+            </button>
+          ))}
         {state?.loading && !volume ? (
           <p role="status">Проверяем геометрию…</p>
         ) : (
           (!draft || volume) &&
           (!floors.isError || rows.length > 0) && (
-            <SheetList key={source?.revisionId ?? 'model'} projectId={projectId} rows={rows} />
+            <SheetList
+              available={new Set(reviewable.map(sheetKey))}
+              key={source?.revisionId ?? 'model'}
+              projectId={projectId}
+              rows={rows}
+            />
           )
         )}
       </section>

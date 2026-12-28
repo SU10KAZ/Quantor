@@ -61,9 +61,14 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
         if (value === null) next.delete(key);
         else next.set(key, value);
       }
-      router.replace(`/projects/${projectId}/workspace?${next.toString()}`, { scroll: false });
+      const href = `/projects/${projectId}/workspace?${next.toString()}`;
+      // Соседний вопрос и лист той же ревизии используют уже открытый просмотрщик.
+      // Синхронно меняем адрес, чтобы готовая приёмка не ждала повторного ответа страницы.
+      if (searchParams.get('guide') === 'ifc' && next.get('revision') === revisionId) {
+        window.history.replaceState(null, '', href);
+      } else router.replace(href, { scroll: false });
     },
-    [searchParams, router, projectId],
+    [searchParams, router, projectId, revisionId],
   );
 
   // Уход с листа (другая страница или ревизия) при несохранённом сначала спрашивает.
@@ -87,9 +92,12 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
   // Режим - в адресе: обновление страницы и ссылка открывают тот же экран. `mode` в адресе занят
   // видом CAD (план или 3D), поэтому параметр - `screen`. Хранилище читается напрямую: значение из
   // рендера устарело бы сразу после восстановления режима.
+  const guided = searchParams.get('guide') === 'ifc';
   const screenParam = searchParams.get('screen');
   const screenRestored = useRef(false);
   useEffect(() => {
+    // Проверка сама задаёт режим. Не переписываем её адрес из настроек обычного листа.
+    if (guided) return;
     if (!screenRestored.current) {
       screenRestored.current = true;
       if (screenParam === 'cad' || screenParam === 'sheets') setMode(screenParam);
@@ -101,7 +109,7 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
     if (screenParam !== wanted) {
       setQuery(wanted === 'sheets' ? { screen: wanted, tab: null } : { screen: wanted });
     }
-  }, [storedMode, screenParam, setMode, setLeftTab, setQuery]);
+  }, [guided, storedMode, screenParam, setMode, setLeftTab, setQuery]);
 
   // Обычный переход заменяет активную вкладку, `newTab` (Ctrl + щелчок, средняя кнопка) - открывает
   // лист рядом с ней. Уже открытый лист только становится активным.

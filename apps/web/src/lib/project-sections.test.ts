@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { projectMoreLinks, projectRoute, projectSections } from './project-sections';
+import { ifcExportHref, projectMoreLinks, projectRoute, projectSections } from './project-sections';
 
 /** Разделы проекта и меню «Ещё» по флагам: закрытое флагом не показывается. */
 
@@ -21,6 +21,19 @@ describe('projectSections', () => {
       'volumes',
       'remarks',
     ]);
+  });
+
+  it('«Проверка IFC» - только при обоих флагах, адрес с режимом проверки', () => {
+    expect(keys({ 'cad.ifc_export': true })).not.toContain('ifc');
+    expect(keys({ 'cad.export': true })).not.toContain('ifc');
+    const sections = projectSections('p1', { 'cad.export': true, 'cad.ifc_export': true }, SHEETS);
+    expect(sections.find((section) => section.key === 'ifc')).toEqual({
+      key: 'ifc',
+      label: 'Проверка IFC',
+      shortLabel: 'IFC',
+      href: '/projects/p1/ifc?check=1',
+    });
+    expect(ifcExportHref('p1')).toBe('/projects/p1/ifc');
   });
 
   it('model.import раздела не добавляет: база для TENDER - в «Ещё»', () => {
@@ -80,6 +93,7 @@ describe('projectRoute', () => {
     ['/projects/p1/', 'summary'],
     ['/projects/p1/workspace', 'sheets'],
     ['/projects/p1/building3d', 'building'],
+    ['/projects/p1/ifc', 'ifc'],
     ['/projects/p1/vor', 'volumes'],
     ['/projects/p1/remarks', 'remarks'],
     ['/projects/p1/sheets', null],

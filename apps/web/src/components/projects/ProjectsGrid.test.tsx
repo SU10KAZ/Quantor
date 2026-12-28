@@ -180,6 +180,24 @@ describe('список проектов', () => {
     expect(screen.queryByText(/Готов/)).not.toBeInTheDocument();
   });
 
+  it('IFC открыт флагом - на карточке проверка и выгрузка с разными адресами', async () => {
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
+    await mount([project()]);
+    expect(screen.getByRole('link', { name: /^Проверка IFC · ЖК/ })).toHaveAttribute(
+      'href',
+      '/projects/p1/ifc?check=1',
+    );
+    expect(screen.getByRole('link', { name: /^Получить IFC · ЖК/ })).toHaveAttribute(
+      'href',
+      '/projects/p1/ifc',
+    );
+  });
+
+  it('IFC закрыт флагом - ссылок IFC нет', async () => {
+    await mount([project()]);
+    expect(screen.queryByRole('link', { name: /IFC/ })).toBeNull();
+  });
+
   it('архивный проект помечен', async () => {
     await mount([project({ status: 'archived' })]);
     expect(card()).toHaveTextContent('в архиве');

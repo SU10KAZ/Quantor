@@ -19,8 +19,10 @@ from typing import Final, Literal
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.contracts.cad_monolith import (
+    CadGuideProgress,
     CadMonolithAxesRead,
     CadMonolithAxisSpan,
     CadMonolithFrameRead,
@@ -1388,6 +1390,7 @@ def sheet_to_read(
     has_plan_region: bool = False,
     ai_reviewed: bool = False,
     marks: Sequence[str] = (),
+    snapshot_id: uuid.UUID | None = None,
 ) -> CadMonolithSheetRead:
     """Преобразовать ORM-запись листа монолита в контракт ответа."""
     return CadMonolithSheetRead(
@@ -1409,6 +1412,13 @@ def sheet_to_read(
         has_plan_region=has_plan_region,
         ai_reviewed=ai_reviewed,
         qa_notes=list(row.qa_notes),
+        guide_progress=(
+            CadGuideProgress.model_validate(row.guide_progress)
+            if snapshot_id
+            and row.guide_progress
+            and row.guide_progress.get("snapshot_id") == str(snapshot_id)
+            else None
+        ),
         review_frames=[CadMonolithFrameRead.model_validate(f) for f in row.review_frames or []],
         marks=list(marks),
         updated_at=row.updated_at,
@@ -1773,6 +1783,7 @@ async def list_revision_sheets(
                 has_plan_region=row.page_index in plan_region_pages,
                 ai_reviewed=row.page_index in ai_reviewed_pages_set,
                 marks=marks.get(row.page_index, []),
+                snapshot_id=published.id if published else None,
             )
             for row in rows
         ],
@@ -2124,6 +2135,37 @@ async def update_sheet(
             ErrorCode.VALIDATION_FAILED,
             "Принять лист нельзя: контуров нет или распознавание завершилось ошибкой",
         )
+    if answer := body.guide_answer:
+        current = await latest_job(
+            session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
+        )
+        published = await published_masks(session, current)
+        if (
+            current is None
+            or current.status in (JobStatus.QUEUED, JobStatus.RUNNING)
+            or published is None
+            or published.id != answer.snapshot_id
+            or not _row_has_masks(sheet)
+            or sheet.mask_status == "approved"
+            or (not body.add_frame and sheet.mask_status != body.mask_status)
+        ):
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY, "Публикация изменилась. Обновите лист"
+            )
+        progress = (
+            CadGuideProgress.model_validate(sheet.guide_progress)
+            if sheet.guide_progress and sheet.guide_progress.get("snapshot_id") == str(published.id)
+            else CadGuideProgress(snapshot_id=published.id, version=0, answers={})
+        )
+        if progress.version != answer.expected_version:
+            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Ответы изменились. Обновите лист")
+        if len(progress.answers) >= 10000 and answer.question not in progress.answers:
+            raise DomainError(ErrorCode.VALIDATION_FAILED, "Слишком много ответов на листе")
+        progress.answers[answer.question] = len(sheet.review_frames) + 1 if body.add_frame else 0
+        progress.version += 1
+        sheet.guide_progress = progress.model_dump(mode="json")
+    elif sheet.mask_status == "approved" and body.mask_status != "approved":
+        sheet.guide_progress = None
     if body.clear_marks:
         current = await latest_job(
             session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
@@ -2158,7 +2200,11 @@ async def update_sheet(
     sheet.mask_status = body.mask_status
     if body.qa_notes is not None:
         sheet.qa_notes = list(body.qa_notes)
-    sheet.updated_at = datetime.now(UTC)
+    if body.guide_answer and not body.add_frame:
+        # updated_at участвует в edited_pages и переносе инженерных решений. Подавляем onupdate.
+        flag_modified(sheet, "updated_at")
+    else:
+        sheet.updated_at = datetime.now(UTC)
     await session.flush()
     # PATCH и реестр должны одинаково учитывать неподтверждённые сетки отдельных видов.
     report = await list_revision_sheets(

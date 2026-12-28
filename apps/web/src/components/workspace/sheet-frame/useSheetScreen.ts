@@ -62,6 +62,7 @@ import { resetSheetPanels, useWorkspaceStore, type LeftTab } from '@/store/works
 export const useSheetScreen = (projectId: string) => {
   const searchParams = useSearchParams();
 
+  const guided = searchParams.get('guide') === 'ifc';
   const revisionId = searchParams.get('revision');
   const selectedRegionId = searchParams.get('region');
 
@@ -91,12 +92,12 @@ export const useSheetScreen = (projectId: string) => {
   const features = useFeatures();
   const takeoff = takeoffAccess(features);
   const cadOn = cadEnabled(features);
-  const activeTab: LeftTab = resolveLeftTab(leftTab, {
+  const activeTab: LeftTab = resolveLeftTab(guided ? 'documents' : leftTab, {
     takeoff: takeoff.enabled,
     recognition: overlayVisible,
   });
   // Режим (Листы | CAD) не зависит от левой вкладки: в CAD доступны те же вкладки, что в «Листах».
-  const mode = resolveMode(storedMode, cadOn);
+  const mode = resolveMode(guided ? 'cad' : storedMode, cadOn);
   // Без права на запись инструментов обмера нет; строки, измерения и их свойства видны.
   // Обмер и калибровка требуют точного указателя и клавиатуры: на узком экране только чтение (ADR-0069).
   const compact = useCompact();
@@ -237,7 +238,7 @@ export const useSheetScreen = (projectId: string) => {
     viewParam: cadSelection.view,
     tenderParam: searchParams.get('tender'),
     modeParam: searchParams.get('mode'),
-    guided: searchParams.get('guide') === 'ifc' && !control && !cadMode.editing,
+    guided: guided && !control && !cadMode.editing,
     remarkParam: searchParams.get('remark'),
     groupParam: searchParams.get('group'),
     navigate: setQuery,
@@ -247,7 +248,7 @@ export const useSheetScreen = (projectId: string) => {
   const shown = mode === 'cad' && !control;
   // Приёмка листа: одна очередь для АР и КР, лист с контурами КР решают по ним.
   const approval = useSheetApproval({
-    sheets: pipeline.sheets,
+    sheets: guided ? [] : pipeline.sheets,
     masks: cad.monolithSheetsByPageIndex,
     mask: shown ? cad.side.monolith : null,
     volumeRunning: cad.monolithJobActive,
@@ -367,6 +368,7 @@ export const useSheetScreen = (projectId: string) => {
     // Стрелкой двигают и план: начатый контур, рамка, обмер или калибровка пропали бы без вопроса.
     // Сверка этажа держит несохранённый комментарий: из неё клавишами не уходят.
     if (
+      guided ||
       control ||
       hasPlanDraft(cad) ||
       hasMeasureDraft(tools) ||
@@ -426,7 +428,9 @@ export const useSheetScreen = (projectId: string) => {
     decision,
     editControls,
     errorCode,
+    featuresLoaded: Object.keys(features).length > 0,
     floor3d,
+    guided,
     heading,
     hiddenTypes,
     list,

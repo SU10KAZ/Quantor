@@ -1,5 +1,19 @@
 import { expect, test } from '@playwright/test';
 
+// Для действий с проектами нужен явный сеанс инженера. Тесты других ролей задают свой ответ.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        auth_mode: 'local',
+        permissions: ['project.read', 'project.create', 'document.read', 'document.upload'],
+        user: { display_name: 'Инженер', email: 'engineer@example.invalid' },
+      },
+    }),
+  );
+});
+
 /**
  * Портал на телефоне.
  *
@@ -170,10 +184,14 @@ test.describe('телефон: контролы', () => {
     });
 
     const remove = dialog.getByRole('button', { name: /Убрать/ });
+    // WebKit во время появления диалога отдаёт промежуточную высоту после transform.
+    // Проверяем фактическую высоту после анимации, порог для касания не меняем.
+    await expect
+      .poll(async () => (await remove.boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(MIN_TAP);
     const box = await remove.boundingBox();
 
     expect(box).not.toBeNull();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP);
     expect(
       Math.abs((box?.width ?? 0) - (box?.height ?? 0)),
       'крестик должен быть квадратным',

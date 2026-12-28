@@ -5280,6 +5280,48 @@ export type CadGapAxesRead = {
 };
 
 /**
+ * CadGuideAnswer
+ *
+ * Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой.
+ */
+export type CadGuideAnswer = {
+    /**
+     * Expected Version
+     */
+    expected_version: number;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+};
+
+/**
+ * CadGuideProgress
+ *
+ * Ноль — сверено, положительное число — номер сохранённой рамки.
+ */
+export type CadGuideProgress = {
+    /**
+     * Answers
+     */
+    answers: {
+        [key: string]: number;
+    };
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
  * CadHeightsRead
  *
  * Высоты листа с источниками. Не определилось — `None` («требует ввода»), не 0.
@@ -6896,6 +6938,7 @@ export type CadMonolithSheetRead = {
      * Extraction Mode
      */
     extraction_mode: string;
+    guide_progress?: CadGuideProgress | null;
     /**
      * Has Axes
      */
@@ -6977,6 +7020,7 @@ export type CadMonolithSheetUpdate = {
      * Expected Updated At
      */
     expected_updated_at?: string | null;
+    guide_answer?: CadGuideAnswer | null;
     /**
      * Mask Status
      */

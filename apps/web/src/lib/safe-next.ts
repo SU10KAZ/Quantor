@@ -10,7 +10,13 @@ export const DEFAULT_NEXT = '/projects';
 
 export const safeNextPath = (raw: string | string[] | null | undefined): string => {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) {
+  if (
+    !value ||
+    Array.from(value).some((c) => c.charCodeAt(0) < 32) ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.startsWith('/\\')
+  ) {
     return DEFAULT_NEXT;
   }
   return value;

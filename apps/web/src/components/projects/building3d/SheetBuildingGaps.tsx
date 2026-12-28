@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { FC } from 'react';
 
 import { Button } from '@/components/ui';
@@ -8,6 +9,7 @@ import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
 import { cubicMetres, sheetName } from '@/lib/cad/sheet-building-text';
 
 interface ISheetBuildingGapsProps {
+  readonly projectId: string;
   readonly volumes: readonly ISheetVolumeState[];
   /** Открыть лист тома: номер страницы PDF с 1. */
   readonly onOpen: (page: number, revisionId: string) => void;
@@ -105,7 +107,7 @@ const NotDrawn: FC<{ volume: ISheetVolume; onOpen: (page: number) => void }> = (
 );
 
 /** Чего в черновике нет и почему, по томам: листы и виды без тел, затем конструкции, которые не рисуются. */
-export const SheetBuildingGaps: FC<ISheetBuildingGapsProps> = ({ volumes, onOpen }) => (
+export const SheetBuildingGaps: FC<ISheetBuildingGapsProps> = ({ volumes, onOpen, projectId }) => (
   <div className="divide-y divide-border">
     {volumes.map(({ source, volume, loading, error }) =>
       volume === null ? (
@@ -130,6 +132,14 @@ export const SheetBuildingGaps: FC<ISheetBuildingGapsProps> = ({ volumes, onOpen
             <NotBuilt volume={volume} onOpen={(page) => onOpen(page, source.revisionId)} />
           ) : (
             <p className="pb-3 text-xs text-muted">Все виды тома построены полностью.</p>
+          )}
+          {volume.omitted.some((item) => item.kind === 'beams' && item.count > 0) && (
+            <Link
+              className="inline-flex min-h-11 items-center text-sm underline underline-offset-4"
+              href={`/projects/${projectId}/building3d?source=masks&list=1&revision=${encodeURIComponent(source.revisionId)}&filter=beam`}
+            >
+              Проверить балки на листах в 3D
+            </Link>
           )}
           <NotDrawn volume={volume} onOpen={(page) => onOpen(page, source.revisionId)} />
         </details>

@@ -63,6 +63,7 @@ export const ChangePasswordForm = ({ next }: IChangePasswordFormProps) => {
         autoFocus
         required
         value={current}
+        onClear={() => setCurrent('')}
         disabled={pending}
         onChange={(event) => setCurrent(event.target.value)}
       />
@@ -74,6 +75,7 @@ export const ChangePasswordForm = ({ next }: IChangePasswordFormProps) => {
         hint={`Не короче ${MIN_PASSWORD_LENGTH} символов.`}
         required
         value={password}
+        onClear={() => setPassword('')}
         disabled={pending}
         onChange={(event) => setPassword(event.target.value)}
       />
@@ -84,6 +86,7 @@ export const ChangePasswordForm = ({ next }: IChangePasswordFormProps) => {
         autoComplete="new-password"
         required
         value={repeat}
+        onClear={() => setRepeat('')}
         disabled={pending}
         aria-invalid={mismatch || undefined}
         hint={mismatch ? 'Пароли не совпадают' : undefined}

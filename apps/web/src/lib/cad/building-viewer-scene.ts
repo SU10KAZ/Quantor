@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 import { createElementHighlight, elementAtHits } from './building-viewer-element';
-import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
+import { fitDistance, floorBottom, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import { visibleMeshes, type IFloorEntry } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
 import {
   HOVER_TINT,
+  MASK_BEAM_COLOR,
   readBuildingViewerColors,
   SELECTED_TINT,
   type IBuildingViewerColors,
@@ -281,13 +282,15 @@ export const createBuildingViewer = (
       const dimmed = dimOthers && !selected;
       for (const [part, mesh] of entry.meshes) {
         const base =
-          part === 'interval'
-            ? colors.disputed
-            : part === 'volume'
-              ? colors.muted
-              : part === 'sill'
-                ? colors.masonry
-                : colors[part === 'glassCandidate' ? 'glass' : part];
+          part === 'beam'
+            ? MASK_BEAM_COLOR
+            : part === 'interval'
+              ? colors.disputed
+              : part === 'volume'
+                ? colors.muted
+                : part === 'sill'
+                  ? colors.masonry
+                  : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe =
@@ -306,7 +309,9 @@ export const createBuildingViewer = (
             : part === 'glassCandidate'
               ? GLASS_CANDIDATE_OPACITY
               : 1;
-        if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
+        // На схеме с балками оставляем видимыми контур плиты и конструкции под ней.
+        if (part === 'slab' && entry.meshes.has('beam')) opacity = 0.22;
+        else if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
         else if (part === 'estimate') opacity = dimmed ? 0.2 : selected || hovered ? 0.85 : 0.58;
         else if (part === 'volume')
           opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
@@ -392,7 +397,7 @@ export const createBuildingViewer = (
       return;
     }
     if (options.onSelectElement) {
-      options.onSelectElement(elementAtHits(rayHits(event.clientX, event.clientY)));
+      options.onSelectElement(elementAtHits(rayHits(event.clientX, event.clientY), entries));
       return;
     }
     const key = pickAt(event.clientX, event.clientY);
@@ -433,8 +438,11 @@ export const createBuildingViewer = (
       pickTargets = entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden));
       colors = nextColors;
       plan = nextPlan;
-      // В площадке КР проверяют также нижние грани плит и приямки.
-      controls.maxPolarAngle = nextPlan?.siteModel ? Math.PI - 0.03 : MAX_POLAR;
+      // Нижние грани доступны на площадке КР и на схеме с балками под плитой.
+      controls.maxPolarAngle =
+        nextPlan?.siteModel || nextPlan?.floors.some((f) => f.maskBeams?.length)
+          ? Math.PI - 0.03
+          : MAX_POLAR;
       labels.set((exploded ? nextPlan?.explodedLabels : undefined) ?? nextPlan?.labels ?? []);
       if (nextPlan === null) {
         anim = null;
@@ -447,7 +455,7 @@ export const createBuildingViewer = (
         nextPlan.cameraKey ??
         JSON.stringify([nextPlan.floors.map((spec) => spec.key).sort(), nextPlan.startDirection]);
       if (next !== signature) factor = exploded ? 1 : 0;
-      groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
+      groundY = Math.min(...nextPlan.floors.map(floorBottom));
       attachCalc();
       applyOffsets();
       drawElement();

@@ -3,13 +3,10 @@
 import type { CadBuildingMasksRead } from '@quantor/api-client';
 import { useState } from 'react';
 
+import { useReturnRow } from '@/lib/overview/use-return-row';
+import { reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { Button, StatusBadge } from '@/components/ui';
-import {
-  manualMaskReview,
-  reviewLabels,
-  reviewOrder,
-  reviewState,
-} from '@/lib/cad/manual-mask-review';
+import { manualMaskReview, reviewLabels } from '@/lib/cad/manual-mask-review';
 import { priorities } from '@/lib/cad/review-groups';
 import { sheetPriority } from '@/lib/cad/site-review-groups';
 
@@ -17,7 +14,9 @@ import { modelSelect } from './model-select';
 
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   revision: string | null;
-  onOpen: (revision: string, page: number, mode: 'plan' | '3d') => void;
+  initialFilter?: string;
+  canWrite?: boolean;
+  onOpen: (revision: string, page: number, mode: 'plan' | '3d' | 'pdf') => void;
   onStairs: (grid: string, floor: number) => void;
 }
 
@@ -30,9 +29,27 @@ const tones = {
   blocked: 'neutral',
 } as const;
 
-export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Props) {
-  const [filter, setFilter] = useState('');
+export function MaskSheets({
+  sources,
+  revision,
+  preview,
+  onOpen,
+  onStairs,
+  canWrite = true,
+  initialFilter = '',
+}: Props) {
+  const [filter, setFilter] = useState(initialFilter);
   const [volume, setVolume] = useState(revision ?? '');
+  const open: Props['onOpen'] = (revisionId, page, mode) => {
+    const url = new URL(location.href);
+    if (volume) url.searchParams.set('revision', volume);
+    else url.searchParams.delete('revision');
+    if (filter) url.searchParams.set('filter', filter);
+    else url.searchParams.delete('filter');
+    url.hash = 'sheet-' + revisionId + '-' + page;
+    window.history.replaceState(null, '', url);
+    onOpen(revisionId, page, mode);
+  };
   const exportReview = () => {
     const csv = manualMaskReview({ sources, preview }, volume);
     const link = document.createElement('a');
@@ -41,30 +58,25 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
-  const rows = sources
-    .filter((s) => !volume || s.revision_id === volume)
-    .flatMap((source) =>
-      source.sheets.map((sheet) => ({ sheet, source, status: reviewState(sheet, source.job_id) })),
-    );
+  const rows = reviewSheets(
+    sources.filter((s) => !volume || s.revision_id === volume),
+    true,
+  ).map(({ sheet, source, state }) => ({ sheet, source, status: state }));
   const counts = { recheck: 0, open: 0, returned: 0, approved: 0, blocked: 0 };
   for (const { status } of rows) counts[status]++;
   const total = rows.length - counts.blocked;
-  const visible = rows
-    .filter(({ sheet, status }) => {
-      if (Object.hasOwn(reviewLabels, filter)) return status === filter;
-      if (filter === 'sample') return sheetPriority(sheet) === 6;
-      if (filter === 'review') return sheet.mask_status !== 'approved';
-      if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
-      if (filter === 'notes') return !!sheet.review_frames?.length;
-      if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
-      if (filter === 'missing') return !sheet.has_masks;
-      if (filter === 'no3d') return !sheet.has_mask_3d;
-      return !filter || (sheet.counts[filter] ?? 0) > 0;
-    })
-    .sort(
-      (a, b) =>
-        states.indexOf(a.status) - states.indexOf(b.status) || reviewOrder(a.sheet, b.sheet),
-    );
+  const visible = rows.filter(({ sheet, status }) => {
+    if (Object.hasOwn(reviewLabels, filter)) return status === filter;
+    if (filter === 'sample') return sheetPriority(sheet) === 6;
+    if (filter === 'review') return sheet.mask_status !== 'approved';
+    if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
+    if (filter === 'notes') return !!sheet.review_frames?.length;
+    if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
+    if (filter === 'missing') return !sheet.has_masks;
+    if (filter === 'no3d') return !sheet.has_mask_3d;
+    return !filter || (sheet.counts[filter] ?? 0) > 0;
+  });
+  useReturnRow(visible.length > 0);
   const next = visible.find(({ status }) => status !== 'approved' && status !== 'blocked');
   return (
     <section className="touch-scope min-h-0 flex-1 overflow-auto p-4 md:p-6">
@@ -72,7 +84,9 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
         <div className="min-w-0 flex-auto">
           <h1 className="text-lg font-semibold">Приёмка контуров КР</h1>
           <p className="my-2 text-sm text-muted">
-            Сверьте слои с PDF. Примите лист или укажите, что исправить.
+            {canWrite
+              ? 'Сверьте слои с PDF. Примите лист или укажите, что исправить.'
+              : 'Только просмотр. Откройте лист, чтобы сравнить PDF с моделью.'}
           </p>
           <div className="flex items-center gap-3 text-sm tabular-nums">
             <progress
@@ -89,9 +103,10 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
         {next && (
           <Button
             variant="primary"
-            onClick={() => onOpen(next.source.revision_id, next.sheet.page_index, 'plan')}
+            onClick={() => open(next.source.revision_id, next.sheet.page_index, 'plan')}
           >
-            {next.status === 'open' ? 'Проверить' : 'Перепроверить'} лист {next.sheet.page_index} →
+            {!canWrite ? 'Открыть' : next.status === 'open' ? 'Проверить' : 'Перепроверить'} лист{' '}
+            {next.sheet.page_index} →
           </Button>
         )}
       </header>
@@ -142,6 +157,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
           <option value="axes">Проверить оси и масштаб</option>
           <option value="fragments">Фрагменты</option>
           <option value="unresolved_zone">Спорные зоны</option>
+          <option value="beam">Балки</option>
           <option value="capital">Капители</option>
           <option value="shaft_review">Возможные проёмы</option>
           <option value="side_slab">Соседние части плит</option>
@@ -168,6 +184,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
         const stair = flights[0];
         return (
           <article
+            id={'sheet-' + source.revision_id + '-' + sheet.page_index}
             key={sheet.id}
             className="flex flex-wrap items-center gap-3 border-t border-border py-3 text-sm"
           >
@@ -241,12 +258,22 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
               </Button>
             )}
             {sheet.has_mask_3d && (
-              <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, '3d')}>
+              <Button compact onClick={() => open(source.revision_id, sheet.page_index, '3d')}>
                 3D листа · {sheet.page_index}
               </Button>
             )}
-            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, 'plan')}>
-              Открыть PDF · {sheet.page_index}
+            <Button
+              compact
+              onClick={() =>
+                open(source.revision_id, sheet.page_index, status === 'blocked' ? 'pdf' : 'plan')
+              }
+            >
+              {status === 'blocked'
+                ? 'Открыть PDF'
+                : !canWrite || status === 'approved'
+                  ? 'Открыть PDF и 3D'
+                  : 'Проверить лист'}{' '}
+              · {sheet.page_index}
             </Button>
           </article>
         );

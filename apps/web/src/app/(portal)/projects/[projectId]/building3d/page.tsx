@@ -33,6 +33,7 @@ import { sheetPlaces } from '@/lib/cad/sheet-places';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { volumeAssembly } from '@/lib/cad/volume-assembly';
 import { projectFloorsKey, useProjectFloors } from '@/lib/overview/queries';
+import { useHasPermission } from '@/lib/session';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useFeatures, useMeta, useProject } from '@/lib/queries';
 
@@ -112,6 +113,7 @@ const Building3dPage = ({ params }: IPageProps) => {
 
   const states = useProjectFloors(projectId, access === 'open');
   const places = useMemo(() => sheetPlaces(states.data), [states.data]);
+  const canWrite = useHasPermission('document.upload');
   const openSheet = useOpenSheet(projectId);
 
   const selection: IBuildingViewerSelection = {
@@ -150,7 +152,6 @@ const Building3dPage = ({ params }: IPageProps) => {
     page: number,
     revision = preview?.revision_id,
     mode: 'plan' | '3d' = 'plan',
-    side?: 'review',
   ) => {
     if (!revision) return;
     const position = await resolveSheetPosition(queryClient, revision, page - 1);
@@ -161,8 +162,6 @@ const Building3dPage = ({ params }: IPageProps) => {
         job: null,
         view: null,
         mode,
-        side,
-        guide: side === 'review',
       }),
     );
   };
@@ -278,6 +277,11 @@ const Building3dPage = ({ params }: IPageProps) => {
         </main>
       ) : (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg">
+          {openSheet.error && (
+            <p className="p-3 text-danger" role="alert">
+              {openSheet.error}
+            </p>
+          )}
           {!inShell && <BuildingBar title={barTitle} backHref={backHref} menu={menu} />}
           {!standalone && states.isError && !states.data && (
             <div
@@ -335,6 +339,8 @@ const Building3dPage = ({ params }: IPageProps) => {
               <EmptyState title="Сборка недоступна для текущих контуров. Вернитесь к «Зданию»." />
             ) : showList && masks.data && hasSources ? (
               <MaskSheets
+                canWrite={canWrite}
+                initialFilter={searchParams.get('filter') ?? ''}
                 sources={masks.data.sources}
                 revision={searchParams.get('revision')}
                 preview={preview ?? null}
@@ -348,7 +354,12 @@ const Building3dPage = ({ params }: IPageProps) => {
                   router.push(`${pathname}?${params}`);
                 }}
                 onOpen={(revision, page, mode) =>
-                  void openMaskPage(page, revision, mode, mode === 'plan' ? 'review' : undefined)
+                  mode === '3d'
+                    ? void openMaskPage(page, revision, mode)
+                    : openSheet.open(
+                        { revision_id: revision, page_index: page - 1 },
+                        mode === 'plan',
+                      )
                 }
               />
             ) : showSite && site ? (

@@ -48,6 +48,9 @@ export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>
 export const SELECTED_TINT = 0.3;
 export const HOVER_TINT = 0.35;
 
+/** Цвет слоя «Балки» на плане КР (MONOLITH_LAYERS). */
+export const MASK_BEAM_COLOR = '#4d7c0f';
+
 const TOKENS = { ...siteTokens, accent: '--accent', picked: '--cad-pick', muted: '--muted' };
 const FALLBACK_COLOR = 'gray';
 

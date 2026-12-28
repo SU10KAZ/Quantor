@@ -164,10 +164,14 @@ describe('очередь заданий', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
-  it('без права jobs.read — «Нет доступа» и без запроса очереди', async () => {
-    setup([]);
-    expect(await screen.findByText('Нет доступа')).toBeInTheDocument();
-  });
+  it.each([null, 'jobs.read'])(
+    'без system.admin — «Нет доступа» и без запроса очереди %s',
+    async (permission) => {
+      setup(permission ? [permission] : []);
+      expect(await screen.findByText('Нет доступа')).toBeInTheDocument();
+      expect(mocks.list).not.toHaveBeenCalled();
+    },
+  );
 
   it('пустая очередь', async () => {
     setup(['system.admin', 'jobs.manage'], null, []);

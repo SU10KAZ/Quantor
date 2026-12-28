@@ -34,6 +34,8 @@ export interface IWorkspaceCadTarget {
   readonly group?: string | null;
   readonly mode?: 'plan' | '3d';
   readonly guide?: boolean;
+  readonly guideFrom?: string;
+  readonly guideFrame?: { index: number; version: string };
   readonly control?: Omit<ReadCadFloorCheckData['query'], 'revision_id'> & { view: string };
 }
 
@@ -57,6 +59,11 @@ export const workspaceCadHref = (projectId: string, target: IWorkspaceCadTarget)
   if (target.group) params.set('group', target.group);
   if (target.guide) {
     params.set('guide', 'ifc');
+    if (target.guideFrame) {
+      params.set('frameIndex', String(target.guideFrame.index));
+      params.set('frameVersion', target.guideFrame.version);
+    }
+    if (target.guideFrom) params.set('from', target.guideFrom);
     params.set('screen', 'cad');
   } else if (target.mode) params.set('mode', target.mode);
   if (target.control && target.revision) {
@@ -158,4 +165,27 @@ export const pageForJob = (
   if (currentPage !== null && jobCoversPage(job, currentPage)) return currentPage;
   const pages = job.requested_pages ?? [];
   return pages.length > 0 ? Math.min(...pages) : currentPage;
+};
+
+/** Разрешены только известные экраны этого проекта. Никогда не используем history.back(). */
+export const guideReturn = (projectId: string, raw: string | null): string | null => {
+  if (!raw || raw.length > 6000 || /[\\\u0000-\u001f]/.test(raw)) return null;
+  const base = '/projects/' + encodeURIComponent(projectId);
+  const path = raw.split(/[?#]/)[0];
+  if (
+    !path ||
+    ![
+      base,
+      base + '/workspace',
+      base + '/ifc',
+      base + '/building3d',
+      base + '/remarks',
+      base + '/vor',
+    ].includes(path)
+  )
+    return null;
+  const url = new URL(raw, 'https://portal.invalid');
+  if (url.pathname !== path || url.searchParams.has('guide') || url.searchParams.has('from'))
+    return null;
+  return url.pathname + url.search + url.hash;
 };

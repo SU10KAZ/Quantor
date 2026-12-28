@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 
 import { buttonClassName } from '@quantor/ui';
 
-import { AuthLayout } from '@/components/auth/AuthLayout';
+import { AccessPanel } from '@/components/auth/AccessPanel';
 import { SignInForm } from '@/components/auth/SignInForm';
 import { env } from '@/lib/env';
 import { safeNextPath } from '@/lib/safe-next';
@@ -36,20 +36,14 @@ const SignedOutPage = async ({ searchParams }: ISignedOutPageProps) => {
   // что сервер не отвечает.
   if ((session?.auth_mode ?? 'local') === 'local') {
     return (
-      <AuthLayout
-        title="Вход в портал"
-        description="Проекты и документы доступны участникам рабочих пространств."
-      >
+      <AccessPanel mode="login" next={next}>
         <SignInForm next={next} />
-      </AuthLayout>
+      </AccessPanel>
     );
   }
 
   return (
-    <AuthLayout
-      title="Требуется вход"
-      description="Проекты и документы доступны только участникам рабочего пространства. Войдите, чтобы продолжить."
-    >
+    <AccessPanel mode="external" next={next}>
       {/* Обычная ссылка, а не next/link: вход уходит на сервер API, и переход
           обязан быть полным, с отдачей cookie. */}
       <a
@@ -58,7 +52,7 @@ const SignedOutPage = async ({ searchParams }: ISignedOutPageProps) => {
       >
         Войти
       </a>
-    </AuthLayout>
+    </AccessPanel>
   );
 };
 

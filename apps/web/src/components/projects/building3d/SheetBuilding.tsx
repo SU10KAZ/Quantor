@@ -418,7 +418,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           {loaded > 0 && (
             <div className="px-[var(--s-5)] py-[var(--s-2)]">
               <Disclosure title={`Не построено, ${gaps}`}>
-                <SheetBuildingGaps volumes={shownVolumes} onOpen={onOpen} />
+                <SheetBuildingGaps projectId={projectId} volumes={shownVolumes} onOpen={onOpen} />
               </Disclosure>
             </div>
           )}

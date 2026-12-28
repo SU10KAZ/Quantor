@@ -69,6 +69,15 @@ describe('разделы проекта', () => {
     expect(within(nav()).getAllByRole('link')).toHaveLength(5);
   });
 
+  it('на странице IFC отмечена «Проверка IFC», а не «Обзор»', () => {
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
+    mount({ sheetsHref: '/sheet', current: 'ifc' });
+    const link = within(nav()).getByRole('link', { name: 'Проверка IFC' });
+    expect(link).toHaveAttribute('href', '/projects/p1/ifc?check=1');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(within(nav()).getByRole('link', { name: 'Обзор' })).not.toHaveAttribute('aria-current');
+  });
+
   it('переданный адрес «Листов» сильнее: документы не запрашиваются', () => {
     mount({ sheetsHref: '/sheet' });
     expect(within(nav()).getByRole('link', { name: 'Листы' })).toHaveAttribute('href', '/sheet');
