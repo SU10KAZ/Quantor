@@ -30,6 +30,7 @@ const localShape = (spec: SceneFloor) => {
     wallTop: y(spec.wallTop),
     intervalTop: spec.intervalTop === undefined ? undefined : y(spec.intervalTop),
     hideSlab: spec.hideSlab,
+    tone: spec.tone,
     surfaceOnly: spec.surfaceOnly,
     levels: spec.levels.map(level),
     maskVerticals: spec.maskVerticals?.map(level),
@@ -54,6 +55,22 @@ const localShape = (spec: SceneFloor) => {
       lintelTop: y(w.lintelTop),
     })),
   };
+};
+
+interface IShape {
+  readonly shape: ReturnType<typeof localShape>;
+  readonly signature: string;
+}
+
+// Тот же объект этажа в следующем плане (срез, выключенный том) заново не сериализуется.
+const shapes = new WeakMap<SceneFloor, IShape>();
+const shapeOf = (spec: SceneFloor): IShape => {
+  const known = shapes.get(spec);
+  if (known) return known;
+  const shape = localShape(spec);
+  const made = { shape, signature: JSON.stringify(shape) };
+  shapes.set(spec, made);
+  return made;
 };
 
 const instance = (source: IFloorEntry, key: string): IFloorEntry => {
@@ -84,8 +101,7 @@ export const createFloorReconciler = (root: THREE.Group) => {
     const entries: IFloorEntry[] = [];
     const offsets = plan && explodeOffsets(plan);
     for (const spec of plan?.floors ?? []) {
-      const shape = localShape(spec);
-      const signature = JSON.stringify(shape);
+      const { shape, signature } = shapeOf(spec);
       if (next.get(signature)?.entries.has(spec.key)) continue;
       const previous = live.get(signature);
       const source = next.get(signature)?.source ?? previous?.source;

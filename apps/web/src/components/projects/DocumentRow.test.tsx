@@ -84,7 +84,7 @@ describe('строка документа', () => {
       'href',
       '/projects/p-1/workspace?revision=rev-2',
     );
-    expect(screen.getByText(/ревизий: 3/)).toBeInTheDocument();
+    expect(screen.getByText(/версий файла: 3/)).toBeInTheDocument();
   });
 
   it('пока листы готовятся, открыть не предлагает', () => {
@@ -134,7 +134,7 @@ describe('строка документа', () => {
       />,
     );
 
-    expect(screen.getByText('Готов')).toBeInTheDocument();
+    expect(screen.getByText('Загружен')).toBeInTheDocument();
     expect(screen.queryByText('Листы готовы')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Открыть/ })).not.toBeInTheDocument();
   });
@@ -302,15 +302,18 @@ describe('строка документа', () => {
         activity={{
           running: 2,
           queued: 1,
-          label: 'Выполняется: Вектор CAD · в очереди ещё 1',
+          label: 'Выполняется: Контуры чертежа · в очереди ещё 1',
         }}
       />,
     );
 
     const indicator = screen.getByTestId('document-process-indicator');
     expect(indicator).toHaveAttribute('data-state', 'running');
-    expect(indicator).toHaveAttribute('title', 'Выполняется: Вектор CAD · в очереди ещё 1');
-    expect(indicator).toHaveAttribute('aria-label', 'Выполняется: Вектор CAD · в очереди ещё 1');
+    expect(indicator).toHaveAttribute('title', 'Выполняется: Контуры чертежа · в очереди ещё 1');
+    expect(indicator).toHaveAttribute(
+      'aria-label',
+      'Выполняется: Контуры чертежа · в очереди ещё 1',
+    );
     expect(indicator).toHaveTextContent('3');
     expect(screen.getByTestId('document-process-bar')).toBeInTheDocument();
 

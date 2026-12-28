@@ -3,10 +3,10 @@
 import { use } from 'react';
 
 import { ModelScreen } from '@/components/projects/model/ModelScreen';
-import { ProjectNextStep } from '@/components/projects/ProjectSteps';
 import { TopBar } from '@/components/shell/TopBar';
 import { EmptyState, SkeletonRows } from '@/components/ui';
 import { modelAccess } from '@/lib/model/model-access';
+import { PROJECT_MORE_LABELS } from '@/lib/project-sections';
 import { useFeatures, useMeta, useProject } from '@/lib/queries';
 
 /**
@@ -26,24 +26,25 @@ const ModelPage = ({ params }: IPageProps) => {
   const access = modelAccess(meta.isSuccess, useFeatures());
   const project = useProject(projectId);
 
+  const shown = { id: projectId, name: project.data?.name };
+  const bar = (
+    <TopBar project={shown} title={PROJECT_MORE_LABELS.release} titleClassName="pb-[var(--s-5)]" />
+  );
+
   if (access === 'hidden') {
     return (
-      <main className={SHELL}>
-        <EmptyState title="Страница не найдена" />
-      </main>
+      <>
+        <TopBar project={shown} ownHeading />
+        <main className={SHELL}>
+          <EmptyState title="Страница не найдена" />
+        </main>
+      </>
     );
   }
 
   return (
     <>
-      <TopBar
-        crumbs={[
-          { label: 'Проекты', href: '/projects' },
-          { label: project.data?.name ?? '…', href: `/projects/${projectId}` },
-          { label: 'Модель здания' },
-        ]}
-        actions={<ProjectNextStep projectId={projectId} current="model" />}
-      />
+      {bar}
       {access === 'pending' ? (
         <main className={SHELL}>
           <SkeletonRows rows={6} />

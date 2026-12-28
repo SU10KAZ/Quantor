@@ -35,7 +35,7 @@ const mount = (value: IWorkspaceCadMep, risers?: ReactNode) =>
 describe('вкладка «Трассы» за флагом cad.mep_engine', () => {
   it('флаг открыт: одобрение, построение, список трасс и спецификация', () => {
     mount(mep());
-    expect(screen.getByText('1. Одобрение вида')).toBeInTheDocument();
+    expect(screen.getByText('1. Приёмка вида')).toBeInTheDocument();
     expect(screen.getByText('2. Построить трассы, ЭОМ и СС')).toBeInTheDocument();
     expect(screen.getByText('3. Трассы вида')).toBeInTheDocument();
     expect(screen.getByText('4. Спецификация')).toBeInTheDocument();
@@ -43,8 +43,8 @@ describe('вкладка «Трассы» за флагом cad.mep_engine', () 
 
   it('флаг закрыт: остаётся одобрение вида, построения трасс нет', () => {
     mount(mep({ engineRoutes: false }));
-    expect(screen.getByText('1. Одобрение вида')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Одобрить вид' })).toBeInTheDocument();
+    expect(screen.getByText('1. Приёмка вида')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Принять вид' })).toBeInTheDocument();
     expect(screen.queryByText('2. Построить трассы, ЭОМ и СС')).toBeNull();
     expect(screen.queryByText('3. Трассы вида')).toBeNull();
     expect(screen.queryByText('4. Спецификация')).toBeNull();
@@ -58,7 +58,7 @@ describe('вкладка «Трассы» за флагом cad.mep_engine', () 
     expect(details).not.toHaveAttribute('open');
     expect(details).toHaveTextContent('реестр стояков');
     const title = screen.getByText('2. Построить трассы, ЭОМ и СС');
-    const build = screen.getByText('Трассы строятся только по одобренному виду.');
+    const build = screen.getByText('Трассы строятся только по принятому виду.');
     expect(title.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(summary.compareDocumentPosition(build) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

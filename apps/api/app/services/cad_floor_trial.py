@@ -110,7 +110,7 @@ async def simulate(
     if not items:
         return trial
     if len({v.id for v in items}) != len(items):
-        raise ValueError("Повтор идентификатора вертикали")
+        raise ValueError("Стена или колонна записана дважды")
     changes = dict(
         (await session.execute(_PROPOSE, await asyncio.to_thread(_arguments, data, view)))
         .tuples()
@@ -201,7 +201,9 @@ async def decide(
     trial: CadFloorTrialRead | None,
 ) -> CadFloorReviewRead:
     if not trial or trial.status != "review" or trial.candidate_sha256 != body.candidate_sha256:
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Кандидат изменился")
+        raise DomainError(
+            ErrorCode.CAD_RESULT_NOT_READY, "Пробная правка изменилась. Обновите страницу"
+        )
     if body.previous_version != (trial.decision.version if trial.decision else 0):
         raise DomainError(ErrorCode.CAD_ALREADY_DECIDED)
     record = await session.scalar(

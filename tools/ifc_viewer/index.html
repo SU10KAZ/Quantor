@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: quantor:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; base-uri 'none'; object-src 'none'">
+<meta name="color-scheme" content="light dark"><title>Quantor IFC</title>
+<link rel="stylesheet" href="viewer.css"></head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#385fee"/><circle cx="16" cy="16" r="8" stroke="white" fill="none" stroke-width="2.3"/><path d="M18 18l6 6" stroke="white" stroke-width="2.3"/></svg><strong>Quantor <span>IFC</span></strong></div>
+<span id="name">Просмотр модели</span>
+<button id="open" class="primary"><i data-icon="folder"></i>Открыть IFC</button>
+<button id="theme" aria-label="Сменить тему" title="Сменить тему"><i data-icon="moon"></i></button>
+<input hidden id="file" type="file" accept=".ifc">
+</header>
+<main id="stage">
+<div id="canvas"></div>
+<div id="empty">
+<svg class="logo" viewBox="0 0 170 128" aria-hidden="true">
+<g stroke="currentColor" stroke-width=".6" opacity=".34" fill="none"><path d="M2 80l80 42 86-44M2 91l78-42 85 43M4 67l87 46M30 60l88 46M57 53l86 45M11 96l89-49M33 106l100-53M53 114l102-54"/></g>
+<g stroke="#456cec" stroke-width="1.25" stroke-linejoin="round"><path fill="#aac4ff" d="M34 79l51 26 51-26v6l-51 26-51-26z"/><path fill="#e1ecff" d="M34 79l51-26 51 26-51 26z"/>
+<g fill="none" stroke-dasharray="3 3"><path d="M34 79V31M85 105V56M136 79V31"/></g>
+<path fill="#85a6fc" d="M34 57l51 26 51-26v6l-51 26-51-26z"/><path fill="#dbe8ff" d="M34 57l51-26 51 26-51 26z"/>
+<path fill="#5d88ff" d="M34 33l51 26 51-26v6L85 65 34 39z"/><path fill="#c6dbff" d="M34 33L85 7l51 26-51 26z"/>
+<path d="M47 33l38-19 38 19-38 19zM65 24l38 19M60 39l37-19M76 47l16-9" fill="none"/></g></svg>
+<h1>Откройте модель IFC</h1>
+<p>Перетащите файл в окно или выберите его на устройстве.</p>
+<div class="pair"><button id="pick" class="primary">Выбрать файл</button><button id="example">Открыть пример</button></div>
+<small>Модель обрабатывается на устройстве</small>
+</div>
+<div id="tools" hidden><select id="level" aria-label="Этаж"></select>
+<div class="group"><button id="iso" title="Изометрия (1)"><i data-icon="box"></i>3D</button><button id="plan" title="Вид сверху (2)">Сверху</button><button id="fit" title="Вписать (F)" aria-label="Вписать"><i data-icon="fit"></i></button></div>
+</div>
+<div id="info" hidden><button id="close" aria-label="Снять выделение"><i data-icon="x"></i></button><strong id="element"></strong><p id="type"></p><small id="guid"></small></div>
+<div id="message" hidden role="status"><span id="text"></span><button id="cancel">Отмена</button></div>
+<div id="target" hidden>Открыть .ifc</div>
+</main>
+<footer><span id="stats">IFC · Только просмотр</span><span id="hint">Вращение — мышью · Сдвиг — правой кнопкой · Масштаб — колесом</span></footer>
+<script src="viewer.js"></script>
+</body></html>

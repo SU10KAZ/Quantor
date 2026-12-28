@@ -30,14 +30,14 @@ it('синхронизирует выбор контура с фильтром, 
   const { rerender } = render(<Queue data={masks} />);
   const select = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  select('Группа масок', 'vertical_review');
-  const selection = () => screen.getByLabelText('Выделить одну маску');
+  select('Группа контуров', 'vertical_review');
+  const selection = () => screen.getByLabelText('Выделить один контур');
   expect(selection()).toHaveValue('a');
-  fireEvent.click(screen.getByLabelText('Следующая маска'));
+  fireEvent.click(screen.getByLabelText('Следующий контур'));
   expect(selection()).toHaveValue('b');
   expect(fit).toHaveBeenLastCalledWith('b');
   select('Причина и узел', 'a');
-  expect(screen.queryByLabelText('Выделить одну маску')).toBeNull();
+  expect(screen.queryByLabelText('Выделить один контур')).toBeNull();
   expect(fit).toHaveBeenLastCalledWith('a');
   select('Причина и узел', '');
   rerender(<Queue data={{ ...masks, elements: [vertical('c'), vertical('d')] }} />);
@@ -68,8 +68,8 @@ it('выбор с плана мимо фильтра показывает все
     elements: [element('a', 'wall'), element('b', 'wall'), element('s', 'slab')],
   };
   const { rerender } = render(<MaskReviewQueue masks={masks} focusId="" />);
-  fireEvent.change(screen.getByLabelText('Группа масок'), { target: { value: 'wall' } });
+  fireEvent.change(screen.getByLabelText('Группа контуров'), { target: { value: 'wall' } });
   rerender(<MaskReviewQueue masks={masks} focusId="s" />);
-  expect(screen.getByLabelText('Группа масок')).toHaveValue('');
-  expect(screen.getByLabelText('Выделить одну маску')).toHaveValue('s');
+  expect(screen.getByLabelText('Группа контуров')).toHaveValue('');
+  expect(screen.getByLabelText('Выделить один контур')).toHaveValue('s');
 });

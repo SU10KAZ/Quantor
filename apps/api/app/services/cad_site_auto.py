@@ -156,10 +156,10 @@ def _line_frame(page: MonolithPageFile, snapshot: str) -> tuple[MonolithPageFile
         or e.details.get("view") != view
         for e in page.elements
     ):
-        raise ValueError("Смешаны источники масок")
+        raise ValueError("Контуры листа получены разными способами: проверьте лист")
     slabs = [e for e in page.elements if e.element_class == "slab"]
     if len(slabs) != 1 or slabs[0].details.get("experimental") is not False:
-        raise ValueError("Нет однозначной обводки плиты")
+        raise ValueError("Нет однозначного контура плиты")
     # Маски в исходных PDF pt. Меняем только рабочий базис копии, не сам лист.
     size = diag.page_size_pt
     if diag.rotation != region.axes.rotation_deg:

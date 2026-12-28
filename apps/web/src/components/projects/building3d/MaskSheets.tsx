@@ -13,6 +13,8 @@ import {
 import { priorities } from '@/lib/cad/review-groups';
 import { sheetPriority } from '@/lib/cad/site-review-groups';
 
+import { modelSelect } from './model-select';
+
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   revision: string | null;
   onOpen: (revision: string, page: number, mode: 'plan' | '3d') => void;
@@ -65,23 +67,23 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
     );
   const next = visible.find(({ status }) => status !== 'approved' && status !== 'blocked');
   return (
-    <section className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
+    <section className="touch-scope min-h-0 flex-1 overflow-auto p-4 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0 flex-auto">
-          <h1 className="text-lg font-semibold">Приёмка обводок КР</h1>
+          <h1 className="text-lg font-semibold">Приёмка контуров КР</h1>
           <p className="my-2 text-sm text-muted">
             Сверьте слои с PDF. Примите лист или укажите, что исправить.
           </p>
           <div className="flex items-center gap-3 text-sm tabular-nums">
             <progress
               className="h-2 w-36 accent-accent"
-              aria-label="Принято листов с масками"
+              aria-label="Принято листов с контурами"
               value={counts.approved}
               max={total || 1}
             />
             {total
-              ? `Принято ${counts.approved} из ${total} листов с масками`
-              : 'Нет готовых масок'}
+              ? `Принято ${counts.approved} из ${total} листов с контурами`
+              : 'Нет готовых контуров'}
           </div>
         </div>
         {next && (
@@ -109,7 +111,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
       <div className="my-4 flex flex-wrap items-center gap-3 text-sm">
         <select
           aria-label="Том КР"
-          className="max-w-full rounded border border-border bg-surface p-2 text-text"
+          className={`${modelSelect} max-w-full`}
           value={volume}
           onChange={(e) => setVolume(e.target.value)}
         >
@@ -122,7 +124,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
         </select>
         <select
           aria-label="Очередь проверки"
-          className="max-w-full rounded border border-border bg-surface p-2 text-text"
+          className={`${modelSelect} max-w-full`}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         >
@@ -135,7 +137,7 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
           <option value="review">Не приняты</option>
           <option value="notes">С комментариями</option>
           <option value="sample">Выборочная сверка</option>
-          <option value="missing">Без масок</option>
+          <option value="missing">Без контуров</option>
           <option value="no3d">Без 3D</option>
           <option value="axes">Проверить оси и масштаб</option>
           <option value="fragments">Фрагменты</option>
@@ -211,7 +213,8 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
               ) : (
                 <>
                   <p>
-                    Плиты: {count('slab', 'foundation')} · Вырезы: {count('slab_hole')} · Вертикали:{' '}
+                    Плиты: {count('slab', 'foundation')} · Вырезы: {count('slab_hole')} · Стены и
+                    колонны:{' '}
                     {count(
                       'vertical',
                       'column',

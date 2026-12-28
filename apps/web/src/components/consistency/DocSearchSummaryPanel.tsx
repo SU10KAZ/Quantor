@@ -72,7 +72,7 @@ const Result: FC<{ readonly summary: DocSearchSummary; readonly total: number }>
       {num(summary.candidates)}
     </p>
     <p>
-      Просмотрено ревизий: {num(summary.revisions_scanned)} из {num(summary.revisions_total)}
+      Просмотрено версий файлов: {num(summary.revisions_scanned)} из {num(summary.revisions_total)}
     </p>
     <FileList
       title="Текст не извлечён"

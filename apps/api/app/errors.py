@@ -83,6 +83,9 @@ class ErrorCode(StrEnum):
     # Совмещение планов: задание совмещения не удалось выполнить.
     PLAN_ALIGN_FAILED = "PLAN_ALIGN_FAILED"
     PROJECT_VOLUMES_FAILED = "PROJECT_VOLUMES_FAILED"
+    CAD_MODEL_IFC_FAILED = "CAD_MODEL_IFC_FAILED"
+    CAD_MODEL_IFC_EMPTY = "CAD_MODEL_IFC_EMPTY"
+    CAD_MONOLITH_SOURCE_FAILED = "CAD_MONOLITH_SOURCE_FAILED"
 
     # --- калибровка масштаба (ADR-0018) ---
     SCALE_GEOMETRY_REQUIRED = "SCALE_GEOMETRY_REQUIRED"
@@ -203,6 +206,7 @@ class ErrorCode(StrEnum):
     MODEL_VERSION_STATE = "MODEL_VERSION_STATE"
     MODEL_IFC_NOT_BUILT = "MODEL_IFC_NOT_BUILT"
     MODEL_IFC_NOT_FOUND = "MODEL_IFC_NOT_FOUND"
+    BUILDING_SNAPSHOT_NOT_FOUND = "BUILDING_SNAPSHOT_NOT_FOUND"
     # ВОР Заказчика в контуре CAD (ADR-0038 п. 5): файл не разобран как таблица ВОР.
     CAD_VOR_PARSE_FAILED = "CAD_VOR_PARSE_FAILED"
     # Шаблоны отделки помещений (ADR-0042): название занято / тип помещения уже у другого шаблона.
@@ -211,10 +215,17 @@ class ErrorCode(StrEnum):
     CAD_ROOF_TEMPLATE_NAME_TAKEN = "CAD_ROOF_TEMPLATE_NAME_TAKEN"
     # Кровля: решение по ведомости, посчитанной по прежнему расчёту листа (ADR-0064).
     CAD_ROOF_OUTDATED = "CAD_ROOF_OUTDATED"
+    # Гидроизоляция (ADR-0072): название состава занято / решение по прежнему расчёту листа.
+    CAD_WATERPROOFING_TEMPLATE_NAME_TAKEN = "CAD_WATERPROOFING_TEMPLATE_NAME_TAKEN"
+    CAD_WET_OUTDATED = "CAD_WET_OUTDATED"
+    # Подземная гидроизоляция (ADR-0073): запись по ведомости, которую с тех пор изменили.
+    CAD_UNDERGROUND_OUTDATED = "CAD_UNDERGROUND_OUTDATED"
     # Профиль оформления проектировщика (ADR-0049): запись поверх устаревшей версии.
     CAD_STYLE_PROFILE_VERSION_CONFLICT = "CAD_STYLE_PROFILE_VERSION_CONFLICT"
     # Принятие предпросмотра, у которого нет профиля: задание не выполнено или подпись не снята.
     CAD_STYLE_PREVIEW_NOT_READY = "CAD_STYLE_PREVIEW_NOT_READY"
+    # В профиле есть поля, которых не понимает закреплённый движок (pins.json): к движку не идёт.
+    CAD_STYLE_PROFILE_UNSUPPORTED = "CAD_STYLE_PROFILE_UNSUPPORTED"
 
     # --- поставщики моделей ---
     MODEL_PROVIDER_NOT_CONFIGURED = "MODEL_PROVIDER_NOT_CONFIGURED"
@@ -313,6 +324,11 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.SHEET_REGISTER_EXTRACT_FAILED: "Разобрать ведомости листов не удалось",
     ErrorCode.PLAN_ALIGN_FAILED: "Совместить планы с уровнями не удалось",
     ErrorCode.PROJECT_VOLUMES_FAILED: "Посчитать объёмы проекта не удалось",
+    ErrorCode.CAD_MODEL_IFC_FAILED: "Выгрузить модель в IFC не удалось",
+    ErrorCode.CAD_MODEL_IFC_EMPTY: (
+        "Выгружать нечего: нет одобренных видов с отметкой и совмещением по осям"
+    ),
+    ErrorCode.CAD_MONOLITH_SOURCE_FAILED: "Сравнить монолит АР и КР не удалось",
     ErrorCode.SCALE_GEOMETRY_REQUIRED: "Масштаб нельзя задать до извлечения геометрии страницы",
     ErrorCode.SCALE_SEGMENT_TOO_SHORT: "Отрезок калибровки слишком короткий",
     ErrorCode.SHEET_PASSPORT_EXTRACT_FAILED: "Разобрать паспорта листов не удалось",
@@ -334,7 +350,7 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.CALC_DECISION_INVALID: "Решение должно выбрать действующее утверждение этого факта",
     ErrorCode.CALC_CONFLICT_CLOSED: "Расхождения больше нет — решать нечего",
     ErrorCode.CALC_DOCUMENT_NOT_RECOGNIZED: (
-        "У ревизии нет распознанного текста: факты собираются только из распознанного пакета"
+        "У документа нет распознанного текста: факты собираются только из распознанного пакета"
     ),
     ErrorCode.CALC_RULE_KEY_TAKEN: "Правило с таким ключом уже есть",
     ErrorCode.CALC_RULE_CONTENT_INVALID: "Содержание правила не прошло проверку",
@@ -358,36 +374,35 @@ MESSAGES: dict[ErrorCode, str] = {
         "Решение возможно только по диапазону кратности узла и внутри этого диапазона"
     ),
     ErrorCode.CALC_REVISION_NOT_LATEST: (
-        "У документа есть более новая ревизия — собирайте факты из неё"
+        "У документа есть более новая версия файла — собирайте факты из неё"
     ),
     ErrorCode.GEOMETRY_INVALID: "Контур не годится для площади",
     ErrorCode.STORAGE_UNAVAILABLE: "Хранилище файлов недоступно",
     ErrorCode.DATABASE_UNAVAILABLE: "База данных недоступна",
     ErrorCode.DATABASE_REJECTED: "Внутренняя ошибка портала: база отклонила запрос",
-    ErrorCode.CONTENT_NOT_AVAILABLE: "Файл ревизии недоступен",
+    ErrorCode.CONTENT_NOT_AVAILABLE: "Эта версия файла недоступна в хранилище",
     ErrorCode.JOB_TRANSITION_INVALID: "Недопустимый переход состояния задания",
     ErrorCode.JOB_LEASE_LOST: "Исполнитель перестал отвечать, задание брошено",
     ErrorCode.JOB_TIMEOUT: "Задание не уложилось в отведённое время",
-    ErrorCode.CAD_INPUT_INVALID: "PDF не подходит для преобразования в CAD",
-    ErrorCode.CAD_PARAMS_INVALID: "Параметры преобразования в CAD вне контракта",
-    ErrorCode.CAD_JOB_SUPERSEDED: "Задание заменено новым: сменилась версия генератора",
-    ErrorCode.CAD_INPUT_LIMIT_EXCEEDED: "PDF превышает пределы преобразования в CAD",
-    ErrorCode.CAD_ENGINE_FAILED: "Движок CAD не выдал проверенный результат",
-    ErrorCode.CAD_ENGINE_UNAVAILABLE: "Движок CAD не установлен или не прошёл проверку",
-    ErrorCode.CAD_RESULT_NOT_READY: "Результат преобразования в CAD ещё не готов",
-    ErrorCode.CAD_REMARKS_BINDING_MISMATCH: "Замечания относятся к другому результату CAD",
+    ErrorCode.CAD_INPUT_INVALID: "PDF не подходит для расчёта",
+    ErrorCode.CAD_PARAMS_INVALID: "Параметры расчёта не приняты: проверьте выбор страниц",
+    ErrorCode.CAD_JOB_SUPERSEDED: "Задание заменено новым: обновились правила расчёта",
+    ErrorCode.CAD_INPUT_LIMIT_EXCEEDED: "PDF слишком большой для расчёта: выберите меньше страниц",
+    ErrorCode.CAD_ENGINE_FAILED: "Расчёт листа не дал проверенного результата",
+    ErrorCode.CAD_ENGINE_UNAVAILABLE: "Расчёт листов на сервере не настроен или не прошёл проверку",
+    ErrorCode.CAD_RESULT_NOT_READY: "Результат расчёта ещё не готов",
+    ErrorCode.CAD_REMARKS_BINDING_MISMATCH: "Замечания относятся к другому результату расчёта",
     ErrorCode.CAD_REMARK_TRANSITION_INVALID: "Действие не подходит к состоянию замечания",
     ErrorCode.CAD_REMARK_ASSIGNEE_INVALID: "Этого пользователя нельзя назначить исполнителем",
-    ErrorCode.CAD_CALIBRATION_REQUIRED: "Откалибруйте масштаб выбранных листов перед "
-    "преобразованием в CAD",
+    ErrorCode.CAD_CALIBRATION_REQUIRED: "Откалибруйте масштаб выбранных листов перед расчётом",
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED: "Масштаб листа не подтверждён размерами чертежа — "
-    "откалибруйте лист вручную и преобразуйте заново",
+    "откалибруйте лист вручную и посчитайте заново",
     ErrorCode.CAD_OPEN_REMARKS: "Есть неисправленные замечания к этому результату",
     ErrorCode.CAD_ALREADY_DECIDED: "Решение по этому результату уже принято",
     ErrorCode.CAD_VIEW_NOT_APPROVED: "Вид не одобрен для построения трасс",
     ErrorCode.CAD_SHEET_IS_SECTION: "Лист - разрез: 3D этажа не строится",
     ErrorCode.CAD_ROUTES_NOT_ACCEPTED: "Трассы не приняты: DXF трасс недоступен",
-    ErrorCode.CAD_MEP_NOT_BUILT: "Генератор не построил трассы",
+    ErrorCode.CAD_MEP_NOT_BUILT: "Трассы не построены: расчёт не нашёл решения",
     ErrorCode.CAD_ALREADY_REVOKED: "Решение уже отозвано",
     ErrorCode.CAD_SITE_PIN_INVALID: "Точки не годятся для привязки корпуса к площадке",
     ErrorCode.CAD_ROUTES_ACCEPTED: "По этому одобрению приняты трассы: сначала отзовите принятие",
@@ -413,12 +428,13 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.CAD_ZONES_BUSY: "Разметка зон уже идёт",
     ErrorCode.CAD_ROUTES_NOT_FOUND: "Для листа нет построенных трасс механики",
     ErrorCode.CAD_ROUTES3D_MISSING: "Трассы построены прежней версией: перестройте трассы",
-    ErrorCode.CAD_EOM_NOT_BUILT: "Генератор не построил ЭОМ и СС этажа",
+    ErrorCode.CAD_EOM_NOT_BUILT: "ЭОМ и СС этажа не построены: расчёт не нашёл решения",
     ErrorCode.CAD_EOM_NOT_FOUND: "Для листа нет построенных ЭОМ и СС",
     ErrorCode.MODEL_PACKAGE_INVALID: "Пакет модели не прошёл проверку",
     ErrorCode.MODEL_VERSION_STATE: "Версия модели в другом состоянии",
-    ErrorCode.MODEL_IFC_NOT_BUILT: "Генератор не построил модель из IFC",
+    ErrorCode.MODEL_IFC_NOT_BUILT: "Модель из IFC не построена",
     ErrorCode.MODEL_IFC_NOT_FOUND: "В проекте нет загруженных IFC",
+    ErrorCode.BUILDING_SNAPSHOT_NOT_FOUND: "Снимка модели здания ещё нет",
     ErrorCode.CAD_VOR_PARSE_FAILED: "Файл не удалось разобрать как ВОР",
     ErrorCode.CAD_STYLE_PROFILE_VERSION_CONFLICT: (
         "Профиль оформления изменён другим пользователем: обновите и повторите"
@@ -426,9 +442,19 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.CAD_STYLE_PREVIEW_NOT_READY: (
         "Предпросмотр профиля ещё не готов или не дал профиля: принимать нечего"
     ),
+    ErrorCode.CAD_STYLE_PROFILE_UNSUPPORTED: (
+        "Расчёт пока не читает такой профиль оформления: дождитесь обновления портала"
+    ),
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: "Шаблон отделки с таким названием уже есть в проекте",
     ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: "Состав кровли с таким названием уже есть в проекте",
     ErrorCode.CAD_ROOF_OUTDATED: "Расчёт листа обновился: проверьте участки заново",
+    ErrorCode.CAD_WATERPROOFING_TEMPLATE_NAME_TAKEN: (
+        "Состав гидроизоляции с таким названием уже есть в проекте"
+    ),
+    ErrorCode.CAD_WET_OUTDATED: "Расчёт листа обновился: проверьте помещения заново",
+    ErrorCode.CAD_UNDERGROUND_OUTDATED: (
+        "Подземную часть изменили после показа: обновите ведомость и повторите"
+    ),
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: (
         "Тип помещения уже назначен другому шаблону отделки проекта"
     ),
@@ -451,9 +477,11 @@ MESSAGES: dict[ErrorCode, str] = {
     ),
     ErrorCode.TENDER_VERSION_EMPTY: "В версии нет документов — замораживать нечего",
     ErrorCode.TENDER_VERSION_REVISION_NO_HASH: (
-        "У ревизии нет хеша исходного файла — заморозить комплект с ней нельзя"
+        "У одного из файлов нет контрольной суммы — заморозить комплект с ним нельзя"
     ),
-    ErrorCode.TENDER_VERSION_REVISION_MISMATCH: "Ревизия не принадлежит этому документу",
+    ErrorCode.TENDER_VERSION_REVISION_MISMATCH: (
+        "Выбранная версия файла не принадлежит этому документу"
+    ),
     ErrorCode.TENDER_VERSION_NUMBER_MISMATCH: (
         "Номер тендера в HUBTender не совпадает с номером проекта"
     ),
@@ -467,7 +495,7 @@ MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.TENDER_FIT_TOO_LARGE: "Привязка к осям хуже допустимой: отклонение больше 500 мм",
     ErrorCode.TENDER_PROJECT_MISMATCH: "Пакет расчёта составлен для другого проекта",
     ErrorCode.CAD_MEP_ENGINE_DISABLED: (
-        "Трассы ВИС движка отключены: расчёты систем приходят из TENDER"
+        "Построение трасс ВИС в портале отключено: расчёты систем приходят из TENDER"
     ),
     ErrorCode.TENDER_IMPORT_NOT_FOUND: "Пакетный импорт не найден",
     ErrorCode.TENDER_IMPORT_ITEM_NOT_FOUND: "В пакетном импорте нет такой позиции",
@@ -546,6 +574,9 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.SHEET_REGISTER_EXTRACT_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PLAN_ALIGN_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.PROJECT_VOLUMES_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.CAD_MODEL_IFC_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
+    ErrorCode.CAD_MODEL_IFC_EMPTY: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_MONOLITH_SOURCE_FAILED: status.HTTP_500_INTERNAL_SERVER_ERROR,
     ErrorCode.SCALE_GEOMETRY_REQUIRED: status.HTTP_409_CONFLICT,
     ErrorCode.SCALE_SEGMENT_TOO_SHORT: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.MEASUREMENT_VERSION_CONFLICT: status.HTTP_409_CONFLICT,
@@ -625,13 +656,18 @@ STATUS_CODES: dict[ErrorCode, int] = {
     ErrorCode.MODEL_VERSION_STATE: status.HTTP_409_CONFLICT,
     ErrorCode.MODEL_IFC_NOT_BUILT: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.MODEL_IFC_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    ErrorCode.BUILDING_SNAPSHOT_NOT_FOUND: status.HTTP_404_NOT_FOUND,
     ErrorCode.CAD_VOR_PARSE_FAILED: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ErrorCode.CAD_FINISH_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_FINISH_ROOM_TYPE_TAKEN: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ROOF_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_ROOF_OUTDATED: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_WATERPROOFING_TEMPLATE_NAME_TAKEN: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_WET_OUTDATED: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_UNDERGROUND_OUTDATED: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PROFILE_VERSION_CONFLICT: status.HTTP_409_CONFLICT,
     ErrorCode.CAD_STYLE_PREVIEW_NOT_READY: status.HTTP_409_CONFLICT,
+    ErrorCode.CAD_STYLE_PROFILE_UNSUPPORTED: status.HTTP_409_CONFLICT,
     ErrorCode.JOB_NOT_RETRYABLE: status.HTTP_409_CONFLICT,
     ErrorCode.WORKER_UNAVAILABLE: status.HTTP_503_SERVICE_UNAVAILABLE,
     ErrorCode.MODEL_PROVIDER_NOT_CONFIGURED: status.HTTP_409_CONFLICT,

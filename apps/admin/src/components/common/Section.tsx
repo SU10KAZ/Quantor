@@ -17,10 +17,10 @@ export const Section = ({
   actions?: ReactNode;
   children: ReactNode;
 }) => (
-  <section className="flex flex-col gap-[var(--s-6)]">
+  <section className="console-section">
     <header className="flex flex-wrap items-start justify-between gap-[var(--s-4)]">
       <div className="flex max-w-[70ch] flex-col gap-[var(--s-2)]">
-        <h1 className="text-lg font-semibold tracking-[-0.01em]">{title}</h1>
+        <h1 className="font-semibold">{title}</h1>
         <p className="text-sm text-muted">{description}</p>
       </div>
       {actions}

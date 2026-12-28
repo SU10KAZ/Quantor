@@ -227,6 +227,7 @@ def test_every_stage1_flag_key_survived() -> None:
         "project.consistency",
         "tender.exchange",
         "cad.mep_engine",
+        "cad.ifc_export",
         "model.import",
     }
     assert set(FLAG_REGISTRY) == expected

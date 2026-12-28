@@ -129,6 +129,7 @@ def axis_pairs(
     ys: Sequence[float],
     labels: Sequence[Label],
     breaks: Sequence[tuple[float, float]] = (),
+    plan: Window | None = None,
 ) -> list[Pair]:
     """Без засечек принимаем только наружные дорожки соответствующего направления.
 
@@ -138,13 +139,16 @@ def axis_pairs(
     x, y = _dedup_coords(xs), _dedup_coords(ys)
     if not x or not y:
         return []
+    # У общего плана корпусов наружная дорожка лежит вне всех сеток, а не только своей.
+    a0, b0, a1, b1 = plan or (x[0], y[0], x[-1], y[-1])
     pairs = []
     for label in labels:
         for vertical, along, cross in ((False, x, y), (True, y, x)):
             if label.vertical is not None and label.vertical != vertical:
                 continue
             mid, track = (label.y, label.x) if vertical else (label.x, label.y)
-            if cross[0] <= track <= cross[-1]:
+            low, high = (a0, a1) if vertical else (b0, b1)
+            if min(low, cross[0]) <= track <= max(high, cross[-1]):
                 continue
             for a, b in pairwise(along):
                 if any(a < point[vertical] < b for point in breaks):
@@ -260,6 +264,7 @@ def fit_axis_grid_scale(
     view: str = "plan",
     grid: str = "primary",
     breaks: Sequence[tuple[float, float]] = (),
+    plan: Window | None = None,
 ) -> dict[str, Any]:
     """Подобрать и проверить масштаб по пролётам осей и размерным подписям (чистая функция).
 
@@ -269,7 +274,7 @@ def fit_axis_grid_scale(
     xs, ys = digits_coords, letters_coords
     if rotation_deg == 90:
         xs, ys = ys, xs
-    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels), breaks)
+    pairs = axis_pairs(xs, ys, unique_labels(numeric_labels), breaks, plan)
     result = validate_pairs(
         pairs, view, grid, "axis_grid", digits_vertical=rotation_deg == 90
     )

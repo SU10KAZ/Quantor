@@ -74,7 +74,7 @@ export const FrameAddLevelDialog: FC<IDialogProps> = ({ projectId, onClose }) =>
       onClose={onClose}
       busy={create.isPending}
       title="Добавить уровень"
-      description="Уровень попадёт в каркас кандидатом; в проверки — после подтверждения."
+      description="Уровень появится в списке как предложенный; в проверки он войдёт после подтверждения."
       footer={
         <>
           {create.isError && (

@@ -4,7 +4,7 @@ import { categoryOfLayer, isMonolithLayer } from './layer-categories';
  * Цвета слоёв DXF.
  *
  * Слой кладки и монолита красится цветом материала - тем же, что контуры конструкций и 3D: иначе
- * синий означал кладку на плане и монолит в 3D. Остальные слои берут палитру
+ * один цвет означал бы кладку на плане и монолит в 3D. Остальные слои берут палитру
  * `--cad-layer-1…N` (packages/ui/src/base.css) по порядку, без цветов, похожих на материалы.
  * Один и тот же предпросмотр красится одинаково и на холсте, и в списке слоёв.
  */
@@ -15,8 +15,8 @@ export const CAD_LAYER_PALETTE_SIZE = 12;
 export const MASONRY_COLOR_TOKEN = '--cad-construction-masonry';
 export const MONOLITH_COLOR_TOKEN = '--cad-construction-monolith';
 
-/** Синие 1 и 10 похожи на монолит, коричневый 4 - на кладку: прочим слоям их не дают. */
-const MATERIAL_LIKE_NUMBERS: ReadonlySet<number> = new Set([1, 4, 10]);
+/** Синие 1, 9 и 10 похожи на плиту и монолит, коричневый 4 - на кладку: прочим слоям их не дают. */
+const MATERIAL_LIKE_NUMBERS: ReadonlySet<number> = new Set([1, 4, 9, 10]);
 
 const NEUTRAL_TOKENS: readonly string[] = Array.from(
   { length: CAD_LAYER_PALETTE_SIZE },

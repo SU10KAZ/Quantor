@@ -144,7 +144,7 @@ const CompositionRow = ({ projectId, versionId, row, revisions, editable }: IRow
       {editable ? (
         <>
           <label className="flex max-w-full min-w-0 flex-col gap-[var(--s-1)] text-xs text-muted">
-            Ревизия
+            Версия файла
             <select
               value={row.document_revision_id}
               disabled={busy || revisions === null}
@@ -207,7 +207,7 @@ const CompositionRow = ({ projectId, versionId, row, revisions, editable }: IRow
         </>
       ) : (
         <span className="flex flex-wrap items-center gap-[var(--s-4)] text-sm">
-          <span>ревизия №{row.revision_number}</span>
+          <span>версия файла №{row.revision_number}</span>
           {row.section && <StatusBadge dot={false}>{row.section}</StatusBadge>}
           <span className="text-muted">{row.use_in_model ? 'в модель' : 'вне модели'}</span>
         </span>

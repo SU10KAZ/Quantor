@@ -13,7 +13,7 @@ build/
 *.tsbuildinfo
 
 # --- Python ---
-.venv/
+.venv
 .venv-*/
 # Unsloth компилирует патчи в текущий каталог (vision/) при загрузке модели.
 unsloth_compiled_cache/
@@ -93,6 +93,9 @@ ML-SSH-access.zip
 ML-SSH-access/
 id_ed25519_ml_peer*
 ml_peer*
+
+# Отчёты сессий со скриншотами «до / после»: на снимках бывают чертежи Заказчика
+/отчеты/
 
 # Архивы ревью промтов: артефакт передачи владельцу, в git не попадает
 /review/

@@ -9,7 +9,7 @@ from typing import Any
 
 import pymupdf
 import pytest
-from cad_monolith import line_plans
+from cad_monolith import line_plans, zone_beams
 from cad_monolith.params import load_params
 from shapely.geometry import LineString, Polygon, box
 
@@ -277,6 +277,35 @@ def test_accepted_edge_becomes_a_slab(drawing: pymupdf.Document) -> None:
     # Происхождение остаётся при плите, а опорой для других листов она не становится.
     assert pages[2]["elements"][1]["details"]["edge_support"]["source"] == "e0"
     assert not load_volume("A", list(pages.values()))[1].plates
+
+
+def test_accepted_plate_gets_its_thickness_from_the_engine(drawing: pymupdf.Document) -> None:
+    pages = _volume()
+    # Балку движок нашёл до приёма: объёма ниже плиты у неё не было. По готовой плите её здесь нет.
+    pages[2]["elements"].append(_element("bm1", "beam", box(200, 300, 210, 400)))
+    drawing[1].insert_text((400, 420), "t=200", fontsize=12)
+    (row,) = review.review(drawing, _params(), pages, accepted=True)
+    assert row["accepted"]
+    assert [e["id"] for e in pages[2]["elements"]] == ["v1", "s1"]
+    plate = pages[2]["diagnostics"]["plates"]["s1"]
+    assert (plate["mm"], plate["labels_mm"]) == (200, [200])
+    assert pages[2]["totals"].keys() == {"slab", "vertical"}
+
+
+def test_failed_thickness_keeps_the_plate_and_the_beams(
+    drawing: pymupdf.Document, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object) -> None:
+        raise ValueError("broken")
+
+    monkeypatch.setattr(zone_beams, "_extract", broken)
+    pages = _volume()
+    beam = _element("bm1", "beam", box(200, 300, 210, 400))
+    pages[2]["elements"].append(beam)
+    (row,) = review.review(drawing, _params(), pages, accepted=True)
+    assert row["accepted"] and beam in pages[2]["elements"]
+    assert pages[2]["diagnostics"]["zone_beams_failed"] == "ValueError"
+    assert "plates" not in pages[2]["diagnostics"]
 
 
 def test_sheet_with_two_disputed_edges_is_left_to_a_person(drawing: pymupdf.Document) -> None:

@@ -415,7 +415,7 @@ async def test_worker_builds_eom_and_the_sheet_reads_it_in_3d(
     ("elevation", "error_code", "message"),
     [
         (88888, "CAD_EOM_NOT_BUILT", "Нет шахты ЭО"),
-        (77777, "CAD_ENGINE_FAILED", "состав out/"),
+        (77777, "CAD_ENGINE_FAILED", "не тот набор файлов"),
     ],
 )
 async def test_failed_generator_publishes_nothing(

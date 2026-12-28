@@ -2,9 +2,8 @@ import type { CadRemarkListItem } from '@quantor/api-client';
 import { describe, expect, it } from 'vitest';
 
 import {
+  REMARK_FILTERS,
   REMARK_STATE_ACTIONS,
-  defaultRemarkFilter,
-  groupRemarks,
   matchesRemarkFilter,
   matchesRemarkSearch,
   parseRemarkFilter,
@@ -33,19 +32,18 @@ describe('общий список замечаний', () => {
     });
   });
 
-  it('фильтры не пересекают «Открытые» и «Сверить»', () => {
-    expect(keys('open')).toEqual(['a']);
+  it('«Открытые» - всё незакрытое, «Сверить» - исправленные из них', () => {
+    expect(keys('open')).toEqual(['a', 'b']);
     expect(keys('mine')).toEqual(['a']);
     expect(keys('check')).toEqual(['b']);
     expect(keys('closed')).toEqual(['c']);
     expect(matchesRemarkFilter(open, 'mine', null)).toBe(false);
   });
 
-  it('фильтр по умолчанию: «Сверить», только если открытых нет', () => {
-    expect(defaultRemarkFilter({ open: 1, fixed: 3 })).toBe('open');
-    expect(defaultRemarkFilter({ open: 0, fixed: 3 })).toBe('check');
-    expect(defaultRemarkFilter({ open: 0, fixed: 0 })).toBe('open');
+  it('фильтр из адреса: прежний «Сверить» действует, чужое значение - нет', () => {
+    expect(REMARK_FILTERS.map(({ label }) => label)).toEqual(['Открытые', 'Мне', 'Закрытые']);
     expect(parseRemarkFilter('mine')).toBe('mine');
+    expect(parseRemarkFilter('check')).toBe('check');
     expect(parseRemarkFilter('чужое')).toBeNull();
   });
 
@@ -62,14 +60,6 @@ describe('общий список замечаний', () => {
     expect(labels('open')).toEqual(['Исправлено', 'Закрыть']);
     expect(labels('fixed')).toEqual(['Закрыть', 'Осталось']);
     expect(labels('closed')).toEqual(['Открыть снова']);
-  });
-
-  it('соседние строки листа - одна группа, порядок сервера', () => {
-    const other = remarkItem({ remark_key: 'd', page_index: 7, sheet_label: 'Лист 8' });
-    expect(groupRemarks([open, fixed, other]).map((g) => [g.title, g.items.length])).toEqual([
-      ['АР1.1 · Лист 5', 2],
-      ['АР1.1 · Лист 8', 1],
-    ]);
   });
 
   it('история простым языком', () => {

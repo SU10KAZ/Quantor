@@ -33,7 +33,10 @@ import {
   type TenderBriefRead,
 } from '@quantor/api-client';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
+
+import { META_QUERY_KEY } from '@/lib/shell-query-keys';
+import { useKeyAfterHydration } from '@/lib/use-hydrated';
 
 /**
  * Обращения к API.
@@ -44,7 +47,7 @@ import { useMemo, useSyncExternalStore } from 'react';
  */
 
 export const queryKeys = {
-  meta: ['meta'] as const,
+  meta: META_QUERY_KEY,
   projects: (params: ProjectsParams) => ['projects', params] as const,
   project: (projectId: string) => ['project', projectId] as const,
   documents: (projectId: string) => ['project', projectId, 'documents'] as const,
@@ -83,26 +86,14 @@ export const unwrap = <T>(response: { data?: T }): T => {
   return response.data;
 };
 
+/** Во время гидрации ответа ещё нет, даже если он уже в кеше: см. `useKeyAfterHydration`. */
 export const useMeta = (): UseQueryResult<MetaResponse> =>
   useQuery({
-    queryKey: queryKeys.meta,
+    ...useKeyAfterHydration(queryKeys.meta),
     queryFn: async () => unwrap(await readMeta({ throwOnError: true })),
     // Версии и флаги меняются вместе с развёртыванием, а не в ходе работы.
     staleTime: 5 * 60_000,
   });
-
-const subscribeToNothing = (): (() => void) => () => undefined;
-
-/**
- * Идёт ли ещё гидратация. Во время неё React берёт серверный снимок (`false`), после —
- * клиентский (`true`) и перерисовывает компонент.
- */
-const useHydrated = (): boolean =>
-  useSyncExternalStore(
-    subscribeToNothing,
-    () => true,
-    () => false,
-  );
 
 /**
  * Флаги возможностей.
@@ -110,15 +101,14 @@ const useHydrated = (): boolean =>
  * Пока ответ не пришёл, всё считается выключенным: показать раздел, которого нет,
  * хуже, чем на мгновение не показать существующий.
  *
- * Во время гидратации флаги тоже пустые — ровно как на сервере, где `meta` никто не
- * запрашивал. Иначе страница, гидрирующаяся после того, как `meta` уже пришла, получала
+ * Во время гидратации флаги тоже пустые (`useMeta`) — ровно как на сервере, где `meta` никто
+ * не запрашивал. Иначе страница, гидрирующаяся после того, как `meta` уже пришла, получала
  * `disabled` из серверной разметки, а React 19 расхождение атрибутов при гидратации не
  * исправляет: вкладка обмеров оставалась выключенной при включённом пилоте навсегда.
  */
 export const useFeatures = (): Record<string, boolean> => {
   const { data } = useMeta();
-  const hydrated = useHydrated();
-  return hydrated ? (data?.features ?? {}) : {};
+  return data?.features ?? {};
 };
 
 export const useProjects = (params: ProjectsParams) =>
@@ -149,10 +139,12 @@ export const useProject = (projectId: string) =>
     refetchInterval: (query) => (isRunning(query.state.data) ? JOB_POLL_INTERVAL : false),
   });
 
-export const useProjectDocuments = (projectId: string, enabled = true) =>
-  useQuery({
-    queryKey: queryKeys.documents(projectId),
-    enabled,
+/** Нижняя полоса спрашивает документы раньше гидрации страницы: см. `useKeyAfterHydration`. */
+export const useProjectDocuments = (projectId: string, enabled = true) => {
+  const key = useKeyAfterHydration(queryKeys.documents(projectId));
+  return useQuery({
+    queryKey: key.queryKey,
+    enabled: key.enabled && enabled,
     queryFn: async () =>
       unwrap(
         await listProjectDocuments({
@@ -162,6 +154,7 @@ export const useProjectDocuments = (projectId: string, enabled = true) =>
         }),
       ),
   });
+};
 
 const isPreparing = (revision: DocumentRevisionRead): boolean =>
   revision.geometry_status === 'pending' || revision.geometry_status === 'extracting';
@@ -183,9 +176,11 @@ export const useProjectRevisions = (
   documentIds: readonly string[],
   enabled = true,
 ) => {
+  // Нижняя полоса спрашивает ревизии раньше гидрации страницы.
+  const key = useKeyAfterHydration(queryKeys.projectRevisions(projectId));
   const query = useQuery({
-    enabled,
-    queryKey: queryKeys.projectRevisions(projectId),
+    enabled: key.enabled && enabled,
+    queryKey: key.queryKey,
     queryFn: async () =>
       unwrap(await listProjectRevisions({ throwOnError: true, path: { project_id: projectId } })),
     // Пока листы готовятся, страница должна сама дойти до готовности: иначе «Подготавливаем

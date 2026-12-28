@@ -16,9 +16,11 @@ from typing import Any
 import pytest
 
 from app.core.config import Settings
+from app.errors import DomainError, ErrorCode
 from app.services import cad as cad_service
 from app.services import cad_pins
 from app.services.cad_pins import GeneratorName
+from tests.cad_pins_helper import NO_KEY, write_style_pins
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PINS_PATH = _REPO_ROOT / "tools" / "cad_engine" / "pins.json"
@@ -122,6 +124,11 @@ def test_axes_only_pin_follows_monolith_checkout(tmp_path: Path, legacy: str) ->
         version + "SUPPORTS_AXES_ONLY = True\nSUPPORTS_PLAN_REGIONS = True\n", "utf-8"
     )
     assert tool.generators_section(tmp_path, {})["cad_monolith"]["supports_plan_regions"] is True
+    assert "supports_cad_checks" not in pins["cad_mep"]
+    zones_cli = root / "cad_mep" / "cad_mep" / "zones_cli.py"
+    zones_cli.write_text('p.add_argument("--cad-checks")\n', "utf-8")
+    assert tool.generators_section(tmp_path, {})["cad_mep"]["supports_cad_checks"] is True
+    zones_cli.unlink()
     for name in tool.GENERATOR_NAMES:
         if name != "cad_monolith":
             assert "supports_axes_only" not in pins[name]
@@ -154,9 +161,51 @@ def test_engine_constants_match_the_pin() -> None:
     assert engine["archive_path"].endswith(f"/{engine['archive_name']}")
 
 
-def test_engine_archive_manifest_matches_the_pin() -> None:
-    """pins.engine.{version,source_snapshot_sha256,manifest_sha256} совпадают с MANIFEST.json."""
-    pins = _load_pins()
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (NO_KEY, frozenset()),
+        ([], frozenset()),
+        (["masonry_hatch_samples"], frozenset({"masonry_hatch_samples"})),
+        (["b", "a", "b"], frozenset({"a", "b"})),
+    ],
+)
+def test_engine_pin_lists_the_optional_profile_fields(
+    tmp_path: Path, value: object, expected: frozenset[str]
+) -> None:
+    settings = Settings(cad_engine_pins=write_style_pins(tmp_path, value))
+    pin = cad_pins.load_engine_pin(settings)
+    assert pin.style_profile_optional_fields == expected
+    assert pin.version == cad_service.ENGINE_VERSION
+
+
+@pytest.mark.parametrize("value", [None, "masonry_hatch_samples", {}, {"a": 1}, True, [1], [None]])
+def test_engine_pin_with_a_broken_list_of_profile_fields_is_refused(
+    tmp_path: Path, value: object
+) -> None:
+    settings = Settings(cad_engine_pins=write_style_pins(tmp_path, value))
+    with pytest.raises(DomainError, match="style_profile_optional_fields") as caught:
+        cad_pins.load_engine_pin(settings)
+    assert caught.value.code is ErrorCode.CAD_ENGINE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("engine", [None, [], {}, {"version": "2026 12"}, {"version": 1}])
+def test_engine_pin_without_a_valid_engine_section_is_refused(
+    tmp_path: Path, engine: object
+) -> None:
+    target = tmp_path / "pins.json"
+    target.write_text(json.dumps({"schema": "quantor.cad_engine.pins.v1", "engine": engine}))
+    with pytest.raises(DomainError) as caught:
+        cad_pins.load_engine_pin(Settings(cad_engine_pins=str(target)))
+    assert caught.value.code is ErrorCode.CAD_ENGINE_UNAVAILABLE
+
+
+def test_repository_engine_pin_is_readable() -> None:
+    pin = cad_pins.load_engine_pin(Settings(cad_engine_pins=""))
+    assert pin.version == cad_service.ENGINE_VERSION
+
+
+def _pinned_archive(pins: dict[str, Any]) -> Path:
     archive = ENGINE_SRC / pins["engine"]["archive_path"]
     try:
         available = archive.is_file()
@@ -164,6 +213,20 @@ def test_engine_archive_manifest_matches_the_pin() -> None:
         available = False
     if not available:
         pytest.skip(f"нет архива движка {archive} (задайте CAD_ENGINE_SRC)")
+    return archive
+
+
+def test_optional_profile_fields_of_the_pin_match_the_engine_archive() -> None:
+    """Список в pins.json - ровно то, что понимает закреплённый архив: по нему портал отказывает."""
+    pins = _load_pins()
+    found = _load_tool("pin_engine").style_profile_optional_fields(_pinned_archive(pins))
+    assert found == pins["engine"]["style_profile_optional_fields"]
+
+
+def test_engine_archive_manifest_matches_the_pin() -> None:
+    """pins.engine.{version,source_snapshot_sha256,manifest_sha256} совпадают с MANIFEST.json."""
+    pins = _load_pins()
+    archive = _pinned_archive(pins)
     pin_engine = _load_tool("pin_engine")
     runner = _load_tool("quantor_cad_runner")
     pin_engine.verify_archive(ENGINE_SRC, pins)

@@ -1,0 +1,66 @@
+'use client';
+
+import {
+  createCadModelIfc,
+  downloadCadModelIfc,
+  readCadModelIfc,
+  type CadModelIfcRead,
+} from '@quantor/api-client';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { unwrap, useFeatures } from '@/lib/queries';
+
+/** Выгрузка модели «Здания» в IFC (ADR-0071): постановка, опрос состояния и скачивание файла. */
+
+export const MODEL_IFC_POLL_MS = 2500;
+
+const modelIfcKey = (projectId: string) => ['cad-model-ifc', projectId] as const;
+
+export const isModelIfcActive = (data: CadModelIfcRead | null | undefined): boolean =>
+  data?.status === 'queued' || data?.status === 'running';
+
+/** Выгрузка закрыта своим выключателем поверх «PDF → CAD»; сервер проверяет оба. */
+export const useModelIfcEnabled = (): boolean => {
+  const features = useFeatures();
+  return features['cad.export'] === true && features['cad.ifc_export'] === true;
+};
+
+export const useModelIfc = (projectId: string) =>
+  useQuery({
+    queryKey: modelIfcKey(projectId),
+    queryFn: async () =>
+      unwrap(await readCadModelIfc({ throwOnError: true, path: { project_id: projectId } })),
+    refetchInterval: ({ state }) => (isModelIfcActive(state.data) ? MODEL_IFC_POLL_MS : false),
+  });
+
+export const useCreateModelIfc = (projectId: string) => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await createCadModelIfc({ throwOnError: true, path: { project_id: projectId } })),
+    onSuccess: async (data) => {
+      await client.cancelQueries({ queryKey: modelIfcKey(projectId) });
+      client.setQueryData(modelIfcKey(projectId), data);
+    },
+    // Связь могла оборваться, а сервер задание уже поставил.
+    onError: () => client.invalidateQueries({ queryKey: modelIfcKey(projectId) }),
+  });
+};
+
+export const useDownloadModelIfc = (projectId: string) =>
+  useMutation({
+    mutationFn: async (jobId: string) => {
+      const data = unwrap(
+        await downloadCadModelIfc({
+          throwOnError: true,
+          parseAs: 'blob',
+          path: { project_id: projectId, job_id: jobId },
+        }),
+      );
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(data);
+      link.download = `quantor-model-${projectId.slice(0, 8)}.ifc`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    },
+  });

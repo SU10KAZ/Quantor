@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.domain import JobStatus, JobType
+from app.domain import AUTO_START_KEY, JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import Job
 from app.services import jobs as jobs_service
@@ -183,6 +183,22 @@ async def test_same_rank_keeps_fifo(db_session: AsyncSession, workspace_id: uuid
 
     assert first is not None and first.id == older.id
     assert second is not None and second.id == newer.id
+
+
+async def test_auto_started_convert_waits_behind_manual_ones(
+    db_session: AsyncSession, workspace_id: uuid.UUID
+) -> None:
+    """Автозапуск поставлен раньше, но ручной запуск листа человек не ждёт."""
+    auto = await _queued_of_type(db_session, workspace_id, JobType.CAD_PDF_CONVERT, age_minutes=30)
+    auto.payload = {**auto.payload, AUTO_START_KEY: True}
+    manual = await _queued_of_type(db_session, workspace_id, JobType.CAD_PDF_CONVERT, age_minutes=1)
+
+    first = await _claim_all_types(db_session)
+    second = await _claim_all_types(db_session)
+    await db_session.commit()
+
+    assert first is not None and first.id == manual.id
+    assert second is not None and second.id == auto.id
 
 
 async def test_urgent_job_in_backoff_is_not_taken_early(

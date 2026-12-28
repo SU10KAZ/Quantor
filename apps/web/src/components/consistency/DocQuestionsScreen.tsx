@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, SkeletonRows } from '@/components/ui';
 import { consistencyAccess } from '@/lib/consistency/access';
 import { useDocQuestions } from '@/lib/consistency/doc-question-queries';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
+import { PROJECT_MORE_LABELS } from '@/lib/project-sections';
 import { useFeatures, useMeta, useProject } from '@/lib/queries';
 
 import { DocQuestionsTable } from './DocQuestionsTable';
@@ -29,31 +30,36 @@ export const DocQuestionsScreen: FC<IScreenProps> = ({ projectId }) => {
   const project = useProject(projectId);
   const questions = useDocQuestions(projectId, access === 'open');
 
+  const shown = { id: projectId, name: project.data?.name };
+  const bar = (
+    <TopBar project={shown} title={PROJECT_MORE_LABELS.questions} titleClassName="max-w-[1200px]" />
+  );
+
   if (access === 'pending') {
     return (
-      <main className={MAIN}>
-        <SkeletonRows rows={6} />
-      </main>
+      <>
+        {bar}
+        <main className={MAIN}>
+          <SkeletonRows rows={6} />
+        </main>
+      </>
     );
   }
 
   if (access === 'hidden') {
     return (
-      <main className={MAIN}>
-        <EmptyState title="Страница не найдена" />
-      </main>
+      <>
+        <TopBar project={shown} ownHeading />
+        <main className={MAIN}>
+          <EmptyState title="Страница не найдена" />
+        </main>
+      </>
     );
   }
 
   return (
     <>
-      <TopBar
-        crumbs={[
-          { label: 'Проекты', href: '/projects' },
-          { label: project.data?.name ?? '…', href: `/projects/${projectId}` },
-          { label: 'Вопросы к документации' },
-        ]}
-      />
+      {bar}
       <main className={`${MAIN} md:py-[var(--s-7)]`}>
         <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-[var(--s-5)]">
           <p className="max-w-[80ch] text-sm text-muted">

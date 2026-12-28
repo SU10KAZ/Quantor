@@ -1,0 +1,303 @@
+"""Черновик тома по маскам КР в тела для IFC: без базы и хранилища."""
+
+from __future__ import annotations
+
+import io
+import re
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from app.contracts.cad_slab_preview import (
+    CadSheetBuildingRead,
+    CadSheetOmittedRead,
+    SheetFrame,
+)
+from app.services import cad_mask_ifc
+from app.services.ifc_step import step_text
+from app.services.model_ifc import ModelIfc, ModelSolid, model_ifc
+from tests.test_cad_sheet_building import (
+    SQUARE,
+    Y_MARKS,
+    _assemble,
+    _axes,
+    _element,
+    _page,
+    _plan,
+)
+from tests.test_cad_sheet_building_grid import RELEASE, _grid, _group
+
+HOLE = [(112, 212), (114, 212), (114, 214), (112, 214), (112, 212)]
+FRAMES: tuple[SheetFrame, ...] = ("building", "volume")
+FAR = [(x + 40, y) for x, y in SQUARE]
+
+
+def _plan_masks(model: CadSheetBuildingRead, frame: SheetFrame = "volume") -> cad_mask_ifc.MaskPlan:
+    return cad_mask_ifc.plan_masks(model, frame)
+
+
+def _mixed() -> CadSheetBuildingRead:
+    """Лист 1 стоит на сетке здания, листу 2 её марок не хватило."""
+    other = _axes({"11": 100.0, "12": 200.0, "13": 300.0}, {"Ш": 300.0, "Щ": 200.0})
+    return _assemble(_page(1, axes=_axes()), _page(2, axes=other), grid=_grid(_group("1", 500_000)))
+
+
+def _solids(plan: cad_mask_ifc.MaskPlan) -> list[ModelSolid]:
+    return [s for b in plan.buildings for storey in b.storeys for s in storey.solids]
+
+
+def _write(plan: cad_mask_ifc.MaskPlan, out: io.BytesIO | None = None) -> ModelIfc:
+    return model_ifc(
+        plan.buildings,
+        io.BytesIO() if out is None else out,
+        project_id=uuid.UUID(int=7),
+        project_name="Объект",
+        moment=datetime(2026, 12, 26, tzinfo=UTC),
+    )
+
+
+def _parts(key: str, cls: str, *rings: Sequence[tuple[float, float]]) -> dict[str, Any]:
+    element = _element(key, cls)
+    element["polygons_pt"] = [[[list(p) for p in ring] for ring in rings]]
+    return element
+
+
+def test_metres_become_millimetres_and_heights_follow_the_floor() -> None:
+    plan = _plan_masks(_assemble(_page(1, axes=_axes())))
+    slab, column = _solids(plan)
+    assert slab.kind == "floor_slab" and (slab.z_bottom, slab.z_top) == (-200, 0)
+    assert column.kind == "monolith_column" and (column.z_bottom, column.z_top) == (0, 3000)
+    assert slab.shell[0] == pytest.approx((11000.0, -21000.0), abs=2)
+    assert (slab.key, column.key) == ("1:s1:1", "1:v1:1")
+    (building,) = plan.buildings
+    assert building.label == "КР3 — предварительно, не принято"
+    assert building.key.startswith("masks-") and not building.axes
+    assert [(s.key, s.label, s.elevation_mm) for s in building.storeys] == [
+        ("z0", "Этаж 1, +0,000", 0)
+    ]
+    assert (plan.views_total, plan.views_exported, plan.storeys, plan.frame) == (1, 1, 1, "volume")
+
+
+def test_parts_and_holes_become_separate_solids() -> None:
+    slab = _parts("s1", "slab", SQUARE, HOLE)
+    slab["polygons_pt"].append([[list(p) for p in FAR]])
+    plan = _plan_masks(_assemble(_page(1, axes=_axes(), elements=[slab])))
+    first, second = _solids(plan)
+    assert (first.key, second.key) == ("1:s1:1", "1:s1:2")
+    assert len(first.holes) == 1 and not second.holes
+    assert not _write(plan).skipped
+
+
+def test_two_views_at_one_level_share_a_storey() -> None:
+    other = _page(2, axes=_axes(), plan=_plan(floors=[2]))
+    plan = _plan_masks(_assemble(_page(1, axes=_axes()), other))
+    (storey,) = plan.buildings[0].storeys
+    # Номера этажей у видов разные - подпись по отметке.
+    assert storey.label == "Отметка +0,000"
+    assert len({s.key for s in storey.solids}) == len(storey.solids) == 4
+    assert (plan.views_exported, plan.storeys) == (2, 1)
+    report = _write(plan)
+    assert not report.skipped and sum(report.written.values()) == 4
+
+
+def test_stack_of_floors_reuses_one_shape() -> None:
+    stack = _plan(tops_mm=[3000, 6000], floors=[2, 3], uprights={"v1": [{"height_mm": 5600}]})
+    stack["plates"] = {"s1": {"mm": 200}}
+    model = _assemble(_page(1, axes=_axes(), plan=stack))
+    plan = _plan_masks(model)
+    assert [s.label for s in plan.buildings[0].storeys] == ["Этаж 2, +3,000", "Этаж 3, +6,000"]
+    slabs = [s for s in _solids(plan) if s.kind == "floor_slab"]
+    assert [(s.key, s.z_top) for s in slabs] == [("1:s1:1", 3000), ("1:s1:1", 6000)]
+    assert not _write(plan).skipped
+
+
+def test_mixed_volume_gives_two_separate_files() -> None:
+    model = _mixed()
+    grid, own = _plan_masks(model, "building"), _plan_masks(model, "volume")
+    for plan, frame, sheet in ((grid, "building", "1"), (own, "volume", "2")):
+        assert (plan.frame, plan.views_total, plan.views_exported) == (frame, 2, 1)
+        assert {s.props["Вид"] for s in _solids(plan)} == {sheet}
+        assert any("всего тома, включая виды вне файла" in note for note in plan.notes)
+    (lost,) = grid.skipped
+    assert lost.where == "Лист 2" and lost.reason.startswith(cad_mask_ifc.REASON_OWN_AXES)
+    assert "Общих марок осей 0" in lost.reason
+    assert own.skipped == (cad_mask_ifc.SkippedItem("Лист 1", cad_mask_ifc.REASON_ON_GRID),)
+
+
+def test_same_body_has_its_own_id_in_each_frame() -> None:
+    model = _assemble(_page(1, axes=_axes()))
+    moved = model.model_copy(deep=True)
+    for item in (*moved.views, *moved.floors):
+        item.frame = "building"
+    ids = []
+    for plan in (_plan_masks(model), _plan_masks(moved, "building")):
+        out = io.BytesIO()
+        assert _write(plan, out).written == {"floor_slab": 1, "monolith_column": 1}
+        products = r"=IFC(?:BUILDING|BUILDINGSTOREY|SLAB|COLUMN)\('([^']+)'"
+        ids.append(set(re.findall(products, out.getvalue().decode())))
+        assert len(ids[-1]) == 4
+    assert not ids[0] & ids[1]
+
+
+def test_solids_name_their_frame() -> None:
+    model = _mixed()
+    names = [
+        {s.props["Система координат"] for s in _solids(_plan_masks(model, frame))}
+        for frame in FRAMES
+    ]
+    assert names == [
+        {f"Сетка здания, выпуск базы {RELEASE}"},
+        {"Свои оси тома, не сетка здания"},
+    ]
+
+
+def test_missing_frame_gives_no_building() -> None:
+    plan = _plan_masks(_assemble(_page(1, axes=_axes())), "building")
+    assert plan.buildings == () and plan.views_exported == 0
+    assert [item.where for item in plan.skipped] == ["Лист 1"]
+
+
+def test_slab_stands_at_its_own_level() -> None:
+    plates = {"s1": {"mm": 200, "top_mm": -150}}
+    plan = _plan_masks(_assemble(_page(1, axes=_axes(), plan=_plan(plates=plates))))
+    slab, column = _solids(plan)
+    assert (slab.z_bottom, slab.z_top) == (-350, -150)
+    assert column.z_bottom == plan.buildings[0].storeys[0].elevation_mm == 0
+
+
+def test_foundation_keeps_its_kind() -> None:
+    elements = [_element("s1", "foundation"), _element("v1", "column")]
+    plan = _plan_masks(_assemble(_page(1, axes=_axes(), elements=elements)))
+    assert _solids(plan)[0].kind == "foundation_slab"
+    assert _write(plan).written == {"foundation_slab": 1, "monolith_column": 1}
+
+
+def test_view_without_solids_is_named() -> None:
+    empty = _page(2, axes=_axes(), elements=[_element("f1", "frame")])
+    unread = _page(3, axes=_axes(), elements=[_element("t1", "stairs")])
+    model = _assemble(_page(1, axes=_axes()), empty, unread)
+    assert len(model.views) == 3 and list(model.excluded) == ["3"]
+    # Причина под ключом листа может быть о другой его схеме, поэтому лист 3 назван и сам.
+    assert [(item.where, item.reason) for item in _plan_masks(model).skipped] == [
+        ("Лист 3", "Лестница в модель не входит: 1 шт."),
+        ("Лист 2", cad_mask_ifc.REASON_NO_SOLIDS),
+        ("Лист 3", cad_mask_ifc.REASON_NO_SOLIDS),
+    ]
+
+
+def test_partly_counted_vertical_is_marked_in_the_file() -> None:
+    parts = [
+        {"share": 0.3, "height_mm": 6600},
+        {"share": 0.1, "height_mm": 6500},
+        {"share": 0.6, "reason": "no_plate_above"},
+    ]
+    stack = _plan(tops_mm=[0, 3600], floors=[1, 2], uprights={"v1": parts})
+    plan = _plan_masks(_assemble(_page(1, axes=_axes(), plan=stack)))
+    lower, upper = (s for s in _solids(plan) if s.kind == "monolith_column")
+    share = "40 %, остальное на другом листе или без высоты"
+    assert [s.props["Доля сечения в объёме тома"] for s in (lower, upper)] == [share, share]
+    assert "Высота" not in lower.props
+    note = str(upper.props["Высота"])
+    assert "поставлена по меньшей" in note and "Над стеной или колонной нет плиты" in note
+    out = io.BytesIO()
+    _write(plan, out)
+    assert out.getvalue().count(step_text(share).encode()) == 2
+    assert out.getvalue().count(step_text(note).encode()) == 1
+
+
+@pytest.mark.parametrize(
+    ("share", "text"), [(0.004, "1 %"), (0.4, "40 %"), (0.996, "99 %"), (0.9999, None), (1, None)]
+)
+def test_part_of_a_section_is_never_shown_whole_or_empty(share: float, text: str | None) -> None:
+    uprights = {"v1": [{"share": share, "height_mm": 3000}]}
+    model = _assemble(_page(1, axes=_axes(), plan=_plan(uprights=uprights)))
+    value = _solids(_plan_masks(model))[1].props.get("Доля сечения в объёме тома")
+    assert value is None if text is None else str(value).startswith(f"{text}, ")
+
+
+def test_kinds_are_mapped_explicitly() -> None:
+    kinds = ["wall", "column", "pillar", "vertical", "core_candidate"]
+    elements = [_element(f"v{i}", kind) for i, kind in enumerate(kinds)]
+    uprights = {f"v{i}": [{"height_mm": 3000}] for i in range(len(kinds))}
+    page = _page(
+        1,
+        axes=_axes(y=Y_MARKS),
+        elements=elements,
+        plan=_plan(uprights=uprights),
+    )
+    model = _assemble(page)
+    plan = _plan_masks(model)
+    solids = _solids(plan)
+    assert [s.kind for s in solids] == [
+        "monolith_wall",
+        "monolith_column",
+        "monolith_pylon",
+        "vertical",
+        "vertical",
+    ]
+    assert [s.props.get("Вид по маске") for s in solids] == [None] * 4 + [
+        "Стена у проёма, предположение"
+    ]
+    assert not _write(plan).unmapped_kinds
+
+    key = model.floors[0].verticals
+    assert key is not None
+    model.verticals_m[key][0].kind = "chimney"
+    assert _write(_plan_masks(model)).unmapped_kinds == ("chimney",)
+
+
+def test_every_solid_is_marked_preliminary() -> None:
+    model = _assemble(_page(1, axes=_axes()), _page(2, axes=_axes()))
+    model.floors[0].slabs[0].repeated_m2 = 0.54
+    solids = _solids(_plan_masks(model))
+    assert solids
+    for solid in solids:
+        assert solid.props["Статус"] == "Предварительно, не принято"
+        assert solid.props["Том"] == "КР3.pdf"
+        assert solid.props["Версия движка"] == "test"
+        assert solid.props["Задание масок"] == str(model.job_id)
+        assert solid.props["SHA-256 масок"] == "a" * 64
+        assert solid.props["Схема"] == "Схема"
+    assert solids[0].props["Площадь посчитана на другом листе, м²"] == "0,5"
+
+
+def test_report_names_what_is_not_in_the_file() -> None:
+    model: CadSheetBuildingRead = _assemble(
+        _page(
+            1,
+            axes=_axes(),
+            plan=_plan(uprights={"v1": [{"height_mm": 3000}, {"height_mm": None}]}),
+        ),
+        _page(2, axes=None),
+    )
+    model.omitted_zones = CadSheetOmittedRead(count=2, volume_m3=-1.26, without_volume=1)
+    model.omitted_beams = CadSheetOmittedRead(count=0, volume_m3=0, without_volume=0)
+    model.omitted_capitals = CadSheetOmittedRead(count=3, volume_m3=4, without_volume=0)
+    plan = _plan_masks(model)
+    reasons = {(item.where, item.reason) for item in plan.skipped}
+    assert ("Лист 2", "На виде нет сетки осей") in reasons
+    assert any(
+        where == "Лист 1, отметка +0,000" and "высота не подтверждена" in reason
+        for where, reason in reasons
+    )
+    notes = " ".join(plan.notes)
+    assert model.note in notes and cad_mask_ifc.NOTE_NO_GRID in notes
+    assert "Участки плит другой толщины в файл не вошли: 2 шт." in notes
+    assert "-1,3 м³, без объёма 1 шт." in notes
+    assert "Капители в файл не вошли: 3 шт., объём 4,0 м³." in notes
+    assert "Балки" not in " ".join(n for n in plan.notes if n != model.note)
+    assert "объём тел в файле может быть больше" in notes
+
+
+def test_nothing_built_gives_no_building() -> None:
+    plan = _plan_masks(_assemble(_page(1, axes=None)))
+    assert plan.buildings == () and (plan.views_exported, plan.storeys) == (0, 0)
+
+
+def test_accepted_model_keeps_its_file_name() -> None:
+    out = io.BytesIO()
+    _write(_plan_masks(_assemble(_page(1, axes=_axes()))), out)
+    assert b"FILE_NAME('model.ifc'," in out.getvalue()

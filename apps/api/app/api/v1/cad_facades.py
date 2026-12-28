@@ -58,7 +58,7 @@ async def _scope(
         session, project=project, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
     return project, revision
 
 

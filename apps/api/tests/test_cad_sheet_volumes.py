@@ -129,13 +129,177 @@ def test_plate_without_thickness_is_a_gap_and_not_a_zero(
     assert wall.candidate_m3 == pytest.approx(3.0) and "лист 7" in wall.reason
 
 
+def test_upright_of_a_view_without_a_proved_tilt_names_the_reason() -> None:
+    view = {"uprights": {"v1": [{"reason": "tilt_unproved"}]}}
+    result = _count(_page(6, [_element("v1", "vertical", 10)], view))
+    (wall,) = _gaps(result, "upright")
+    assert result.rows == [] and "Угол наклона осей" in wall.reason
+
+
+@pytest.mark.parametrize("code", ["tilt_unproved", "sheet_unseated", "ambiguous_levels"])
+def test_view_without_a_proved_place_or_level_gives_references_only(code: str) -> None:
+    elements = [
+        _element("s1", "slab", 100),
+        _element("z1", "zone", 20, mm=500),
+        _element("uz2", "unresolved_zone", 5, reason="no_region"),
+        _element("bm1", "beam", 5, volume_below_slab_m3=1.5),
+        _element("c1", "capital", 5, evidence={"extra_m3": 0.5}),
+    ]
+    plate = {"mm": None, "candidate_mm": 200, "reason": code, "zones": [1], "unresolved": [2]}
+    view = {"tops_mm": [0, 3600], "floors": [1, 2], "reason": code, "plates": {"s1": plate}}
+    result = _count(_page(6, elements, view))
+    assert (result.rows, result.total_m3) == ([], None)
+    # Причина названа у каждого, и ни один участок не «учтён по толщине своей плиты».
+    assert {g.reason for g in result.not_counted} == {cad_sheet_volumes._REASONS[code]}
+    known = {g.kind: g.candidate_m3 for g in result.not_counted if g.candidate_m3}
+    assert known == pytest.approx({"slab": 40.0, "beam": 3.0, "capital": 1.0})
+
+
+def test_plate_with_its_own_level_is_counted_beside_a_disputed_one() -> None:
+    elements = [_element("s1", "slab", 100), _element("s2", "slab", 10)]
+    elements += [_element("z1", "zone", 5, mm=500)]
+    held = {"mm": None, "candidate_mm": 200, "reason": "ambiguous_levels"}
+    plates = {"s1": held, "s2": {"mm": 300, "top_mm": 400, "zones": [1]}}
+    result = _count(_page(6, elements, {"reason": "ambiguous_levels", "plates": plates}))
+    assert result.volumes_m3 == pytest.approx({"slab": 0.3, "zone": 0.05})
+    assert [g.elements for g in result.not_counted] == [["s1"]]
+
+
+def test_upright_missing_on_the_passed_plan_is_a_reference_only() -> None:
+    row = {"reason": "upright_not_drawn", "above": "7", "candidate_mm": 7000}
+    result = _count(_page(6, [_element("v1", "vertical", 10)], {"uprights": {"v1": [row]}}))
+    (wall,) = _gaps(result, "upright")
+    assert result.rows == [] and "На плане этажа" in wall.reason
+    assert wall.candidate_m3 == pytest.approx(7.0)
+
+
+ZONES_ONLY = "Подписаны только залитые участки: толщина самой плиты не названа"
+
+
+def _zones_only(*zones: int, **plate: object) -> dict[str, object]:
+    return {"mm": None, "candidate_mm": 200, "reason": "zone_labels", "zones": list(zones), **plate}
+
+
+def test_labelled_zone_of_a_plate_without_thickness_is_counted_by_itself() -> None:
+    elements = [
+        _element("s1", "slab", 100),
+        _element("z1", "zone", 20, mm=500, top_mm=0, label_pt=[1, 2, 3, 4]),
+        _element("z2", "zone", 30, mm=200, top_mm=0),
+        _element("uz3", "unresolved_zone", 5, reason="open_edge"),
+    ]
+    view = {"plates": {"s1": _zones_only(1, 2, unresolved=[3])}}
+    result = _count(_page(6, elements, view))
+    # 4 м² × 0,5 и 9 м² × 0,2 — вся толщина, а не разница с плитой: её толщина не названа.
+    assert result.volumes_m3 == pytest.approx({"zone": 2.0 + 1.8})
+    row, _ = result.rows
+    assert (row.size_mm, row.base_mm, row.label_pt) == (500, None, [1, 2, 3, 4])
+    assert row.basis == "подпись участка, толщина самой плиты не названа"
+    # Остаток плиты — отказ: посчитанных участков в нём нет ни площадью, ни справкой.
+    (slab,), (zone,) = _gaps(result, "slab"), _gaps(result, "zone")
+    assert (slab.reason, slab.area_m2) == (ZONES_ONLY, pytest.approx(100 - 13))
+    assert slab.candidate_m3 == pytest.approx(87 * 0.2)
+    assert zone.elements == ["uz3"] and "не замкнута" in zone.reason
+
+
+def test_plate_wholly_covered_by_its_labelled_zones_leaves_no_gap() -> None:
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 100, mm=300, top_mm=0)]
+    result = _count(_page(6, elements, {"plates": {"s1": _zones_only(1)}}))
+    assert result.volumes_m3 == pytest.approx({"zone": 30.0}) and result.not_counted == []
+
+
+@pytest.mark.parametrize("code", ["labels_conflict", "open_edge", "no_label"])
+def test_zone_of_a_plate_refused_for_another_reason_stays_a_gap(code: str) -> None:
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 20, mm=500)]
+    result = _count(_page(6, elements, {"plates": {"s1": _zones_only(1, reason=code)}}))
+    assert (result.rows, result.total_m3) == ([], None)
+    (slab,), (zone,) = _gaps(result, "slab"), _gaps(result, "zone")
+    assert (slab.area_m2, zone.area_m2) == (100, 4)
+    assert slab.reason == zone.reason == cad_sheet_volumes._REASONS[code]
+
+
+@pytest.mark.parametrize("code", ["tilt_unproved", "sheet_unseated", "ambiguous_levels"])
+def test_labelled_zone_of_an_unproved_view_is_a_reference_only(code: str) -> None:
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 20, mm=500, top_mm=0)]
+    view = {"reason": code, "plates": {"s1": _zones_only(1)}}
+    result = _count(_page(6, elements, view))
+    assert (result.rows, result.total_m3) == ([], None)
+    (slab,), (zone,) = _gaps(result, "slab"), _gaps(result, "zone")
+    assert (slab.area_m2, slab.candidate_m3) == (100, 20.0)
+    assert zone.reason == cad_sheet_volumes._REASONS[code]
+
+
+def test_labelled_zone_without_a_number_or_a_level_of_the_view_is_not_counted() -> None:
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 20, top_mm=0)]
+    view = {"plates": {"s1": _zones_only(1)}}
+    result = _count(_page(6, elements, view))
+    assert result.rows == [] and [g.area_m2 for g in _gaps(result, "slab")] == [100]
+    elements[1] = _element("z1", "zone", 20, mm=500, top_mm=0)
+    result = _count(_page(6, elements, view | {"tops_mm": [], "reason": "no_level"}))
+    assert result.rows == [] and [g.area_m2 for g in _gaps(result, "slab")] == [100]
+
+
+@pytest.mark.parametrize(
+    ("tops", "top", "counted"),
+    [
+        ([0, 3600, 7200], 3600, True),
+        # У пачки уступ не отличить от чужого этажа.
+        ([0, 3600, 7200], 3000, False),
+        ([0, 3600, 7200], None, False),
+        ([0], 0, True),
+        ([0], -300, True),
+        # Дальше полуметра — уже другое перекрытие.
+        ([0], 500, False),
+        ([0], 33000, False),
+        ([0], None, False),
+    ],
+)
+def test_labelled_zone_is_counted_only_at_a_level_of_its_view(
+    tops: list[int], top: int | None, counted: bool
+) -> None:
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 20, mm=500, top_mm=top)]
+    view = {"tops_mm": tops, "floors": [], "plates": {"s1": _zones_only(1)}}
+    result = _count(_page(6, elements, view))
+    volume = 4 * 0.5 * len(tops)
+    assert result.volumes_m3 == (pytest.approx({"zone": volume}) if counted else {})
+    # У отказа своя строка со справкой; в остатке плиты участка нет ни так, ни так.
+    (slab,), zones = _gaps(result, "slab"), _gaps(result, "zone")
+    assert slab.area_m2 == pytest.approx(96)
+    assert slab.candidate_m3 == pytest.approx(96 * 0.2 * len(tops))
+    if counted:
+        assert zones == []
+    else:
+        (zone,) = zones
+        assert (zone.area_m2, zone.candidate_m3) == (pytest.approx(4), pytest.approx(volume))
+        assert ("не названа" if top is None else "не совпала") in zone.reason
+
+
+def test_repeated_storey_is_taken_from_the_zone_and_from_the_rest_of_its_plate() -> None:
+    # Три этажа; на первом лист 10 показал всю плиту, на втором — 40 м², из них 1 м² участка.
+    view = {
+        "tops_mm": [0, 3600, 7200],
+        "floors": [1, 2, 3],
+        "plates": {"s1": _zones_only(1)},
+        "repeats": {
+            "s1": [_repeat(100.0), _repeat(40.0, top_mm=3600)],
+            "z1": [_repeat(4.0), _repeat(1.0, top_mm=3600)],
+        },
+    }
+    elements = [_element("s1", "slab", 100), _element("z1", "zone", 20, mm=500, top_mm=3600)]
+    result = _count(_page(11, elements, view))
+    assert result.volumes_m3 == pytest.approx({"zone": (4 + 3) * 0.5})
+    *_, slab = _gaps(result, "slab")
+    assert slab.reason == ZONES_ONLY and slab.area_m2 == pytest.approx(96)
+    assert slab.candidate_m3 == pytest.approx(((100 - 4) + (60 - 3)) * 0.2)
+
+
 def test_wall_under_two_levels_is_counted_by_its_parts() -> None:
     parts = [
         {"share": 0.25, "height_mm": 2800, "above": "7"},
         {"share": 0.75, "reason": "missing_floor", "above": "9"},
     ]
     view = {"uprights": {"v1": parts}, "title": "Схема вертикальных конструкций"}
-    result = _count(_page(6, [_element("v1", "wall", 10)], view))
+    page = _page(6, [_element("v1", "wall", 10)], view) | {"sheet": {"kind": "vertical"}}
+    result = _count(page)
     assert result.total_m3 == pytest.approx(0.25 * 2.8)
     (gap,) = result.not_counted
     assert (gap.elements, gap.area_m2) == (["v1"], pytest.approx(0.75))
@@ -171,9 +335,62 @@ def test_disputed_edge_stairs_and_other_reviews_are_named() -> None:
     # План с вертикалями, но без плиты: пропуск плиты назван, хотя контура нет совсем.
     (gap,) = _gaps(_count(_page(7, [_element("v1", "wall", 10)])), "slab")
     assert (gap.elements, gap.reason) == ([], "Плита на листе не построена")
-    # Схема вертикалей плиты и не обещает.
-    scheme = {"title": "Схема расположения вертикальных несущих конструкций"}
-    assert _gaps(_count(_page(7, [_element("v1", "wall", 10)], scheme)), "slab") == []
+    # Схема вертикалей плиты и не обещает; заголовок с плитой и совмещённый лист — обещают.
+    scheme, plan = "Схема вертикальных элементов", "План платы и схема вертикальных элементов"
+    cases = [("vertical", scheme, 0), (None, scheme, 0), ("combined", scheme, 1), (None, plan, 1)]
+    for kind, title, count in [*cases, ("vertical", plan, 1)]:
+        page = _page(7, [_element("v1", "wall", 10)], {"title": title}) | {"sheet": {"kind": kind}}
+        assert len(_gaps(_count(page), "slab")) == count
+
+
+def test_height_to_the_neighbouring_fill_is_a_separate_row_with_its_basis() -> None:
+    elements = [_element("s1", "slab", 100), _element("v1", "vertical", 10)]
+    elements.append(_element("v2", "vertical", 10))
+    height = {"height_mm": 3000, "above": "7"}
+    uprights = {"v1": [height], "v2": [height | {"above_same_fill": True}]}
+    view = {"plates": {"s1": {"mm": 200}}, "uprights": uprights}
+    result = _count(_page(6, elements, view))
+    assert {row.elements[0]: (row.basis, row.volume_m3) for row in result.rows[1:]} == {
+        "v1": ("до низа плиты", pytest.approx(3.0)),
+        "v2": (
+            "до низа плиты, толщина плиты принята по соседней заливке того же пути",
+            pytest.approx(3.0),
+        ),
+    }
+
+
+def test_thickness_of_the_neighbouring_fill_is_named_in_the_basis() -> None:
+    elements = [_element("s1", "slab", 100), _element("s2", "slab", 10)]
+    plates = {"s1": {"mm": 200, "source": "label"}, "s2": {"mm": 200, "source": "same_fill"}}
+    result = _count(_page(6, elements, {"plates": plates}))
+    assert {row.elements[0]: row.basis for row in result.rows} == {
+        "s1": "подпись внутри плиты",
+        "s2": "толщина принята по соседней заливке того же пути",
+    }
+
+
+@pytest.mark.parametrize(
+    ("plate", "volume", "text"),
+    [
+        ({"mm": 200}, 20.0, "лишняя площадь вошла в объём плиты"),
+        ({"mm": None, "reason": "covered_opening"}, None, "плита в объём не вошла"),
+    ],
+)
+def test_uncut_opening_is_named_with_what_happened_to_its_area(
+    plate: dict[str, object], volume: float | None, text: str
+) -> None:
+    elements = [
+        _element("s1", "slab", 100),
+        _element("u1", "review", 10, reason="covered_opening"),
+        _element("u2", "review", 5, reason="opening_unconfirmed"),
+    ]
+    result = _count(_page(6, elements, {"plates": {"s1": plate}}))
+    assert result.total_m3 == (volume and pytest.approx(volume))
+    covered, other = _gaps(result, "review")
+    assert covered.elements == ["u1"] and text in covered.reason
+    assert other.elements == ["u2"] and "в объём не вошли" in other.reason
+    assert [g.elements for g in _gaps(result, "slab")] == ([] if volume else [["s1"]])
+    assert all(g.reason != cad_sheet_volumes._UNKNOWN for g in result.not_counted)
 
 
 def test_repeated_place_is_counted_on_the_first_sheet_only() -> None:
@@ -194,11 +411,7 @@ def test_repeated_part_of_a_zone_gives_no_correction() -> None:
     # Из плиты вычтено 40 м² повтора, 12 из них — под участком 16 м²: поправка остаётся на 4 м².
     view = {
         "plates": {"s1": {"mm": 200, "zones": [1, 2]}},
-        "repeats": {
-            "s1": [_repeat(40.0)],
-            "z1": [_repeat(12.0)],
-            "z2": [_repeat(4.0)],
-        },
+        "repeats": {"s1": [_repeat(40.0)], "z1": [_repeat(12.0)], "z2": [_repeat(4.0)]},
     }
     elements = [
         _element("s1", "slab", 100),
@@ -275,6 +488,16 @@ def test_notes_of_the_view_do_not_replace_each_other() -> None:
     assert "расходится с заголовком" in sheet.note and "Корпус листа не назван" in sheet.note
 
 
+def test_title_from_the_stamp_is_named_in_the_note() -> None:
+    view = {"plates": {"s1": {"mm": 200}}, "title_source": "stamp", "note": "title_differs"}
+    (sheet,) = _count(_page(6, [_element("s1", "slab", 100)], view)).sheets
+    assert sheet.note is not None
+    assert "из штампа" in sheet.note and "расходится с заголовком" in sheet.note
+    disputed = {"plates": {"s1": {"mm": 200}}, "tops_mm": [], "reason": "stamp_disputed"}
+    result = _count(_page(6, [_element("s1", "slab", 100)], disputed))
+    assert not result.rows and "штамп листа спорит" in result.not_counted[0].reason
+
+
 @pytest.mark.parametrize(
     ("kind", "code"),
     [
@@ -339,13 +562,16 @@ def test_views_without_scale_or_masks_are_named() -> None:
     section = {"page": 7, "status": "sheet_kind_unknown", "sheet": {}}
     failed = {"page": 8, "status": "scale_unconfirmed", "sheet": {}}
     hidden = _page(9, [_element("s1", "slab", 100)], plate)
-    result = _count(loose, skipped, section, failed, hidden, masked={5, 6})
+    twice = _page(4, [_element("1-s1", "slab", 100, view="4.1")]) | {"scale": None}
+    twice["diagnostics"]["plan_views"] = {"views": [], "unscaled": {"1": "План плиты"}}
+    result = _count(twice, loose, skipped, section, failed, hidden, masked={4, 5, 6})
     assert {(g.page, g.reason) for g in result.not_counted} == {
+        (4, "Масштаб вида неоднозначен: План плиты"),
         (5, "Масштаб вида не подтверждён"),
-        (6, "Схема без масок: Схема плиты покрытия"),
+        (6, "Схема без контуров: Схема плиты покрытия"),
         (6, "Вид не построен: край плиты не замкнут"),
         (8, "Масштаб листа не подтверждён"),
-        (9, "Маски листа не опубликованы"),
+        (9, "Контуры листа не сохранены: постройте контуры тома заново"),
     }
     assert [s.page for s in result.sheets] == [6]
     assert (result.other_pages, result.unmasked_pages) == ([7], [8, 9])
@@ -364,7 +590,7 @@ def test_selected_plan_without_masks_is_a_gap_and_not_another_sheet() -> None:
     section = _page(9, [], view_fallback="no_view_masks") | unknown
     pages = (filtered, failed, recognized, framed, skipped, section)
     result = _count(*pages, masked=set(), planned={6})
-    empty = "На плане не построено ни одной маски"
+    empty = "На плане не построено ни одного контура"
     assert [(g.page, g.reason) for g in result.not_counted] == [
         (4, empty),
         (5, f"{empty}: край плиты не замкнут"),
@@ -396,7 +622,7 @@ def test_broken_ring_drops_the_whole_view() -> None:
     view = {"plates": {"s1": {"mm": 200}}, "uprights": {"v1": [{"height_mm": 3000}]}}
     result = _count(_page(6, [_element("s1", "slab", 100), broken], view))
     assert (result.rows, result.sheets) == ([], [])
-    assert [g.reason for g in result.not_counted] == ["Проверьте кольца масок вида"]
+    assert [g.reason for g in result.not_counted] == ["Проверьте границы контуров вида"]
 
 
 def test_plan_views_do_not_change_the_page_dump() -> None:
@@ -449,14 +675,14 @@ def test_excel_repeats_the_rows_gaps_and_total_of_the_sheets() -> None:
 
     parts = [("Том 1.pdf", estimate(counted)), ("Том 2.pdf", estimate(held))]
     book = load_workbook(BytesIO(cad_slab_export.workbook(parts)))
-    lines = list(book["Черновик по маскам КР"].iter_rows(min_row=2, values_only=True))
+    lines = list(book["Черновик по контурам КР"].iter_rows(min_row=2, values_only=True))
     cells = [line for line in lines if line[0] is not None]
     done = [c for c in cells if c[2] == "Посчитано"]
     assert [(c[1], c[5], c[6], c[7], c[8], c[9], c[10]) for c in done] == [
         (r.view, ", ".join(r.elements), r.area_m2, r.size_mm, r.base_mm, r.plates, r.volume_m3)
         for r in counted.rows
     ]
-    assert {c[3] for c in done} == {"Плита", "Участок", "Вертикали"}
+    assert {c[3] for c in done} == {"Плита", "Участок", "Стены и колонны"}
     lost = [c for c in cells if c[0] == 1 and c[2] == "Не посчитано"]
     assert [(c[1], c[4], c[13], c[14]) for c in lost] == [
         (g.view, g.reason, g.candidate_mm, g.candidate_m3) for g in counted.not_counted
@@ -469,12 +695,12 @@ def test_excel_repeats_the_rows_gaps_and_total_of_the_sheets() -> None:
     assert [c[4] for c in cells if c[2] == "Замечание"] == [counted.sheets[0].note]
     # Прежний движок: причина вместо строк и нуля.
     assert [c[2:5] for c in cells if c[0] == 2] == [("Не посчитано", "Том", held.hold)]
-    assert any("Черновик по маскам КР" in str(line[1]) for line in lines if line[0] is None)
+    assert any("Черновик по контурам КР" in str(line[1]) for line in lines if line[0] is None)
     summary = list(book["Предварительно"].iter_rows(min_row=2, max_row=3, values_only=True))
     assert [row[17] for row in summary] == [pytest.approx(counted.total_m3), None]
     # Листы без масок и без плана названы, непосчитанное видно в сводке: сумма — не весь том.
-    assert [(c[2], c[3], c[4]) for c in cells if c[2] in ("Без масок", "Без плана")] == [
-        ("Без масок", "Листы", "Планы без единой маски: 8"),
+    assert [(c[2], c[3], c[4]) for c in cells if c[2] in ("Без контуров", "Без плана")] == [
+        ("Без контуров", "Листы", "Планы без единого контура: 8"),
         ("Без плана", "Листы", "Разрезы, узлы, общие данные: 9"),
     ]
     header = next(book["Предварительно"].iter_rows(max_row=1, values_only=True))
@@ -483,5 +709,13 @@ def test_excel_repeats_the_rows_gaps_and_total_of_the_sheets() -> None:
 
     # Расчёта по листам нет — нет и листа книги.
     bare = load_workbook(BytesIO(cad_slab_export.workbook([("Том.pdf", estimate(None))])))
-    assert "Черновик по маскам КР" not in bare.sheetnames
+    assert "Черновик по контурам КР" not in bare.sheetnames
     assert bare["Предварительно"]["S2"].value is None
+
+
+def test_walls_at_openings_are_counted_as_uprights() -> None:
+    wall, edge = _element("c1", "core_candidate", 10), _element("p1", "perimeter_review", 5)
+    view = {"uprights": {"c1": [{"height_mm": 3000, "above": "6"}]}, "source": "table"}
+    result = _count(_page(5, [wall, edge], view))
+    assert [(r.kind, r.elements, r.volume_m3) for r in result.rows] == [("upright", ["c1"], 3.0)]
+    assert [g.elements for g in _gaps(result, "review")] == [["p1"]]

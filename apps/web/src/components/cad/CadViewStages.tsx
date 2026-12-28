@@ -29,7 +29,7 @@ export const CadViewStages: FC<ICadViewStagesProps> = ({
       Виды и этапы
     </h3>
     {attempt.views.length === 0 ? (
-      <p className="text-xs text-muted">Видов пока нет: движок ещё не определил их.</p>
+      <p className="text-xs text-muted">Видов пока нет: расчёт ещё не определил их.</p>
     ) : (
       <ul className="flex flex-col gap-[var(--s-5)]">
         {attempt.views.map((view) => (

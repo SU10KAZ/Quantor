@@ -30,9 +30,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain import JobStatus
-from app.errors import MESSAGES, ErrorCode
+from app.errors import MESSAGES, DomainError, ErrorCode
 from app.models import DocumentRevision, Job
-from app.services import ai_loop, cad_decisions_carry, cad_progress, cad_walls, cad_zones_auto
+from app.services import (
+    ai_loop,
+    cad_decisions_carry,
+    cad_progress,
+    cad_style_profiles,
+    cad_walls,
+    cad_zones_auto,
+)
 from app.services import cad as cad_service
 from app.services import jobs as jobs_service
 from app.services.cad_geometry_fingerprint import dxf_geometry_sha256
@@ -76,10 +83,12 @@ class EngineCommand:
             settings.cad_engine_archive,
         )
         if not all(value.strip() for value in paths):
-            raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "движок CAD не настроен")
+            raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "расчёт листов на сервере не настроен")
         python, runner, archive = (Path(value) for value in paths)
         if not (python.is_file() and runner.is_file() and archive.is_file()):
-            raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "файлы движка CAD не найдены")
+            raise CadError(
+                ErrorCode.CAD_ENGINE_UNAVAILABLE, "файлы расчёта листов на сервере не найдены"
+            )
         return cls(python=python, runner=runner, archive=archive)
 
     def argv(self, *args: str) -> list[str]:
@@ -142,7 +151,9 @@ async def _run(
         await process.wait()
         if isinstance(error, asyncio.CancelledError):
             raise
-        raise CadError(ErrorCode.JOB_TIMEOUT, "движок CAD не уложился во время") from None
+        raise CadError(
+            ErrorCode.JOB_TIMEOUT, "расчёт листа не уложился в отведённое время"
+        ) from None
     return process.returncode if process.returncode is not None else -1, output
 
 
@@ -172,11 +183,13 @@ async def _download(storage: ObjectStorage, revision: DocumentRevision, target: 
                 digest.update(chunk)
                 sink.write(chunk)
     except ObjectNotFoundError as error:
-        raise CadError(ErrorCode.CAD_INPUT_INVALID, "исходный PDF ревизии не найден") from error
+        raise CadError(ErrorCode.CAD_INPUT_INVALID, "исходный PDF не найден в хранилище") from error
     except StorageUnavailableError as error:
         raise CadError(ErrorCode.STORAGE_UNAVAILABLE, "хранилище недоступно") from error
     if digest.hexdigest() != revision.source_sha256:
-        raise CadError(ErrorCode.CAD_INPUT_INVALID, "SHA256 исходного PDF не совпал с ревизией")
+        raise CadError(
+            ErrorCode.CAD_INPUT_INVALID, "исходный PDF в хранилище отличается от загруженного"
+        )
 
 
 def _verified_outputs(
@@ -191,7 +204,7 @@ def _verified_outputs(
     present = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     listed = {row["name"]: row for row in manifest.get("files", [])}
     if present - {"manifest.json"} != set(listed):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с манифестом")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     engine = manifest.get("engine") or {}
     if (
         engine.get("archive_sha256") != cad_service.ENGINE_ARCHIVE_SHA256
@@ -199,7 +212,7 @@ def _verified_outputs(
         or (manifest.get("input") or {}).get("sha256") != revision.source_sha256
         or manifest.get("params_sha256") != params_sha
     ):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "манифест не относится к этому заданию")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "результат расчёта относится к другому заданию")
     files: list[dict[str, Any]] = []
     for name in sorted(present):
         path = out / name
@@ -208,12 +221,15 @@ def _verified_outputs(
             or not path.resolve().is_relative_to(out.resolve())
             or not cad_service.ARTIFACT_NAME.fullmatch(name)
         ):
-            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "runner выдал файл вне контракта")
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
         entry = {"name": name, "sha256": _sha256(path), "size": path.stat().st_size}
         if name != "manifest.json" and (
             listed[name]["sha256"] != entry["sha256"] or listed[name]["size"] != entry["size"]
         ):
-            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "SHA256 файла не совпал с манифестом")
+            raise CadError(
+                ErrorCode.CAD_ENGINE_FAILED,
+                "файл результата повреждён: контрольная сумма не совпала",
+            )
         files.append(entry)
     status = report.get("status")
     dxf_count = sum(1 for row in files if row["name"].endswith(".dxf"))
@@ -494,6 +510,14 @@ async def _run_while_owned(
                 await running
 
 
+def _ensure_style_supported(style: object, settings: Settings) -> None:
+    """Последний рубеж: пин мог смениться или откатиться после постановки задания."""
+    try:
+        cad_style_profiles.ensure_style_supported(style, settings)
+    except DomainError as error:
+        raise CadError(error.code, error.detail) from error
+
+
 async def execute_cad_pdf_convert(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> Job:
@@ -505,7 +529,9 @@ async def execute_cad_pdf_convert(
         else None
     )
     if revision is None or not isinstance(params, dict):
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
 
     owner, attempt = job.worker_id, job.attempt
     await jobs_service.start(session, job=job, stage="cad_engine")
@@ -514,6 +540,7 @@ async def execute_cad_pdf_convert(
 
     attempt_dir: Path | None = None
     try:
+        _ensure_style_supported(params.get("style_profile"), settings)
         command = EngineCommand.from_settings(settings)
         work_root = Path(settings.cad_work_root or Path(tempfile.gettempdir()) / "quantor-cad")
         await asyncio.to_thread(work_root.mkdir, parents=True, exist_ok=True, mode=0o700)
@@ -525,7 +552,7 @@ async def execute_cad_pdf_convert(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF ревизии: чтение из хранилища и сверка SHA256",
+            "Исходный PDF: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await _raise_progress(session, job, cad_progress.PHASE_FRACTIONS["download"])
@@ -590,7 +617,7 @@ async def execute_cad_pdf_convert(
             job.payload,
             attempt,
             "publish",
-            f"Манифест сверен, загрузка файлов попытки: {len(files)}",
+            f"Результат проверен, сохранение файлов: {len(files)}",
             cad_progress.now(),
         )
         await _raise_progress(session, job, cad_progress.PHASE_FRACTIONS["publish"])

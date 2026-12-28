@@ -130,7 +130,7 @@ describe('Скачать 3D DXF', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Скачать 3D DXF' }));
     expect(
-      await screen.findByText('Движок CAD не выдал проверенный результат.'),
+      await screen.findByText('Расчёт листа не дал проверенного результата.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeEnabled();
   });

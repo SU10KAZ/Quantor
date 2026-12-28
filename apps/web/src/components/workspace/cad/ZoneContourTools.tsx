@@ -231,7 +231,7 @@ const ZoneContourDialog = ({
       size="xl"
       title="Контуры зон"
       onClose={close}
-      description="Синим — зоны, серым — пути стен CAD. Щёлкните внутри контура или на его грани. Для разрыва выберите незамкнутый путь по ребру."
+      description="Синим — зоны, серым — контуры стен. Щёлкните внутри контура или на его грани. Для разрыва выберите незамкнутый путь по ребру."
       footer={
         <DialogActions>
           <Button onClick={close}>Отмена</Button>
@@ -253,7 +253,7 @@ const ZoneContourDialog = ({
       }
     >
       <div className="flex flex-col gap-2 text-xs">
-        {preview?.truncated && <p>Предпросмотр CAD неполный.</p>}
+        {preview?.truncated && <p>Показаны не все контуры стен.</p>}
         {sourceSnap && (
           <p>
             Оранжевым — выбранный контур {sourceSnap.source}. Ссылка на него сохранится в журнале
@@ -262,7 +262,7 @@ const ZoneContourDialog = ({
         )}
         <canvas
           ref={canvas}
-          aria-label="Контуры CAD и зон"
+          aria-label="Контуры стен и зон"
           className="mx-auto block cursor-crosshair bg-white"
           style={{
             width: `min(100%, ${(52 * page.width) / page.height}vh)`,
@@ -378,15 +378,15 @@ const ZoneContourDialog = ({
         )}
         {action === 'join' && target && (
           <p>
-            Фиолетовый контур заменит границу зоны {target.name ?? target.id}. Исходный CAD не
-            изменится.
+            Фиолетовый контур заменит границу зоны {target.name ?? target.id}. Контуры стен не
+            изменятся.
           </p>
         )}
         {(action === 'add' || action === 'bridge') && (
           <p>
             {action === 'bridge' && 'Пунктир соединит концы пути. '}Новая зона:{' '}
             {ZONE_KIND_LABELS[zones.kind]} {zones.kind === 'room_apartment' && zones.apartmentNo}.
-            Исходный CAD не изменится.
+            Контуры стен не изменятся.
           </p>
         )}
         {cutting && !(action === 'exclude' && split?.ok) && (

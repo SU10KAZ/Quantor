@@ -78,7 +78,7 @@ async def enqueue_for_walls(session: AsyncSession, walls: Job, settings: Setting
     matched = pilot_floor_for(walls, settings)
     if matched is None or not review_available(walls, settings):
         raise DomainError(
-            ErrorCode.CAD_RESULT_NOT_READY, "Проверка обводки для этого листа недоступна"
+            ErrorCode.CAD_RESULT_NOT_READY, "Проверка контуров для этого листа недоступна"
         )
     pilot, floor = matched
     existing = await reviews_of(session, walls)
@@ -119,7 +119,9 @@ async def _prepare(
         or walls.payload.get("revision_id") != str(revision_id)
         or walls.attempt != payload["walls_attempt"]
     ):
-        raise CadError(ErrorCode.CAD_INPUT_INVALID, "Попытка обводки недоступна")
+        raise CadError(
+            ErrorCode.CAD_INPUT_INVALID, "Расчёт конструкций листа недоступен или заменён новым"
+        )
     frame = _view_frame_of(walls.payload)
     if frame is None:
         raise CadError(ErrorCode.CAD_INPUT_INVALID, "Для сравнения нужен подтверждённый кадр")

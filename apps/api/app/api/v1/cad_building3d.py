@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.api.v1 import cad_building_snapshot
 from app.api.v1.deps import (
     AuthDep,
     SessionDep,
@@ -31,14 +32,17 @@ from app.contracts.cad_floor_check import (
     CadFloorReviewCreate,
     CadFloorReviewRead,
 )
+from app.contracts.cad_monolith_source import CadMonolithSourceJobRead, CadMonolithSourceRead
 from app.contracts.cad_project_context import CadProjectContextRead
 from app.contracts.cad_slab_preview import (
     CadBuildingMasksRead,
     CadMonolithVolumeRead,
+    CadSheetBuildingRead,
     CadSlabExportRequest,
 )
 from app.domain import UserKind
 from app.errors import DomainError, ErrorCode, not_found
+from app.models import Project
 from app.services import (
     cad,
     cad_axis_coordination_jobs,
@@ -52,7 +56,9 @@ from app.services import (
     cad_mask_site,
     cad_monolith_estimates,
     cad_project_context,
+    cad_sheet_building,
     cad_slab_export,
+    monolith_report,
 )
 from app.services import projects as projects_service
 
@@ -107,6 +113,28 @@ async def read_cad_building_masks(
     for draft in building.drafts:
         building.draft_heights[draft.key] = await cad_draft_heights.read(session, project, draft)
     return building
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/masks/sheets",
+    response_model=CadSheetBuildingRead,
+    operation_id="read_cad_sheet_building",
+    summary="Черновая 3D-модель тома по маскам КР: плиты и вертикали по этажам",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_sheet_building(
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+) -> CadSheetBuildingRead:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    return await cad_sheet_building.read(session, storage, project, revision_id)
 
 
 @router.post(
@@ -271,6 +299,62 @@ async def list_cad_monolith_volumes(
     return await cad_monolith_estimates.volumes(session, project)
 
 
+async def _project(session: SessionDep, context: AuthDep, project_id: uuid.UUID) -> Project:
+    project = await projects_service.get_project(
+        session, workspace_id=context.tenant, project_id=project_id
+    )
+    if project is None:
+        raise not_found("Проект")
+    return project
+
+
+@router.post(
+    "/projects/{project_id}/cad/building3d/monolith-source",
+    response_model=CadMonolithSourceRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="compute_cad_monolith_source",
+    summary="Поставить сверку монолита АР и КР в очередь; активное задание возвращается",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def compute_cad_monolith_source(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep, storage: StorageDep
+) -> CadMonolithSourceRead:
+    """Данных проекта сверка не меняет, поэтому права - как у чтения (ADR-0067, ADR-0074)."""
+    project = await _project(session, context, project_id)
+    await monolith_report.schedule(session, project=project)
+    await session.commit()
+    return await monolith_report.view(session, storage, project)
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/monolith-source",
+    response_model=CadMonolithSourceRead,
+    operation_id="read_cad_monolith_source",
+    summary="Сохранённая сверка монолита АР и КР по этажам и её состояние; ничего не считает",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_monolith_source(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep, storage: StorageDep
+) -> CadMonolithSourceRead:
+    """Только отчёт: объёмы, ВОР, 3D, IFC и выпуск базы его не читают (ADR-0074)."""
+    project = await _project(session, context, project_id)
+    return await monolith_report.view(session, storage, project)
+
+
+@router.get(
+    "/projects/{project_id}/cad/building3d/monolith-source/job",
+    response_model=CadMonolithSourceJobRead | None,
+    operation_id="read_cad_monolith_source_job",
+    summary="Состояние последней сверки монолита АР и КР; сохранённый отчёт не читается",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_monolith_source_job(
+    project_id: uuid.UUID, session: SessionDep, context: AuthDep
+) -> CadMonolithSourceJobRead | None:
+    project = await _project(session, context, project_id)
+    return await monolith_report.job_state(session, project)
+
+
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -298,7 +382,7 @@ async def export_cad_slab_estimates(
     for revision_id, job_id in body.publications.items():
         revision = await cad.revision_in_project(session, project=project, revision_id=revision_id)
         if revision is None:
-            raise not_found("Ревизия")
+            raise not_found("Файл")
         result = await cad_monolith_estimates.estimate(session, storage, project, revision, job_id)
         results.append((revision.source_filename, result))
     data = await asyncio.to_thread(cad_slab_export.workbook, results)
@@ -392,6 +476,10 @@ async def read_cad_project_context(
         focus_page_index=page_index,
         focus_view=view,
     )
+
+
+# Снимок модели для главной: свои маршруты, флаг пространства - общий.
+router.include_router(cad_building_snapshot.router)
 
 
 # Отдельная группа под общим требованием опознания; флаг пространства - на самом `router`.

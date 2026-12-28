@@ -1,7 +1,7 @@
 import type { ScaleCalibrationRead } from '@quantor/api-client';
 import { describe, expect, it } from 'vitest';
 
-import { cadErrorText } from './errors';
+import { cadCodeText, cadErrorText } from './errors';
 import {
   calibrationPagesOf,
   canLaunchCad,
@@ -64,5 +64,16 @@ describe('отказ 409 CAD_CALIBRATION_REQUIRED', () => {
     expect(cadErrorText({ detail: { code: 'CAD_CALIBRATION_REQUIRED' } })).toContain(
       'Откалибруйте',
     );
+  });
+});
+
+describe('отказ 409 CAD_STYLE_PROFILE_UNSUPPORTED', () => {
+  const code = 'CAD_STYLE_PROFILE_UNSUPPORTED';
+
+  it('показан подробный текст сервера, без него - словарь', () => {
+    const message = 'Закреплённая версия движка CAD 1 не понимает поля профиля оформления: a.';
+    expect(cadErrorText({ detail: { code, message } })).toBe(message);
+    expect(cadErrorText({ detail: { code } })).toBe(cadCodeText(code));
+    expect(cadCodeText(code)).toContain('дождитесь обновления портала');
   });
 });

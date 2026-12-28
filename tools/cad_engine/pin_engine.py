@@ -2,13 +2,17 @@
 
     python tools/cad_engine/pin_engine.py --engine <checkout CAD_engine>          # записать
     python tools/cad_engine/pin_engine.py --engine <checkout CAD_engine> --check  # только сверить
+    python tools/cad_engine/pin_engine.py --check-archive <engine.zip>  # поля профиля, без checkout
 
 Берёт коммит HEAD checkout (он должен быть чистым), читает версии генераторов из их исходников,
 считает sha256 файлов параметров и пишет `engine.repo_ref` и раздел `generators` в pins.json.
+Из проверенного архива движка (не из checkout) пишет `engine.style_profile_optional_fields` -
+необязательные поля профиля оформления (ADR-0049), которые понимает закреплённая версия.
 Архив движка (`engine.archive_path`) пересчитывается и только сверяется: поля архива правятся
 вручную по `engine/dist/<имя>.json`. `--check` ничего не пишет и выходит с кодом 1 при расхождении.
+`--check-archive` - шаг сборки образов: сверяет с архивом только `style_profile_optional_fields`.
 
-Только стандартная библиотека.
+Только стандартная библиотека, Python 3.10+: в сборке скрипт запускает системный python3.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ import re
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 PINS_PATH = Path(__file__).resolve().with_name("pins.json")
@@ -40,6 +44,8 @@ VERSION_LINE = re.compile(
     r'^GENERATOR_VERSION\s*(?::[^=]+)?=\s*"([A-Za-z0-9._-]{1,48})"', re.MULTILINE
 )
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
+PROFILE_MODULE = "material_profiles.py"
+PROFILE_FIELDS_NAME = "OPTIONAL_FIELDS"
 
 
 class PinError(Exception):
@@ -132,6 +138,12 @@ def _supports(path: Path, capability: str) -> bool:
     return supported
 
 
+def _zones_take_cad_checks(package: Path) -> bool:
+    """Разметка зон этого checkout принимает `--cad-checks`."""
+    cli = package / "zones_cli.py"
+    return cli.is_file() and '"--cad-checks"' in cli.read_text(encoding="utf-8")
+
+
 def generators_section(engine: Path, current: dict[str, Any]) -> dict[str, Any]:
     """Раздел `generators` по checkout; порядок ключей сохраняется от прежнего раздела."""
     root_rel = str(current.get("path", GENERATORS_PATH))
@@ -156,6 +168,8 @@ def generators_section(engine: Path, current: dict[str, Any]) -> dict[str, Any]:
             entry["supports_axes_only"] = True
             if _supports(version_path, "SUPPORTS_PLAN_REGIONS"):
                 entry["supports_plan_regions"] = True
+        if name == "cad_mep" and _zones_take_cad_checks(version_path.parent):
+            entry["supports_cad_checks"] = True
         if name == "cad_walls" or "floor3d_dxf_version" in old:
             entry["floor3d_dxf_version"] = read_version(
                 root / "cad_walls" / "cad_walls" / FLOOR3D_RELPATH
@@ -226,6 +240,87 @@ def verify_archive(engine: Path, pins: dict[str, Any]) -> None:
     verify_archive_bundle(archive, info)
 
 
+def _assigned_values(bundle: zipfile.ZipFile, where: str, name: str) -> list[ast.expr]:
+    """Значения `name = ...` и следующих `name += ...` верхнего уровня модуля архива; нет - пусто.
+
+    Имя связано иначе (в условии, импортом, распаковкой) - ошибка: значение по тексту не узнать.
+    """
+    try:
+        module = ast.parse(bundle.read(where), filename=where)
+    except (KeyError, SyntaxError, ValueError) as error:
+        raise PinError(f"архив движка: не прочитан {where}: {error}") from error
+    values: list[ast.expr] = []
+    read = 0
+    for statement in module.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target = statement.targets[0]
+        elif isinstance(statement, ast.AnnAssign | ast.AugAssign):
+            target = statement.target
+        else:
+            continue
+        value = statement.value
+        if not isinstance(target, ast.Name) or target.id != name or value is None:
+            continue
+        if not isinstance(statement, ast.AugAssign):
+            values = [value]
+        elif values and isinstance(statement.op, ast.Add):
+            values.append(value)
+        else:
+            continue
+        read += 1
+    nodes = list(ast.walk(module))
+    used = [node for node in nodes if isinstance(node, ast.Name) and node.id == name]
+    bound = sum(not isinstance(node.ctx, ast.Load) for node in used)
+    imported = any(
+        isinstance(node, ast.alias) and name in (node.name, node.asname) for node in nodes
+    )
+    if imported or bound != read or (used and not read):
+        raise PinError(f"архив движка: в {where} не разобрано, чему равно {name}")
+    return values
+
+
+def _profile_field(bundle: zipfile.ZipFile, where: str, item: ast.expr) -> str:
+    """Имя поля: строка или `<модуль>.<КОНСТАНТА>` из модуля рядом с `where`."""
+    if isinstance(item, ast.Constant) and isinstance(item.value, str):
+        return item.value
+    if isinstance(item, ast.Attribute) and isinstance(item.value, ast.Name):
+        module = str(PurePosixPath(where).with_name(f"{item.value.id}.py"))
+        values = _assigned_values(bundle, module, item.attr)
+        value = values[0] if len(values) == 1 else None
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return value.value
+        raise PinError(f"архив движка: в {module} {item.attr} - не строковая константа")
+    raise PinError(
+        f"архив движка: {where}:{item.lineno}: элемент {PROFILE_FIELDS_NAME} не разобран: "
+        f"{ast.unparse(item)}"
+    )
+
+
+def style_profile_optional_fields(archive: Path) -> list[str]:
+    """Необязательные поля профиля из исходника в проверенном архиве; код движка не исполняется.
+
+    Нет `OPTIONAL_FIELDS` - пустой список: движок отвергнет любое поле сверх обязательных. Есть, но
+    не кортеж строк и ссылок на константы соседних модулей - ошибка.
+    """
+    fields: set[str] = set()
+    try:
+        with zipfile.ZipFile(archive) as bundle:
+            found = [n for n in bundle.namelist() if PurePosixPath(n).name == PROFILE_MODULE]
+            if len(found) != 1:
+                raise PinError(f"архив движка: нужен один {PROFILE_MODULE}, найдено {len(found)}")
+            where = found[0]
+            for value in _assigned_values(bundle, where, PROFILE_FIELDS_NAME):
+                if not isinstance(value, ast.Tuple):
+                    raise PinError(
+                        f"архив движка: {where}:{value.lineno}: {PROFILE_FIELDS_NAME} - "
+                        f"не кортеж: {ast.unparse(value)}"
+                    )
+                fields.update(_profile_field(bundle, where, item) for item in value.elts)
+    except (zipfile.BadZipFile, OSError) as error:
+        raise PinError(f"не прочитан архив движка {archive}: {error}") from error
+    return sorted(fields)
+
+
 def differences(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[str]:
     found: list[str] = []
     for key in sorted(old.keys() | new.keys()):
@@ -238,20 +333,44 @@ def differences(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> l
     return found
 
 
+def check_archive_fields(archive: Path, pins: dict[str, Any]) -> None:
+    """Список полей профиля в pins.json - ровно тот, что понимает архив; нет ключа - пустой."""
+    pinned = pins["engine"].get("style_profile_optional_fields", [])
+    found = style_profile_optional_fields(archive)
+    if pinned != found:
+        raise PinError(
+            f"engine.style_profile_optional_fields в pins.json не совпал с архивом движка: "
+            f"в pins.json {pinned}, архив понимает {found}. Обновите пин: "
+            "python tools/cad_engine/pin_engine.py --engine <checkout CAD_engine>"
+        )
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Закрепить движок и генераторы CAD в pins.json")
-    parser.add_argument(
-        "--engine", type=Path, required=True, help="checkout репозитория CAD_engine"
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--engine", type=Path, help="checkout репозитория CAD_engine")
+    source.add_argument(
+        "--check-archive",
+        type=Path,
+        metavar="ENGINE_ZIP",
+        help="сверить с архивом только список полей профиля, ничего не писать",
     )
     parser.add_argument("--check", action="store_true", help="только сверить, ничего не писать")
     args = parser.parse_args(argv)
     try:
         pins: dict[str, Any] = json.loads(PINS_PATH.read_bytes())
+        if args.check_archive is not None:
+            check_archive_fields(args.check_archive, pins)
+            print("Поля профиля оформления в pins.json соответствуют архиву движка.")
+            return 0
         engine: Path = args.engine.resolve()
         commit = head_commit(engine)
         verify_archive(engine, pins)
         updated: dict[str, Any] = json.loads(json.dumps(pins))
         updated["engine"]["repo_ref"] = commit
+        updated["engine"]["style_profile_optional_fields"] = style_profile_optional_fields(
+            engine / pins["engine"]["archive_path"]
+        )
         updated["generators"] = generators_section(engine, pins.get("generators", {}))
     except (PinError, OSError, ValueError, KeyError) as error:
         print(f"ОШИБКА: {error}", file=sys.stderr)

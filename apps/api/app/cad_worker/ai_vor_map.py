@@ -80,6 +80,8 @@ _KIND_NAMES: Final[Mapping[str, str]] = {
     "door": "дверь",
     "finish": "отделка",
     "roof": "кровля",
+    "waterproofing": "гидроизоляция",
+    "underground": "подземная гидроизоляция",
 }
 
 

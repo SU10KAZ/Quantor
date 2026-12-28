@@ -18,7 +18,7 @@ export interface ITakeoffAccess {
   readonly hint: string | undefined;
 }
 
-const DISABLED_HINT = 'Этап 2A · пилот — включается администратором для пространства';
+const DISABLED_HINT = 'Обмер закрыт. Его включает администратор';
 
 export const takeoffAccess = (features: Readonly<Record<string, boolean>>): ITakeoffAccess =>
   // Строгое сравнение: пока `meta` не пришла, флага нет, и это «выключено», а не «включено».

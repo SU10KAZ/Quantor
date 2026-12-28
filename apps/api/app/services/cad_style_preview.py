@@ -208,7 +208,16 @@ async def schedule(
 ) -> Job:
     """Задание предпросмотра; тот же вход (образцы, лист, масштаб, база, движок) - то же задание."""
     if not cad_service.is_pdf(revision):
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Файл не PDF: посчитать его нельзя")
+    if base_version is not None:
+        base = await cad_style_profiles.get_version(
+            session,
+            workspace_id=project.workspace_id,
+            document_id=revision.document_id,
+            version=base_version,
+        )
+        if base is not None:
+            cad_style_profiles.ensure_style_supported(base.style, settings)
     payload: dict[str, object] = {
         "document_id": str(revision.document_id),
         "revision_id": str(revision.id),
@@ -284,6 +293,7 @@ async def accept(
     job: Job,
     body: CadStyleVersionFromPreview,
     created_by: uuid.UUID | None,
+    settings: Settings,
 ) -> CadStyleVersionRead:
     """Новая версия профиля тома из результата предпросмотра."""
     result = _result_of(job)
@@ -326,5 +336,6 @@ async def accept(
             expected_current_version=body.expected_current_version,
         ),
         created_by=created_by,
+        settings=settings,
         preview_job_id=job.id,
     )

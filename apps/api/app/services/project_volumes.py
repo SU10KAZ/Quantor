@@ -2,36 +2,43 @@
 
 Итог считается заданием `project_volumes` по запросу человека и хранится JSON в объектном
 хранилище под ключом проекта: открытие главной ничего не считает. ВОР Заказчика здесь не читается.
+
+Вклад каждого листа хранится рядом с суммой: разбивка «принято / на проверке» складывается из него
+при чтении (`with_split`), иначе после приёмки листа она врала бы до пересчёта.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Final, Literal
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import ColumnElement, ScalarSelect, func, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
 
 from app.contracts.cad_constructions import CadConstructionKind
+from app.contracts.cad_waterproofing import CadWaterproofingTemplateRead
 from app.contracts.project_volumes import (
+    ProjectVolumeGapRead,
     ProjectVolumeGroupRead,
     ProjectVolumeObjectRead,
     ProjectVolumesJobRead,
+    ProjectVolumeSourceRead,
     ProjectVolumesRead,
     VolumeKind,
 )
 from app.contracts.vor_fill import (
+    ProjectVolumeSplitRead,
     VorKindUnavailableRead,
+    VorObjectKind,
     VorObjectRead,
     VorQuantityRead,
     VorQuantityUnit,
 )
-from app.domain import JobStatus, JobType
-from app.errors import DomainError, ErrorCode
+from app.domain import DocumentKind, JobType
 from app.models import (
     Document,
     DocumentRevision,
@@ -48,11 +55,19 @@ from app.models.cad_project_levels import CadProjectLevels, CadSlabHoleDecision
 from app.models.cad_roof import CadRoofDecision, CadRoofTemplate
 from app.models.cad_section_level import CadSectionLevel
 from app.models.cad_site_pin import CadSitePin
+from app.models.cad_underground import CadUndergroundObject, CadUndergroundPart
+from app.models.cad_waterproofing import CadWaterproofingTemplate, CadWetRoomDecision
 from app.models.cad_zone import CadZone
 from app.models.doc_question import DocQuestionAnswer
-from app.services import jobs as jobs_service
-from app.services import vor_fill
-from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
+from app.services import (
+    cad_summary,
+    stored_report,
+    vor_fill,
+    vor_fill_underground,
+    vor_fill_waterproofing,
+)
+from app.services.cad_sheet_state import SheetState
+from app.storage.base import ObjectStorage
 
 # Версия сохранённого JSON: другая версия читается как «ещё не считали».
 STORED_VERSION: Final = 1
@@ -66,9 +81,12 @@ KIND_TITLES: Final[Mapping[VolumeKind, str]] = {
     "door": "Двери",
     "finish": "Отделка МОП",
     "roof": "Кровля",
+    "waterproofing": "Гидроизоляция помещений",
+    "underground": "Гидроизоляция подземной части",
 }
 # Какие единицы вида складываются: только там, где единица означает одну величину. У монолита
-# м² и м - разные вещи у стен, плит и перемычек; слои отделки и кровли лежат друг на друге.
+# м² и м - разные вещи у стен, плит и перемычек; слои отделки и кровли лежат друг на друге;
+# гидроизоляция по требованию, допущению и решению владельца - три разных итога.
 SUM_UNITS: Final[Mapping[VolumeKind, tuple[VorQuantityUnit, ...]]] = {
     "concrete": ("m3",),
     "masonry": ("m3", "m2", "m"),
@@ -76,14 +94,22 @@ SUM_UNITS: Final[Mapping[VolumeKind, tuple[VorQuantityUnit, ...]]] = {
     "door": ("pcs",),
     "finish": (),
     "roof": (),
+    "waterproofing": (),
+    "underground": (),
 }
 _CONSTRUCTION_KINDS: Final[tuple[VolumeKind, ...]] = ("concrete", "masonry", "partition")
-_ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
+_OPEN_KINDS: Final = ("roof", "waterproofing")
+# Вид `None` - подземная часть: её проводят на листе документа, а не на его виде.
+_ViewKey = tuple[uuid.UUID, int, int | None]
+# Лист (ревизия, страница, вид) -> ключ строки -> строка, посчитанная по одному этому листу.
+Contributions = Mapping[_ViewKey, Mapping[str, VorObjectRead]]
 
 
 class _Stored(BaseModel):
     version: Literal[1]
     volumes: ProjectVolumesRead
+    # Счётчики `input_counts` на начало расчёта; в файлах прежней формы их нет.
+    inputs: list[int] | None = None
 
 
 def not_computed() -> ProjectVolumesRead:
@@ -138,7 +164,15 @@ _OBJECT_REASONS: Final[Mapping[VolumeKind, str]] = {
     "partition": "у части конструкций нет высоты или толщины",
     "door": "часть величин не определена",
     "finish": "не определена площадь части зон",
-    "roof": "часть кровли не принята, не посчитана или без состава",
+    "roof": "часть кровли не принята, не посчитана, без состава или без объёма по уклону",
+    "waterproofing": "часть мокрых помещений не проверена, не определена или без состава",
+    "underground": "часть подземной гидроизоляции не проверена, не определена или без состава",
+}
+# Причины нет в сборке: лист о виде ничего не сказал.
+_ABSENT_DEFAULTS: Final[Mapping[VolumeKind, str]] = {
+    "roof": "участков кровли на листах нет",
+    "waterproofing": "мокрые помещения на листах не посчитаны",
+    "underground": "подземная часть не обведена",
 }
 
 
@@ -156,7 +190,248 @@ def _absent_reason(
             return "; ".join(missing[kind])
         return "на листах таких конструкций не найдено"
     found = next((entry.reason for entry in unavailable if entry.kind == kind), None)
-    return found or "участков кровли на листах нет"
+    return found or _ABSENT_DEFAULTS.get(kind, "на листах не найдено")
+
+
+def contributions(
+    sheets: Sequence[vor_fill.SheetObjects],
+    finishes: Sequence[vor_fill.FinishObjects],
+    roofs: Sequence[vor_fill.RoofObjects],
+    *,
+    wet: Sequence[vor_fill_waterproofing.WetObjects] = (),
+    wet_templates: Sequence[CadWaterproofingTemplateRead] = (),
+    underground: vor_fill_underground.UndergroundObjects | None = None,
+) -> Contributions:
+    """Вклад каждого листа: та же сборка объектов, что у проекта, но по одному листу."""
+
+    def key(source: vor_fill.SheetSource) -> _ViewKey:
+        return source.revision_id, source.page_index, source.view
+
+    own_sheets: dict[_ViewKey, list[vor_fill.SheetObjects]] = defaultdict(list)
+    own_finishes: dict[_ViewKey, list[vor_fill.FinishObjects]] = defaultdict(list)
+    own_roofs: dict[_ViewKey, list[vor_fill.RoofObjects]] = defaultdict(list)
+    for sheet in sheets:
+        own_sheets[key(sheet.source)].append(sheet)
+    for finish in finishes:
+        own_finishes[key(finish.source)].append(finish)
+    for roof in roofs:
+        own_roofs[key(roof.source)].append(roof)
+    found: dict[_ViewKey, dict[str, VorObjectRead]] = {
+        view: {
+            obj.group_key: obj
+            for obj in vor_fill.build_objects(
+                own_sheets.get(view, ()), own_finishes.get(view, ()), own_roofs.get(view, ())
+            )
+        }
+        for view in {**own_sheets, **own_finishes, **own_roofs}
+    }
+    for rooms in wet:
+        for obj in vor_fill_waterproofing.build_wet_objects([rooms], wet_templates):
+            found.setdefault(key(rooms.source), {})[obj.group_key] = obj
+    for (revision_id, page), rows in vor_fill_underground.by_sheet(underground).items():
+        found.setdefault((revision_id, page, None), {}).update(rows)
+    return found
+
+
+def _nonzero(quantities: Sequence[VorQuantityRead]) -> list[VorQuantityRead]:
+    """0 - это «нет такой величины» (длина плиты): не показывается."""
+    return [q for q in quantities if q.value]
+
+
+def _sources(obj: VorObjectRead, parts: Contributions) -> list[ProjectVolumeSourceRead]:
+    result: list[ProjectVolumeSourceRead] = []
+    for source in obj.sources:
+        view = (source.revision_id, source.page_index, source.view)
+        part = parts.get(view, {}).get(obj.group_key)
+        result.append(
+            ProjectVolumeSourceRead(
+                **source.model_dump(),
+                quantities=None if part is None else _nonzero(part.quantities),
+                incomplete=part is not None and part.incomplete,
+            )
+        )
+    return result
+
+
+def _gaps(sheets: Sequence[vor_fill.SheetObjects]) -> dict[VolumeKind, list[ProjectVolumeGapRead]]:
+    gaps: dict[VolumeKind, list[ProjectVolumeGapRead]] = defaultdict(list)
+    for sheet in sheets:
+        source = sheet.source
+        for kind, reasons in _missing_reasons([sheet]).items():
+            if reasons:
+                gaps[kind].append(
+                    ProjectVolumeGapRead(
+                        label=source.label,
+                        revision_id=source.revision_id,
+                        page_index=source.page_index,
+                        view=source.view,
+                        job_id=source.job_id,
+                        reasons=reasons,
+                    )
+                )
+    return gaps
+
+
+def _sum(parts: Iterable[Sequence[VorQuantityRead]]) -> list[VorQuantityRead]:
+    totals: dict[VorQuantityUnit, float] = {}
+    for quantities in parts:
+        for q in quantities:
+            totals[q.unit] = totals.get(q.unit, 0.0) + q.value
+    return _nonzero([VorQuantityRead(unit=u, value=round(v, 4)) for u, v in totals.items()])
+
+
+def _split(
+    kind: VorObjectKind | VolumeKind,
+    obj: VorObjectRead | ProjectVolumeObjectRead,
+    sources: Sequence[ProjectVolumeSourceRead],
+) -> ProjectVolumeSplitRead | None:
+    """Принятые листы и остальные. Подземная часть принята целиком: в строку попадают только
+    принятые человеком части, в том числе заданные числами без листа."""
+    if kind == "underground":
+        return ProjectVolumeSplitRead(
+            accepted=_nonzero(obj.quantities),
+            accepted_incomplete=obj.incomplete,
+            review=[],
+            review_incomplete=False,
+        )
+    # Какого состава непринятая кровля или помещение, неизвестно: неполны обе части.
+    unknown = kind in _OPEN_KINDS and obj.incomplete
+    accepted: list[list[VorQuantityRead]] = []
+    review: list[list[VorQuantityRead]] = []
+    flags = {True: unknown, False: unknown}
+    for source in sources:
+        if source.quantities is None:
+            return None
+        done = source.state == "done"
+        (accepted if done else review).append(source.quantities)
+        flags[done] = flags[done] or source.incomplete
+    return ProjectVolumeSplitRead(
+        accepted=_sum(accepted),
+        accepted_incomplete=flags[True],
+        review=_sum(review),
+        review_incomplete=flags[False],
+    )
+
+
+_PageKey = tuple[uuid.UUID, int]
+_NO_IDS: Final[Mapping[_PageKey, uuid.UUID]] = {}
+
+
+def _page_state(
+    page: _PageKey,
+    job_id: uuid.UUID | None,
+    states: Mapping[_PageKey, SheetState],
+    converts: Mapping[_PageKey, uuid.UUID],
+) -> SheetState | None:
+    """Состояние листа для посчитанного по `job_id`. Лист преобразовали заново и приняли: вклад
+    прежнего преобразования никто не принимал."""
+    found = states.get(page)
+    outdated = converts.get(page, job_id) != job_id
+    return "review" if found == "done" and outdated else found
+
+
+def _group_split(
+    group: ProjectVolumeGroupRead,
+    states: Mapping[_PageKey, SheetState],
+    converts: Mapping[_PageKey, uuid.UUID],
+) -> ProjectVolumeSplitRead | None:
+    splits = [obj.split for obj in group.objects if obj.split is not None]
+    if not splits or len(splits) != len(group.objects):
+        return None
+    units = SUM_UNITS[group.kind]
+    gaps = {
+        _page_state((gap.revision_id, gap.page_index), gap.job_id, states, converts) == "done"
+        for gap in group.gaps
+    }
+    return ProjectVolumeSplitRead(
+        accepted=_sum([q for q in split.accepted if q.unit in units] for split in splits),
+        accepted_incomplete=True in gaps or any(split.accepted_incomplete for split in splits),
+        review=_sum([q for q in split.review if q.unit in units] for split in splits),
+        review_incomplete=False in gaps or any(split.review_incomplete for split in splits),
+    )
+
+
+def _stated(
+    sources: Sequence[ProjectVolumeSourceRead],
+    states: Mapping[_PageKey, SheetState],
+    sheet_ids: Mapping[_PageKey, uuid.UUID],
+    converts: Mapping[_PageKey, uuid.UUID] = _NO_IDS,
+) -> list[ProjectVolumeSourceRead]:
+    def state(source: ProjectVolumeSourceRead, page: _PageKey) -> SheetState | None:
+        # Принимают не лист подземной части, а саму часть: непринятых в источниках нет.
+        if source.view is None:
+            return "done"
+        return _page_state(page, source.job_id, states, converts)
+
+    return [
+        source.model_copy(update={"state": state(source, page), "sheet_id": sheet_ids.get(page)})
+        for source in sources
+        for page in [(source.revision_id, source.page_index)]
+    ]
+
+
+def with_object_split(
+    objects: Sequence[VorObjectRead],
+    parts: Contributions,
+    states: Mapping[_PageKey, SheetState],
+    sheet_ids: Mapping[_PageKey, uuid.UUID] = _NO_IDS,
+) -> list[VorObjectRead]:
+    """Объекты сверки ВОР с состоянием листов и той же разбивкой, что у «Объёмов»."""
+    result: list[VorObjectRead] = []
+    for obj in objects:
+        sources = _stated(_sources(obj, parts), states, sheet_ids)
+        result.append(
+            obj.model_copy(
+                update={
+                    "sources": [
+                        source.model_copy(
+                            update={"state": stated.state, "sheet_id": stated.sheet_id}
+                        )
+                        for source, stated in zip(obj.sources, sources, strict=True)
+                    ],
+                    "split": _split(obj.kind, obj, sources),
+                }
+            )
+        )
+    return result
+
+
+async def sheet_ids_of(
+    session: AsyncSession, revision_ids: Iterable[uuid.UUID]
+) -> dict[_PageKey, uuid.UUID]:
+    """Лист по ревизии и странице с 0: по нему открывается рабочая область."""
+    rows = await session.execute(
+        select(Sheet.revision_id, Sheet.page_index, Sheet.id).where(
+            Sheet.revision_id.in_(set(revision_ids))
+        )
+    )
+    return {(revision_id, page): sheet_id for revision_id, page, sheet_id in rows.tuples()}
+
+
+def with_split(
+    volumes: ProjectVolumesRead,
+    states: Mapping[_PageKey, SheetState],
+    sheet_ids: Mapping[_PageKey, uuid.UUID] = _NO_IDS,
+    *,
+    converts: Mapping[_PageKey, uuid.UUID] = _NO_IDS,
+) -> ProjectVolumesRead:
+    """Итог с состоянием листов и разбивкой «принято / на проверке».
+
+    `states` - состояние текущих листов (`cad_summary.page_states`), принят - только `done`. Листа в
+    нём нет (загружена новая ревизия) - его величины на проверке: приняли другой чертёж. То же с
+    листом, который после расчёта преобразовали заново (`converts` - показываемое преобразование).
+    """
+    groups: list[ProjectVolumeGroupRead] = []
+    for group in volumes.groups:
+        objects: list[ProjectVolumeObjectRead] = []
+        for obj in group.objects:
+            sources = _stated(obj.sources, states, sheet_ids, converts)
+            split = _split(group.kind, obj, sources)
+            objects.append(obj.model_copy(update={"sources": sources, "split": split}))
+        stated_group = group.model_copy(update={"objects": objects})
+        split = _group_split(stated_group, states, converts)
+        groups.append(stated_group.model_copy(update={"split": split}))
+    return volumes.model_copy(update={"groups": groups})
 
 
 def build_volumes(
@@ -167,9 +442,11 @@ def build_volumes(
     unavailable: Sequence[VorKindUnavailableRead],
     warnings: Sequence[str],
     skipped_sheets: Sequence[str],
+    parts: Contributions | None = None,
 ) -> ProjectVolumesRead:
-    """Объекты сверки по видам; суммы - только по `SUM_UNITS`."""
+    """Объекты сверки по видам; суммы - только по `SUM_UNITS`. `parts` - вклад листов."""
     missing = _missing_reasons(sheets)
+    gaps = _gaps(sheets)
     groups: list[ProjectVolumeGroupRead] = []
     for kind, title in KIND_TITLES.items():
         own = [obj for obj in objects if _volume_kind(obj) == kind]
@@ -194,10 +471,10 @@ def build_volumes(
                     ProjectVolumeObjectRead(
                         group_key=obj.group_key,
                         title=obj.title,
-                        # 0 - это «нет такой величины» (длина плиты): не показывается.
-                        quantities=[q for q in obj.quantities if q.value],
+                        quantities=_nonzero(obj.quantities),
                         incomplete=obj.incomplete,
-                        sources=obj.sources,
+                        sources=_sources(obj, parts or {}),
+                        note=obj.note,
                     )
                     for obj in own
                 ],
@@ -206,6 +483,7 @@ def build_volumes(
                 else _absent_reason(
                     kind, sheets_count=len(sheets), missing=missing, unavailable=unavailable
                 ),
+                gaps=gaps.get(kind, []),
             )
         )
     pages = {(s.source.revision_id, s.source.page_index) for s in sheets}
@@ -227,31 +505,31 @@ def storage_key(project: Project) -> str:
     return f"workspaces/{project.workspace_id}/projects/{project.id}/volumes/latest.json"
 
 
-async def save(storage: ObjectStorage, project: Project, volumes: ProjectVolumesRead) -> None:
-    stored = _Stored(version=STORED_VERSION, volumes=volumes)
+async def save(
+    storage: ObjectStorage,
+    project: Project,
+    volumes: ProjectVolumesRead,
+    inputs: list[int] | None = None,
+) -> None:
+    stored = _Stored(version=STORED_VERSION, volumes=volumes, inputs=inputs)
     data = stored.model_dump_json(exclude={"volumes": {"job"}}).encode()
-    try:
-        await storage.put_bytes(
-            storage_key(project),
-            data,
-            content_type="application/json",
-            original_filename="volumes.json",
-            metadata={"project-id": str(project.id)},
-        )
-    except StorageUnavailableError as error:
-        raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from error
+    await stored_report.write_json(
+        storage, project, storage_key(project), data, filename="volumes.json"
+    )
 
 
 async def load(storage: ObjectStorage, project: Project) -> ProjectVolumesRead | None:
     """Последний сохранённый итог; нет, битый или другой версии - `None`."""
-    try:
-        data = b"".join([chunk async for chunk in storage.iter_stream(storage_key(project))])
-    except ObjectNotFoundError:
+    stored = await _load_stored(storage, project)
+    return None if stored is None else stored.volumes
+
+
+async def _load_stored(storage: ObjectStorage, project: Project) -> _Stored | None:
+    data = await stored_report.read_json(storage, storage_key(project))
+    if data is None:
         return None
-    except StorageUnavailableError as error:
-        raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from error
     try:
-        return _Stored.model_validate_json(data).volumes
+        return _Stored.model_validate_json(data)
     except ValidationError:
         return None
 
@@ -259,42 +537,9 @@ async def load(storage: ObjectStorage, project: Project) -> ProjectVolumesRead |
 # --------------------------------------------------------------------------- задание
 
 
-async def _latest_job(session: AsyncSession, project: Project) -> Job | None:
-    job: Job | None = await session.scalar(
-        select(Job)
-        .where(
-            Job.workspace_id == project.workspace_id,
-            Job.project_id == project.id,
-            Job.job_type == JobType.PROJECT_VOLUMES,
-        )
-        .order_by(Job.created_at.desc(), Job.id.desc())
-        .limit(1)
-    )
-    return job
-
-
 async def schedule(session: AsyncSession, *, project: Project) -> Job:
     """Ставит задание расчёта; уже есть активное - возвращает его (проект под блокировкой)."""
-    await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
-    active = await session.scalar(
-        select(Job)
-        .where(
-            Job.job_type == JobType.PROJECT_VOLUMES,
-            Job.project_id == project.id,
-            Job.status.in_(_ACTIVE),
-        )
-        .order_by(Job.created_at.desc())
-        .limit(1)
-    )
-    if active is not None:
-        return active
-    return await jobs_service.enqueue(
-        session,
-        job_type=JobType.PROJECT_VOLUMES,
-        workspace_id=project.workspace_id,
-        project_id=project.id,
-        payload={"project_id": str(project.id)},
-    )
+    return await stored_report.schedule(session, project=project, job_type=JobType.PROJECT_VOLUMES)
 
 
 def _job_fields(job: Job) -> ProjectVolumesJobRead:
@@ -303,90 +548,114 @@ def _job_fields(job: Job) -> ProjectVolumesJobRead:
 
 async def job_state(session: AsyncSession, project: Project) -> ProjectVolumesJobRead | None:
     """Последнее задание расчёта как есть, включая успешное; заданий не было - `None`."""
-    job = await _latest_job(session, project)
+    job = await stored_report.latest_job(session, project, JobType.PROJECT_VOLUMES)
     return None if job is None else _job_fields(job)
-
-
-def _job_read(job: Job | None, computed_at: datetime | None) -> ProjectVolumesJobRead | None:
-    """Активное задание или отказ и отмена позже сохранённого итога; иначе показывать нечего."""
-    if job is None or job.status is JobStatus.SUCCEEDED:
-        return None
-    if job.status not in _ACTIVE and computed_at is not None and job.created_at <= computed_at:
-        return None
-    return _job_fields(job)
 
 
 async def view(
     session: AsyncSession, storage: ObjectStorage, project: Project
 ) -> ProjectVolumesRead:
-    """Сохранённый итог с признаком устаревания и состоянием расчёта.
+    """Сохранённый итог с признаком устаревания, разбивкой по приёмке и состоянием расчёта.
 
     Задание читается раньше итога: итог сохраняется до успеха задания, поэтому завершившееся
     между двумя чтениями задание не отдаст прежний итог без признака расчёта.
     """
-    job = await _latest_job(session, project)
-    volumes = await load(storage, project)
-    if volumes is None or volumes.computed_at is None:
+    job = await stored_report.latest_job(session, project, JobType.PROJECT_VOLUMES)
+    stored = await _load_stored(storage, project)
+    if stored is None or stored.volumes.computed_at is None:
         volumes = not_computed()
     else:
-        stale = await changed_after(session, project.id, volumes.computed_at)
-        volumes = volumes.model_copy(update={"stale": stale})
-    return volumes.model_copy(update={"job": _job_read(job, volumes.computed_at)})
+        stale = await changed_after(session, project.id, stored.volumes.computed_at)
+        stale = stale or await stored_report.counts_differ(
+            session, _inputs(project.id), stored.inputs
+        )
+        pages = await cad_summary.page_states(
+            session, workspace_id=project.workspace_id, project_id=project.id
+        )
+        sheet_ids = await sheet_ids_of(
+            session,
+            (
+                s.revision_id
+                for group in stored.volumes.groups
+                for obj in group.objects
+                for s in obj.sources
+            ),
+        )
+        volumes = with_split(
+            stored.volumes.model_copy(update={"stale": stale}),
+            pages.states,
+            sheet_ids,
+            converts=pages.converts,
+        )
+    shown = stored_report.shown_job(job, volumes.computed_at)
+    return volumes.model_copy(update={"job": None if shown is None else _job_fields(shown)})
 
 
 # --------------------------------------------------------------------------- устаревание
 
 
-async def current_moment(session: AsyncSession) -> datetime:
-    """Время базы (начало транзакции): с ним сравниваются отметки `now()` других записей."""
-    return (await session.execute(select(func.now()))).scalar_one()
+current_moment = stored_report.current_moment
 
 
-async def changed_after(session: AsyncSession, project_id: uuid.UUID, moment: datetime) -> bool:
-    """После `moment` успешно завершилось задание CAD или менялись решения, влияющие на объёмы.
+def _inputs(project_id: uuid.UUID) -> list[stored_report.Input]:
+    """Входы объёмов, кроме заданий CAD: столбец отметки и условие «строки этого проекта».
 
-    Смотрятся только отметки времени: удаление строки без следа (зоны, шаблона, привязки,
-    ответа), снятие решения, стирающее `decided_at`, и возврат прежней калибровки действующей
-    так не ловятся. Одобрение видов и трасс
-    (`cad_decisions`) на количества не влияет и не учитывается.
+    Из одного списка берутся и последняя отметка (`changed_after`), и число отметок
+    (`input_counts`). Порядок важен: по нему сравниваются сохранённые счётчики.
     """
-
-    def latest(
-        column: InstrumentedAttribute[datetime] | InstrumentedAttribute[datetime | None],
-        *where: ColumnElement[bool],
-    ) -> ScalarSelect[datetime | None]:
-        return select(func.max(column)).where(*where).scalar_subquery()
-
     revisions = (
         select(DocumentRevision.id)
         .join(Document, Document.id == DocumentRevision.document_id)
         .where(Document.project_id == project_id)
     )
     sheet_ids = select(Sheet.id).where(Sheet.revision_id.in_(revisions))
-    stamps = [
+    return [
         # Калибровка меняет площади зон (отделку) без задания CAD.
-        latest(ScaleCalibration.created_at, ScaleCalibration.sheet_id.in_(sheet_ids)),
-        latest(
-            Job.finished_at,
-            Job.project_id == project_id,
-            Job.job_type.in_(VOLUME_JOB_TYPES),
-            Job.status == JobStatus.SUCCEEDED,
+        (ScaleCalibration.created_at, ScaleCalibration.sheet_id.in_(sheet_ids)),
+        # Книга Excel (ВОР Заказчика) на количества не влияет: её загрузка итог не старит.
+        (
+            Document.updated_at,
+            and_(Document.project_id == project_id, Document.document_kind != DocumentKind.OTHER),
         ),
-        latest(Document.updated_at, Document.project_id == project_id),
-        latest(SheetPassport.updated_at, SheetPassport.project_id == project_id),
-        latest(CadZone.updated_at, CadZone.project_id == project_id),
-        latest(CadFinishTemplate.updated_at, CadFinishTemplate.project_id == project_id),
-        latest(CadRoofTemplate.updated_at, CadRoofTemplate.project_id == project_id),
-        latest(CadRoofDecision.updated_at, CadRoofDecision.project_id == project_id),
-        latest(CadProjectLevels.updated_at, CadProjectLevels.project_id == project_id),
-        latest(CadSlabHoleDecision.updated_at, CadSlabHoleDecision.project_id == project_id),
-        latest(CadSectionLevel.decided_at, CadSectionLevel.project_id == project_id),
-        latest(CadFacadeView.decided_at, CadFacadeView.project_id == project_id),
-        latest(CadSitePin.created_at, CadSitePin.project_id == project_id),
-        latest(DocQuestionAnswer.confirmed_at, DocQuestionAnswer.project_id == project_id),
-        latest(CadConstructionProps.updated_at, CadConstructionProps.revision_id.in_(revisions)),
-        latest(CadSheetLevels.updated_at, CadSheetLevels.revision_id.in_(revisions)),
+        (SheetPassport.updated_at, SheetPassport.project_id == project_id),
+        (CadZone.updated_at, CadZone.project_id == project_id),
+        (CadFinishTemplate.updated_at, CadFinishTemplate.project_id == project_id),
+        (CadRoofTemplate.updated_at, CadRoofTemplate.project_id == project_id),
+        (CadRoofDecision.updated_at, CadRoofDecision.project_id == project_id),
+        (CadWaterproofingTemplate.updated_at, CadWaterproofingTemplate.project_id == project_id),
+        (CadWetRoomDecision.updated_at, CadWetRoomDecision.project_id == project_id),
+        (CadUndergroundPart.updated_at, CadUndergroundPart.project_id == project_id),
+        (CadUndergroundObject.updated_at, CadUndergroundObject.project_id == project_id),
+        (CadProjectLevels.updated_at, CadProjectLevels.project_id == project_id),
+        (CadSlabHoleDecision.updated_at, CadSlabHoleDecision.project_id == project_id),
+        (CadSectionLevel.decided_at, CadSectionLevel.project_id == project_id),
+        (CadFacadeView.decided_at, CadFacadeView.project_id == project_id),
+        (CadSitePin.created_at, CadSitePin.project_id == project_id),
+        (DocQuestionAnswer.confirmed_at, DocQuestionAnswer.project_id == project_id),
+        (CadConstructionProps.updated_at, CadConstructionProps.revision_id.in_(revisions)),
+        (CadSheetLevels.updated_at, CadSheetLevels.revision_id.in_(revisions)),
     ]
-    # `greatest` в PostgreSQL пропускает NULL: пустые таблицы не мешают.
-    newest = (await session.execute(select(func.greatest(*stamps)))).scalar_one()
-    return newest is not None and newest > moment
+
+
+async def changed_after(session: AsyncSession, project_id: uuid.UUID, moment: datetime) -> bool:
+    """После `moment` успешно завершилось задание CAD или менялись решения, влияющие на объёмы.
+
+    Здесь только отметки времени. Удаление строки (зоны, шаблона, привязки, ответа, решения по
+    участку кровли или помещению, участка подземной части) и снятие решения, стирающее
+    `decided_at` или `confirmed_at`, отметки не оставляют - их ловит сравнение `input_counts`.
+    Не ловится возврат прежней калибровки действующей, а у итога без сохранённых счётчиков -
+    и удаления. Одобрение видов и трасс (`cad_decisions`) на количества не влияет и не
+    учитывается.
+    """
+    return await stored_report.changed_after(
+        session,
+        project_id,
+        moment,
+        inputs=_inputs(project_id),
+        jobs=Job.job_type.in_(VOLUME_JOB_TYPES),
+    )
+
+
+async def input_counts(session: AsyncSession, project_id: uuid.UUID) -> list[int]:
+    """Число непустых отметок по каждой записи `_inputs`, в её порядке."""
+    return await stored_report.input_counts(session, _inputs(project_id))

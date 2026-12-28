@@ -1,0 +1,40 @@
+'use client';
+
+import Link from 'next/link';
+import type { FC } from 'react';
+
+import { cx } from '@/components/ui';
+import { PROJECT_MORE_LABELS, PROJECT_SECTION_LABELS } from '@/lib/project-sections';
+
+interface IRemarkTabsProps {
+  readonly projectId: string;
+  readonly current: 'list' | 'questions';
+}
+
+/** Замечания к построению и вопросы к документации - в одном разделе. */
+export const RemarkTabs: FC<IRemarkTabsProps> = ({ projectId, current }) => {
+  const base = `/projects/${projectId}/remarks`;
+  const tabs = [
+    { key: 'list', label: PROJECT_SECTION_LABELS.remarks, href: base },
+    { key: 'questions', label: PROJECT_MORE_LABELS.questions, href: `${base}?tab=questions` },
+  ] as const;
+  return (
+    <nav aria-label="Что показать" className="flex min-w-0 flex-wrap gap-x-[var(--s-4)]">
+      {tabs.map(({ key, label, href }) => (
+        <Link
+          key={key}
+          href={href}
+          aria-current={key === current ? 'page' : undefined}
+          className={cx(
+            'press flex min-h-[36px] touch-manipulation items-center border-b-2 text-sm max-lg:min-h-[44px]',
+            key === current
+              ? 'border-accent font-semibold text-text'
+              : 'border-transparent text-muted hover:text-text',
+          )}
+        >
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+};

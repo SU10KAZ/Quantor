@@ -88,7 +88,7 @@ export const routeLevelsText = (job: {
   if (job.levels_source === LEVELS_SOURCE_PROJECT_SLAB && job.slab_thickness_mm != null) {
     return `Плита ${job.slab_thickness_mm} мм — из уровней проекта`;
   }
-  return 'Высота: допущение движка';
+  return 'Высота: допущение расчёта';
 };
 
 const STATUS_LABELS: Readonly<Record<SectionLevelStatus, string>> = {

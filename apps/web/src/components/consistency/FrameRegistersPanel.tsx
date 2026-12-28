@@ -120,7 +120,7 @@ const Summary: FC<{ readonly data: SheetRegistersOut }> = ({ data }) => {
   if (summary?.status !== 'succeeded') return null;
   return (
     <p className="tabular text-sm text-muted" data-testid="register-summary">
-      Найдено ведомостей: {num(summary.registers)} · просмотрено ревизий:{' '}
+      Найдено ведомостей: {num(summary.registers)} · просмотрено версий файлов:{' '}
       {num(summary.revisions_scanned)} из {num(summary.revisions_total)}
       {(summary.revisions_no_text ?? 0) > 0 &&
         ` · без текста страниц: ${summary.revisions_no_text} (сначала «Разобрать листы»)`}

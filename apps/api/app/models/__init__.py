@@ -21,7 +21,9 @@ from app.models.cad_roof import CadRoofDecision, CadRoofTemplate
 from app.models.cad_section_level import CadSectionLevel
 from app.models.cad_site_pin import CadSitePin
 from app.models.cad_style_profiles import CadStyleProfile, CadStyleProfileVersion
+from app.models.cad_underground import CadUndergroundObject, CadUndergroundPart
 from app.models.cad_vor import CadVorDocument, CadVorItem, CadVorLink
+from app.models.cad_waterproofing import CadWaterproofingTemplate, CadWetRoomDecision
 from app.models.cad_zone import CadZone
 from app.models.calc import (
     CalcFact,
@@ -90,9 +92,13 @@ __all__ = [
     "CadStyleMemory",
     "CadStyleProfile",
     "CadStyleProfileVersion",
+    "CadUndergroundObject",
+    "CadUndergroundPart",
     "CadVorDocument",
     "CadVorItem",
     "CadVorLink",
+    "CadWaterproofingTemplate",
+    "CadWetRoomDecision",
     "CadZone",
     "CalcExpectedQuantity",
     "CalcFact",

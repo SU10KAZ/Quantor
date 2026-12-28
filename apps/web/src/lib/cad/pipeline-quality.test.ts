@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   isSheetStale,
-  sheetQualityBadge,
+  sheetQualityNote,
   sheetStaleTexts,
   sheetSteps,
   sheetSummary,
@@ -84,28 +84,32 @@ const sheet = (overrides: Partial<CadPipelineSheetRead> = {}): CadPipelineSheetR
 const rows = (s: CadPipelineSheetRead) => sheetRows('p-1', 'rev-1', 1, s);
 
 describe('порог качества конструкций', () => {
-  it('лист без замечаний - «Готово», метки нет', () => {
-    expect(sheetSummary(sheet())).toEqual({ tone: 'success', label: 'Готово' });
-    expect(sheetQualityBadge(sheet())).toBeNull();
+  it('лист без замечаний принят, пометки нет', () => {
+    expect(sheetSummary(sheet())).toEqual({ tone: 'success', label: 'Принят', detail: null });
+    expect(sheetQualityNote(sheet())).toBeNull();
     expect(sheetSteps(sheet()).find((step) => step.key === 'walls')?.review).toBeUndefined();
   });
 
-  it('результат с замечаниями: шаг готов и доступен, но лист не «Готово»', () => {
+  it('результат с замечаниями: шаг готов и доступен, но лист ждёт проверки', () => {
     const s = sheet({ views: [view({ walls: wallsReview })], state: 'review' });
     const walls = sheetSteps(s).find((step) => step.key === 'walls');
     expect(walls?.state).toBe('done');
     expect(walls?.review).toEqual(['на плане нет конструкций', 'высота этажа не определена']);
-    expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'На проверку: Конструкции' });
-    expect(sheetQualityBadge(s)).toEqual({
+    expect(sheetSummary(s)).toEqual({
+      tone: 'warning',
+      label: 'Проверить',
+      detail: 'Нужно: проверить конструкции',
+    });
+    expect(sheetQualityNote(s)).toEqual({
       label: 'на проверку',
       reasons: ['на плане нет конструкций', 'высота этажа не определена'],
     });
   });
 
-  it('готовый лист с замечаниями: «Готово», причины остаются, проверки не ждут', () => {
+  it('принятый лист с замечаниями: причины остаются, проверки не ждут', () => {
     const s = sheet({ views: [view({ walls: wallsReview, zones_count: 0 })], state: 'done' });
-    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
-    expect(sheetQualityBadge(s)).toEqual({
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Принят', detail: null });
+    expect(sheetQualityNote(s)).toEqual({
       label: 'с замечаниями',
       reasons: ['на плане нет конструкций', 'высота этажа не определена'],
     });
@@ -117,8 +121,8 @@ describe('порог качества конструкций', () => {
       state: 'review',
     });
     expect(sheetSteps(s).find((step) => step.key === 'approval')?.state).toBe('review');
-    expect(sheetSummary(s).label).toBe('Нужно: одобрить вид');
-    expect(sheetQualityBadge(s)?.label).toBe('на проверку');
+    expect(sheetSummary(s)).toMatchObject({ label: 'Проверить', detail: 'Нужно: принять лист' });
+    expect(sheetQualityNote(s)?.label).toBe('на проверку');
   });
 
   it('несколько видов: причины собираются со всех, без повторов', () => {
@@ -128,7 +132,7 @@ describe('порог качества конструкций', () => {
       quality_reasons: ['высота этажа не определена'],
     };
     const s = sheet({ views: [view({ walls: wallsReview }), view({ view: 2, walls: other })] });
-    expect(sheetQualityBadge(s)?.reasons).toEqual([
+    expect(sheetQualityNote(s)?.reasons).toEqual([
       'на плане нет конструкций',
       'высота этажа не определена',
     ]);
@@ -136,9 +140,9 @@ describe('порог качества конструкций', () => {
 
   it('старый итог без оценки и упавшее задание меткой не помечаются', () => {
     const old = stage({ job_type: 'cad_walls', result_status: 'walls_ready' });
-    expect(sheetQualityBadge(sheet({ views: [view({ walls: old })] }))).toBeNull();
+    expect(sheetQualityNote(sheet({ views: [view({ walls: old })] }))).toBeNull();
     const failed = { ...wallsReview, status: 'failed' as const };
-    expect(sheetQualityBadge(sheet({ views: [view({ walls: failed })] }))).toBeNull();
+    expect(sheetQualityNote(sheet({ views: [view({ walls: failed })] }))).toBeNull();
   });
 });
 
@@ -153,7 +157,7 @@ describe('метка «устарел по версии»', () => {
 
   it('текст: этап, было, стало; версии нет - «версия неизвестна»', () => {
     expect(sheetStaleTexts(stale)).toEqual([
-      'Вектор CAD: было 2026.11.13+aaa, стало 2026.11.16+bbb',
+      'Контуры чертежа: было 2026.11.13+aaa, стало 2026.11.16+bbb',
       'Конструкции: было версия неизвестна, стало cad_walls.v1.15',
       'Зоны: было cad_mep.v16.5, стало cad_mep.v16.6',
     ]);

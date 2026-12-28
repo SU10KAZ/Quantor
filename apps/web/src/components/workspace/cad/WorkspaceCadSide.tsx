@@ -11,8 +11,9 @@ import { CadRemarksPanel } from '@/components/cad/viewer/CadRemarksPanel';
 import { CadSidePanel, type ICadSideTab } from '@/components/cad/viewer/CadSidePanel';
 import { CadZonesPanel } from '@/components/cad/viewer/CadZonesPanel';
 import { CadZonesQuality } from '@/components/cad/viewer/CadZonesQuality';
+import type { IWorkspaceCadWet } from '@/components/cad/wet/types';
+import { WetPanel } from '@/components/cad/wet/WetPanel';
 import { Button, SkeletonRows } from '@/components/ui';
-import { constructionTitle } from '@/lib/cad/construction-labels';
 
 import { CadMonolithPanel } from './CadMonolithPanel';
 import { CadSectionsPanel } from './CadSectionsPanel';
@@ -22,6 +23,7 @@ import { closeMaskReview, sideTabOrder } from './cad-edit-mode';
 import { CadUpdateBanner } from './CadUpdateBanner';
 import { ConstructionCard } from './ConstructionCard';
 import { ConstructionsPanel } from './ConstructionsPanel';
+import { SheetSummary } from './SheetSummary';
 import type { IWorkspaceCadLeftProps, IWorkspaceCadSideProps } from './types';
 import { WorkspaceCadSheetTab } from './WorkspaceCadSheetTab';
 import { ZoneContourTools } from './ZoneContourTools';
@@ -32,6 +34,11 @@ export interface IWorkspaceCadSideJobs {
     IWorkspaceCadLeftProps,
     'projectId' | 'revisionId' | 'selectedJobId' | 'onSelectJob'
   > | null;
+}
+
+/** Раздел «Мокрые помещения» (ADR-0072); `null` или нет - раздела нет. */
+export interface IWorkspaceCadSideWet {
+  readonly wet?: IWorkspaceCadWet | null;
 }
 
 /** Управление открытым разделом снаружи: страница открывает раздел по действию окна «Обработка». */
@@ -51,15 +58,13 @@ export interface IWorkspaceCadSideEdit {
   readonly reader: boolean;
   /** Править здесь нельзя - нет права или узкий экран: зоны и трассы видны в проверке без правки. */
   readonly viewing: boolean;
-  /** Режим сейчас не сменить: причина написана у переключателя над чертежом. */
-  readonly blocked: boolean;
-  /** Конструкция, у которой нажали «Править»: форма параметров открыта сразу. */
+  /** Конструкция, у которой нажали «Исправить»: форма параметров открыта сразу. */
   readonly formFor: string | null;
+  /** Раздел правки, открытый в проверке ссылкой на группу: виден без правки. */
+  readonly linked: string | null;
   /** Меняется при отказе от несохранённого: формы начинаются заново. */
   readonly session: number;
   readonly drafts: CadDrafts | null;
-  /** «Править» в карточке: включить правку, оставив конструкцию выбранной. */
-  readonly onEditConstruction: (id: string) => void;
 }
 
 interface IWorkspaceCadSideMode {
@@ -77,11 +82,10 @@ const REVIEW_ONLY: IWorkspaceCadSideEdit = {
   available: false,
   reader: false,
   viewing: false,
-  blocked: false,
   formFor: null,
+  linked: null,
   session: 0,
   drafts: null,
-  onEditConstruction: () => undefined,
 };
 
 const HINT = 'p-[var(--s-5)] text-xs text-muted';
@@ -94,6 +98,7 @@ const HINT = 'p-[var(--s-5)] text-xs text-muted';
  */
 export const WorkspaceCadSide: FC<
   IWorkspaceCadSideProps &
+    IWorkspaceCadSideWet &
     IWorkspaceCadSideJobs &
     IWorkspaceCadSidePipeline &
     IWorkspaceCadSideMode &
@@ -113,6 +118,7 @@ export const WorkspaceCadSide: FC<
   constructions = null,
   constructionCard = null,
   roof = null,
+  wet = null,
   finishes = null,
   sections = null,
   style = null,
@@ -128,6 +134,7 @@ export const WorkspaceCadSide: FC<
   const isSectionPage = sections?.isSectionPage ?? false;
   const edit = pageEdit ?? REVIEW_ONLY;
   const { editing, session } = edit;
+  const readOnly = (id: string) => edit.viewing || edit.linked === id;
   // Режимом и разделом владеет страница - своего выбора у панели нет: он был бы из другого режима.
   const wantedTab = sideTabProp ?? (pageEdit ? null : innerTab);
   const shownView = state !== 'none' && job !== null ? view : null;
@@ -175,7 +182,7 @@ export const WorkspaceCadSide: FC<
 
   if (state === 'loading') {
     return (
-      <div className="p-[var(--s-5)]" role="status" aria-label="Загрузка заданий CAD">
+      <div className="p-[var(--s-5)]" role="status" aria-label="Загрузка заданий листа">
         <SkeletonRows rows={3} />
       </div>
     );
@@ -187,7 +194,7 @@ export const WorkspaceCadSide: FC<
         role="alert"
         className="flex flex-col gap-[var(--s-3)] p-[var(--s-5)] text-xs text-danger"
       >
-        <span>Не удалось загрузить задания CAD. {loadError}</span>
+        <span>Не удалось загрузить задания листа. {loadError}</span>
         <Button compact onClick={onRetry} className="self-start max-md:h-[44px]">
           Повторить
         </Button>
@@ -204,16 +211,19 @@ export const WorkspaceCadSide: FC<
     sections: isSectionPage,
     review: monolith?.sheet.has_masks === true,
     job: true,
+    // Пока считать нечего, итога нет: раздел появляется вместе с посчитанными конструкциями.
+    summary: shownView !== null && !!constructions?.data,
     layers: shownView !== null,
     // У листа КР зон нет: читателю раздел был бы пустым.
     zones: zones !== null && (edit.available || (edit.viewing && !monolith)),
     constructions: shownView !== null && constructions !== null,
     roof: shownView !== null && roof !== null,
+    wet: shownView !== null && wet !== null,
     mep: shownView?.mep != null && (edit.available || edit.viewing),
     remarks: shownView !== null && !monolith?.review,
   };
   const idsOf = (mode: 'review' | 'edit') =>
-    sideTabOrder(mode, monolith !== null, edit.viewing).filter((id) => present[id]);
+    sideTabOrder(mode, monolith !== null, edit.viewing, edit.linked).filter((id) => present[id]);
   const shownIds = idsOf(editing ? 'edit' : 'review');
   const needsReview = present.review && maskSheet?.mask_status !== 'approved';
   const reviewDefault = present.sections
@@ -222,7 +232,9 @@ export const WorkspaceCadSide: FC<
       ? 'review'
       : monolith || !shownView
         ? 'job'
-        : 'layers';
+        : present.summary
+          ? 'summary'
+          : 'layers';
   const sideTab =
     wantedTab && shownIds.includes(wantedTab)
       ? wantedTab
@@ -231,7 +243,8 @@ export const WorkspaceCadSide: FC<
         : reviewDefault;
 
   // Авторазметка - запись: роли без права на правку её не предлагаем.
-  const autoZones = edit.viewing ? null : (zones?.autoZones ?? null);
+  const zonesReadOnly = readOnly('zones');
+  const autoZones = zonesReadOnly ? null : (zones?.autoZones ?? null);
   const zonesTab: ICadSideTab | null = zones
     ? {
         id: 'zones',
@@ -248,11 +261,16 @@ export const WorkspaceCadSide: FC<
                 activeId={zones.activeId}
                 onActivate={zones.onActivate}
                 recreate={autoZones}
-                canEdit={!edit.viewing}
+                canEdit={!zonesReadOnly}
               />
             )}
-            {!edit.viewing && <ZoneContourTools zones={zones} />}
-            <CadZonesPanel key={session} {...zones} autoZones={autoZones} canEdit={!edit.viewing} />
+            {!zonesReadOnly && <ZoneContourTools zones={zones} />}
+            <CadZonesPanel
+              key={session}
+              {...zones}
+              autoZones={autoZones}
+              canEdit={!zonesReadOnly}
+            />
           </div>
         ),
       }
@@ -306,6 +324,17 @@ export const WorkspaceCadSide: FC<
       content: <CadMonolithPanel {...monolith} sheetLabel={sheetLabel} canEdit={!edit.reader} />,
     },
     sheetTab,
+    constructions?.data && {
+      id: 'summary',
+      label: 'Итог',
+      content: (
+        <SheetSummary
+          data={constructions.data}
+          activeGroup={constructions.activeGroup}
+          onSelectGroup={constructions.onSelectGroup}
+        />
+      ),
+    },
     shownView && {
       id: 'layers',
       label: 'Слои',
@@ -335,16 +364,31 @@ export const WorkspaceCadSide: FC<
         />
       ),
     },
+    wet && {
+      id: 'wet',
+      label: 'Мокрые помещения',
+      // Свой экземпляр на каждый вид: ошибка и начатый ввод другого листа не переносятся.
+      content: (
+        <WetPanel
+          key={`${wet.params.revisionId}:${wet.params.jobId}:${wet.params.pageIndex}:${wet.params.view}`}
+          {...wet}
+        />
+      ),
+    },
     shownView?.mep && {
       id: 'mep',
       label: 'Трассы',
       content: (
         <CadMepPanel
           {...shownView.mep}
-          canEdit={!edit.viewing}
+          canEdit={!readOnly('mep')}
           // Реестр стояков по ИОС - вход построения трасс (ADR-0041).
           risers={
-            <CadRisersPanel key={session} parent={shownView.mep.parent} canEdit={!edit.viewing} />
+            <CadRisersPanel
+              key={session}
+              parent={shownView.mep.parent}
+              canEdit={!readOnly('mep')}
+            />
           }
         />
       ),
@@ -366,22 +410,13 @@ export const WorkspaceCadSide: FC<
   return (
     <CadDraftsContext value={edit.drafts}>
       {update && <CadUpdateBanner update={update} />}
-      <p aria-live="polite" className="sr-only">
-        {constructionCard ? `Выбрано: ${constructionTitle(constructionCard.construction)}` : ''}
-      </p>
-      {constructionCard && (
+      {/* Выбор показывает карточка над чертежом; в правке здесь его параметры и принятие. */}
+      {constructionCard && editing && (
         <ConstructionCard
           key={`${constructionCard.construction.id}:${session}`}
           {...constructionCard}
-          editing={editing}
           canEdit={!edit.reader}
           formOpen={edit.formFor === constructionCard.construction.id}
-          onEdit={
-            edit.available && !editing
-              ? () => edit.onEditConstruction(constructionCard.construction.id)
-              : null
-          }
-          editBlocked={edit.blocked}
         />
       )}
       {tabs.length === 1 && !job && background.length === 0 ? (
@@ -390,7 +425,7 @@ export const WorkspaceCadSide: FC<
         // Высота снизу: карточка конструкции не должна сжать разделы до полоски.
         <div className="flex min-h-[240px] flex-1 flex-col">
           <CadSidePanel
-            label="Панель CAD"
+            label="Панель листа"
             tabs={tabs}
             background={background}
             active={sideTab ?? undefined}

@@ -6,7 +6,7 @@ import type { FC, ReactNode } from 'react';
 import { formatTime } from '@/lib/cad/format';
 
 interface ICadMepDecisionProps {
-  /** Что решено: «Вид одобрен», «Трассы приняты». */
+  /** Что решено: «Вид принят», «Трассы приняты». */
   title: string;
   decision: CadDecisionRead;
   /** Действия под решением (отзыв). */
@@ -26,8 +26,8 @@ export const CadMepDecision: FC<ICadMepDecisionProps> = ({ title, decision, chil
     {decision.carried_from_id && (
       <p className="text-xs text-muted" data-testid="mep-decision-carried">
         {decision.carried_from_decided_at
-          ? `Перенесено с прогона от ${formatTime(decision.carried_from_decided_at)} (геометрия не изменилась)`
-          : 'Перенесено с прошлого прогона (геометрия не изменилась)'}
+          ? `Перенесено с расчёта от ${formatTime(decision.carried_from_decided_at)} (геометрия не изменилась)`
+          : 'Перенесено с прошлого расчёта (геометрия не изменилась)'}
       </p>
     )}
     {decision.comment && <p className="text-xs [overflow-wrap:anywhere]">{decision.comment}</p>}
@@ -52,7 +52,7 @@ export const CadMepRevoked: FC<ICadMepRevokedProps> = ({ decisions }) => {
         {decisions.map((decision) => (
           <li key={decision.id} className="text-xs [overflow-wrap:anywhere]">
             <span className="block">
-              {decision.kind === 'view_approval' ? 'Вид одобрен' : 'Трассы приняты'}:{' '}
+              {decision.kind === 'view_approval' ? 'Вид принят' : 'Трассы приняты'}:{' '}
               {decision.decided_by_name ?? 'без имени'} · {formatTime(decision.decided_at)}
             </span>
             <span className="block text-muted">

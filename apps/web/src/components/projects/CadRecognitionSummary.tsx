@@ -5,6 +5,7 @@ import type { FC } from 'react';
 
 import { Button, Skeleton } from '@/components/ui';
 import { useCadSummary } from '@/lib/cad/queue-queries';
+import { SHEET_STATUS } from '@/lib/sheet-status';
 
 /**
  * Сводка распознавания чертежей проекта: сколько листов готово, идёт, с ошибкой и не обработано.
@@ -26,15 +27,42 @@ interface ISegment {
 const segmentsOf = (data: CadProjectSummaryRead): readonly ISegment[] => {
   const review = data.sheets_review ?? 0;
   return [
-    { key: 'done', label: 'Готово', color: 'bg-success', count: data.sheets_done },
-    // Лист ждёт человека (качество, одобрение вида, принятие трасс) и готовым не считается.
+    {
+      key: 'done',
+      label: SHEET_STATUS.reviewed.plural,
+      color: 'bg-fill-success',
+      count: data.sheets_done,
+    },
+    // Лист ждёт человека (качество, одобрение вида, принятие трасс) и принятым не считается.
     // Сегмент есть, только когда такие листы есть.
     ...(review > 0
-      ? [{ key: 'review', label: 'На проверку', color: 'bg-warning', count: review } as const]
+      ? [
+          {
+            key: 'review',
+            label: SHEET_STATUS.review.plural,
+            color: 'bg-fill-warning',
+            count: review,
+          } as const,
+        ]
       : []),
-    { key: 'running', label: 'Идёт', color: 'bg-accent', count: data.sheets_running },
-    { key: 'failed', label: 'Ошибки', color: 'bg-danger', count: data.sheets_failed },
-    { key: 'idle', label: 'Не обработаны', color: 'bg-border-strong', count: data.sheets_idle },
+    {
+      key: 'failed',
+      label: SHEET_STATUS.failed.plural,
+      color: 'bg-fill-danger',
+      count: data.sheets_failed,
+    },
+    {
+      key: 'running',
+      label: SHEET_STATUS.running.plural,
+      color: 'bg-accent',
+      count: data.sheets_running,
+    },
+    {
+      key: 'idle',
+      label: SHEET_STATUS.rest.plural,
+      color: 'bg-fill-idle',
+      count: data.sheets_idle,
+    },
   ];
 };
 
@@ -60,7 +88,7 @@ export const CadRecognitionSummary: FC<ICadRecognitionSummaryProps> = ({ project
     return (
       <div role="alert" className={`${WRAPPER} flex flex-wrap items-center gap-[var(--s-4)]`}>
         <span className="min-w-0 flex-1 text-xs text-danger">
-          Не удалось получить сводку распознавания
+          Не удалось получить сводку по листам
         </span>
         <Button compact onClick={() => void summary.refetch()}>
           Повторить
@@ -72,7 +100,7 @@ export const CadRecognitionSummary: FC<ICadRecognitionSummaryProps> = ({ project
   if (data.sheets_total === 0) {
     return (
       <p data-testid="cad-recognition-summary" className={`${WRAPPER} m-0 text-xs text-muted`}>
-        Листов для CAD нет
+        Листов для расчёта нет
       </p>
     );
   }
@@ -87,8 +115,8 @@ export const CadRecognitionSummary: FC<ICadRecognitionSummaryProps> = ({ project
   return (
     <div data-testid="cad-recognition-summary" className={WRAPPER}>
       <p className="m-0 text-xs font-medium text-text">
-        Конвейер CAD: готово {data.sheets_done} из {data.sheets_total} {sheetsOf(data.sheets_total)}{' '}
-        · {percent} %
+        Принято {data.sheets_done} из {data.sheets_total} {sheetsOf(data.sheets_total)} · {percent}{' '}
+        %
       </p>
       <div
         role="img"

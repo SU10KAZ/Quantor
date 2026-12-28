@@ -1,169 +1,243 @@
 'use client';
 
-import { readiness } from '@quantor/api-client';
-import { ErrorState, SkeletonRows } from '@quantor/ui';
+import { readiness, type ReadinessResponse } from '@quantor/api-client';
+import { Button, StatusBadge } from '@quantor/ui';
 import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 
+import { Glyph } from '@/components/common/Glyph';
 import { Section } from '@/components/common/Section';
-import { Tile } from '@/components/common/Tile';
 import { AccessRequestsCard } from '@/components/users/AccessRequestsCard';
 import { env } from '@/lib/env';
-import { useFeatureFlags, useJobStats, useMeta, useTenderHubStatus } from '@/lib/queries';
+import {
+  useFeatureFlags,
+  useJobStats,
+  useMeta,
+  usePendingUsersCount,
+  useTenderHubStatus,
+} from '@/lib/queries';
 import { NOT_MEASURED, statusView, type ProbeStatus } from '@/lib/status';
-
-/**
- * Обзор состояния установки.
- *
- * Показывается только то, что подтверждено сервером. Метрики, которых ещё нет —
- * пульс воркера, счётчик отказавших заданий, — обозначены прочерком, а не нулём:
- * ноль здесь читается как «всё хорошо», и это была бы неправда.
- */
 
 const COMPONENT_STATUS: Record<string, ProbeStatus> = {
   ok: 'healthy',
   outdated: 'degraded',
+  degraded: 'degraded',
   unavailable: 'unavailable',
 };
-
+const SERVICES = [
+  ['database', 'PostgreSQL'],
+  ['database_schema', 'Схема базы'],
+  ['object_storage', 'Объектное хранилище'],
+] as const;
 const AUTH_MODE_LABEL = {
-  oidc: 'провайдер OIDC',
-  local: 'почта и пароль портала',
-  dev: 'режим разработки',
+  oidc: 'Провайдер OIDC',
+  local: 'Почта и пароль',
+  dev: 'Без проверки',
 } as const;
+
+// При отказе обязательной службы API возвращает результат проверки с HTTP 503.
+// Прокси может вернуть вместо него собственную страницу ошибки.
+const isReport = (value: unknown): value is ReadinessResponse =>
+  typeof value === 'object' &&
+  value !== null &&
+  'status' in value &&
+  value.status === 'degraded' &&
+  'schema_revision' in value &&
+  typeof value.schema_revision === 'string' &&
+  'components' in value &&
+  Array.isArray(value.components) &&
+  value.components.every(
+    (item: unknown) =>
+      typeof item === 'object' &&
+      item !== null &&
+      'name' in item &&
+      typeof item.name === 'string' &&
+      'status' in item &&
+      ['ok', 'degraded', 'outdated', 'unavailable'].includes(String(item.status)) &&
+      'duration_ms' in item &&
+      typeof item.duration_ms === 'number' &&
+      (!('detail' in item) || item.detail == null || typeof item.detail === 'string'),
+  );
 
 const Page = () => {
   const meta = useMeta();
   const flags = useFeatureFlags();
   const tenderhub = useTenderHubStatus();
   const stats = useJobStats();
-
-  // Готовность публична и отвечает без прав: это проба для балансировщика.
+  const pending = usePendingUsersCount();
   const health = useQuery({
     queryKey: ['readiness'],
-    queryFn: async () => (await readiness({ throwOnError: false })).data ?? null,
+    queryFn: async () => {
+      const result = await readiness({ throwOnError: false });
+      if (result.data) return result.data;
+      if (result.response?.status === 503 && isReport(result.error)) return result.error;
+      throw new Error('Проверка недоступна');
+    },
     retry: false,
   });
-
-  const components = health.data?.components ?? [];
-  const componentOf = (name: string) => components.find((item) => item.name === name);
-  const enabledFlags = flags.data?.filter((flag) => flag.effective).length;
+  const queries = [meta, flags, tenderhub, stats, pending, health];
+  const refreshing = queries.some((query) => query.isFetching);
+  const failed = queries.some((query) => query.isError);
+  const updated = Math.min(...queries.map((query) => query.dataUpdatedAt));
+  const jobs = stats.isError ? undefined : stats.data;
+  const auth = meta.isError ? undefined : meta.data?.auth_mode;
+  const integration = tenderhub.isError ? undefined : tenderhub.data;
+  const ready: ReadinessResponse | undefined = health.isError ? undefined : health.data;
+  const unavailable = ready?.components.some(
+    (item) => item.required !== false && item.status !== 'ok',
+  );
+  const metrics = [
+    ['queued', 'В очереди', jobs?.queued, 'accent'],
+    ['running', 'Выполняется', jobs?.running, 'accent'],
+    [
+      'failed',
+      'Отказы заданий за сутки',
+      jobs?.failed_recently,
+      jobs?.failed_recently ? 'danger' : 'neutral',
+    ],
+    [
+      'workers',
+      'Исполнители заданий',
+      jobs ? `${jobs.workers_alive} из ${jobs.workers_total}` : undefined,
+      !jobs
+        ? 'neutral'
+        : jobs.workers_alive === 0
+          ? 'danger'
+          : jobs.workers_alive < jobs.workers_total
+            ? 'warning'
+            : 'success',
+    ],
+  ] as const;
 
   return (
     <Section
       title="Обзор"
-      description="Состояние установки по подтверждённым данным сервера. Метрики, которых ещё нет, показаны прочерком."
+      description={
+        failed
+          ? 'Часть данных недоступна. Повторите запрос.'
+          : refreshing
+            ? 'Обновляем показатели…'
+            : updated
+              ? `Данные на ${new Date(updated).toLocaleTimeString('ru-RU')}`
+              : 'Состояние платформы'
+      }
+      actions={
+        <Button
+          icon={<Glyph name="refresh" size={16} />}
+          loading={refreshing}
+          onClick={() => queries.forEach((query) => void query.refetch())}
+        >
+          Обновить
+        </Button>
+      }
     >
-      {meta.isError && (
-        <ErrorState
-          title="API не отвечает"
-          description="Версии и состояние получить не удалось. Остальные плитки показывают последнее известное."
-          onRetry={() => void meta.refetch()}
-        />
+      {unavailable && (
+        <Link href="/health" className="rounded-lg bg-danger-soft p-3 text-sm text-danger">
+          Сбой обязательных компонентов. Открыть диагностику →
+        </Link>
       )}
-
-      {/* Первым — то, что ждёт решения человека: состояние установки подождёт. */}
       <AccessRequestsCard withLink />
-
-      {meta.isPending ? (
-        <SkeletonRows rows={4} />
-      ) : (
-        <div className="grid gap-[var(--s-4)] sm:grid-cols-2 xl:grid-cols-3">
-          <Tile
-            label="Сборка админки"
-            value={env.buildVersion}
-            hint="Задаётся при сборке этого приложения"
-          />
-          <Tile
-            label="API"
-            value={
-              meta.data
-                ? `${meta.data.api_version} · схема ${meta.data.schema_version}`
-                : NOT_MEASURED
-            }
-            hint={meta.data?.environment}
-          />
-          <Tile
-            label="Вход"
-            value={AUTH_MODE_LABEL[meta.data?.auth_mode ?? 'dev']}
-            tone={meta.data?.auth_mode === 'dev' ? 'warning' : 'success'}
-            badge={meta.data?.auth_mode === 'dev' ? 'без проверки' : 'настроен'}
-            hint={
-              meta.data?.auth_mode === 'dev'
-                ? 'Допустим только локально: вне local запуск не пройдёт'
-                : meta.data?.auth_mode === 'local'
-                  ? 'Доступ выдаётся одобрением заявки в разделе «Пользователи и доступ»'
-                  : undefined
-            }
-          />
-
-          {(['database', 'database_schema', 'object_storage'] as const).map((name) => {
-            const component = componentOf(name);
-            const status: ProbeStatus = component
-              ? (COMPONENT_STATUS[component.status] ?? 'unknown')
-              : 'unknown';
-            const view = statusView(status);
-            const labels: Record<string, string> = {
-              database: 'PostgreSQL',
-              database_schema: 'Схема базы',
-              object_storage: 'Объектное хранилище',
-            };
+      <section aria-label="Задания и исполнители" className="metrics">
+        {metrics.map(([key, label, value, tone]) => (
+          <Link
+            className="metric panel"
+            key={key}
+            href={key === 'workers' ? '/jobs' : '/jobs?status=' + key}
+          >
+            <div className="metric-main" data-tone={tone}>
+              <span className="metric-icon">
+                <Glyph name={key} size={21} />
+              </span>
+              <strong className="tabular">{value ?? NOT_MEASURED}</strong>
+              <span className="metric-label">{label}</span>
+            </div>
+            <Glyph name="next" size={16} />
+          </Link>
+        ))}
+      </section>
+      {jobs?.workers_alive === 0 && (
+        <p role="alert" className="text-sm text-danger">
+          Нет активных исполнителей. Новые задания остаются в очереди.
+        </p>
+      )}
+      <div className="overview-lists">
+        <section className="panel">
+          <header>
+            <h2>Состояние системы</h2>
+            <Link href="/health">
+              Диагностика <Glyph name="arrow" size={16} />
+            </Link>
+          </header>
+          {SERVICES.map(([name, label]) => {
+            const item = ready?.components.find((component) => component.name === name);
+            const view = statusView(
+              item ? (COMPONENT_STATUS[item.status] ?? 'unknown') : 'unknown',
+            );
             return (
-              <Tile
-                key={name}
-                label={labels[name] ?? name}
-                value={
-                  name === 'database_schema'
-                    ? (health.data?.schema_revision ?? NOT_MEASURED)
-                    : view.label
-                }
-                tone={view.tone}
-                badge={view.label}
-                hint={component?.detail ?? undefined}
-              />
+              <div key={name} className="info-row">
+                <Glyph name={name} />
+                <div>
+                  {label}
+                  {item?.detail && <small>{item.detail}</small>}
+                </div>
+                {item && (
+                  <span className="tabular text-xs text-muted">
+                    {item.duration_ms.toLocaleString('ru-RU')} мс
+                  </span>
+                )}
+                <StatusBadge tone={view.tone}>{view.label}</StatusBadge>
+              </div>
             );
           })}
-
-          <Tile
-            label="TenderHUB"
-            value={tenderhub.data?.configured ? 'настроен' : 'не настроен'}
-            tone={tenderhub.data?.configured ? 'success' : 'neutral'}
-            badge={
-              tenderhub.data
-                ? `связанных проектов: ${tenderhub.data.linked_project_count}`
-                : undefined
-            }
-            hint="Связь проверяется явно, на странице интеграций"
-          />
-          <Tile
-            label="Включённых возможностей"
-            value={
-              enabledFlags === undefined
-                ? NOT_MEASURED
-                : `${enabledFlags} из ${flags.data?.length ?? 0}`
-            }
-            hint="Флаг показывает только то, что действительно работает"
-          />
-          <Tile
-            label="Исполнители заданий"
-            value={
-              stats.data
-                ? `${stats.data.workers_alive} из ${stats.data.workers_total}`
-                : NOT_MEASURED
-            }
-            tone={stats.data && stats.data.workers_alive > 0 ? 'success' : 'danger'}
-            badge={
-              stats.data && stats.data.workers_alive === 0 ? 'новые задания не начнутся' : undefined
-            }
-            hint="Считается по пульсу в базе, а не стуком к процессу по сети"
-          />
-          <Tile
-            label="Отказы заданий за сутки"
-            value={stats.data ? String(stats.data.failed_recently) : NOT_MEASURED}
-            tone={stats.data && stats.data.failed_recently > 0 ? 'danger' : 'neutral'}
-            hint="Ноль здесь настоящий: счётчик считается запросом, а не подставляется"
-          />
-        </div>
-      )}
+          <footer>
+            Ревизия схемы <span className="mono">{ready?.schema_revision ?? NOT_MEASURED}</span>
+          </footer>
+        </section>
+        <section className="panel">
+          <header>
+            <h2>Конфигурация</h2>
+            <Link href="/settings">
+              Настройки <Glyph name="arrow" size={16} />
+            </Link>
+          </header>
+          <div className="info-row">
+            <Glyph name="auth" />
+            <div>Способ входа</div>
+            <span className={auth === 'dev' ? 'text-warning' : undefined}>
+              {auth ? AUTH_MODE_LABEL[auth] : NOT_MEASURED}
+            </span>
+          </div>
+          <Link href="/feature-flags" className="info-row">
+            <Glyph name="feature-flags" />
+            <div>Включено возможностей</div>
+            <span className="tabular">
+              {flags.data && !flags.isError
+                ? `${flags.data.filter((flag) => flag.effective).length} из ${flags.data.length}`
+                : NOT_MEASURED}
+            </span>
+            <Glyph name="next" size={15} />
+          </Link>
+          <Link href="/integrations" className="info-row">
+            <Glyph name="integrations" />
+            <div>
+              TenderHUB
+              {integration?.configured && (
+                <small>Связанных проектов · {integration.linked_project_count}</small>
+              )}
+            </div>
+            <StatusBadge tone={integration?.configured ? 'success' : 'neutral'}>
+              {!integration ? 'неизвестно' : integration.configured ? 'настроен' : 'не настроен'}
+            </StatusBadge>
+            <Glyph name="next" size={15} />
+          </Link>
+          <footer>
+            Сборка {env.buildVersion} · API{' '}
+            {meta.data && !meta.isError
+              ? `${meta.data.api_version} · схема ${meta.data.schema_version} · ${meta.data.environment}`
+              : NOT_MEASURED}
+          </footer>
+        </section>
+      </div>
     </Section>
   );
 };

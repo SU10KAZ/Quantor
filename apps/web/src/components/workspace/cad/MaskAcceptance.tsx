@@ -32,7 +32,7 @@ export function MaskAcceptance({
   layerCounts,
   canEdit = true,
 }: Props) {
-  const { step, next, show, comparison } = review;
+  const { step, show, comparison } = review;
   const current = step === null ? undefined : reviewSteps[step];
   const count = current?.layers.reduce((sum, key) => sum + layerCounts[key], 0);
   const status = reviewState(sheet, review.snapshotId);
@@ -58,7 +58,7 @@ export function MaskAcceptance({
           <span className="text-muted">Сохраните замечание или отмените ввод</span>
         ) : (
           <Link prefetch={false} href={review.href} className="text-accent underline">
-            ← Приёмка КР
+            ← Все листы тома
           </Link>
         )}
         <span className="text-muted">
@@ -68,10 +68,10 @@ export function MaskAcceptance({
       {marks.length > 0 && onClearMarks && (
         <div
           role="group"
-          aria-label="Отметки на листе без масок"
+          aria-label="Отметки на листе без контуров"
           className="grid min-w-0 gap-2 rounded border border-border bg-surface p-3"
         >
-          <strong className="text-warning">Отметки на листе без масок · {marks.length}</strong>
+          <strong className="text-warning">Отметки на листе без контуров · {marks.length}</strong>
           <ul className="grid gap-1 [overflow-wrap:anywhere]">
             {marks.map((mark, i) => (
               <li key={i}>{mark}</li>
@@ -95,7 +95,7 @@ export function MaskAcceptance({
           </Button>
         )
       ) : status === 'blocked' ? (
-        <p>Нет готовой маски для приёмки. Проверьте исходный PDF.</p>
+        <p>Готовых контуров на листе нет. Проверьте исходный PDF.</p>
       ) : (
         <>
           {review.drawing ? (
@@ -121,14 +121,7 @@ export function MaskAcceptance({
               </>
             )}
             {status === 'returned' && (
-              <>
-                <strong className="text-warning">На доработке · сверить исправления</strong>
-                {next && (
-                  <Button disabled={busy || draft} onClick={review.nextPage}>
-                    Следующий лист → {next}
-                  </Button>
-                )}
-              </>
+              <strong className="text-warning">На доработке · сверить исправления</strong>
             )}
             {target !== undefined &&
               (open.length > 1 || (status === 'recheck' && step === null)) && (
@@ -187,8 +180,8 @@ export function MaskAcceptance({
               <>
                 <strong>Проверка по PDF · {reviewSteps.length} шага</strong>
                 <p>
-                  Сначала сверьте оси. Затем проверьте плиты, стены и лестницы. Ищите и то, что
-                  обводка пропустила.
+                  Сначала сверьте оси. Затем проверьте плиты, стены и лестницы. Ищите и то, чего на
+                  контурах нет.
                 </p>
                 <Button
                   variant="primary"
@@ -225,8 +218,8 @@ export function MaskAcceptance({
                     {current.layers.includes('vertical_review') &&
                       layerCounts.vertical_review > 0 && (
                         <p>
-                          Вертикали за сеткой осей: {layerCounts.vertical_review}. Оранжевый пунктир
-                          отмечает возможные стены и колонны. Сверьте их с PDF.
+                          Стены и колонны за сеткой осей: {layerCounts.vertical_review}. Оранжевый
+                          пунктир отмечает возможные стены и колонны. Сверьте их с PDF.
                         </p>
                       )}
                     {current.layers.includes('review') && review.stairsHref && (
@@ -254,7 +247,7 @@ export function MaskAcceptance({
                 ) : (
                   <>
                     <p>
-                      Сверьте лист целиком. Приёмка обводки не утверждает пробную 3D-модель и
+                      Сверьте лист целиком. Приёмка контуров не утверждает пробную 3D-модель и
                       объёмы.
                     </p>
                     {open.length > 0 && (
@@ -293,7 +286,7 @@ export function MaskAcceptance({
                     disabled={busy || (draft && sourcePreview)}
                     onClick={() => onVisibleChange(!visible)}
                   >
-                    {visible ? 'Только PDF' : 'Вернуть обводку'}
+                    {visible ? 'Только PDF' : 'Вернуть контуры'}
                   </Button>
                 </div>
                 {ready && review.frameArea ? (
@@ -304,21 +297,19 @@ export function MaskAcceptance({
                   <Button disabled={busy || draft} onClick={() => show(step)}>
                     Вернуться к сверке слоя
                   </Button>
-                ) : ready && !canEdit ? (
-                  <p className="text-muted">Решение по листу принимает инженер с правом правки.</p>
+                ) : ready ? (
+                  <p className="text-muted">
+                    {canEdit
+                      ? 'Сверка закончена. Решение по листу — кнопкой «Принять лист» над чертежом.'
+                      : 'Решение по листу принимает инженер с правом правки.'}
+                  </p>
                 ) : (
                   <Button
                     variant="primary"
                     disabled={busy || !loaded || !visible || sourcePreview || draft}
-                    onClick={() => (ready ? review.accept() : show(step + 1))}
+                    onClick={() => show(step + 1)}
                   >
-                    {updating && !draft
-                      ? 'Сохраняем…'
-                      : ready
-                        ? next
-                          ? `Принять лист → лист ${next}`
-                          : 'Принять весь лист'
-                        : 'Сверено · далее →'}
+                    {updating && !draft ? 'Сохраняем…' : 'Сверено · далее →'}
                   </Button>
                 )}
               </>

@@ -4,7 +4,9 @@
 хранилище (как у тестов трасс), а скрипт `cad_walls` подменён заглушкой, которая пишет
 `walls.json` по CLI-контракту. Режим заглушки задаёт файл `mode` рядом со скриптом: `fail` — код
 выхода 2, `badsha` — walls.json другого DXF, `badschema` — чужая схема, `extra` — лишний файл,
-`renamed` — те же конструкции под другими id, `gone` — конструкции `aaaaaaaaaaaa` больше нет.
+`renamed` — те же конструкции под другими id, `gone` — конструкции `aaaaaaaaaaaa` больше нет,
+`roomsfail` — сбой блока помещений (трассировка в stderr, код 0), `roomsmissing` — помещения не
+построены без сбоя.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from httpx import AsyncClient
@@ -24,7 +27,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dev import DEV_USER_ID
-from app.cad_worker import HANDLERS
+from app.cad_worker import HANDLERS, walls_handler
 from app.cad_worker import handler as convert_handler
 from app.cad_worker.handler import execute_cad_pdf_convert
 from app.cad_worker.walls_handler import execute_cad_walls
@@ -118,6 +121,13 @@ doc = {
 if mode == "slabwarn":
     doc["checks"]["warnings"].append(
         {"code": "slab_without_zones", "message": "плита по стенам"})
+if mode in ("roomsfail", "roomsmissing"):
+    message = "нет подтверждённого масштаба вида: помещения не построены"
+    if mode == "roomsfail":
+        print("x" * 5000, file=sys.stderr)
+        print("Traceback: место сбоя " + str(here), file=sys.stderr)
+        message = "помещения не построены: сбой TypeError"
+    doc["rooms"] = {"version": 1, "status": "missing", "message": message}
 if mode == "gone":
     doc["constructions"] = [c for c in doc["constructions"] if c["id"] != "aaaaaaaaaaaa"]
 out = pathlib.Path(args.out)
@@ -231,7 +241,7 @@ def test_params_hash_and_versions_come_from_pins(walls_tools: Path, tmp_path: Pa
     assert params.sha256 == cad_service.params_sha256(PARAMS)
     # Параметры в образе исполнителя другие, чем в пине, - понятная ошибка.
     (walls_tools / "params" / "v1.json").write_text(json.dumps({**PARAMS, "x": 1}), "utf-8")
-    with pytest.raises(Exception, match="не совпадает с пином"):
+    with pytest.raises(Exception, match="обновлён не полностью"):
         cad_walls_service.load_params(settings)
 
 
@@ -468,7 +478,7 @@ async def test_worker_passes_stored_zones_to_the_script(
         ("fail", "CAD_INPUT_INVALID", "PDF не открывается"),
         ("badsha", "CAD_ENGINE_FAILED", "не относится"),
         ("badschema", "CAD_ENGINE_FAILED", "не относится"),
-        ("extra", "CAD_ENGINE_FAILED", "состав out/"),
+        ("extra", "CAD_ENGINE_FAILED", "не тот набор файлов"),
     ],
 )
 async def test_worker_fails_on_bad_script_output_and_publishes_nothing(
@@ -498,6 +508,40 @@ async def test_worker_fails_on_bad_script_output_and_publishes_nothing(
         (walls_tools / "mode").write_text("")
         again = await api.post(_url(project_id, job_id, "walls"))
         assert again.status_code == 202 and again.json()["job_id"] != queued.json()["job_id"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "logged"), [("roomsfail", True), ("roomsmissing", False), ("", False)]
+)
+async def test_rooms_crash_reaches_the_log_and_the_job_succeeds(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    logged: bool,
+) -> None:
+    log = MagicMock()
+    monkeypatch.setattr(walls_handler, "log", log)
+    settings = walls_settings(walls_tools, tmp_path)
+    (walls_tools / "mode").write_text(mode)
+    async with build_api(make_context(), settings=settings) as api:
+        _p, _rev, _job, walls_id = await _ready_sheet(api, db_session, fake_storage, settings)
+    warnings = [c for c in log.warning.call_args_list if c.args == ("cad_rooms_failed",)]
+    assert len(warnings) == int(logged)
+    job = await db_session.get(Job, uuid.UUID(walls_id))
+    assert job is not None
+    # Вывод скрипта и пути машины остаются в журнале: в задании и результате их нет.
+    stored = json.dumps([job.payload, cad_service.result_of(job)], ensure_ascii=False)
+    assert "Traceback" not in stored and str(walls_tools) not in stored
+    if logged:
+        fields = warnings[0].kwargs
+        assert fields["job_id"] == walls_id
+        assert fields["message"] == "помещения не построены: сбой TypeError"
+        assert "Traceback: место сбоя" in fields["output_tail"]
+        assert len(fields["output_tail"]) == walls_handler.ROOMS_OUTPUT_TAIL
 
 
 async def test_worker_fails_closed_when_the_script_is_not_configured_or_input_changed(

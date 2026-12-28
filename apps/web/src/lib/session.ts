@@ -2,7 +2,8 @@ import { readSession, logout as logoutRequest } from '@quantor/api-client';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { unwrap } from '@/lib/queries';
-import { useHydrated } from '@/lib/use-hydrated';
+import { SESSION_QUERY_KEY } from '@/lib/shell-query-keys';
+import { useKeyAfterHydration } from '@/lib/use-hydrated';
 
 /**
  * Состояние сеанса на клиенте.
@@ -15,11 +16,12 @@ import { useHydrated } from '@/lib/use-hydrated';
  * проверяется на сервере.
  */
 
-export const sessionQueryKey = ['session'] as const;
+export const sessionQueryKey = SESSION_QUERY_KEY;
 
+/** Во время гидрации сеанса ещё нет, даже если он уже в кеше: см. `useKeyAfterHydration`. */
 export const useSession = () =>
   useQuery({
-    queryKey: sessionQueryKey,
+    ...useKeyAfterHydration(sessionQueryKey),
     queryFn: async () => unwrap(await readSession({ throwOnError: true })),
     // Сеанс меняется редко, но протухнуть может в любой момент; при возврате на вкладку
     // лучше спросить заново, чем рисовать интерфейс отозванных прав.
@@ -31,9 +33,7 @@ export const useSession = () =>
 /** Есть ли у текущего пользователя право. Неизвестный сеанс прав не даёт. */
 export const useHasPermission = (permission: string): boolean => {
   const { data } = useSession();
-  // Сервер прав не знает, а сеанс к гидрации страницы бывает уже загружен: разметка разошлась бы.
-  const hydrated = useHydrated();
-  return hydrated && (data?.permissions?.includes(permission) ?? false);
+  return data?.permissions?.includes(permission) ?? false;
 };
 
 export const useLogout = () => {

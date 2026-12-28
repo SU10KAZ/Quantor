@@ -106,7 +106,7 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-5)]" data-testid="mep-candidate">
       <p className="text-xs text-muted">
-        Кандидат генератора: до принятия человеком в работу не идёт.
+        Автоматический расчёт: до принятия человеком в работу не идёт.
       </p>
       <ul className="flex flex-col gap-[var(--s-2)] text-xs" aria-label="Отметка и высота этажа">
         <FloorValue
@@ -144,9 +144,9 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
       <div className="flex min-w-0 flex-col gap-[var(--s-2)]">
         <h4 className="text-sm font-medium">Проблемы ({issues.length})</h4>
         {issues.length === 0 ? (
-          <p className="text-xs text-muted">Генератор проблем не отметил.</p>
+          <p className="text-xs text-muted">Проблем в расчёте не отмечено.</p>
         ) : (
-          <ul className="flex flex-col gap-[var(--s-2)]" aria-label="Проблемы генератора">
+          <ul className="flex flex-col gap-[var(--s-2)]" aria-label="Проблемы расчёта">
             {issues.map((issue, index) => (
               <li
                 key={`${issue.code}-${index}`}
@@ -168,7 +168,7 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
         {notes.length > 0 && (
           <ul
             className="list-disc pl-[var(--s-6)] text-xs text-muted"
-            aria-label="Примечания генератора"
+            aria-label="Примечания расчёта"
           >
             {notes.map((note, index) => (
               <li key={`${index}-${note}`} className="[overflow-wrap:anywhere]">
@@ -184,7 +184,7 @@ export const CadMepCandidateBody: FC<{ candidate: MepCandidate }> = ({ candidate
           Допущения ({assumptions.length})
         </summary>
         <p className="pb-[var(--s-3)] text-xs text-muted">
-          Параметры, принятые генератором без наблюдения на чертеже: проверьте их до принятия.
+          Параметры, которых нет на чертеже: расчёт принял их сам. Проверьте их до принятия.
         </p>
         <ul className="flex flex-col gap-[var(--s-2)]" aria-label="Допущения">
           {assumptions.map((item) => (
@@ -205,7 +205,7 @@ export const CadMepCandidate: FC<ICadMepCandidateProps> = ({ params }) => {
   const query = useCadCandidate(params, true);
 
   return (
-    <InspectorSection title="Итоги генератора">
+    <InspectorSection title="Итоги расчёта">
       {query.isPending ? (
         <p role="status" className="text-xs text-muted">
           Загрузка итогов…
@@ -214,7 +214,7 @@ export const CadMepCandidate: FC<ICadMepCandidateProps> = ({ params }) => {
         <p role="alert" className="text-xs text-danger [overflow-wrap:anywhere]">
           Итоги не загружены.{' '}
           {extractCode(query.error) === 'CAD_CANDIDATE_INVALID'
-            ? 'Файл candidate.json не соответствует схеме quantor.cad_mep.candidate.v1.'
+            ? 'Файл с трассами не прочитан: формат не совпал с ожидаемым.'
             : cadViewErrorText(query.error).text}
         </p>
       ) : (

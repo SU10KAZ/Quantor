@@ -2,92 +2,121 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import type { ComponentType, SVGProps } from 'react';
+import type { ComponentType, FC, SVGProps } from 'react';
 
-import { AccountMenu } from '@/components/shell/AccountMenu';
+import { useProjectSections } from '@/components/projects/useProjectSections';
 import { cx } from '@/components/ui';
-import { IconProjects, IconQueue, IconSettings } from '@/components/ui/icons';
+import {
+  IconBim,
+  IconHome,
+  IconProjects,
+  IconQueue,
+  IconRemarks,
+  IconSettings,
+  IconSheet,
+  IconVolumes,
+} from '@/components/ui/icons';
 import { QUEUE_ACCESS_PERMISSION } from '@/lib/jobs/permissions';
-import { useFeatures } from '@/lib/queries';
+import { projectRoute, type IProjectRoute, type ProjectSectionKey } from '@/lib/project-sections';
 import { useHasPermission } from '@/lib/session';
 import { isWorkspacePath } from '@/lib/workspace-path';
 
 /**
- * Навигация на телефоне.
- *
- * Вертикальная рейка на узком экране съедала бы шестую часть ширины, а до её верха
- * ещё и не дотянуться большим пальцем. Поэтому на телефоне разделы уезжают вниз,
- * где до них дотягиваются, не перехватывая телефон.
- *
- * Пункты те же, что в рейке, но без разделов следующих этапов: на телефоне место
- * дороже, а показывать четыре выключенных пункта из шести — издевательство.
+ * Навигация на телефоне (<768px): туда дотягивается большой палец. В проекте - его пять разделов,
+ * вне проекта - страницы портала.
  */
 
-interface NavItem {
+type Icon = ComponentType<SVGProps<SVGSVGElement>>;
+
+const SECTION_ICONS: Readonly<Record<ProjectSectionKey, Icon>> = {
+  summary: IconHome,
+  sheets: IconSheet,
+  building: IconBim,
+  volumes: IconVolumes,
+  remarks: IconRemarks,
+};
+
+interface ITab {
   readonly href: string;
   readonly label: string;
-  readonly Icon: ComponentType<SVGProps<SVGSVGElement>>;
-  readonly feature?: string;
+  readonly Icon: Icon;
+  readonly active: boolean;
+  readonly count?: number;
 }
 
-const ITEMS: readonly NavItem[] = [
-  { href: '/projects', label: 'Проекты', Icon: IconProjects },
-  { href: '/settings', label: 'Настройки', Icon: IconSettings },
-];
+interface ITabBarProps {
+  readonly label: string;
+  readonly tabs: readonly ITab[];
+}
 
-const QUEUE_ITEM: NavItem = { href: '/queue', label: 'Очередь', Icon: IconQueue };
+const TabBar: FC<ITabBarProps> = ({ label, tabs }) => (
+  <nav
+    aria-label={label}
+    style={{ viewTransitionName: 'shell-bottomnav' }}
+    className="safe-bottom sticky bottom-0 z-30 flex flex-none border-t border-border bg-surface md:hidden"
+  >
+    {tabs.map(({ href, label: text, Icon, active, count = 0 }) => (
+      <Link
+        key={href}
+        href={href}
+        aria-current={active ? 'page' : undefined}
+        className={cx(
+          'press relative flex min-h-[var(--h-bottom-nav)] min-w-0 flex-1 touch-manipulation flex-col items-center justify-center gap-[var(--s-2)] focus-visible:-outline-offset-2',
+          active ? 'font-medium text-accent' : 'text-muted',
+        )}
+      >
+        <Icon width={20} height={20} />
+        <span className="text-micro">{text}</span>
+        {count > 0 && (
+          <span className="tabular absolute top-[5px] left-[calc(50%+12px)] text-micro leading-none text-muted">
+            {count}
+          </span>
+        )}
+      </Link>
+    ))}
+  </nav>
+);
 
-export const BottomNav = () => {
-  const pathname = usePathname();
-  const features = useFeatures();
-  const canSeeQueue = useHasPermission(QUEUE_ACCESS_PERMISSION);
-
-  // У рабочей области внизу свои кнопки, а высота нужна чертежу; выход - «К проекту» в её шапке.
-  if (isWorkspacePath(pathname)) return null;
-
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  // Очередь — перед настройками.
-  const items = ITEMS.flatMap((item) =>
-    canSeeQueue && item.href === '/settings' ? [QUEUE_ITEM, item] : [item],
-  );
-  const isEnabled = (item: NavItem) => !item.feature || features[item.feature] === true;
-
+const ProjectTabs: FC<IProjectRoute> = ({ projectId, section }) => {
+  const { sections, remarks } = useProjectSections(projectId);
   return (
-    <nav
-      aria-label="Разделы портала"
-      style={{ viewTransitionName: 'shell-bottomnav' }}
-      className="safe-bottom sticky bottom-0 z-30 flex flex-none border-t border-border-strong bg-surface md:hidden"
-    >
-      {items.filter(isEnabled).map(({ href, label, Icon }) => {
-        const active = isActive(href);
-
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={active ? 'page' : undefined}
-            className={cx(
-              'press relative flex min-h-[var(--h-bottom-nav)] flex-1 flex-col items-center justify-center gap-[var(--s-2)]',
-              active ? 'text-accent' : 'text-muted',
-            )}
-          >
-            <Icon width={20} height={20} />
-            <span className="text-micro">{label}</span>
-            {active && (
-              <span
-                aria-hidden="true"
-                className="absolute top-0 h-[2px] w-[36px] rounded-full bg-accent"
-              />
-            )}
-          </Link>
-        );
-      })}
-
-      {/* Выход должен быть достижим и с телефона: иначе сеанс на чужом
-          устройстве нечем закрыть. */}
-      <div className="flex min-h-[var(--h-bottom-nav)] flex-1 items-center justify-center">
-        <AccountMenu compact />
-      </div>
-    </nav>
+    <TabBar
+      label="Разделы проекта"
+      tabs={sections.map(({ key, label, href }) => ({
+        href,
+        label,
+        Icon: SECTION_ICONS[key],
+        active: key === section,
+        count: key === 'remarks' ? remarks : 0,
+      }))}
+    />
   );
+};
+
+const PortalTabs: FC<{ readonly pathname: string }> = ({ pathname }) => {
+  const canSeeQueue = useHasPermission(QUEUE_ACCESS_PERMISSION);
+  const tab = (href: string, label: string, Icon: Icon): ITab => ({
+    href,
+    label,
+    Icon,
+    active: pathname === href || pathname.startsWith(`${href}/`),
+  });
+  return (
+    <TabBar
+      label="Разделы портала"
+      tabs={[
+        tab('/projects', 'Проекты', IconProjects),
+        ...(canSeeQueue ? [tab('/queue', 'Очередь', IconQueue)] : []),
+        tab('/settings', 'Настройки', IconSettings),
+      ]}
+    />
+  );
+};
+
+export const BottomNav: FC = () => {
+  const pathname = usePathname() ?? '';
+  // У рабочей области внизу свои кнопки, а разделы - в шапке.
+  if (isWorkspacePath(pathname)) return null;
+  const route = projectRoute(pathname);
+  return route ? <ProjectTabs {...route} /> : <PortalTabs pathname={pathname} />;
 };

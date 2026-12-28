@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+import { siteTokens, type SlabTone } from './building-viewer-colors';
 import type {
   HostCategoryOf,
   IFloor3dHighlight,
@@ -56,42 +57,35 @@ const GLASS_CANDIDATE_OPACITY = 0.22;
 /** Доля белого в цвете подоконной части относительно кладки. */
 const SILL_LIGHTEN = 0.4;
 
-export const readFloor3dColors = (): IFloor3dColors => {
-  if (typeof document === 'undefined') {
-    return {
-      slab: FALLBACK_COLOR,
-      masonry: FALLBACK_COLOR,
-      monolith: FALLBACK_COLOR,
-      framePartition: FALLBACK_COLOR,
-      lintel: FALLBACK_COLOR,
-      door: FALLBACK_COLOR,
-      sill: FALLBACK_COLOR,
-      glass: FALLBACK_COLOR,
-      candidate: FALLBACK_COLOR,
-      enabled: FALLBACK_COLOR,
-      edge: FALLBACK_COLOR,
-      accent: FALLBACK_COLOR,
-      muted: FALLBACK_COLOR,
-    };
-  }
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
-  return {
-    slab: token('--border-strong'),
-    masonry: token('--cad-construction-masonry'),
-    monolith: token('--cad-construction-monolith'),
-    // Как в 2D (constructions-painter): перегородка красится цветом кладки, отличается штрихом.
-    framePartition: token('--cad-construction-masonry'),
-    lintel: token('--cad-construction-check'),
-    door: token('--cad-layer-6'),
-    sill: token('--cad-construction-masonry'),
-    glass: token('--cad-layer-9'),
-    candidate: token('--danger'),
-    enabled: token('--success'),
-    edge: token('--text'),
-    accent: token('--accent'),
-    muted: token('--muted'),
-  };
+/** Токены цветов этажа: палитра здания, `slabTone` - тон его плиты. */
+export const floor3dTokens = (
+  slabTone: SlabTone = 'slab',
+): Readonly<Record<keyof IFloor3dColors, string>> => ({
+  slab: siteTokens[slabTone],
+  masonry: siteTokens.masonry,
+  monolith: siteTokens.monolith,
+  // Как в 2D (constructions-painter): перегородка красится цветом кладки, отличается штрихом.
+  framePartition: siteTokens.masonry,
+  lintel: siteTokens.assumed,
+  door: siteTokens.opening,
+  sill: siteTokens.masonry,
+  glass: siteTokens.glass,
+  candidate: siteTokens.disputed,
+  enabled: siteTokens.addition,
+  edge: '--text',
+  accent: '--accent',
+  muted: '--muted',
+});
+
+export const readFloor3dColors = (slabTone?: SlabTone): IFloor3dColors => {
+  const style = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+  const tokens = floor3dTokens(slabTone);
+  return Object.fromEntries(
+    Object.entries(tokens).map(([name, token]) => [
+      name,
+      style?.getPropertyValue(token).trim() || FALLBACK_COLOR,
+    ]),
+  ) as Record<keyof IFloor3dColors, string>;
 };
 
 /** Что лежит под мешем: элементы в порядке слияния и диапазоны их треугольников. */

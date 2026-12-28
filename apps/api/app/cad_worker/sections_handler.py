@@ -74,7 +74,7 @@ def _argv(
 ) -> list[str]:
     python, runner = settings.cad_engine_python.strip(), cad_sections.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
-        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор разрезов не настроен")
+        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "расчёт разрезов на сервере не настроен")
     return [
         python,
         "-I",
@@ -95,10 +95,10 @@ def _verified_output(
     """В out/ строго один файл; схема, sha256 PDF и страницы совпадают с заданием."""
     present = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     if present != {cad_sections.SECTIONS_JSON}:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом CLI")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     path = out / cad_sections.SECTIONS_JSON
     if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "CLI выдал файл вне контракта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     if path.stat().st_size > cad_service.MAX_JSON_ARTIFACT_BYTES:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "sections.json больше допустимого размера")
     raw = _read_json_file(path)
@@ -125,7 +125,9 @@ async def execute_cad_sections(
         else None
     )
     if revision is None or job.workspace_id is None or job.project_id is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
     workspace_id, project_id = job.workspace_id, job.project_id
 
     owner, attempt = job.worker_id, job.attempt
@@ -145,7 +147,7 @@ async def execute_cad_sections(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF ревизии: чтение из хранилища и сверка SHA256",
+            "Исходный PDF: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -160,7 +162,9 @@ async def execute_cad_sections(
             or params.generator_version != job.payload.get("generator_version")
             or cad_service.params_sha256(json.loads(raw_params)) != params.sha256
         ):
-            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
+            raise CadError(
+                ErrorCode.CAD_PARAMS_INVALID, "правила расчёта обновились: запустите расчёт заново"
+            )
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
 

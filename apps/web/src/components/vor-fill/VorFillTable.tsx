@@ -1,15 +1,18 @@
 import type { VorFillItemRead, VorObjectRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
+import { cx } from '@/components/ui';
 import { vorItemTitle } from '@/lib/cad/vor';
 import { differenceText, quantityText, STATUS_CLASSES, STATUS_LABELS } from '@/lib/vor-fill/format';
 import { groupOnSheet } from '@/lib/vor-fill/sheet-links';
+import { itemDifference } from '@/lib/volumes/table-model';
 
 import { SheetLinks } from './SheetLinks';
 
 /**
- * Позиции ВОР, связанные с объектами Quantor: количество Заказчика, количество Quantor, разница и
- * статус. Количество Заказчика только показано; Quantor - сумма связанных объектов от движка.
+ * Позиции ВОР, связанные с объектами Quantor: количество Заказчика, принятое количество Quantor,
+ * разница и статус. Количество Заказчика только показано; Quantor - сумма связанных объектов от
+ * движка. Пока часть листов не принята, разницы нет. На телефоне строка - карточка.
  */
 
 interface ITableProps {
@@ -19,61 +22,105 @@ interface ITableProps {
   readonly items: readonly VorFillItemRead[];
 }
 
-const CELL = 'px-[var(--s-3)] py-[var(--s-2)] align-top';
+const CELL =
+  'py-[var(--s-2)] align-top max-md:block md:px-[var(--s-4)] md:py-[var(--s-4)] md:table-cell';
+const NUMBER = `${CELL} tabular md:text-right`;
+const LABEL = 'mr-[var(--s-3)] text-muted md:hidden';
+const HEAD = 'px-[var(--s-4)] py-[var(--s-3)] text-xs font-normal text-muted';
+
+const Quantor: FC<{ readonly row: VorFillItemRead }> = ({ row }) => (
+  <>
+    {/* 0 - в принятых листах конструкции нет, `null` - количество не определено. */}
+    {row.accepted_quantity == null
+      ? 'нет данных'
+      : quantityText(row.accepted_quantity || null, row.unit)}
+    {row.awaiting && (
+      <span className="block text-xs text-muted">
+        {row.review_quantity
+          ? `ещё ${quantityText(row.review_quantity, row.unit)} на проверке`
+          : 'часть листов на проверке'}
+      </span>
+    )}
+  </>
+);
 
 export const VorFillTable: FC<ITableProps> = ({ projectId, objects, items }) => {
   if (items.length === 0) {
     return (
-      <p className="text-xs text-muted">
+      <p className="m-0 text-sm text-muted">
         Связанных позиций пока нет: свяжите объекты Quantor со строками ВОР ниже.
       </p>
     );
   }
   return (
-    <div className="overflow-x-auto overscroll-contain rounded-[var(--r-2)] border border-border">
-      <table className="w-full min-w-[720px] border-collapse text-left text-xs">
-        <thead className="bg-surface text-muted">
-          <tr>
-            <th className={CELL}>Позиция ВОР</th>
-            <th className={`${CELL} text-right`}>Заказчик</th>
-            <th className={`${CELL} text-right`}>Quantor</th>
-            <th className={`${CELL} text-right`}>Разница</th>
-            <th className={CELL}>Статус</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((row) => (
-            <tr key={row.item.id} className="border-t border-border">
-              <td className={`${CELL} min-w-0 [overflow-wrap:anywhere]`}>
+    <table className="block w-full border-collapse text-left text-sm md:table">
+      <thead className="sr-only md:not-sr-only md:table-header-group">
+        <tr>
+          <th className={cx(HEAD, 'pl-0')}>Позиция ВОР</th>
+          <th className={cx(HEAD, 'text-right')}>Заказчик</th>
+          <th className={cx(HEAD, 'text-right')}>Quantor, принято</th>
+          <th className={cx(HEAD, 'text-right')}>Quantor − ВОР</th>
+          <th className={HEAD}>Статус</th>
+        </tr>
+      </thead>
+      <tbody className="block md:table-row-group">
+        {items.map((row) => {
+          const difference = itemDifference(row);
+          // Сравнение ещё не состоялось: «Совпало» и «Расходится» говорили бы о неокончательном числе.
+          const open =
+            difference.state === 'words' && (row.status === 'match' || row.status === 'differs');
+          return (
+            <tr
+              key={row.item.id}
+              className="block border-t border-border py-[var(--s-3)] md:table-row md:py-0"
+            >
+              <td className={cx(CELL, 'min-w-0 [overflow-wrap:anywhere] md:pl-0')}>
                 <span className="text-text">{vorItemTitle(row.item)}</span>
                 <SheetLinks
                   projectId={projectId}
                   sources={row.sources}
                   groupFor={(source) => groupOnSheet(row.group_keys, objects, source)}
                 />
+                {row.note && <span className="block text-muted">{row.note}</span>}
                 {row.missing_group_keys.length > 0 && (
                   <span className="block text-warning">
                     Связанных объектов нет в проекте: {row.missing_group_keys.length}
                   </span>
                 )}
               </td>
-              <td className={`${CELL} text-right tabular-nums`}>
+              <td className={cx(NUMBER, 'md:whitespace-nowrap')}>
+                <span className={LABEL}>Заказчик</span>
                 {row.item.quantity === null
                   ? '—'
                   : `${quantityText(row.customer_quantity, null)} ${row.item.unit ?? ''}`.trim()}
               </td>
-              <td className={`${CELL} text-right tabular-nums`}>
-                {quantityText(row.quantor_quantity, row.unit)}
-                {row.incomplete && <span className="block text-warning">неполно</span>}
+              <td className={NUMBER}>
+                <span className={LABEL}>Quantor, принято</span>
+                <Quantor row={row} />
               </td>
-              <td className={`${CELL} text-right tabular-nums`}>{differenceText(row)}</td>
-              <td className={`${CELL} font-semibold ${STATUS_CLASSES[row.status]}`}>
-                {STATUS_LABELS[row.status]}
+              <td className={cx(NUMBER, 'md:whitespace-nowrap')}>
+                <span className={LABEL}>Quantor − ВОР</span>
+                {difference.state === 'value' ? (
+                  differenceText(row)
+                ) : (
+                  <span title={difference.reason} className="text-muted">
+                    {difference.text}
+                  </span>
+                )}
+              </td>
+              <td
+                className={cx(
+                  CELL,
+                  open ? 'text-muted' : cx('font-medium', STATUS_CLASSES[row.status]),
+                )}
+              >
+                <span className={cx(LABEL, 'font-normal')}>Статус</span>
+                {open ? difference.reason : STATUS_LABELS[row.status]}
               </td>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          );
+        })}
+      </tbody>
+    </table>
   );
 };

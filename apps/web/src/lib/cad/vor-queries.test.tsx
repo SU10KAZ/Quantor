@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
   docs: vi.fn(),
   links: vi.fn(),
   coverage: vi.fn(),
-  importRevision: vi.fn(),
   projectDocs: vi.fn(),
   projectRevisions: vi.fn(),
   remove: vi.fn(),
@@ -20,7 +19,6 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   listCadVorDocuments: mocks.docs,
   listCadVorLinks: mocks.links,
   readCadVorCoverage: mocks.coverage,
-  importCadVorFromRevision: mocks.importRevision,
   listProjectDocuments: mocks.projectDocs,
   listProjectRevisions: mocks.projectRevisions,
   deleteCadVorDocument: mocks.remove,
@@ -34,7 +32,6 @@ import {
   useCadVorLinks,
   useDeleteCadVor,
   usePutCadVorLinks,
-  useImportCadVorFromRevision,
   useCadVorSources,
 } from './vor-queries';
 
@@ -59,7 +56,6 @@ const mount = () => {
       docs: useCadVorDocuments('p1', true),
       links: useCadVorLinks('p1', true),
       coverage: useCadVorCoverage(PARAMS, true, 1),
-      importRevision: useImportCadVorFromRevision('p1'),
       sources: useCadVorSources('p1', true),
       remove: useDeleteCadVor('p1'),
       put: usePutCadVorLinks('p1'),
@@ -74,7 +70,6 @@ describe('запросы ВОР', () => {
     mocks.docs.mockResolvedValue({ data: [vorDocument()] });
     mocks.links.mockResolvedValue({ data: [] });
     mocks.coverage.mockResolvedValue({ data: coverage() });
-    mocks.importRevision.mockResolvedValue({ data: vorDocument({ id: 'd2' }) });
     mocks.projectDocs.mockResolvedValue({
       data: {
         items: [
@@ -107,36 +102,6 @@ describe('запросы ВОР', () => {
 
   const calls = () =>
     [mocks.docs, mocks.links, mocks.coverage].map((mock) => mock.mock.calls.length);
-
-  it('импорт из ревизии: тело с id ревизии, список, связи и сверка перечитываются', async () => {
-    const { result } = await loaded();
-    await act(async () => {
-      await result.current.importRevision.mutateAsync({ revisionId: 'rev-new' });
-    });
-    expect(mocks.importRevision).toHaveBeenCalledWith({
-      throwOnError: true,
-      path: { project_id: 'p1' },
-      body: { revision_id: 'rev-new' },
-    });
-    await waitFor(() => expect(calls()).toEqual([2, 2, 2]));
-  });
-
-  it('замена: прежние документы удаляются после импорта нового', async () => {
-    const { result } = await loaded();
-    await act(async () => {
-      await result.current.importRevision.mutateAsync({
-        revisionId: 'rev-new',
-        replaceIds: ['d1'],
-      });
-    });
-    expect(mocks.remove).toHaveBeenCalledWith({
-      throwOnError: true,
-      path: { project_id: 'p1', document_id: 'd1' },
-    });
-    expect(mocks.importRevision.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.remove.mock.invocationCallOrder[0] ?? 0,
-    );
-  });
 
   it('источники: книги .xlsx проекта, последняя ревизия; не .xlsx отбрасываются', async () => {
     const { result } = mount();

@@ -167,7 +167,7 @@ export const useBulkPipelineRun = (
           if (since !== undefined && stamp <= since) continue;
           const sheet = current.find((item) => item.page_index === pageIndex);
           if (sheet === undefined) {
-            finish(pageIndex, 'Лист не найден в конвейере');
+            finish(pageIndex, 'Лист не найден в документе');
             continue;
           }
           // Идёт обновление CAD листа: ждём его завершения, повторно не запускаем.

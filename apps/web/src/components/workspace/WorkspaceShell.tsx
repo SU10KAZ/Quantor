@@ -9,61 +9,55 @@ import { useCompact } from '@/lib/use-compact';
 import { PANE_LIMITS, useWorkspaceStore } from '@/store/workspace';
 
 /**
- * Каркас рабочей области: три ряда хрома и три колонки под ними.
+ * Каркас рабочей области: шапка, строка листа и чертёж со списком слева.
  *
  * ```text
- * ┌──────────────────────────────────────────────┐ вкладки листов и путь
- * ├──────────────────────────────────────────────┤ инструменты
- * │ панель │ чертёж              │ инспектор     │
- * ├──────────────────────────────────────────────┤ статусная строка
+ * ┌──────────────────────────────────────────────┐ шапка проекта и вкладки листов
+ * ├──────────────────────────────────────────────┤ открытый лист: что это, как показать, решение
+ * │ список │ чертёж                              │ справа - панель, только когда она нужна
+ * └──────────────────────────────────────────────┘
  * ```
  *
- * На телефоне и планшете (`useCompact`) сверху шапка, снизу кнопки, между ними чертёж. Список листов
- * открывается поверх чертежа, свойства - рядом с ним: на телефоне под чертежом, шире - справа. Дерево
- * компонентов то же, поэтому поворот экрана не сбрасывает ни вид, ни черновики.
+ * На телефоне и планшете (`useCompact`) список листов открывается поверх чертежа, панель - рядом с
+ * ним: на телефоне под чертежом, шире - справа. Дерево компонентов то же, поэтому поворот экрана не
+ * сбрасывает ни вид, ни черновики.
  *
- * Центр принимает содержимое слотом: просмотрщик встанет сюда в промте 07, не трогая
- * раскладку. Ширины панелей во время перетаскивания идут в CSS-переменные контейнера
- * мимо состояния React — иначе каждое движение мыши перерисовывает обе панели.
+ * Ширины панелей во время перетаскивания идут в CSS-переменные контейнера мимо состояния React -
+ * иначе каждое движение мыши перерисовывает обе панели.
  */
 
 interface IWorkspaceShellProps {
-  tabs: ReactNode;
-  toolbar: ReactNode;
-  /** Подпись над левой панелью — обычно название открытого документа. */
+  /** Шапка, вкладки листов, строка листа и пояснения к ней. */
+  header: ReactNode;
+  guided?: boolean;
+  /** Подпись над левой панелью: сколько листов или разделы панели. */
   leftTitle: ReactNode;
   left: ReactNode;
-  /**
-   * Ширина левой панели от содержимого, пока пользователь не тянул разделитель: `narrow` и
-   * `wide` задают колонку на планшете и десктопе, на телефоне раскладка прежняя.
-   */
-  leftSize?: 'narrow' | 'wide' | null;
   center: ReactNode;
   rightTitle: ReactNode;
   right: ReactNode;
-  status: ReactNode;
+  /** Закрыть правую панель: страница сначала спрашивает о несохранённом. */
+  onCloseRight: () => void;
+  /** Низ телефона: карточка листа, главная кнопка и переходы; `null` - ряда нет. */
+  footer?: ReactNode;
 }
 
-/** Ширина левой панели по содержимому (CSS-переменные контейнера, только от md). */
-const LEFT_SIZE_CLASS = {
-  narrow: 'md:[--w-pane-left:13.25rem]',
-  wide: 'md:[--w-pane-left:19.5rem]',
-} as const;
-const LEFT_SIZE_PX = { narrow: 212, wide: 312 } as const;
+/** Ширина списка по умолчанию; та же, что в `--w-pane-left` контейнера. */
+const LEFT_WIDTH = 240;
 
-/** Ширина свёрнутой панели: остаётся полоса с кнопкой разворачивания. */
+/** Ширина свёрнутого списка: остаётся полоса с кнопкой разворачивания. */
 const COLLAPSED_WIDTH = 30;
 
 export const WorkspaceShell = ({
-  tabs,
-  toolbar,
+  header,
+  guided,
   leftTitle,
   left,
-  leftSize = null,
   center,
   rightTitle,
   right,
-  status,
+  onCloseRight,
+  footer = null,
 }: IWorkspaceShellProps) => {
   const container = useRef<HTMLDivElement>(null);
 
@@ -74,13 +68,12 @@ export const WorkspaceShell = ({
   const setLeftWidth = useWorkspaceStore((state) => state.setLeftWidth);
   const setRightWidth = useWorkspaceStore((state) => state.setRightWidth);
   const toggleLeft = useWorkspaceStore((state) => state.toggleLeft);
-  const toggleRight = useWorkspaceStore((state) => state.toggleRight);
   const compact = useCompact();
   const compactPane = useWorkspaceStore((state) => state.compactPane);
   const setCompactPane = useWorkspaceStore((state) => state.setCompactPane);
-  // Панель закрыли - фокус возвращается кнопке, которая её открыла.
-  const closePane = () => {
-    container.current?.querySelector<HTMLElement>(`[data-pane="${compactPane}"]`)?.focus();
+  // Список закрыли - фокус возвращается кнопке, которая его открыла.
+  const closeList = () => {
+    container.current?.querySelector<HTMLElement>('[data-pane="left"]')?.focus();
     setCompactPane(null);
   };
 
@@ -88,47 +81,32 @@ export const WorkspaceShell = ({
   if (leftWidth !== null) style['--pane-left'] = `${leftWidth}px`;
   if (rightWidth !== null) style['--pane-right'] = `${rightWidth}px`;
 
-  // Инструментов больше, чем помещается на узком ноутбуке: ряд прокручивается по горизонтали, а сами
-  // кнопки сохраняют размер.
-  const toolbarRow = (
-    <div
-      className={cx(
-        'flex min-w-0 items-center bg-surface',
-        compact
-          ? 'safe-bottom border-t border-border-strong'
-          : 'scroll-area gap-[var(--s-2)] overflow-y-hidden border-b border-border-strong px-[var(--s-4)]',
-      )}
-    >
-      {toolbar}
-    </div>
-  );
-
   return (
     <div
       ref={container}
       className={cx(
-        'grid min-h-0 flex-1 bg-surface-sunken text-text',
-        compact
-          ? 'touch-scope safe-top grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] pr-[var(--safe-r)] max-md:pl-[var(--safe-l)]'
-          : 'grid-rows-[var(--h-ws-tabs)_var(--h-ws-toolbar)_1fr_var(--h-ws-status)]',
-        leftSize && LEFT_SIZE_CLASS[leftSize],
+        'flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sunken text-text [--w-pane-left:15rem]',
+        compact && 'touch-scope safe-top pr-[var(--safe-r)] pl-[var(--safe-l)]',
       )}
       style={style}
     >
-      <div className="flex min-w-0 items-stretch border-b border-border-strong bg-surface">
-        {tabs}
+      <div className={guided ? 'hidden' : 'relative z-30 flex min-w-0 flex-none flex-col'}>
+        {header}
       </div>
 
-      {/* Порядок в разметке - как на экране: на узком строка кнопок идёт после чертежа. */}
-      {!compact && toolbarRow}
-
-      <div className={cx('flex min-h-0 min-w-0', compact && 'relative max-sm:flex-col')}>
+      <div
+        className={cx(
+          'flex min-h-0 min-w-0 flex-1',
+          compact && 'relative max-md:flex-col',
+          guided && '[&>aside]:hidden [&>[role=separator]]:hidden',
+        )}
+      >
         <Pane
           side="left"
           collapsed={leftCollapsed}
-          onToggle={compact ? closePane : toggleLeft}
+          onToggle={compact ? closeList : toggleLeft}
           compact={compact ? (compactPane === 'left' ? 'open' : 'closed') : null}
-          label="Панель документов и распознавания"
+          label="Список листов"
           title={leftTitle}
           width={leftWidth ?? undefined}
           variable="--pane-left"
@@ -137,11 +115,11 @@ export const WorkspaceShell = ({
           {left}
         </Pane>
 
-        {!compact && !leftCollapsed && (
+        {!guided && !compact && !leftCollapsed && (
           <Splitter
             side="left"
-            label="Ширина левой панели"
-            width={leftWidth ?? (leftSize ? LEFT_SIZE_PX[leftSize] : PANE_LIMITS.MIN_LEFT + 64)}
+            label="Ширина списка листов"
+            width={leftWidth ?? LEFT_WIDTH}
             min={PANE_LIMITS.MIN_LEFT}
             max={PANE_LIMITS.MAX_LEFT}
             previewTarget={container}
@@ -152,10 +130,10 @@ export const WorkspaceShell = ({
 
         <main className="relative min-h-0 min-w-0 flex-1 bg-canvas-well">{center}</main>
 
-        {!compact && !rightCollapsed && (
+        {!guided && !compact && !rightCollapsed && (
           <Splitter
             side="right"
-            label="Ширина панели свойств"
+            label="Ширина панели"
             width={rightWidth ?? PANE_LIMITS.MIN_RIGHT + 60}
             min={PANE_LIMITS.MIN_RIGHT}
             max={PANE_LIMITS.MAX_RIGHT}
@@ -168,9 +146,9 @@ export const WorkspaceShell = ({
         <Pane
           side="right"
           collapsed={rightCollapsed}
-          onToggle={compact ? closePane : toggleRight}
+          onToggle={onCloseRight}
           compact={compact ? (compactPane === 'right' ? 'open' : 'closed') : null}
-          label="Панель свойств"
+          label="Панель листа"
           title={rightTitle}
           width={rightWidth ?? undefined}
           variable="--pane-right"
@@ -180,11 +158,9 @@ export const WorkspaceShell = ({
         </Pane>
       </div>
 
-      {compact ? (
-        toolbarRow
-      ) : (
-        <div className="flex items-center gap-[var(--s-6)] border-t border-border-strong bg-surface px-[var(--s-5)] text-micro text-muted">
-          {status}
+      {footer !== null && (
+        <div className="safe-bottom relative z-10 flex min-w-0 flex-none flex-col border-t border-border-strong bg-surface">
+          {footer}
         </div>
       )}
     </div>
@@ -195,7 +171,7 @@ interface IPaneProps {
   side: 'left' | 'right';
   collapsed: boolean;
   onToggle: () => void;
-  /** Узкий экран: панель открыта или закрыта кнопкой снизу; `null` - десктоп. */
+  /** Узкий экран: панель открыта или закрыта; `null` - десктоп. */
   compact: 'open' | 'closed' | null;
   label: string;
   title: ReactNode;
@@ -217,7 +193,6 @@ const Pane = ({
   fallback,
   children,
 }: IPaneProps) => {
-  const Chevron = side === 'left' ? IconChevronLeft : IconChevronRight;
   const pane = useRef<HTMLElement>(null);
   // Список листов закрывает чертёж: фокус переходит в него, Esc закрывает.
   const overlay = side === 'left' && compact === 'open';
@@ -225,33 +200,30 @@ const Pane = ({
     if (overlay) pane.current?.focus();
   }, [overlay]);
 
-  if (collapsed && compact === null) {
+  if (side === 'left' && collapsed && compact === null) {
     return (
       <aside
-        aria-label={`${label} (свёрнута)`}
-        className={cx(
-          'flex flex-none flex-col items-center bg-surface py-[var(--s-4)]',
-          side === 'left' ? 'border-r border-border-strong' : 'border-l border-border-strong',
-        )}
+        aria-label={`${label} (свёрнут)`}
+        className="flex flex-none flex-col items-center border-r border-border-strong bg-surface py-[var(--s-4)]"
         style={{ width: COLLAPSED_WIDTH }}
       >
         <button
           type="button"
           onClick={onToggle}
           aria-expanded="false"
+          aria-label={`Развернуть: ${label}`}
           title={`Развернуть: ${label}`}
-          className="grid h-[22px] w-[22px] place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text"
+          className="press grid size-7 place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text"
         >
-          <Chevron
-            width={14}
-            height={14}
-            className={side === 'left' ? 'rotate-180' : '-rotate-180'}
-          />
+          <IconChevronRight width={16} height={16} />
         </button>
       </aside>
     );
   }
 
+  // Закрытая панель остаётся в дереве: черновик замечания и несохранённые параметры не теряются.
+  const hidden = compact === null ? side === 'right' && collapsed : compact === 'closed';
+  const cross = side === 'right' || compact !== null;
   return (
     <aside
       ref={pane}
@@ -266,19 +238,18 @@ const Pane = ({
       }}
       className={cx(
         'min-h-0 flex-none flex-col border-border-strong bg-surface outline-none',
-        // Закрытая панель остаётся в дереве: черновик замечания в ней не теряется.
-        compact === 'closed' ? 'hidden' : 'flex',
+        hidden ? 'hidden' : 'flex',
         // До гидрации размер экрана неизвестен: на телефоне десктопные панели не мелькают.
         compact === null && 'max-[1024px]:hidden',
         side === 'left'
           ? 'border-r'
           : compact === null
             ? 'border-l'
-            : 'max-sm:border-t sm:border-l',
+            : 'max-md:border-t md:border-l',
         compact !== null &&
           (side === 'left'
-            ? 'absolute inset-y-0 left-0 z-20 w-full sm:w-[360px]'
-            : 'max-sm:h-1/2 sm:w-[320px]'),
+            ? 'absolute inset-y-0 left-0 z-40 w-full md:w-[320px]'
+            : 'max-md:h-1/2 md:w-[320px]'),
       )}
       style={
         compact === null
@@ -286,22 +257,22 @@ const Pane = ({
           : undefined
       }
     >
-      <div className="flex flex-none items-center gap-[var(--s-3)] border-b border-border px-[var(--s-4)] py-[var(--s-3)]">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted">{title}</span>
+      <div className="flex flex-none items-center gap-[var(--s-3)] border-b border-border py-[var(--s-2)] pr-[var(--s-3)] pl-[calc(var(--s-3)+var(--s-4))]">
+        <div className="min-w-0 flex-1 truncate text-sm text-muted">{title}</div>
         <button
           type="button"
           onClick={onToggle}
           aria-expanded="true"
-          aria-label={compact === null ? undefined : `Закрыть: ${label}`}
-          title={`Свернуть: ${label}`}
-          className="grid h-[20px] w-[20px] flex-none place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text max-lg:size-11"
+          aria-label={`${cross ? 'Закрыть' : 'Свернуть'}: ${label}`}
+          title={cross ? 'Закрыть' : 'Свернуть'}
+          className="press grid size-7 flex-none place-items-center rounded-[var(--radius-xs)] text-muted hover:bg-surface-muted hover:text-text max-lg:size-11"
         >
-          {compact === null ? (
-            <Chevron width={14} height={14} />
-          ) : (
+          {cross ? (
             <span aria-hidden="true" className="text-lg leading-none">
               ×
             </span>
+          ) : (
+            <IconChevronLeft width={16} height={16} />
           )}
         </button>
       </div>

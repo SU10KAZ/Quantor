@@ -293,12 +293,12 @@ def _view(
             part = []
             for ring in poly:
                 if len(ring) < 4 or ring[0] != ring[-1]:
-                    raise ValueError("Разомкнутая маска")
+                    raise ValueError("Контур не замкнут")
                 points = []
                 for x, y in ring:
                     u, v = visual(x, y, width, height, diag.rotation)
                     if not (0 <= u <= width and 0 <= v <= height):
-                        raise ValueError("Маска за листом")
+                        raise ValueError("Контур выходит за лист")
                     points.append(((u * scale + dx) / 1000, (dy - v * scale) / 1000))
                 part.append(points)
             parts.append(part)
@@ -354,11 +354,11 @@ def assemble(
             raise ValueError("Повтор или отсутствие плиты")
         seen.add((row.slab_view, row.top_mm))
         if row.vertical_view and not views[row.vertical_view].verticals_m:
-            raise ValueError("Нет вертикалей")
+            raise ValueError("Нет стен и колонн")
         if row.vertical_top_mm is not None and (
             not row.vertical_view or row.vertical_top_mm <= row.top_mm
         ):
-            raise ValueError("Неверная высота вертикалей")
+            raise ValueError("Неверная высота стен и колонн")
         if row.zone == "tower" and not row.grid:
             raise ValueError("Нет корпуса")
     return CadMaskSiteRead(

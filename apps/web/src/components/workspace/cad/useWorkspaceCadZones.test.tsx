@@ -129,7 +129,7 @@ describe('useWorkspaceCadZones: правка формы зоны', () => {
       render(<ZoneContourTools zones={result.current.zones} />);
       const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
       click('Выбрать контур');
-      const layer = await screen.findByLabelText('Контуры CAD и зон');
+      const layer = await screen.findByLabelText('Контуры стен и зон');
       vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
       const point = (clientX: number, clientY: number) =>
         fireEvent.click(layer, { clientX, clientY });
@@ -173,7 +173,7 @@ describe('useWorkspaceCadZones: правка формы зоны', () => {
     try {
       render(<ZoneContourTools zones={result.current.zones} />);
       fireEvent.click(screen.getByRole('button', { name: 'Выбрать контур' }));
-      const layer = await screen.findByLabelText('Контуры CAD и зон');
+      const layer = await screen.findByLabelText('Контуры стен и зон');
       vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 1000));
       fireEvent.click(layer, { clientX: 800, clientY: 800 });
       fireEvent.click(screen.getByRole('button', { name: 'Добавить зону' }));

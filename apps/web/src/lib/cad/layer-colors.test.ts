@@ -27,7 +27,9 @@ describe('layerColorTokens', () => {
   it('прочие слои не берут цвета, похожие на материалы, и подряд не повторяются', () => {
     const tokens = layerColorTokens(Array.from({ length: 24 }, (_, index) => `Слой ${index}`));
     for (const token of tokens) {
-      expect(['--cad-layer-1', '--cad-layer-4', '--cad-layer-10']).not.toContain(token);
+      expect(['--cad-layer-1', '--cad-layer-4', '--cad-layer-9', '--cad-layer-10']).not.toContain(
+        token,
+      );
       expect(LAYER_COLOR_TOKENS).toContain(token);
     }
     tokens.slice(1).forEach((token, index) => expect(token).not.toBe(tokens[index]));
@@ -105,7 +107,10 @@ describe('палитра в base.css', () => {
       // Бумага листа и панель в тёмной теме объявлены в этом же блоке; в светлой - тоже.
       const paper = token(block, theme.paper);
       const panel = token(block, theme.panel);
-      for (const color of colors) {
+      const materials = ['masonry', 'monolith', 'slab'].map((name) =>
+        token(block, `--cad-construction-${name}`),
+      );
+      for (const color of [...colors, ...materials]) {
         expect(contrast(color, paper)).toBeGreaterThanOrEqual(3);
         expect(contrast(color, panel)).toBeGreaterThanOrEqual(3);
       }

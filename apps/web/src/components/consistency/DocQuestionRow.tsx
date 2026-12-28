@@ -184,6 +184,7 @@ export const DocQuestionRow: FC<IRowProps> = ({ projectId, question }) => {
               variant="ghost"
               compact
               iconOnly
+              className="flex-none"
               aria-label={`Подробнее: ${question.title}`}
               aria-expanded={open}
               aria-controls={detailsId}

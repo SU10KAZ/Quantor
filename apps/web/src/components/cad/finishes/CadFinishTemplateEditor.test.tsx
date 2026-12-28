@@ -13,25 +13,30 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...api,
 }));
 
+import { CadDraftsContext, type CadDrafts } from '@/components/workspace/cad/cad-drafts';
+
 import { CadFinishTemplateEditor } from './CadFinishTemplateEditor';
 import { templateFixture } from './finish-fixtures';
 
 const renderEditor = (props: Partial<Parameters<typeof CadFinishTemplateEditor>[0]> = {}) => {
   const onClose = vi.fn();
+  const drafts: CadDrafts = new Map();
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <CadFinishTemplateEditor
-        projectId="p1"
-        template={null}
-        templates={[]}
-        onClose={onClose}
-        {...props}
-      />
+      <CadDraftsContext value={drafts}>
+        <CadFinishTemplateEditor
+          projectId="p1"
+          template={null}
+          templates={[]}
+          onClose={onClose}
+          {...props}
+        />
+      </CadDraftsContext>
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, drafts };
 };
 
 const typeInto = (name: string, value: string) =>
@@ -97,6 +102,15 @@ describe('редактор шаблона отделки', () => {
       ['monolith', 'masonry'],
       null,
     ]);
+  });
+
+  it('несохранённый ввод отмечен черновиком листа, возврат к исходному его снимает', () => {
+    const { drafts } = renderEditor();
+    expect(drafts.size).toBe(0);
+    typeInto('Название шаблона', 'Холлы');
+    expect([...drafts.values()]).toEqual(['шаблон отделки']);
+    typeInto('Название шаблона', '');
+    expect(drafts.size).toBe(0);
   });
 
   it('флажок откосов в новом шаблоне по умолчанию снят', async () => {

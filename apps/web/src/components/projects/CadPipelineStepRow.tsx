@@ -99,7 +99,7 @@ export const CadPipelineStepRow: FC<ICadPipelineStepRowProps> = ({
                 <Button
                   key={action.id}
                   compact
-                  variant={action.intent === 'redo' ? 'default' : 'primary'}
+                  variant="default"
                   loading={pending}
                   loadingLabel="Запуск…"
                   disabled={pendingId !== null}

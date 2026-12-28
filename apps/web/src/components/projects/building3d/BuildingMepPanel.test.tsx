@@ -38,7 +38,6 @@ const mount = (rows = ROWS) => {
   const onToggle = vi.fn();
   const onWalls = vi.fn();
   render(<BuildingMepPanel rows={rows} onToggle={onToggle} wallsShown={false} onWalls={onWalls} />);
-  fireEvent.click(screen.getByRole('button', { name: /Что показать/ }));
   return { onToggle, onWalls };
 };
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_style_profiles import CadStyleProfileBody, CadStyleVersionWrite
 from app.core.config import Settings
 from app.domain import Role
+from app.errors import DomainError, ErrorCode
 from app.main import create_app
 from app.models import (
     CadStyleProfile,
@@ -28,7 +31,9 @@ from app.models import (
     DocumentRevision,
     Workspace,
 )
+from app.services import cad as cad_service
 from app.services import cad_style_profiles as service
+from tests.cad_pins_helper import NO_KEY, write_style_pins
 from tests.conftest import clean_settings, make_context
 from tests.test_cad_qa import BROKEN_PDF, _upload
 
@@ -55,9 +60,38 @@ PROFILE: dict[str, Any] = {
     "shaft_labels": ["ШК", "ЛК"],
 }
 
+# Доли длины штрихов по 12 направлениям через 15°.
+SHARES: list[float] = [0.0, 0.0, 0.0, 0.62, 0.0, 0.0, 0.0, 0.0, 0.0, 0.38, 0.0, 0.0]
 
-def settings(*, flag: bool = True) -> Settings:
-    return clean_settings(environment="test", feature_flags="cad.export=true" if flag else "")
+# Необязательные поля движка (`material_profiles.OPTIONAL_FIELDS`).
+OPTIONAL: dict[str, Any] = {
+    "masonry_face_min_pen_pt": 0.235,
+    "masonry_speckle_signatures": [{"color": [0.0, 0.0, 0.0], "pen": 0.12, "dots_per_pt2": 0.85}],
+    "masonry_hatch_samples": [
+        {"gray": 0.502, "directions": SHARES, "density_per_pt": 0.4213},
+        {"gray": 0.0, "directions": SHARES, "density_per_pt": 1.2, "negative": True},
+    ],
+    "concrete_hatch_pattern_marks": True,
+    "masonry_hatch_signatures": [
+        {"color": [0.0, 0.0, 0.0], "pen": 0.24, "angle_deg": 135.0, "pitch_pt": 1.13}
+    ],
+    "stipple_partitions": {
+        "min_face_width_pt": 0.23,
+        "min_strokes": 2.0,
+        "min_effective_width_mm": 50.0,
+        "max_effective_width_mm": 130.0,
+        "min_boundary_fraction": 0.3,
+    },
+    "isolated_fill_gap_pt": 250.0,
+}
+
+
+def settings(*, flag: bool = True, pins: str = "") -> Settings:
+    return clean_settings(
+        environment="test",
+        feature_flags="cad.export=true" if flag else "",
+        cad_engine_pins=pins,
+    )
 
 
 def body(**changes: Any) -> dict[str, Any]:
@@ -69,6 +103,14 @@ def body(**changes: Any) -> dict[str, Any]:
     }
     result.update(changes)
     return result
+
+
+def speckle(**changes: Any) -> dict[str, Any]:
+    return {**OPTIONAL["masonry_speckle_signatures"][0], **changes}
+
+
+def hatch_sample(**changes: Any) -> dict[str, Any]:
+    return {**OPTIONAL["masonry_hatch_samples"][0], **changes}
 
 
 def samples_source(revision_id: str, **changes: Any) -> dict[str, Any]:
@@ -309,7 +351,50 @@ async def test_reading_needs_only_read_permission(
         lambda p: p["concrete_hatch_signatures"][0].update(pen=0),
         lambda p: p["concrete_hatch_signatures"][0].update(pitch_pt=0),
         lambda p: p["concrete_hatch_signatures"][0].pop("pitch_pt"),
+        lambda p: p["concrete_hatch_signatures"][0].update(pen=1e16),
+        lambda p: p["concrete_hatch_signatures"][0].update(pitch_pt=10_001),
         lambda p: p.update(concrete_hatch_signatures=p["concrete_hatch_signatures"] * 9),
+        lambda p: p.update(masonry_face_min_pen_pt=0),
+        lambda p: p.update(masonry_face_min_pen_pt=1.001),
+        lambda p: p.update(masonry_face_min_pen_pt=True),
+        lambda p: p.update(masonry_face_min_pen_pt="0.2"),
+        lambda p: p.update(concrete_hatch_pattern_marks=1),
+        lambda p: p.update(concrete_hatch_pattern_marks="true"),
+        lambda p: p.update(masonry_speckle_signatures={}),
+        lambda p: p.update(masonry_speckle_signatures=[speckle()] * 9),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(extra=1)]),
+        lambda p: p.update(masonry_speckle_signatures=[{"color": [0, 0, 0], "pen": 0.1}]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(color=[0, 0])]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(color=[0, 0, 1.1])]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(pen=0)]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(dots_per_pt2=0)]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(dots_per_pt2=True)]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(pen=1e16)]),
+        lambda p: p.update(masonry_speckle_signatures=[speckle(dots_per_pt2=1e16)]),
+        lambda p: p.update(masonry_hatch_samples={}),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample()] * 17),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(extra=1)]),
+        lambda p: p.update(masonry_hatch_samples=[{"gray": 0.5, "directions": SHARES}]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(gray=1.1)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(gray=-0.1)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(gray=True)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(gray="0.5")]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(directions=[1.0, *[0.0] * 10])]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(directions=[1.0, *[0.0] * 12])]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(directions=[0.97, *[0.0] * 11])]),
+        lambda p: p.update(
+            masonry_hatch_samples=[hatch_sample(directions=[1.0, 0.03, *[0.0] * 10])]
+        ),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(directions=[1.01, *[0.0] * 11])]),
+        lambda p: p.update(
+            masonry_hatch_samples=[hatch_sample(directions=[1.01, -0.01, *[0.0] * 10])]
+        ),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(directions=[True, *[0.0] * 11])]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(density_per_pt=0)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(density_per_pt=True)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(density_per_pt=1e16)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(negative=1)]),
+        lambda p: p.update(masonry_hatch_samples=[hatch_sample(negative="true")]),
         lambda p: p["masonry_acceptance"].pop("min_hatch_lines"),
         lambda p: p["masonry_acceptance"].update(extra=1),
         lambda p: p["masonry_acceptance"].update(min_area_mm2=-1),
@@ -410,6 +495,57 @@ async def test_stored_hash_matches_the_style_in_the_response_and_the_database(
     assert service.style_sha256(stored.style) == stored.sha256 == created["sha256"]
 
 
+@pytest.mark.parametrize("value", [1e4, 1e-7, 1.5e-20, 5e-324])
+async def test_edge_values_of_signatures_keep_the_hash(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient], tmp_path: Path, value: float
+) -> None:
+    """Предел и малые числа: запись в JSONB та же. Иначе запись версии падает с 500."""
+    profile = {
+        **copy.deepcopy(PROFILE),
+        "masonry_speckle_signatures": [speckle(pen=value, dots_per_pt2=value)],
+        "masonry_hatch_samples": [hatch_sample(density_per_pt=value)],
+    }
+    profile["concrete_hatch_signatures"][0].update(pen=value, pitch_pt=value)
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    async with build_api(make_context(), settings=settings(pins=pins)) as api:
+        project_id, document_id, _ = await _setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        created = await api.post(versions, json=body(profile=profile))
+        assert created.status_code == 201, created.text
+    stored = await db_session.scalar(select(CadStyleProfileVersion))
+    assert stored is not None and stored.style["profile"] == profile
+    assert service.style_sha256(stored.style) == stored.sha256 == created.json()["sha256"]
+
+
+async def test_a_stored_version_beyond_the_present_limits_is_still_read(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient]
+) -> None:
+    """Версии, записанные до предела, чтение контрактом тела не проверяет."""
+    async with build_api(make_context(), settings=settings()) as api:
+        project_id, document_id, _ = await _setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        assert (await api.post(versions, json=body())).status_code == 201
+        first = await db_session.scalar(select(CadStyleProfileVersion))
+        assert first is not None
+        old = copy.deepcopy(PROFILE)
+        old["concrete_hatch_signatures"][0]["pitch_pt"] = 20_000.0
+        style = {**first.style, "version": 2, "profile": old}
+        db_session.add(
+            CadStyleProfileVersion(
+                profile_id=first.profile_id,
+                version=2,
+                style=style,
+                sha256=service.style_sha256(style),
+                source=first.source,
+            )
+        )
+        await db_session.commit()
+        for path in ("", "/versions/2"):
+            read = await api.get(url(project_id, document_id, path))
+            assert read.status_code == 200, read.text
+        assert read.json()["style"]["profile"] == old
+
+
 async def test_update_of_a_version_is_rejected_by_the_database(
     db_session: AsyncSession, build_api: Callable[..., AsyncClient]
 ) -> None:
@@ -466,7 +602,7 @@ def test_hatch_signatures_default_to_empty_and_reach_the_engine_body() -> None:
     assert parsed.profile.model_dump(mode="json")["concrete_hatch_signatures"] == []
 
 
-def test_optional_engine_fields_are_absent_until_set() -> None:
+def test_stage_p_fields_are_absent_until_set() -> None:
     """Незаданные поля движка 2026.12.25 в тело не попадают: хеш прежних профилей не меняется."""
     names = {"masonry_hatch_signatures", "stipple_partitions", "isolated_fill_gap_pt"}
     plain = CadStyleProfileBody.model_validate(body()["profile"]).model_dump(mode="json")
@@ -491,3 +627,201 @@ def test_optional_engine_fields_are_absent_until_set() -> None:
         CadStyleProfileBody.model_validate(
             {**body()["profile"], "stipple_partitions": {**stipple, "max_effective_width_mm": 50}}
         )
+
+
+@pytest.mark.parametrize(
+    ("dropped", "expected"),
+    [
+        ((), "0ebd60fc06e3d5fbcd5a4502828613c9d970b456404e1a3d9057c0669978f593"),
+        (
+            ("concrete_hatch_signatures",),
+            "27db34bc142b39516b573589883af825d1bb2ab7194dd85c159aa62e1619b907",
+        ),
+    ],
+)
+def test_optional_fields_do_not_change_the_hash_of_earlier_profiles(
+    dropped: tuple[str, ...], expected: str
+) -> None:
+    """Хеши сняты с контракта до появления необязательных полей: по ним устаревают листы."""
+    profile = {key: value for key, value in PROFILE.items() if key not in dropped}
+    # Явный `null` - то же, что пропуск: до движка он не доходит.
+    for raw in (profile, {**profile, **dict.fromkeys(OPTIONAL)}):
+        dumped = CadStyleProfileBody.model_validate(raw).model_dump(mode="json")
+        assert not OPTIONAL.keys() & dumped.keys()
+        style = service.build_style("d-" + "0" * 32, 1, dumped)
+        assert service.style_sha256(style) == expected
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        *({key: value} for key, value in OPTIONAL.items()),
+        # Граница и «пустые» значения - тоже значения человека, а не пропуск.
+        {"masonry_face_min_pen_pt": 1.0},
+        {"masonry_speckle_signatures": []},
+        {"masonry_speckle_signatures": OPTIONAL["masonry_speckle_signatures"] * 8},
+        {"masonry_hatch_samples": []},
+        {"masonry_hatch_samples": [hatch_sample()] * 16},
+        {"masonry_hatch_samples": [hatch_sample(negative=False)]},
+        # Допуск суммы долей: движок округляет их до 0,001.
+        {"masonry_hatch_samples": [hatch_sample(directions=[0.985, *[0.0] * 11])]},
+        {"masonry_hatch_samples": [hatch_sample(directions=[1.0, 0.015, *[0.0] * 10])]},
+        {"concrete_hatch_pattern_marks": False},
+        {"masonry_hatch_gray": []},
+        # Монолит показан штриховкой: серой заливки монолита на листе нет.
+        {"monolith_fill_gray": []},
+    ],
+)
+def test_optional_values_reach_the_engine_body_as_given(extra: dict[str, Any]) -> None:
+    profile = {**copy.deepcopy(PROFILE), **extra}
+    assert CadStyleProfileBody.model_validate(profile).model_dump(mode="json") == profile
+
+
+def test_unset_negative_of_a_hatch_sample_does_not_reach_the_engine_body() -> None:
+    """Движок принимает в `negative` только bool: `null` клиента - то же, что пропуск."""
+    profile = {
+        **copy.deepcopy(PROFILE),
+        "masonry_hatch_samples": [hatch_sample(), hatch_sample(negative=None)],
+    }
+    dumped = CadStyleProfileBody.model_validate(profile).model_dump(mode="json")
+    assert dumped["masonry_hatch_samples"] == [hatch_sample(), hatch_sample()]
+
+
+@pytest.mark.parametrize("density", [math.inf, math.nan])
+def test_density_of_a_hatch_sample_is_finite(density: float) -> None:
+    """Мимо HTTP: клиент тестов не кодирует такие числа в JSON."""
+    profile = {**PROFILE, "masonry_hatch_samples": [hatch_sample(density_per_pt=density)]}
+    with pytest.raises(ValidationError, match="density_per_pt"):
+        CadStyleProfileBody.model_validate(profile)
+
+
+async def test_optional_fields_are_stored_and_survive_the_next_version(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient], tmp_path: Path
+) -> None:
+    profile = {**copy.deepcopy(PROFILE), **copy.deepcopy(OPTIONAL), "masonry_hatch_gray": []}
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    async with build_api(make_context(), settings=settings(pins=pins)) as api:
+        project_id, document_id, _ = await _setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        first = await api.post(versions, json=body(profile=profile))
+        assert first.status_code == 201, first.text
+        read = (await api.get(url(project_id, document_id))).json()["current"]
+        assert read["style"]["profile"] == profile
+        # Правка: тело прочитанной версии с одним изменённым полем.
+        edited = {**read["style"]["profile"], "door_pen_max_width": 0.7}
+        second = await api.post(versions, json=body(profile=edited, expected_current_version=1))
+        assert second.status_code == 201, second.text
+        assert second.json()["style"]["profile"] == edited
+    for row in (await db_session.execute(select(CadStyleProfileVersion))).scalars():
+        assert service.style_sha256(row.style) == row.sha256
+        assert OPTIONAL.items() <= row.style["profile"].items()
+
+
+# ------------------------------------------------------------------ сверка профиля с пином движка
+
+
+def test_only_the_engine_optional_fields_are_checked_against_the_pin() -> None:
+    """Набор выведен из контракта; поле с умолчанием `[]` движок знает всегда."""
+    assert CadStyleProfileBody.model_fields.keys() - service._BASE_FIELDS == OPTIONAL.keys()
+    assert "concrete_hatch_signatures" in service._BASE_FIELDS
+
+
+@pytest.mark.parametrize("pinned", [NO_KEY, [], ["masonry_hatch_samples"], None, "сломан"])
+def test_a_profile_without_optional_fields_passes_with_any_pin(
+    tmp_path: Path, pinned: object
+) -> None:
+    conf = settings(pins=write_style_pins(tmp_path, pinned))
+    service.ensure_engine_supports(PROFILE, conf)
+    service.ensure_engine_supports(PROFILE, settings(pins=str(tmp_path / "нет.json")))
+
+
+@pytest.mark.parametrize(
+    ("pinned", "refused"),
+    [
+        (NO_KEY, sorted(OPTIONAL)),
+        ([], sorted(OPTIONAL)),
+        (
+            ["masonry_hatch_samples", "masonry_face_min_pen_pt"],
+            sorted(OPTIONAL.keys() - {"masonry_hatch_samples", "masonry_face_min_pen_pt"}),
+        ),
+        (list(OPTIONAL), []),
+        ([*OPTIONAL, "future_field"], []),
+    ],
+)
+def test_fields_beyond_the_pin_are_refused_by_name(
+    tmp_path: Path, pinned: object, refused: list[str]
+) -> None:
+    conf = settings(pins=write_style_pins(tmp_path, pinned))
+    profile = {**PROFILE, **OPTIONAL}
+    if not refused:
+        service.ensure_engine_supports(profile, conf)
+        return
+    with pytest.raises(DomainError) as caught:
+        service.ensure_engine_supports(profile, conf)
+    assert caught.value.code is ErrorCode.CAD_STYLE_PROFILE_UNSUPPORTED
+    assert caught.value.status_code == 409
+    assert caught.value.detail == (
+        f"Расчёт (версия {cad_service.ENGINE_VERSION}) пока не читает поля профиля оформления: "
+        f"{', '.join(refused)}. Дождитесь обновления портала."
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"masonry_speckle_signatures": []},
+        {"masonry_hatch_samples": []},
+        {"concrete_hatch_pattern_marks": False},
+        # Поле, которого не знает и контракт: портал откатили, версия профиля осталась.
+        {"future_field": 1},
+    ],
+)
+def test_the_presence_of_a_field_counts_not_its_value(
+    tmp_path: Path, extra: dict[str, Any]
+) -> None:
+    conf = settings(pins=write_style_pins(tmp_path, []))
+    with pytest.raises(DomainError, match=next(iter(extra))):
+        service.ensure_engine_supports({**PROFILE, **extra}, conf)
+
+
+def test_a_broken_pin_is_an_engine_failure_not_a_bad_profile(tmp_path: Path) -> None:
+    conf = settings(pins=write_style_pins(tmp_path, "masonry_hatch_samples"))
+    with pytest.raises(DomainError) as caught:
+        service.ensure_engine_supports({**PROFILE, **OPTIONAL}, conf)
+    assert caught.value.code is ErrorCode.CAD_ENGINE_UNAVAILABLE
+
+
+async def test_write_beyond_the_pin_is_refused_and_reading_survives_a_rollback(
+    db_session: AsyncSession, build_api: Callable[..., AsyncClient], tmp_path: Path
+) -> None:
+    extended = {**copy.deepcopy(PROFILE), **copy.deepcopy(OPTIONAL)}
+    pins = write_style_pins(tmp_path, [])
+    async with build_api(make_context(), settings=settings(pins=pins)) as api:
+        project_id, document_id, _ = await _setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        refused = await api.post(versions, json=body(profile=extended))
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "CAD_STYLE_PROFILE_UNSUPPORTED"
+        assert all(name in detail["message"] for name in OPTIONAL)
+        # Отказ ничего не оставляет: ни версии, ни пустого профиля.
+        for model in (CadStyleProfile, CadStyleProfileVersion):
+            assert await db_session.scalar(select(func.count()).select_from(model)) == 0
+        assert (await api.post(versions, json=body())).status_code == 201
+
+        # Пин обновили: то же тело записывается целиком.
+        write_style_pins(tmp_path, list(OPTIONAL))
+        second = await api.post(versions, json=body(profile=extended, expected_current_version=1))
+        assert second.status_code == 201, second.text
+
+        # Пин откатили: чтение работает, новая версия с этими полями - отказ.
+        write_style_pins(tmp_path, [])
+        read = await api.get(url(project_id, document_id))
+        assert read.status_code == 200
+        assert read.json()["current"]["style"]["profile"] == extended
+        one = await api.get(url(project_id, document_id, "/versions/2"))
+        assert one.status_code == 200 and one.json()["sha256"] == second.json()["sha256"]
+        again = await api.post(versions, json=body(profile=extended, expected_current_version=2))
+        assert again.json()["detail"]["code"] == "CAD_STYLE_PROFILE_UNSUPPORTED"
+        # Профиль без этих полей записывается и при старом пине.
+        assert (await api.post(versions, json=body(expected_current_version=2))).status_code == 201

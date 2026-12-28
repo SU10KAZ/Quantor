@@ -90,6 +90,8 @@ async def _import_vor(
 ) -> CadVorDocumentRead:
     """Общий путь импорта ВОР: поток во временный файл, разбор, копия в хранилище, записи в базе.
 
+    Новый ВОР становится текущим; связи прежнего текущего переносятся на совпавшие позиции, что не
+    перенеслось - в `links_carry`. Прежний документ остаётся: удаляет его вызывающий.
     Оригинал всегда кладётся в собственный ключ `cad-vor/...`: удаление или замена ВОР не должны
     задевать файл документа проекта, из которого он взят.
     """
@@ -121,6 +123,7 @@ async def _import_vor(
             metadata={"project-id": str(project.id)},
         )
     try:
+        previous = await vor_service.current_document(session, project_id=project.id)
         document = await vor_service.create_document(
             session,
             document_id=document_id,
@@ -134,6 +137,10 @@ async def _import_vor(
             user_id=context.principal.user_id,
         )
         response = vor_service.document_read(document)
+        if previous is not None:
+            response.links_carry = await vor_service.carry_links(
+                session, previous=previous, document=document
+            )
         await session.commit()
     except Exception:
         # Запись в базе не состоялась - оригинал без документа в хранилище не нужен.
@@ -189,12 +196,12 @@ async def import_cad_vor_from_revision(
         session, workspace_id=context.tenant, revision_id=body.revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
     document = await documents_service.get_document(
         session, workspace_id=context.tenant, document_id=revision.document_id
     )
     if document is None or document.project_id != project.id:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
     name = display_filename(revision.source_filename)
     if extension_of(name) != "xlsx":
         raise DomainError(ErrorCode.CAD_VOR_PARSE_FAILED, "ВОР принимается книгой Excel .xlsx")
@@ -208,7 +215,7 @@ async def import_cad_vor_from_revision(
             chunks=storage.iter_stream(revision.storage_key),
         )
     except ObjectNotFoundError as error:
-        raise not_found("Файл ревизии") from error
+        raise not_found("Файл") from error
 
 
 @router.get(

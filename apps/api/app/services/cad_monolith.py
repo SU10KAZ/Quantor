@@ -136,7 +136,7 @@ def runner_path(settings: Settings) -> Path | None:
 
 def _pin_error(detail: str) -> DomainError:
     return DomainError(
-        ErrorCode.CAD_ENGINE_UNAVAILABLE, f"Генератор монолита не настроен: {detail}"
+        ErrorCode.CAD_ENGINE_UNAVAILABLE, f"Расчёт контуров КР на сервере не настроен: {detail}"
     )
 
 
@@ -187,13 +187,13 @@ def load_params(settings: Settings) -> MonolithParams:
             actual = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError as error:
             raise DomainError(
-                ErrorCode.CAD_ENGINE_UNAVAILABLE, "Параметры генератора cad_monolith не найдены"
+                ErrorCode.CAD_ENGINE_UNAVAILABLE, "Параметры расчёта контуров КР не найдены"
             ) from error
         if actual != pin.params_sha256:
             raise DomainError(
                 ErrorCode.CAD_ENGINE_UNAVAILABLE,
-                "Генератор cad_monolith в образе не совпадает с пином (pins.json): "
-                "параметры другие",
+                "Расчёт контуров КР на сервере обновлён не полностью: "
+                "параметры другие. Обратитесь к администратору",
             )
     return MonolithParams(
         path=path, sha256=pin.params_canonical_sha256, generator_version=pin.generator_version
@@ -270,7 +270,7 @@ async def _check_current_revision(session: AsyncSession, revision: DocumentRevis
         .limit(1)
     )
     if newest != revision.id:
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте актуальную ревизию PDF")
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте последнюю версию PDF")
 
 
 async def _auto_rows(session: AsyncSession, revision_id: uuid.UUID) -> list[CadMonolithSheet]:
@@ -316,19 +316,21 @@ async def schedule(
 ) -> Job:
     """Поставить задание `cad_monolith` по исходному PDF ревизии."""
     if not cad_service.is_pdf(revision):
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Файл не PDF: посчитать его нельзя")
     await session.get(DocumentRevision, revision.id, with_for_update=True)
     current = await latest_job(
         session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
     )
     published = await published_masks(session, current)
     if previous_job_id and (not published or previous_job_id != published.id):
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Срез КР изменился. Обновите страницу")
+        raise DomainError(
+            ErrorCode.CAD_RESULT_NOT_READY, "Контуры КР изменились. Обновите страницу"
+        )
     # Поверх публикации, в том числе снимка, — только авторазбор всего тома (ADR-0059).
     if (published is None and current and current.payload.get("stage_mode") == "mask_snapshot") or (
         published and (stage_mode != "auto_masks" or previous_job_id != published.id)
     ):
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите срез КР целиком в «Здании»")
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Обновите контуры КР целиком в «Здании»")
     auto_transition = stage_mode == "auto_masks" or (
         current and current.payload.get("stage_mode") == "auto_masks"
     )
@@ -614,7 +616,7 @@ def _has_outlines(row: CadMonolithSheet) -> bool:
     return bool(row.polygons_storage_key) and (any(counts.values()) or bool(row.areas_m2))
 
 
-_MARK_STATUSES: Final = {"ready": "Маска готова", "approved": "Принято"}
+_MARK_STATUSES: Final = {"ready": "Контуры готовы", "approved": "Принято"}
 
 
 def _human_notes(result: Mapping[str, object], row: CadMonolithSheet) -> list[str]:
@@ -661,7 +663,9 @@ def _check_replacement(
     if result.get("input_sha256") != revision.source_sha256 or result.get("processed_pages") != [
         row.page_index for row in rows
     ]:
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Листы не совпадают со срезом КР")
+        raise DomainError(
+            ErrorCode.CAD_RESULT_NOT_READY, "Листы не совпадают с сохранёнными контурами КР"
+        )
     found = {p.page for p in document.pages}
     built = {p.page for p in document.pages if any(el.polygons_pt for el in p.elements)}
     outlined = {row.page_index for row in rows if _has_outlines(row)}
@@ -669,18 +673,18 @@ def _check_replacement(
     marked = {row.page_index for row in rows if _marks(result, row, edited)}
     gone = {row.page_index for row in rows} - found
     for title, missing, advice in (
-        ("Нет новых масок на страницах", outlined - built, ""),
+        ("Нет новых контуров на страницах", outlined - built, ""),
         (
             "Не найдены прежние листы с замечаниями на страницах",
             gone & marked,
-            ". Откройте лист, нажмите «Снять отметки» и постройте маски тома заново",
+            ". Откройте лист, нажмите «Снять отметки» и постройте контуры тома заново",
         ),
     ):
         if missing:
             raise DomainError(
                 ErrorCode.CAD_RESULT_NOT_READY,
                 f"{title} {', '.join(map(str, sorted(missing)))}. "
-                f"Сохранён прежний комплект{advice}",
+                f"Сохранены прежние контуры{advice}",
             )
     for row in rows:
         n = row.page_index
@@ -941,7 +945,9 @@ async def publish_pages(
                             or rotation != existing_payload.rotation
                         )
                     ):
-                        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "Разные рамки масок и осей")
+                        raise DomainError(
+                            ErrorCode.CAD_ENGINE_FAILED, "Рамки контуров и осей не совпадают"
+                        )
                     mask_elements = list(existing_payload.elements)
                     if not page_size_pt and existing_payload.page_size_pt:
                         page_size_pt = list(existing_payload.page_size_pt)
@@ -988,7 +994,7 @@ async def publish_pages(
             if len(raw_json) > cad_service.MAX_JSON_ARTIFACT_BYTES:
                 raise DomainError(
                     ErrorCode.CAD_ENGINE_FAILED,
-                    f"Файл масок листа {page_index} превышает допустимый размер",
+                    f"Файл контуров листа {page_index} превышает допустимый размер",
                 )
             mask_key = masks_storage_key(
                 workspace_id, project_id, revision_id, job_id, attempt, page_index
@@ -1012,7 +1018,8 @@ async def publish_pages(
             ):
                 raise DomainError(
                     ErrorCode.CAD_RESULT_NOT_READY,
-                    f"Изменились маски или привязка листа {page_index}. Сохранён прежний комплект",
+                    f"Изменились контуры или привязка листа {page_index}. "
+                    "Сохранены прежние контуры",
                 )
             previous_key = initial_keys.get(page_index)
             try:
@@ -1042,7 +1049,9 @@ async def publish_pages(
                             ErrorCode.CAD_RESULT_NOT_READY, "Повреждены знаки проёмов"
                         )
             except ObjectNotFoundError as exc:
-                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Нет исходной маски") from exc
+                raise DomainError(
+                    ErrorCode.CAD_RESULT_NOT_READY, "Нет исходных контуров листа"
+                ) from exc
 
         sheet_kind = normalize_sheet_kind(page_item.sheet.kind)
         extraction_mode = normalize_extraction_mode(page_item.sheet.mode, sheet_kind)
@@ -1141,7 +1150,10 @@ async def publish_pages(
                 )
                 uploaded_keys.append(stored.key)
                 if item.page_index in protected and stored.sha256 != protected[item.page_index]:
-                    raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Не совпал SHA маски")
+                    raise DomainError(
+                        ErrorCode.CAD_RESULT_NOT_READY,
+                        "Контуры листа изменились во время сохранения",
+                    )
                 stored_keys[item.page_index] = stored.key
                 polygons_sha256[item.page_index] = stored.sha256
                 if item.binding_bytes is not None and protected_masks:
@@ -1214,7 +1226,7 @@ async def publish_pages(
                     )
                 ):
                     raise DomainError(
-                        ErrorCode.CAD_ENGINE_FAILED, "Маски изменились во время обновления осей"
+                        ErrorCode.CAD_ENGINE_FAILED, "Контуры изменились во время обновления осей"
                     )
                 # Принято конкретное содержимое, а не номер страницы. Сверяем под
                 # блокировкой строки, включая сетку, масштаб и границы плана.
@@ -1672,9 +1684,9 @@ async def list_revision_sheets(
 
     stage2_detail = (
         f"Профиль: {active_profile.name} ({active_profile.source}), "
-        f"масок: {masked_pages}/{total_target}"
+        f"листов с контурами: {masked_pages}/{total_target}"
         if active_profile is not None
-        else f"Профиль не откалиброван, масок: {masked_pages}/{total_target}"
+        else f"Профиль не откалиброван, листов с контурами: {masked_pages}/{total_target}"
     )
 
     pipeline_stages = CadMonolithPipelineStagesRead(
@@ -1702,13 +1714,13 @@ async def list_revision_sheets(
             CadMonolithStageStatusRead(
                 stage=2,
                 key="template_run",
-                title="Маски по видам" if snapshot or auto else "Шаблон монолита (ИИ) и прогон",
+                title="Контуры по видам" if snapshot or auto else "Шаблон монолита (ИИ) и расчёт",
                 status="ready"
                 if snapshot and not running_modes and masked_pages == total_target
                 else stage2_status,
                 done=masked_pages,
                 total=total_target,
-                detail=f"Листов с масками: {masked_pages}" if snapshot else stage2_detail,
+                detail=f"Листов с контурами: {masked_pages}" if snapshot else stage2_detail,
             ),
             CadMonolithStageStatusRead(
                 stage=3,
@@ -1734,9 +1746,9 @@ async def list_revision_sheets(
                 detail="Предварительная сборка не участвует в сверке"
                 if snapshot or auto
                 else (
-                    "Сверка разделов разблокирована после приёмки всех масок монолита"
+                    "Сверка разделов доступна: все контуры монолита приняты"
                     if reconciliation_unlocked
-                    else "Заморожено до доведения и приёмки масок монолита"
+                    else "Сверка откроется, когда приняты все контуры монолита"
                 ),
             ),
         ],
@@ -1807,7 +1819,7 @@ async def _read_storage_bytes(storage: ObjectStorage, key: str) -> bytes:
     stat = await storage.stat(key)
     if stat.size > cad_service.MAX_JSON_ARTIFACT_BYTES:
         raise DomainError(
-            ErrorCode.VALIDATION_FAILED, "Файл масок листа превышает допустимый размер"
+            ErrorCode.VALIDATION_FAILED, "Файл контуров листа превышает допустимый размер"
         )
     chunks: list[bytes] = []
     total = 0
@@ -1815,7 +1827,7 @@ async def _read_storage_bytes(storage: ObjectStorage, key: str) -> bytes:
         total += len(chunk)
         if total > cad_service.MAX_JSON_ARTIFACT_BYTES:
             raise DomainError(
-                ErrorCode.VALIDATION_FAILED, "Файл масок листа превышает допустимый размер"
+                ErrorCode.VALIDATION_FAILED, "Файл контуров листа превышает допустимый размер"
             )
         chunks.append(chunk)
     return b"".join(chunks)
@@ -1937,13 +1949,15 @@ async def read_sheet_masks(
         page_index=page_index,
     )
     if sheet is None or not sheet.polygons_storage_key:
-        raise not_found("Маски листа монолита")
+        raise not_found("Лист с контурами КР")
     latest = await latest_job(
         session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
     )
     publication = await published_masks(session, latest)
     if expected_publication and (not publication or publication.id != expected_publication):
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Публикация масок изменилась")
+        raise DomainError(
+            ErrorCode.CAD_RESULT_NOT_READY, "Контуры тома обновились. Обновите страницу"
+        )
     result = cad_service.current_result(publication) if publication else {}
     binding = result.get("binding_sha256", {}).get(str(page_index))
     openings = result.get("opening_reviews_sha256", {}).get(str(page_index))
@@ -1995,12 +2009,13 @@ async def read_sheet_masks(
     except ValidationError as exc:
         raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте слой сверки листа") from exc
     except ObjectNotFoundError as exc:
-        raise not_found("Маски листа монолита") from exc
+        raise not_found("Лист с контурами КР") from exc
     try:
         payload = await asyncio.to_thread(_StoredMasksPayload.model_validate_json, raw)
     except ValidationError as exc:
         raise DomainError(
-            ErrorCode.VALIDATION_FAILED, "Повреждённый JSON масок листа монолита"
+            ErrorCode.VALIDATION_FAILED,
+            "Файл контуров листа повреждён: постройте контуры тома заново",
         ) from exc
     # В ответе — слой проверки, а не новые элементы исходной маски или слагаемые площади.
     for zone in review.stairs:
@@ -2097,7 +2112,7 @@ async def update_sheet(
         raise not_found("Лист монолита")
     await session.refresh(sheet, with_for_update=True)
     if body.expected_updated_at is not None and body.expected_updated_at != sheet.updated_at:
-        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Маска изменилась. Обновите лист")
+        raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Контуры изменились. Обновите лист")
     if body.expected_updated_at is None:
         current = await latest_job(
             session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
@@ -2107,7 +2122,7 @@ async def update_sheet(
     if body.mask_status == "approved" and not _row_has_masks(sheet):
         raise DomainError(
             ErrorCode.VALIDATION_FAILED,
-            "Нельзя принять маску листа без готовых полигонов или при ошибке распознавания",
+            "Принять лист нельзя: контуров нет или распознавание завершилось ошибкой",
         )
     if body.clear_marks:
         current = await latest_job(
@@ -2116,21 +2131,25 @@ async def update_sheet(
         publication = await published_masks(session, current)
         if publication is None or _has_outlines(sheet):
             raise DomainError(
-                ErrorCode.CAD_RESULT_NOT_READY, "Отметки снимаются только с листа, где нет масок"
+                ErrorCode.CAD_RESULT_NOT_READY, "Отметки снимаются только с листа, где нет контуров"
             )
         human = _human_notes(cad_service.current_result(publication), sheet)
         sheet.qa_notes = [note for note in sheet.qa_notes if note not in human]
         sheet.review_frames = [dict(f, resolved=True) for f in sheet.review_frames or []]
     if frame := body.add_frame:
         if not _row_has_masks(sheet) or sheet.mask_status == "approved":
-            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Откройте маску для проверки")
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY, "Сначала откройте контуры листа на проверку"
+            )
         if frame.snapshot_id:
             current = await latest_job(
                 session, workspace_id=workspace_id, project_id=project_id, revision_id=revision_id
             )
             publication = await published_masks(session, current)
             if publication is None or publication.id != frame.snapshot_id:
-                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Публикация масок изменилась")
+                raise DomainError(
+                    ErrorCode.CAD_RESULT_NOT_READY, "Контуры тома обновились. Обновите страницу"
+                )
         if any(not edge.startswith(f"{page_index}:") for edge in frame.edge_ids):
             raise DomainError(ErrorCode.VALIDATION_FAILED, "Рёбра относятся к другому листу")
         sheet.review_frames = [*sheet.review_frames, frame.model_dump(mode="json")]

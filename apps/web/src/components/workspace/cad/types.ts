@@ -1,4 +1,3 @@
-import type { IEditModeToggleProps } from './EditModeToggle';
 import type { FrameTrialControls } from './useFrameTrial';
 import type {
   CadConstructionProps,
@@ -37,7 +36,6 @@ import type { MonolithLayerKey } from '@/lib/cad/monolith-painter';
 import type { BboxPt, IPageSizePt, IRemarkBinding } from '@/lib/cad/remarks';
 import type { RoomType } from '@/lib/cad/room-types';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
-import type { IVorSource } from '@/lib/cad/vor-queries';
 import type { StyleClass, StyleSample } from '@/lib/cad/style-profile';
 import type { ParkingType, ZoneKind } from '@/lib/cad/zones';
 import type { Camera, CameraState, Viewport } from '@/lib/viewer/camera';
@@ -52,6 +50,8 @@ export interface IWorkspaceCadRemarks {
   readonly onMarkingChange: (value: boolean) => void;
   readonly markDisabledReason: string | null;
   readonly draft: BboxPt | null;
+  /** Начать замечание с готового места, без рисования рамки. */
+  readonly onDraftStart: (bbox: BboxPt) => void;
   readonly onDraftSave: (draft: IRemarkDraft) => void;
   readonly onDraftCancel: () => void;
   readonly activeId: string | null;
@@ -148,19 +148,14 @@ export interface IWorkspaceCadVor {
   readonly projectId: string;
   /** Текущий документ ВОР проекта; `null` - не загружен. */
   readonly document: CadVorDocumentRead | null;
+  /** Все документы ВОР проекта, текущий - первый; `null` - ещё не прочитаны. */
+  readonly documents: readonly CadVorDocumentRead[] | null;
   /** Сверка листа; `null` - ещё не прочитана. */
   readonly coverage: CadVorCoverageRead | null;
   readonly loading: boolean;
-  /** Идёт импорт ВОР из документа проекта. */
-  readonly importing: boolean;
   readonly deleting: boolean;
-  /** Книги .xlsx из документов проекта: из них выбирается ВОР. */
-  readonly sources: readonly IVorSource[];
-  readonly sourcesLoading: boolean;
-  /** Отказ последней операции (импорт, удаление, чтение). */
+  /** Отказ последней операции (удаление, чтение). */
   readonly error: string | null;
-  /** Взять ВОР из ревизии документа проекта; прежний ВОР заменяется вместе со связями. */
-  readonly onImport: (revisionId: string) => void;
   readonly onDelete: () => void;
   /** Подсвечивать на холсте конструкции «не в ВОР». */
   readonly showNotInVor: boolean;
@@ -222,6 +217,8 @@ export interface IWorkspaceCadReconvert {
 /** Карточка выбранной конструкции в правой панели. */
 export interface IWorkspaceCadConstructionCard {
   readonly construction: CadConstructionRead;
+  /** Место конструкции на листе для замечания; `null` - контур не построен. */
+  readonly place: BboxPt | null;
   /** Дверей, стоящих в этой конструкции. */
   readonly doors: number;
   /** Конструкций того же вида и номинала на листе, включая выбранную. */
@@ -283,6 +280,14 @@ export interface IWorkspaceSheetApproval {
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onOpenRemarks: () => void;
+  /** Решают по контурам КР: видимость DXF и число видов к приёмке не относятся. */
+  readonly byMask?: boolean;
+  /** Открытые замечания, которые приёмка закроет (лист КР). */
+  readonly closes?: readonly string[];
+  /** Что изменится после приёмки; нет - подсказки нет. */
+  readonly hint?: string | null;
+  /** Лист ждёт исправлений: перейти дальше можно и без приёмки. */
+  readonly canSkip?: boolean;
   /** Роль может одобрять; `false` - кнопки «Одобрить вид» нет, состояние вида видно. */
   readonly canApprove?: boolean;
 }
@@ -304,10 +309,6 @@ export interface IWorkspaceCadBarProps {
   readonly approved?: boolean;
   /** DXF вида наложен на лист: одобряют то, что видно. */
   readonly geometryShown?: boolean;
-  /** Одобрение вида и переход к следующему непроверенному; `null` - решать здесь нечего. */
-  readonly approval?: IWorkspaceSheetApproval | null;
-  /** Переключатель «Правка» / «Готово»; `null` - на листе нечего править или нет права. */
-  readonly editMode?: IEditModeToggleProps | null;
   /** Переключатель «План | Рядом | 3D» (ADR-0039); нет - переключателя нет. */
   readonly floor3d?: {
     readonly mode: CanvasMode;
@@ -340,6 +341,8 @@ export interface IWorkspaceCadLayers {
   readonly onToggleLayer: (index: number) => void;
   /** Скрыть или показать несколько слоёв разом (переключатель группы). */
   readonly onSetLayersHidden: (indices: readonly number[], hidden: boolean) => void;
+  /** Скрыть все контуры разом или вернуть вид, что был до этого; нет - переключателя нет. */
+  readonly onContoursVisible?: (visible: boolean) => void;
   /** Открыт режим «3D»: слои без категории конструкций доступны только в плане. */
   readonly mode3d?: boolean;
   /** Строки без слоя DXF («Монолит», «Плита»): видимость в плане и в 3D. */
@@ -454,7 +457,7 @@ export interface IWorkspaceCadConvert {
   readonly onCalibrate: () => void;
   /** Задание создано: рабочая область открывает его. */
   readonly onJobCreated: (jobId: string, pages: readonly number[]) => void;
-  /** Режим «Преобразовать заново» для листа, уже преобразованного в CAD. */
+  /** Режим «Посчитать заново» для листа, уже преобразованного в CAD. */
   readonly again?: boolean;
   /** Текущее задание преобразования листа: совпадение с ответом сервера - повтор не нужен. */
   readonly currentJobId?: string | null;
@@ -565,24 +568,26 @@ export interface IWorkspaceCadMonolith {
   readonly updating: boolean;
   /** Ошибка сохранения статуса проверки; `null` - нет. */
   readonly updateError: string | null;
-  readonly onSetStatus: (status: 'approved' | 'needs_review') => void;
+  /** `after` - после ответа сервера, если человек остался на этой публикации листа. */
+  readonly onSetStatus: (status: 'approved' | 'needs_review', after?: () => void) => void;
   /** Снять отметки человека с листа без масок: пока они есть, лист не уходит из тома. */
   readonly onClearMarks?: () => void;
   readonly review?: {
     readonly href: string;
     readonly snapshotId?: string;
     readonly stairsHref?: string;
-    readonly next?: number;
     readonly accepted: number;
     readonly total: number;
     readonly step: number | null;
     readonly show: (index: number | null) => void;
-    readonly accept: () => void;
+    /** Принять лист; до конца сверки ничего не делает. */
+    readonly accept: (after?: () => void) => void;
     readonly drawing: boolean;
     readonly draft: NormalizedRect | null;
     readonly frameIssue?: IFrameIssue;
     readonly rechecking?: boolean;
     readonly startFrame: () => void;
+    readonly startFrameAt?: (rect: NormalizedRect | null) => void;
     readonly cancelFrame: () => void;
     readonly drawFrame: (rect: NormalizedRect) => void;
     readonly saveFrame: (comment: string) => void;
@@ -591,7 +596,6 @@ export interface IWorkspaceCadMonolith {
     /** Приближена область замечания, включая закрытые записи из истории. */
     readonly frameArea?: boolean;
     readonly locateFrame: (index: number) => void;
-    readonly nextPage: () => void;
   };
   readonly focusId?: string;
   /** `onSheet` - выбор щелчком по плану или в 3D: остальные маски остаются на плане. */

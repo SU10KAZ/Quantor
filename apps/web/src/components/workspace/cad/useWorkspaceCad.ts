@@ -8,7 +8,6 @@ import type { ViewportSheet } from '@/components/viewer/DrawingViewport';
 import { createCadPainter } from '@/lib/cad/cad-painter';
 import { cadCodeText } from '@/lib/cad/errors';
 import { useCadEomPreview, withEomPreview } from '@/lib/cad/eom-queries';
-import { FLOOR3D_MODE_KEY, FLOOR3D_SPLIT_KEY } from '@/lib/cad/floor3d-queries';
 import { cropToNormalized, overlayPaths } from '@/lib/cad/frame';
 import { readCadPaintColors } from '@/lib/cad/paint-colors';
 import { isRouteJob } from '@/lib/cad/mep-jobs';
@@ -16,8 +15,8 @@ import { useMepLayerVisibility } from '@/lib/cad/mep-layers';
 import { mergeRoutePaint } from '@/lib/cad/mep-routes';
 import { bboxPtToNormalized, type BboxPt, type IRemarkBinding } from '@/lib/cad/remarks';
 import { composePainters, createRemarksPainter, type IRemarkMark } from '@/lib/cad/remarks-painter';
-import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import { useStoredNumber } from '@/lib/cad/useStoredNumber';
+import { useCadWetRefresh } from '@/lib/cad/wet-queries';
 import { createConstructionsPainter } from '@/lib/cad/constructions-painter';
 import { createFacadesPainter } from '@/lib/cad/facades-painter';
 import { createSectionsPainter } from '@/lib/cad/sections-painter';
@@ -46,7 +45,7 @@ import { useCompact } from '@/lib/use-compact';
 import { useWorkspaceStore } from '@/store/workspace';
 
 import { useRevealBesidePane } from '../useRevealBesidePane';
-import { useRightHidden } from '../useRightHidden';
+import { useSheetView } from '../sheet-frame/useSheetView';
 
 import { runUnguarded, type GuardDrafts } from './cad-drafts';
 import type { ICadFloor3dLink } from './floor3d/CadFloor3dView';
@@ -54,7 +53,6 @@ import { tabFromQuery } from './left-tab';
 import { createReviewPainter } from './mask-comparison';
 import { mepLayersOf, mepOf } from './mep-side';
 import type {
-  CanvasMode,
   IWorkspaceCadBarProps,
   IWorkspaceCadConstructionPicker,
   IWorkspaceCadMask3d,
@@ -79,7 +77,9 @@ import { useWorkspaceCadFacades } from './useWorkspaceCadFacades';
 import { useWorkspaceCadStyle, type IStyleCaptureData } from './useWorkspaceCadStyle';
 import { useWorkspaceCadSections } from './useWorkspaceCadSections';
 import { useWorkspaceCadTender } from './useWorkspaceCadTender';
+import { useWorkspaceCadWet } from './useWorkspaceCadWet';
 import { useWorkspaceCadZones, type IWorkspaceCadZonesState } from './useWorkspaceCadZones';
+import type { IWorkspaceCadSideWet } from './WorkspaceCadSide';
 
 interface IUseWorkspaceCadInput {
   projectId: string;
@@ -102,7 +102,7 @@ interface IUseWorkspaceCadInput {
   active: boolean;
   /** Профиль читается и принимает щелчки только в открытом инструменте документа. */
   styleOpen?: boolean;
-  /** Открытый раздел правой панели CAD: участки кровли рисуются только на разделе «Кровля». */
+  /** Открытый раздел правой панели CAD: кровля и мокрые помещения рисуются только на своём. */
   sideTab?: string | null;
   /** Режим «Правка»: рисование и правка контуров зон работают только в нём. */
   editing: boolean;
@@ -118,6 +118,7 @@ interface IUseWorkspaceCadInput {
   tenderParam?: string | null;
   /** Режим из адреса: `3d` открывает 3D этажа, `plan` - план; приоритетнее сохранённого выбора. */
   modeParam?: string | null;
+  guided?: boolean;
   /** `?remark=`: замечание из общего списка, к участку которого подвести план. */
   remarkParam?: string | null;
   /** `?group=`: группа ВОР из ссылки на лист, конструкции которой выбрать. */
@@ -143,7 +144,7 @@ export interface IWorkspaceCad {
   left: IWorkspaceCadLeftProps | null;
   /** Строка над холстом; `null` - у листа нет диагностики вида. */
   bar: IWorkspaceCadBarProps | null;
-  side: IWorkspaceCadSideProps;
+  side: IWorkspaceCadSideProps & IWorkspaceCadSideWet;
   /** Данные слоя рисования зоны; `null` - режим рисования выключен. */
   zoneCapture: IWorkspaceCadZonesState['capture'];
   /** Данные слоя образцов профиля оформления; `null` - режим выключен. */
@@ -158,7 +159,6 @@ export interface IWorkspaceCad {
   mask3d: IWorkspaceCadMask3d | null;
   /** Показанный вид и попытка: по ним человек одобряет вид; `null` - вида нет. */
   viewParams: ICadViewParams | null;
-  openMask3d: (() => void) | null;
   /** Выбор объекта расчёта TENDER щелчком по плану и его плашка; `null` - слоя на виде нет. */
   tenderPicker: ICadTenderPicker | null;
   /** 3D показан рядом с планом, а не поверх него. */
@@ -167,6 +167,10 @@ export interface IWorkspaceCad {
   floor3dPending: { readonly onExit: () => void } | null;
   /** Карта листов монолита КР ревизии по 0-based индексу страницы (`page_index - 1 -> sheet`). */
   monolithSheetsByPageIndex: ReadonlyMap<number, CadMonolithSheetRead>;
+  /** Задание тома КР в очереди или идёт. */
+  monolithJobActive: boolean;
+  /** Действующая публикация тома КР. */
+  monolithPublication?: string;
 }
 
 const EMPTY_MONOLITH_SHEETS: ReadonlyMap<number, CadMonolithSheetRead> = new Map();
@@ -203,6 +207,7 @@ export const useWorkspaceCad = ({
   viewParam,
   tenderParam = null,
   modeParam = null,
+  guided = false,
   remarkParam = null,
   groupParam = null,
   navigate,
@@ -214,23 +219,20 @@ export const useWorkspaceCad = ({
   }, [theme]);
 
   const setLeftTab = useWorkspaceStore((state) => state.setLeftTab);
-  const rightHidden = useRightHidden();
   const compact = useCompact();
   // На узком экране точек калибровки не ставят: оставшийся с широкого инструмент ничего не держит.
   const calibrating = useWorkspaceStore((state) => state.tool === 'scale') && !compact;
   const [sliderOpacity, setSliderOpacity] = useStoredNumber(PDF_OPACITY_KEY, DEFAULT_PDF_OPACITY);
-  const [view3d, setView3d] = useStoredBoolean(FLOOR3D_MODE_KEY, false);
-  // «Рядом»: 3D включено, план остаётся на экране. Без 3D признак ничего не значит.
-  const [beside, setBeside] = useStoredBoolean(FLOOR3D_SPLIT_KEY, false);
-  const canvasMode: CanvasMode = !view3d ? 'plan' : beside ? 'split' : '3d';
+  const [preferredMode, setCanvasMode] = useSheetView();
+  const canvasMode = guided ? 'split' : preferredMode;
+  const view3d = canvasMode !== 'plan';
   const [source3d, setSource3d] = useState<'masks' | 'dxf' | null>(null);
 
-  // `?mode=3d|plan|split` (ссылка со страницы «Расчёты») приоритетнее сохранённого выбора; один раз на значение адреса.
+  // `?mode=3d|plan|split` (ссылка со страницы «Расчёты») приоритетнее запомненного вида; один раз на значение адреса.
   useEffect(() => {
-    if (modeParam !== '3d' && modeParam !== 'plan' && modeParam !== 'split') return;
-    if (modeParam !== 'plan') setBeside(modeParam === 'split');
-    setView3d(modeParam !== 'plan');
-  }, [modeParam, setView3d, setBeside]);
+    if (modeParam === '3d' || modeParam === 'plan' || modeParam === 'split')
+      setCanvasMode(modeParam);
+  }, [modeParam, setCanvasMode]);
 
   // `?tab=cad` открывает вкладку один раз на значение адреса. Вкладку закрывает флаг в странице,
   // поэтому выбор можно сохранить и до прихода меты.
@@ -392,7 +394,7 @@ export const useWorkspaceCad = ({
     focusKey: remarkParam,
     // 3D на весь экран закрывает план: участок не было бы видно.
     onFocus: () => {
-      if (canvasMode === '3d') setView3d(false);
+      if (canvasMode === '3d') setCanvasMode('plan');
     },
   });
 
@@ -416,7 +418,7 @@ export const useWorkspaceCad = ({
     load: loadOverlay,
     // Рядом с 3D план уже виден: закрывать 3D незачем.
     onOpenPlan: () => {
-      if (canvasMode === '3d') setView3d(false);
+      if (canvasMode === '3d') setCanvasMode('plan');
     },
     onOpenPage: (target) => goToSheet(target, { job: null, view: null }),
     onFit: (rect) => {
@@ -508,12 +510,28 @@ export const useWorkspaceCad = ({
 
   // --- конструкции листа: кладка и монолит с величинами (ADR-0038) ---
   // На плане рисуют или правят контур: щелчки и Esc относятся к этому делу, а не к выбору конструкции.
-  const planBusy =
+  const otherDrawing =
     remarks.capturing ||
     zonesState.capture !== null ||
     zonesState.edit !== null ||
     zonesState.split !== null ||
     styleState.capture !== null;
+  // --- мокрые помещения (ADR-0072): помещения движка, решения, ручные контуры и составы ---
+  const wetState = useWorkspaceCadWet({
+    params,
+    preview,
+    frame,
+    pageSize,
+    camera,
+    viewportSize,
+    load: enabled && opened && revisionId !== null,
+    open: active && sideTab === 'wet',
+    blocked: otherDrawing || calibrating,
+    onShowPlan: () => {
+      if (canvasMode === '3d') setCanvasMode('plan');
+    },
+  });
+  const planBusy = otherDrawing || wetState.capture !== null;
   const constructionsState = useWorkspaceCadConstructions({
     params,
     frame,
@@ -530,7 +548,7 @@ export const useWorkspaceCad = ({
     viewportSize,
     // 3D на весь экран закрывает план: группу не было бы видно.
     onFocus: () => {
-      if (canvasMode === '3d') setView3d(false);
+      if (canvasMode === '3d') setCanvasMode('plan');
     },
   });
   // Выбрана конструкция - подложка DXF приглушается, чтобы чужие линии не читались как выделение.
@@ -538,18 +556,20 @@ export const useWorkspaceCad = ({
 
   // --- кровля (ADR-0064): участки движка, решения и составы ---
   const wallsSide = constructionsState.side;
+  const wallsStamp =
+    wallsSide?.status === 'ready'
+      ? wallsSide.data?.walls_sha256
+      : wallsSide?.status === 'not-ready'
+        ? null
+        : undefined;
+  useCadWetRefresh(params, wallsStamp);
   const { side: roofSide, painter: paintRoof } = useWorkspaceCadRoof({
     params,
     frame,
     pageSize,
     load: enabled && opened && revisionId !== null,
     open: active && sideTab === 'roof',
-    wallsStamp:
-      wallsSide?.status === 'ready'
-        ? wallsSide.data?.walls_sha256
-        : wallsSide?.status === 'not-ready'
-          ? null
-          : undefined,
+    wallsStamp,
   });
 
   // --- разрезы АР: уровни, решения человека, разметка на листе ---
@@ -732,6 +752,34 @@ export const useWorkspaceCad = ({
     ],
   );
 
+  const paintWet = wetState.painter;
+  const wetPainter = useMemo(
+    () =>
+      paintWet(
+        cadPainter === null &&
+          monolithPainter === null &&
+          constructionsPainter === null &&
+          zonesPainter === null &&
+          remarks.marks.length === 0 &&
+          sectionsPainter === null &&
+          facadesPainter === null &&
+          tenderPainter === null &&
+          roofPainter === null,
+      ),
+    [
+      paintWet,
+      cadPainter,
+      monolithPainter,
+      constructionsPainter,
+      zonesPainter,
+      sectionsPainter,
+      facadesPainter,
+      tenderPainter,
+      roofPainter,
+      remarks.marks.length,
+    ],
+  );
+
   const painter = useMemo<LayerPainter | null>(() => {
     if (pdfOnly) {
       return frameMarks.length
@@ -762,6 +810,7 @@ export const useWorkspaceCad = ({
       facadesPainter,
       tenderPainter,
       roofPainter,
+      wetPainter,
     );
   }, [
     pdfOnly,
@@ -774,6 +823,7 @@ export const useWorkspaceCad = ({
     facadesPainter,
     tenderPainter,
     roofPainter,
+    wetPainter,
     remarks.marks,
     remarks.activeId,
     colors.remarks,
@@ -841,16 +891,24 @@ export const useWorkspaceCad = ({
   const maskSheet =
     enabled &&
     (monolithState.side?.latestJob?.stage_mode === 'mask_snapshot' ||
+      (guided && monolithState.side?.latestJob?.stage_mode === 'auto_masks') ||
       monolithState.side?.sheet.has_mask_3d) &&
     monolithState.side.sheet.has_masks &&
     !sectionSheet
       ? monolithState.side
       : null;
   const bothSources = Boolean(maskSheet && diagnostics && params);
-  const source = bothSources ? (source3d ?? (jobParam ? 'dxf' : 'masks')) : undefined;
+  const source =
+    guided && maskSheet
+      ? 'masks'
+      : bothSources
+        ? (source3d ?? (jobParam ? 'dxf' : 'masks'))
+        : undefined;
   const mask3d = active && view3d && source !== 'dxf' ? maskSheet : null;
+  // Лист с контурами КР принимают в этой строке и тогда, когда 3D у него нет.
+  const maskDecision = enabled && monolithState.side?.sheet.has_masks === true;
   const bar: IWorkspaceCadBarProps | null =
-    active && (diagnostics || maskSheet)
+    active && (diagnostics || maskDecision)
       ? {
           diagnostics,
           views: data.views,
@@ -864,19 +922,18 @@ export const useWorkspaceCad = ({
           loading: Boolean(
             diagnostics?.preview_available && preview === null && data.previewPending,
           ),
-          floor3d: sectionSheet
-            ? null
-            : {
-                mode: canvasMode,
-                onModeChange: (next) => {
-                  if (next === '3d' && review?.drawing) review.cancelFrame();
-                  // Сначала место, потом само 3D: промежуточного «3D во весь холст» не бывает.
-                  if (next !== 'plan') setBeside(next === 'split');
-                  setView3d(next !== 'plan');
+          floor3d:
+            sectionSheet || (!diagnostics && !maskSheet)
+              ? null
+              : {
+                  mode: canvasMode,
+                  onModeChange: (next) => {
+                    if (next === '3d' && review?.drawing) review.cancelFrame();
+                    setCanvasMode(next);
+                  },
+                  source,
+                  onSourceChange: setSource3d,
                 },
-                source,
-                onSourceChange: setSource3d,
-              },
         }
       : null;
 
@@ -901,6 +958,7 @@ export const useWorkspaceCad = ({
     visibleLayers,
     onToggleLayer: visibility.toggleLayer,
     onSetLayersHidden: visibility.setLayersHidden,
+    onContoursVisible: visibility.setContoursVisible,
     mode3d: canvasMode === '3d',
     categories: visibility.categories,
     counts: layerCounts,
@@ -920,7 +978,7 @@ export const useWorkspaceCad = ({
     tender: tender.layers,
   };
 
-  const side: IWorkspaceCadSideProps = {
+  const side: IWorkspaceCad['side'] = {
     state,
     sheetLabel: sheet ? (sheet.page_label ?? String(sheet.page_index + 1)) : null,
     floorTitle,
@@ -989,6 +1047,7 @@ export const useWorkspaceCad = ({
     constructions: constructionsState.side,
     constructionCard: constructionsState.card,
     roof: roofSide,
+    wet: wetState.side,
     sections: sectionsState.side,
     facades: enabled ? facadesState.side : null,
     style: enabled ? styleState.side : null,
@@ -1029,7 +1088,8 @@ export const useWorkspaceCad = ({
     hiddenConstructionIds,
     hiddenLayerNames: visibility.hiddenLayerNames,
     routeJobId: shownRoute?.job_id ?? null,
-    panelCardId: rightHidden ? null : (constructionsState.card?.construction.id ?? null),
+    // Подробности выбранного говорит карточка листа: в самом 3D остаётся короткая подпись.
+    panelCardId: constructionsState.card?.construction.id ?? null,
   };
   const floor3d =
     bar !== null && view3d && !mask3d && !sectionSheet && params !== null ? { params, link } : null;
@@ -1074,7 +1134,7 @@ export const useWorkspaceCad = ({
     !mask3d &&
     floor3d === null &&
     (state === 'loading' || state === 'ready')
-      ? { onExit: () => setView3d(false) }
+      ? { onExit: () => setCanvasMode('plan') }
       : null;
 
   return {
@@ -1086,26 +1146,23 @@ export const useWorkspaceCad = ({
     left,
     bar,
     side,
-    zoneCapture: zonesState.capture,
+    zoneCapture: zonesState.capture ?? wetState.capture,
     styleCapture: enabled ? styleState.capture : null,
     zoneEdit: zonesState.edit,
     zoneSplit: zonesState.split,
     // Маски КР на плане важнее конструкций DXF, пока не открыто 3D самих конструкций.
-    constructionPicker: floor3d === null && maskPicker ? maskPicker : constructionsState.picker,
-    tenderPicker: remarks.capturing ? null : tender.picker,
+    // Открыт раздел «Мокрые помещения» - щелчок выбирает помещение, а не стену под ним.
+    constructionPicker:
+      wetState.picker ?? (floor3d === null && maskPicker ? maskPicker : constructionsState.picker),
+    tenderPicker: remarks.capturing || wetState.picker !== null ? null : tender.picker,
     floor3d,
     mask3d: mask3d && { ...mask3d, onPickElement: pickMask3d },
     viewParams: params,
-    openMask3d: maskSheet
-      ? () => {
-          setSource3d('masks');
-          setView3d(true);
-          setLeftTab('cad');
-        }
-      : null,
     floor3dPending,
     beside:
       canvasMode === 'split' && (mask3d !== null || floor3d !== null || floor3dPending !== null),
     monolithSheetsByPageIndex: enabled ? monolithState.sheetsByPageIndex : EMPTY_MONOLITH_SHEETS,
+    monolithJobActive: enabled && monolithState.jobActive,
+    monolithPublication: enabled ? monolithState.publication : undefined,
   };
 };

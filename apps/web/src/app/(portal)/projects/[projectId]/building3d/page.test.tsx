@@ -1,0 +1,202 @@
+import * as client from '@quantor/api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Suspense, type ComponentType } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { testFloors } from '@/lib/overview/test-floors';
+import type * as queries from '@/lib/queries';
+
+import Building3dPage from './page';
+
+const url = vi.hoisted(() => ({ query: '', replace: vi.fn() }));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: url.replace }),
+  usePathname: () => '/projects/p1/building3d',
+  useSearchParams: () => new URLSearchParams(url.query),
+}));
+// Тяжёлые экраны грузятся динамически: здесь важно лишь, какой из них выбран.
+vi.mock('next/dynamic', async () => {
+  const { lazy } = await import('react');
+  return {
+    default: (load: () => Promise<ComponentType>) => lazy(async () => ({ default: await load() })),
+  };
+});
+vi.mock('@/components/projects/building3d/SheetBuilding', () => ({
+  SheetBuilding: ({ sources, solo }: { sources: { name: string }[]; solo: string | null }) => (
+    <p>
+      Черновик по листам: {sources.map((item) => item.name).join()} / {solo ?? 'все'}
+    </p>
+  ),
+}));
+vi.mock('@/components/projects/building3d/SlabPreview', () => ({
+  SlabPreview: () => <p>Прежняя сборка</p>,
+}));
+vi.mock('@/components/projects/building3d/MaskSite', () => ({ MaskSite: () => <p>Площадка</p> }));
+vi.mock('@/components/projects/building3d/MaskSheets', () => ({
+  MaskSheets: () => <p>Список листов</p>,
+}));
+vi.mock('@/components/projects/building3d/BuildingViewerLazy', async () => {
+  const { useBuildingChrome } =
+    await import('@/components/projects/building3d/shell/building-chrome');
+  const Viewer = () => {
+    const { snapshotOf, snapshotSpare } = useBuildingChrome();
+    return (
+      <>
+        <p>Конструкции по листам АР</p>
+        <p>
+          Снимок: {snapshotOf ?? 'нет'}
+          {snapshotSpare && ', запасной'}
+        </p>
+      </>
+    );
+  };
+  return { BuildingViewerLazy: Viewer };
+});
+vi.mock('@/components/projects/building3d/MonolithVolumes', () => ({
+  MonolithVolumes: () => null,
+}));
+vi.mock('@/components/projects/building3d/MonolithSourceReport', () => ({
+  MonolithSourceReport: () => <p>Отчёт АР и КР</p>,
+}));
+vi.mock('@/components/projects/ProjectSections', () => ({ ProjectSections: () => null }));
+vi.mock('@/components/shell/TopBar', () => ({ TopBar: () => null }));
+vi.mock('@/lib/queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof queries>()),
+  useMeta: () => ({ isSuccess: true }),
+  useFeatures: () => ({ 'cad.export': true }),
+  useProject: () => ({ data: { name: 'ЖК Пример' } }),
+}));
+vi.mock('@quantor/api-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof client>()),
+  readCadBuildingMasks: vi.fn(),
+  readCadFloorStates: vi.fn(),
+}));
+
+const source = (id: string) => ({
+  filename: `КР ${id}.pdf`,
+  revision_id: id,
+  sha256: 'a',
+  job_id: `j${id}`,
+  sheets: [],
+});
+
+const open = async (query: string, masks: Partial<client.CadBuildingMasksRead>) => {
+  url.query = query;
+  vi.mocked(client.readCadBuildingMasks).mockResolvedValue({
+    data: { project_id: 'p1', sources: [source('б'), source('а')], preview: null, ...masks },
+  } as never);
+  await act(async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <Suspense>
+          <Building3dPage params={Promise.resolve({ projectId: 'p1' })} />
+        </Suspense>
+      </QueryClientProvider>,
+    );
+  });
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(client.readCadFloorStates).mockResolvedValue({ data: testFloors([]) } as never);
+});
+
+it('сборки нет - черновик по листам со всеми томами; том из адреса открыт отдельно', async () => {
+  await open('source=masks&volume=б', {});
+  expect(await screen.findByText('Черновик по листам: а,б / б')).toBeVisible();
+});
+
+it('список листов остаётся на своей вкладке', async () => {
+  await open('source=masks&list=1', {});
+  expect(await screen.findByText('Список листов')).toBeVisible();
+  expect(screen.queryByText(/Черновик по листам/)).toBeNull();
+});
+
+it('прежняя сборка есть - остаётся она', async () => {
+  await open('', { preview: { floors: [], revision_id: 'а' } as never });
+  expect(await screen.findByText('Прежняя сборка')).toBeVisible();
+  expect(screen.queryByText(/Черновик по листам/)).toBeNull();
+});
+
+it('отчёт «АР и КР» - отдельный раздел: масок и стен здания он не запрашивает', async () => {
+  await open('source=compare', {});
+  expect(await screen.findByText('Отчёт АР и КР')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Здание/ })).toBeVisible();
+  expect(client.readCadBuildingMasks).not.toHaveBeenCalled();
+});
+
+const openMenu = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Ещё по зданию' }));
+  return within(screen.getByRole('menu'));
+};
+
+it('прежние вкладки лежат в «Ещё»: модели, таблицы монолита, листы КР', async () => {
+  await open('source=masks&list=1', { preview: { floors: [], revision_id: 'а' } as never });
+  const menu = await openMenu();
+  expect(menu.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
+    'Модель по листам КР',
+    'Модель по листам АР',
+  ]);
+  fireEvent.click(menu.getByRole('menuitemradio', { name: 'Модель по листам АР' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=sheets', {
+    scroll: false,
+  });
+  fireEvent.click(menu.getByRole('menuitem', { name: 'Таблицы монолита' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=monolith', {
+    scroll: false,
+  });
+  fireEvent.click((await openMenu()).getByRole('menuitem', { name: 'АР и КР' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=compare', {
+    scroll: false,
+  });
+  fireEvent.click((await openMenu()).getByRole('menuitem', { name: 'Листы КР' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=masks&list=1', {
+    scroll: false,
+  });
+});
+
+it('с экрана без модели назад ведёт на «Здание»', async () => {
+  await open('source=monolith', {});
+  expect(await screen.findByText('Таблицы монолита')).toBeVisible();
+  expect(screen.getByRole('link', { name: /Здание/ })).toHaveAttribute(
+    'href',
+    '/projects/p1/building3d',
+  );
+});
+
+it('состояния листов не прочитались - сообщение с повтором над разделом', async () => {
+  vi.mocked(client.readCadFloorStates).mockRejectedValueOnce(new Error('сеть'));
+  await open('source=sheets', {});
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Не удалось прочитать, какие листы приняты');
+  expect(screen.getByText('Конструкции по листам АР')).toBeVisible();
+  fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(client.readCadFloorStates).toHaveBeenCalledTimes(2);
+});
+
+it.each(['monolith', 'compare'])('раздел %s об ошибке состояний листов молчит', async (name) => {
+  vi.mocked(client.readCadFloorStates).mockRejectedValue(new Error('сеть'));
+  await open(`source=${name}`, {});
+  await waitFor(() => expect(client.readCadFloorStates).toHaveBeenCalled());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('модель АР: сама - основной снимок, из меню - запасной, с выбором - никакого', async () => {
+  await open('', { sources: [], assemblies: [] });
+  expect(await screen.findByText('Снимок: p1')).toBeVisible();
+  cleanup();
+  // Тома КР есть, но построится ли по ним модель, страница не знает.
+  await open('source=sheets', {});
+  expect(await screen.findByText('Снимок: p1, запасной')).toBeVisible();
+  cleanup();
+  await open('source=sheets&floor=1', {});
+  expect(await screen.findByText('Снимок: нет')).toBeVisible();
+});

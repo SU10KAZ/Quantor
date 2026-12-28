@@ -8,8 +8,9 @@ import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 import {
   isUpdateActive,
   qualityWord,
+  sheetStaleHint,
   sheetStaleTexts,
-  sheetUpdateBadge,
+  sheetUpdateNote,
   type IPipelineStep,
   type PipelineStepKey,
 } from '@/lib/cad/pipeline';
@@ -60,7 +61,7 @@ const TONE_TEXT: Readonly<Record<string, string>> = {
 };
 
 const HINT =
-  'Конструкции и зоны считаются сами после преобразования. Зоны и трассы — кандидаты: проверьте и одобрите вид.';
+  'Конструкции и зоны считаются сами вслед за контурами чертежа. Зоны и трассы — предложения расчёта: проверьте их и примите лист.';
 
 const ACTIONABLE = new Set(['todo', 'failed', 'review']);
 
@@ -82,7 +83,7 @@ const failedWallsViews = (sheet: CadPipelineSheetRead | null): number[] =>
     .map((view) => view.view);
 
 /**
- * Содержимое окна «Обработка листа» у бейджа в шапке: шаги конвейера открытого листа и одно
+ * Содержимое окна «Обработка листа» у бейджа в шапке: шаги расчёта открытого листа и одно
  * следующее действие. Запуск преобразования и калибровка живут только здесь (`WorkspaceCadConvert`).
  */
 export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
@@ -139,8 +140,8 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
   const canOpen = (id: string) => openablePanels.includes(id);
 
   const action = (key: PipelineStepKey, state: IPipelineStep['state']) => {
-    // Лист уже преобразован: повторный запуск (после обновления движка) - вторичное действие.
-    // Пока новый прогон идёт, второй не предлагается.
+    // Лист уже преобразован: повторный запуск (после обновления правил расчёта) - вторичное действие.
+    // Пока новый расчёт идёт, второй не предлагается.
     if (key === 'convert' && state === 'done' && next?.key !== 'convert' && convert) {
       if (!canEdit || (sheet && isUpdateActive(sheet))) return null;
       return (
@@ -218,7 +219,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
           onClick={() => onOpenPanel(PIPELINE_PANEL_MEP)}
           className={BUTTON}
         >
-          Перейти к одобрению
+          Перейти к приёмке
         </Button>
       );
     }
@@ -238,9 +239,9 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
   };
 
   const floorTitle = formatFloorTitle(sheet?.floor_title, '');
-  // Новый прогон CAD поверх готового листа: шаг остаётся «готово» по прежнему результату.
-  const update = sheet ? sheetUpdateBadge(sheet) : null;
-  const stale = sheet ? sheetStaleTexts(sheet) : [];
+  // Новый расчёт поверх готового листа: шаг остаётся «готово» по прежнему результату.
+  const update = sheet ? sheetUpdateNote(sheet) : null;
+  const staleHint = sheet ? sheetStaleHint(sheet) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-5)]" data-testid="workspace-cad-pipeline">
@@ -301,7 +302,7 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
                   data-testid="pipeline-convert-update"
                   className={`m-0 pl-[calc(1.25em+var(--s-3))] text-xs [overflow-wrap:anywhere] ${TONE_TEXT[update.tone]}`}
                 >
-                  {update.label}: {update.hint}
+                  {update.text}
                 </p>
               )}
               {position && (
@@ -326,19 +327,20 @@ export const WorkspaceCadPipeline: FC<IWorkspaceCadPipelineProps> = ({
           );
         })}
       </ol>
-      {stale.length > 0 && (
+      {sheet && staleHint && (
         <p
           role="status"
           data-testid="pipeline-stale"
+          title={sheetStaleTexts(sheet).join('; ')}
           className="m-0 text-xs text-muted [overflow-wrap:anywhere]"
         >
-          Устарел: {stale.join('; ')}
+          {staleHint}
         </p>
       )}
       <p className="text-xs text-muted">{HINT}</p>
       {(canOpen('style') || canOpen('jobs')) && (
         <details className="border-t border-border pt-[var(--s-3)] text-xs">
-          <summary className="min-h-8 cursor-pointer content-center font-medium text-muted">
+          <summary className="min-h-8 cursor-pointer max-lg:min-h-[44px] content-center font-medium text-muted">
             Инструменты документа
           </summary>
           <div className="flex flex-wrap gap-[var(--s-3)] pt-[var(--s-2)]">

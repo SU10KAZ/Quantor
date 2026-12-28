@@ -1,6 +1,6 @@
 import * as client from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { layer, polyline, product } from '@/lib/tender/fixtures';
@@ -102,10 +102,22 @@ const mount = () => {
   );
 };
 
+/** Панель «Конструкции» под моделью; расчёты приходят после неё. */
+const openLayers = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Конструкции' }));
+  await screen.findByRole('region', { name: 'Расчёты TENDER' });
+};
+
+const calcBoxes = () =>
+  within(screen.getByRole('region', { name: 'Расчёты TENDER' })).getAllByRole('checkbox');
+
+const calcBox = () =>
+  within(screen.getByRole('region', { name: 'Расчёты TENDER' })).getByRole('checkbox');
+
 /** Включить расчёт и дождаться его геометрии (по разделу «Потолок»). */
 const enable = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: /Расчёты/ }));
-  fireEvent.click(screen.getByRole('checkbox'));
+  await openLayers();
+  fireEvent.click(calcBox());
   await screen.findByRole('region', { name: 'Потолок' });
 };
 
@@ -146,8 +158,9 @@ afterEach(cleanup);
 describe('Просмотрщик объекта: изделия расчётов', () => {
   it('«Показать внутри» включён по умолчанию и переключает оболочки', async () => {
     mount();
-    const toggle = await screen.findByRole('button', { name: 'Показать внутри' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await openLayers();
+    const toggle = screen.getByRole('checkbox', { name: 'Показать внутри' });
+    expect(toggle).toBeChecked();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-shells', 'ghost');
     fireEvent.click(toggle);
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-shells', 'solid');
@@ -174,10 +187,10 @@ describe('Просмотрщик объекта: изделия расчётов
     mount();
     await enable();
     fireEvent.click(screen.getByRole('button', { name: 'щелчок по лотку' }));
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(calcBox());
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-picked', '');
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(calcBox());
     await screen.findByRole('region', { name: 'Потолок' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -221,16 +234,16 @@ describe('Просмотрщик объекта: изделия расчётов
       .mockResolvedValueOnce(ready as never)
       .mockReturnValueOnce(new Promise(() => undefined) as never);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: /Расчёты/ }));
-    for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
+    await openLayers();
+    for (const box of calcBoxes()) fireEvent.click(box);
     const ceiling = await screen.findByRole('region', { name: 'Потолок' });
     expect(ceiling).toHaveTextContent(/загружены не все/);
     expect(ceiling).not.toHaveTextContent(/Сети занимают/);
   });
 
-  it('перебор держателей - сообщение в панели «Расчёты»', async () => {
+  it('перебор держателей - сообщение над моделью', async () => {
     mount();
-    await screen.findByRole('button', { name: /Расчёты/ });
+    await screen.findByTestId('canvas');
     expect(screen.queryByText(/Держатели не показаны/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'перебор скоб' }));
     expect(screen.getByText(/Держатели не показаны: их больше 40 000/)).toBeInTheDocument();

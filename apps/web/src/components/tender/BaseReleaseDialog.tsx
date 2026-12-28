@@ -114,7 +114,7 @@ export const BaseReleaseDialog: FC<IDialogProps> = ({ projectId, open, onClose }
           )}
           {list.length === 0 ? (
             <p className="m-0 text-sm text-muted">
-              В здании проекта нет этажей для выпуска: сначала постройте план листов в CAD.
+              В здании проекта нет этажей для выпуска: сначала посчитайте листы с планами этажей.
             </p>
           ) : (
             <CandidateTree groups={groups} selected={selected} onToggle={toggle} />

@@ -4,6 +4,8 @@
  * Скрипт синхронный и в <head> намеренно: любая асинхронность здесь означает кадр
  * с неправильными цветами. `color-scheme` ставится вместе с темой, чтобы системные
  * элементы — полосы прокрутки и поля ввода — не остались светлыми на тёмном фоне.
+ *
+ * Здесь же ставится движение (`motion.ts`): иначе первые переходы шли бы не по выбору.
  */
 const THEME_SCRIPT = `
 (function () {
@@ -22,6 +24,19 @@ const THEME_SCRIPT = `
   } catch (error) {
     /* приватный режим — остаётся системная тема */
   }
+  var system = matchMedia('(prefers-reduced-motion: reduce)');
+  var setMotion = function () {
+    var choice = null;
+    try {
+      choice = localStorage.getItem('quantor-motion');
+    } catch (error) {
+      /* приватный режим — движение как в системе */
+    }
+    var reduce = choice === 'on' ? false : choice === 'off' ? true : system.matches;
+    document.documentElement.setAttribute('data-motion', reduce ? 'reduce' : 'full');
+  };
+  setMotion();
+  system.addEventListener('change', setMotion);
 })();
 `;
 

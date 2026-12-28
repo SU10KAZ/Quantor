@@ -88,7 +88,7 @@ describe('CadStylePanel', () => {
   it('режим образцов: пометка у классов без поля и отрицательный образец', () => {
     const onNegativeChange = vi.fn();
     render(<CadStylePanel {...props({ activeClass: 'insulation', onNegativeChange })} />);
-    expect(screen.getByText(/Утеплитель: движок пока не учитывает/)).toBeTruthy();
+    expect(screen.getByText(/Утеплитель: пока не учитывается/)).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: /Это НЕ утеплитель/ }));
     expect(onNegativeChange).toHaveBeenCalledWith(true);
   });

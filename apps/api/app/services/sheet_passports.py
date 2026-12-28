@@ -71,24 +71,32 @@ log = get_logger(__name__)
 
 CHUNK_SIZE: Final = 1024 * 1024
 MAX_REPORTED_ERRORS: Final = 50
+# Порог загрузки в задании автозапуска: разбираются только ревизии не старше него.
+CREATED_SINCE_KEY: Final = "created_since"
 _ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
 
 
 # --------------------------------------------------------------------------- постановка
 
 
-async def schedule_extract(session: AsyncSession, *, project: Project) -> Job:
+async def schedule_extract(
+    session: AsyncSession, *, project: Project, created_since: datetime | None = None
+) -> Job:
     """Ставит задание разбора проекта; уже есть активное - возвращает его.
 
     Строка проекта берётся под блокировкой: два нажатия подряд не ставят задание дважды.
+    `created_since` - разбор автозапуска: только ревизии, загруженные не раньше. Разбору всего
+    проекта такое активное задание не замена, он ставится отдельно.
     """
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    whole = [] if created_since is not None else [Job.payload[CREATED_SINCE_KEY].astext.is_(None)]
     active = await session.scalar(
         select(Job)
         .where(
             Job.job_type == JobType.SHEET_PASSPORT_EXTRACT,
             Job.project_id == project.id,
             Job.status.in_(_ACTIVE),
+            *whole,
         )
         .order_by(Job.created_at.desc())
         .limit(1)
@@ -100,8 +108,17 @@ async def schedule_extract(session: AsyncSession, *, project: Project) -> Job:
         job_type=JobType.SHEET_PASSPORT_EXTRACT,
         workspace_id=project.workspace_id,
         project_id=project.id,
-        payload={"project_id": str(project.id)},
+        payload={
+            "project_id": str(project.id),
+            **({CREATED_SINCE_KEY: created_since.isoformat()} if created_since is not None else {}),
+        },
     )
+
+
+def created_since_of(payload: dict[str, Any]) -> datetime | None:
+    """Порог разбора автозапуска; `None` - задание разбирает весь проект."""
+    raw = payload.get(CREATED_SINCE_KEY)
+    return datetime.fromisoformat(raw) if isinstance(raw, str) else None
 
 
 # --------------------------------------------------------------------------- исполнитель
@@ -357,6 +374,9 @@ async def execute_sheet_passport_extract(
 
     await jobs_service.start(session, job=job, stage="passport")
     revisions = await latest_pdf_revisions(session, project_id=project_id)
+    since = created_since_of(job.payload)
+    if since is not None:
+        revisions = [revision for revision in revisions if revision.created_at >= since]
     await session.commit()
 
     files = pages = created = updated = skipped = already = texts = 0
@@ -485,7 +505,7 @@ async def execute_sheet_passport_extract(
             "versions": dictionary_versions(),
         },
     )
-    # Автопайплайн пилотных проектов: ответы на вопросы и CAD листов-планов; сбой не рушит разбор.
+    # Автозапуск: расчёт листов-планов, у пилота ещё и ответы на вопросы; сбой не рушит разбор.
     from app.services import pipeline_auto  # разрыв цикла с doc_questions
 
     await pipeline_auto.after_passports(session, result, settings)

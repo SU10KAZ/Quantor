@@ -201,14 +201,14 @@ def _check_page_count(
     if len(existing) != len(pages):
         raise DomainError(
             ErrorCode.PDF_PAGE_COUNT_MISMATCH,
-            f"В PDF {len(pages)} страниц, а у ревизии {len(existing)} листов",
+            f"В PDF {len(pages)} страниц, а у этой версии файла {len(existing)} листов",
         )
 
     missing = sorted(set(existing) - {page.page_index for page in pages})
     if missing:
         raise DomainError(
             ErrorCode.PDF_PAGE_COUNT_MISMATCH,
-            f"Номера страниц не совпадают: у ревизии есть листы {missing}, в PDF их нет",
+            f"Номера страниц не совпадают: в портале есть листы {missing}, в PDF их нет",
         )
 
     declared = revision.source_metadata.get("page_count")

@@ -53,7 +53,7 @@ from app.services.ai_loop import STYLE_ROLE
 
 _ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 _TITLES = {
-    1: "Прогон чертежей",
+    1: "Расчёт чертежей",
     2: "Проверка Claude и перестроение",
     3: "Верификация",
     4: "Приёмка человеком",

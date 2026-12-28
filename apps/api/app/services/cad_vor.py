@@ -37,6 +37,8 @@ from app.contracts.cad_vor import (
     CadVorItemRead,
     CadVorKindHint,
     CadVorLinkRead,
+    CadVorLinksCarryRead,
+    CadVorLostLinkRead,
     CadVorSheetColumnsRead,
     CadVorSuggestionRead,
     CadVorSuggestReason,
@@ -329,10 +331,14 @@ async def project_item_ids(
 
 
 async def load_links(session: AsyncSession, *, project_id: uuid.UUID) -> list[CadVorLinkRead]:
+    """Связи действующего ВОР: у прежнего, который не удалось удалить, они остались свои."""
+    document = await current_document(session, project_id=project_id)
+    if document is None:
+        return []
     rows = await session.execute(
         select(CadVorLink, CadVorItem)
         .join(CadVorItem, CadVorLink.vor_item_id == CadVorItem.id)
-        .where(CadVorLink.project_id == project_id)
+        .where(CadVorLink.project_id == project_id, CadVorItem.document_id == document.id)
         .order_by(CadVorLink.group_key, CadVorItem.sheet, CadVorItem.row_no)
     )
     return [
@@ -382,6 +388,103 @@ async def replace_links(
         await session.execute(
             statement.on_conflict_do_nothing(constraint="uq_cad_vor_links_project_group_item")
         )
+
+
+def _match(
+    item: CadVorItem, old: Sequence[CadVorItem], new: Sequence[CadVorItem]
+) -> CadVorItem | None:
+    """Та же позиция нового ВОР; `old` и `new` - позиции с её номером, наименованием и единицей.
+
+    Одинаковых позиций бывает несколько (повтор работы в разделах): тогда они различаются листом и
+    разделом, а внутри раздела - строкой, если строки не сдвинулись. Не различаются - `None`:
+    выбирать наугад нельзя.
+    """
+    if len(old) == len(new) == 1:
+        return new[0]
+
+    def place(row: CadVorItem) -> tuple[str, str | None]:
+        return row.sheet, row.section
+
+    before = [row for row in old if place(row) == place(item)]
+    after = [row for row in new if place(row) == place(item)]
+    if len(before) == len(after) == 1:
+        return after[0]
+    if {row.row_no for row in before} != {row.row_no for row in after}:
+        return None
+    return next((row for row in after if row.row_no == item.row_no), None)
+
+
+async def carry_links(
+    session: AsyncSession, *, previous: CadVorDocument, document: CadVorDocument
+) -> CadVorLinksCarryRead:
+    """Повторяет связи прежнего ВОР на совпавших позициях нового; прежние связи не меняются.
+
+    Совпадение точное: номер, наименование и единица. Количество могло измениться - на связь не
+    влияет.
+    """
+    links = (
+        (
+            await session.execute(
+                select(CadVorLink, CadVorItem)
+                .join(CadVorItem, CadVorLink.vor_item_id == CadVorItem.id)
+                .where(CadVorItem.document_id == previous.id)
+                .order_by(CadVorItem.sheet, CadVorItem.row_no, CadVorLink.group_key)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    result = CadVorLinksCarryRead(from_document_id=previous.id, carried=0, lost=[])
+    if not links:
+        return result
+
+    def key(item: CadVorItem) -> tuple[str | None, str, str | None]:
+        return item.code, item.name, item.unit
+
+    # Наименования выбираются подзапросом: связанных строк могут быть тысячи.
+    names = (
+        select(CadVorItem.name)
+        .join(CadVorLink, CadVorLink.vor_item_id == CadVorItem.id)
+        .where(CadVorItem.document_id == previous.id)
+    )
+    alike: dict[uuid.UUID, dict[tuple[str | None, str, str | None], list[CadVorItem]]] = {
+        previous.id: defaultdict(list),
+        document.id: defaultdict(list),
+    }
+    for row in await session.scalars(
+        select(CadVorItem).where(
+            CadVorItem.document_id.in_([previous.id, document.id]), CadVorItem.name.in_(names)
+        )
+    ):
+        alike[row.document_id][key(row)].append(row)
+    rows: list[dict[str, object]] = []
+    for link, item in links:
+        candidates = alike[document.id][key(item)]
+        found = _match(item, alike[previous.id][key(item)], candidates)
+        if found is None:
+            result.lost.append(
+                CadVorLostLinkRead(
+                    group_key=link.group_key,
+                    item=item_read(item),
+                    reason="ambiguous" if candidates else "not_found",
+                )
+            )
+            continue
+        rows.append(
+            {
+                "id": uuid.uuid4(),
+                "workspace_id": link.workspace_id,
+                "project_id": link.project_id,
+                "group_key": link.group_key,
+                "vor_item_id": found.id,
+                # Связь поставил человек, который её выбрал, а не тот, кто загрузил новый файл.
+                "created_by": link.created_by,
+            }
+        )
+    for start in range(0, len(rows), _INSERT_CHUNK):
+        await session.execute(pg_insert(CadVorLink), rows[start : start + _INSERT_CHUNK])
+    result.carried = len(rows)
+    return result
 
 
 # --------------------------------------------------------------------------- подсказки

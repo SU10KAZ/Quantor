@@ -185,8 +185,8 @@ describe('источник высоты у задания трасс', () => {
     expect(routeLevelsText({ levels_source: 'project_slab', slab_thickness_mm: 250 })).toBe(
       'Плита 250 мм — из уровней проекта',
     );
-    expect(routeLevelsText({ levels_source: 'none' })).toBe('Высота: допущение движка');
-    expect(routeLevelsText({})).toBe('Высота: допущение движка');
+    expect(routeLevelsText({ levels_source: 'none' })).toBe('Высота: допущение расчёта');
+    expect(routeLevelsText({})).toBe('Высота: допущение расчёта');
   });
 
   it('ответ к документации: файл и страница, для ручного - «введено вручную»', () => {
@@ -209,7 +209,7 @@ describe('источник высоты у задания трасс', () => {
     expect(routeLevelsText({ levels_source: 'doc_answer', clear_height_mm: 2900 })).toBe(
       'Высота в свету: 2900 мм — по ответу к документации',
     );
-    expect(routeLevelsText({ levels_source: 'doc_answer' })).toBe('Высота: допущение движка');
+    expect(routeLevelsText({ levels_source: 'doc_answer' })).toBe('Высота: допущение расчёта');
   });
 });
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker import HANDLERS
 from app.core.config import Settings
-from app.domain import JobStatus, JobType
+from app.domain import AUTO_START_KEY, JobStatus, JobType
 from app.models import Job, Project, Workspace
 from app.services.cad_queue import QUEUE_JOB_TYPES, pages_of
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
@@ -223,6 +223,14 @@ async def test_queued_order_and_ahead_follow_the_claim_rank(
     async with build_api(make_context(), settings=queue_settings()) as api:
         project_id = await make_project(api)
         pid = uuid.UUID(project_id)
+        auto = add_job(
+            db_session,
+            workspace_id=workspace_id,
+            project_id=pid,
+            status=JobStatus.QUEUED,
+            minutes=-10,
+            payload={AUTO_START_KEY: True},
+        )
         heavy = add_job(
             db_session,
             workspace_id=workspace_id,
@@ -253,8 +261,9 @@ async def test_queued_order_and_ahead_follow_the_claim_rank(
             str(urgent_early.id),
             str(urgent_late.id),
             str(heavy.id),
+            str(auto.id),
         ]
-        assert [item["ahead"] for item in items] == [0, 1, 2]
+        assert [item["ahead"] for item in items] == [0, 1, 2, 3]
 
 
 async def test_finished_window_and_limit(

@@ -56,6 +56,7 @@ from app.services import (
     cad_progress,
     cad_remark_list,
     cad_remarks,
+    cad_style_profiles,
     cad_views,
 )
 from app.services import cad_mep as cad_mep_service
@@ -83,7 +84,7 @@ async def _scope(
         session, project=project, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
     return project, revision
 
 
@@ -333,6 +334,10 @@ async def retry_cad_job(
     if not retryable:
         raise DomainError(ErrorCode.JOB_NOT_RETRYABLE, reason or "Повтор недоступен")
     if job.job_type is JobType.CAD_PDF_CONVERT:
+        # Профиль задания мог быть снят под другую версию движка.
+        params = job.payload.get("params")
+        if isinstance(params, dict):
+            cad_style_profiles.ensure_style_supported(params.get("style_profile"), settings)
         cad_service.refresh_limits(job, settings)
     await jobs_service.retry(session, job=job)
     await session.commit()
@@ -434,7 +439,7 @@ async def _read_artifact_json(
         if skip_oversized and isinstance(error, cad_views.ArtifactTooLargeError):
             get_logger(__name__).warning("cad.artifact_too_large", job_id=str(job.id), name=name)
             return None
-        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "файл диагностики не читается") from error
+        raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "файл проверок листа не читается") from error
 
 
 @router.get(

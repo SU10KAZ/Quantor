@@ -78,7 +78,7 @@ describe('Узлы листа', () => {
     const groups = maskReviewGroups(multi);
     expect(groups[0]?.sample.item.place).toBe('Оси через контур: А, 1/1 (одна марка)');
     expect(groups[0]?.sample.item.el).toBe(vertical);
-    expect(groups[0]?.sample.cause).toBe('Возможная вертикаль за сеткой осей');
+    expect(groups[0]?.sample.cause).toBe('Возможная стена или колонна за сеткой осей');
     expect(maskReviewGroups({ ...multi, axis_spans: [] })[0]?.sample.item.place).toBeUndefined();
     for (const view of ['2.1', '1.2', '1.x']) {
       const el = { ...vertical, details: { ...vertical.details, view } };
@@ -272,7 +272,7 @@ describe('Узлы листа', () => {
     });
     expect(causes).toEqual([
       'Вид не построен · причина в замечаниях листа',
-      'Закраска без марки вертикали · стена или парапет',
+      'Закраска без марки · стена или парапет',
       'Участок другой толщины без границы',
       'Балка: высота не прочитана',
     ]);

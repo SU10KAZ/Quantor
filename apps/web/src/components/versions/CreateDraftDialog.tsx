@@ -49,7 +49,7 @@ export const CreateDraftDialog = ({
       onClose={onClose}
       busy={create.isPending}
       title="Новый черновик версии"
-      description="В состав попадут последние ревизии всех документов проекта. Состав можно поправить до заморозки."
+      description="В состав попадут последние файлы всех документов проекта. Состав можно поправить до заморозки."
       onExited={() => {
         setLabel('');
         create.reset();

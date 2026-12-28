@@ -411,7 +411,7 @@ async def test_scheduling_is_idempotent_and_pages_reach_the_generator(
         ("bad_v4", "CAD_ENGINE_FAILED", "вне контракта"),
         ("bad_sha", "CAD_ENGINE_FAILED", "другому PDF"),
         ("bad_page", "CAD_ENGINE_FAILED", "вне задания"),
-        ("extra_file", "CAD_ENGINE_FAILED", "состав out/"),
+        ("extra_file", "CAD_ENGINE_FAILED", "не тот набор файлов"),
     ],
 )
 async def test_generator_failure_fails_the_job_and_publishes_nothing(

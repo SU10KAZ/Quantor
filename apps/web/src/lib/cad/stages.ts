@@ -44,13 +44,13 @@ export const stateTone = (status: string): CadBadgeTone => STATE_TONES[status] ?
 /** Фазы попытки (runner и исполнитель Quantor), `CadEventRead.phase`. */
 const PHASE_LABELS: Readonly<Record<string, string>> = {
   claimed: 'Задание захвачено исполнителем',
-  download: 'Загрузка исходного PDF ревизии',
-  starting: 'Запуск движка',
-  verify: 'Проверка пакета движка',
+  download: 'Загрузка исходного PDF',
+  starting: 'Запуск расчёта',
+  verify: 'Проверка готовности к расчёту',
   intake: 'Входной контроль PDF',
   worker: 'Обработка листов',
   collect: 'Сбор результатов',
-  finished: 'Движок завершил работу',
+  finished: 'Расчёт завершён',
   failed: 'Отказ',
   publish: 'Публикация файлов',
   published: 'Файлы опубликованы',
@@ -98,7 +98,7 @@ const RESULT_LABELS: Readonly<Record<string, { label: string; tone: CadBadgeTone
     completed_requires_review: {
       label: 'DXF выпущен · нужна проверка инженером',
       tone: 'warning',
-      hint: 'Кандидат движка. Масштаб подтверждён размерными цепочками; до приёмки инженером в работу не идёт.',
+      hint: 'Автоматический расчёт. Масштаб подтверждён размерными цепочками; до приёмки инженером в работу не идёт.',
     },
     no_cad_review_required: {
       label: 'Только диагностика · DXF не создан',

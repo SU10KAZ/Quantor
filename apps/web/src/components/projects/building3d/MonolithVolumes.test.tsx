@@ -135,7 +135,7 @@ it('показывает объём до вычета отдельно и отк
       <MonolithVolumes projectId="p" onOpen={onOpen} />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/Вертикали до вычета капителей: 4,50/)).toBeInTheDocument();
+  expect(await screen.findByText(/Стены и колонны до вычета капителей: 4,50/)).toBeInTheDocument();
   expect(screen.queryByText(/Вычтены пересечения/)).toBeNull();
   await user.click(screen.getByText(/По нижнему сечению · интервалов: 1/));
   await user.click(screen.getAllByText('7.1')[0]!);

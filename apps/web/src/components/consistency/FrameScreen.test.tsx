@@ -327,7 +327,7 @@ describe('экран «Каркас здания»', () => {
     expect(within(item).getByText('стр. 1–2 · строк: 2')).toBeInTheDocument();
     expect(within(item).getByText('План 1 этажа')).toBeInTheDocument();
     expect(screen.getByTestId('register-summary')).toHaveTextContent(
-      'Найдено ведомостей: 1 · просмотрено ревизий: 2 из 3 · без текста страниц: 1',
+      'Найдено ведомостей: 1 · просмотрено версий файлов: 2 из 3 · без текста страниц: 1',
     );
     await userEvent.click(within(item).getByRole('button', { name: 'Подтвердить' }));
     await waitFor(() => expect(client.bulkSheetRegisterStatus).toHaveBeenCalled());
@@ -357,7 +357,7 @@ describe('экран «Каркас здания»', () => {
       within(rows[2]!).getByText('план повёрнут относительно эталона на 90°'),
     ).toBeInTheDocument();
     expect(within(rows[3]!).getByText('Не совмещался')).toBeInTheDocument();
-    expect(screen.getByTestId('align-summary')).toHaveTextContent('без CAD: 1');
+    expect(screen.getByTestId('align-summary')).toHaveTextContent('без контуров: 1');
 
     await userEvent.click(
       screen.getByRole('button', { name: 'Принять совмещённые без замечаний (2)' }),

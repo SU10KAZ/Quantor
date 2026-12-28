@@ -126,17 +126,19 @@ describe('панель обработки документа', () => {
     renderPanel(panel({ cadEnabled: false }));
 
     expect(screen.getByRole('heading', { name: 'План 3 этажа.pdf' })).toBeInTheDocument();
-    expect(
-      screen.getByRole('link', { name: 'Открыть План 3 этажа.pdf в рабочей области' }),
-    ).toHaveAttribute('href', '/projects/p-1/workspace?revision=rev-1');
-    expect(screen.getByText('Листы готовы')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Открыть листы: План 3 этажа.pdf' })).toHaveAttribute(
+      'href',
+      '/projects/p-1/workspace?revision=rev-1',
+    );
+    expect(screen.queryByText('Листы готовы')).toBeNull();
+    expect(screen.getByText('Листы можно открыть.')).toBeInTheDocument();
     expect(screen.queryByText('Не распознан')).not.toBeInTheDocument();
   });
 
   it('флаг CAD выключен: блока CAD нет и конвейер не запрашивается', () => {
     renderPanel(panel({ cadEnabled: false }));
 
-    expect(screen.queryByRole('heading', { name: 'CAD' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Расчёт листов' })).not.toBeInTheDocument();
     expect(mocks.pipeline).not.toHaveBeenCalled();
   });
 
@@ -147,7 +149,7 @@ describe('панель обработки документа', () => {
       }),
     );
 
-    expect(screen.queryByRole('heading', { name: 'CAD' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Расчёт листов' })).not.toBeInTheDocument();
     expect(mocks.pipeline).not.toHaveBeenCalled();
   });
 
@@ -168,9 +170,10 @@ describe('панель обработки документа', () => {
     renderPanel(panel());
 
     const sheet = (await screen.findByText('Лист 3')).closest('li') as HTMLElement;
-    expect(within(sheet).getByText('Идёт: Вектор CAD · 40 %')).toBeInTheDocument();
+    expect(within(sheet).getByText('Считается')).toBeInTheDocument();
+    expect(within(sheet).getByText('Идёт: контуры чертежа · 40 %')).toBeInTheDocument();
     expect(within(sheet).getByText('1 из 6')).toBeInTheDocument();
-    const steps = within(sheet).getByRole('list', { name: 'Шаги конвейера' });
+    const steps = within(sheet).getByRole('list', { name: 'Шаги расчёта' });
     expect(within(steps).getAllByRole('listitem')).toHaveLength(6);
     expect(within(steps).getByText('Масштаб / Оси')).toBeInTheDocument();
     // Не только цветом: слово состояния для чтения с экрана.
@@ -178,17 +181,17 @@ describe('панель обработки документа', () => {
 
     // Страница 2 - вторая в списке листов ревизии, позиция 2.
     await screen.findByText('Лист 6');
-    expect(screen.getByRole('link', { name: 'Открыть Лист 3 в CAD' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Открыть Лист 3' })).toHaveAttribute(
       'href',
       '/projects/p-1/workspace?revision=rev-1&page=2&tab=cad&job=job-9',
     );
     // Нет листа в списке ревизии: позиция = индекс + 1, задания нет.
-    expect(screen.getByRole('link', { name: 'Открыть Лист 6 в CAD' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Открыть Лист 6' })).toHaveAttribute(
       'href',
       '/projects/p-1/workspace?revision=rev-1&page=6&tab=cad',
     );
-    // Нетронутый лист: не «нужно человеку», а «не запущено».
-    expect(screen.getByText('Не запущено')).toBeInTheDocument();
+    // Нетронутый лист: не «нужно человеку», а «не посчитан».
+    expect(screen.getByText('Не посчитан')).toBeInTheDocument();
     expect(screen.queryByText(/откалибровать лист/)).not.toBeInTheDocument();
   });
 
@@ -198,7 +201,7 @@ describe('панель обработки документа', () => {
 
     expect(
       await screen.findByText(
-        'В документе не найдено листов со словом „План“ в названии и листов с работой CAD',
+        'В документе не найдено листов со словом „План“ в названии и уже посчитанных листов',
       ),
     ).toBeInTheDocument();
   });
@@ -207,7 +210,7 @@ describe('панель обработки документа', () => {
     mocks.pipeline.mockRejectedValue(new Error('сеть'));
     renderPanel(panel());
 
-    expect(await screen.findByText('Не удалось получить состояние CAD')).toBeInTheDocument();
+    expect(await screen.findByText('Не удалось получить состояние листов')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Повторить/ })).toBeInTheDocument();
   });
 
@@ -261,9 +264,7 @@ describe('панель обработки документа', () => {
     const name = await screen.findByText('К9 · С3 · 14 эт.');
     expect(name).toHaveAttribute('title', 'Корпус 9, секция 3, 14 этаж');
     expect(screen.getByText('Лист 82')).toBeInTheDocument();
-    expect(
-      screen.getByRole('link', { name: 'Открыть К9 · С3 · 14 эт. в CAD' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Открыть К9 · С3 · 14 эт.' })).toBeInTheDocument();
   });
 
   it('лист: метка 3D DXF и ошибка шага показаны отдельно от дорожки', async () => {
@@ -309,14 +310,16 @@ describe('панель обработки документа', () => {
     renderPanel(panel());
 
     const ready = (await screen.findByText('Лист 1')).closest('li') as HTMLElement;
-    expect(within(ready).getByText('Готово')).toBeInTheDocument();
+    expect(within(ready).getByText('Принят')).toBeInTheDocument();
     expect(within(ready).getByText('6 из 6')).toBeInTheDocument();
     expect(within(ready).getByText('3D DXF готов')).toBeInTheDocument();
 
     const failed = (await screen.findByText('Лист 2')).closest('li') as HTMLElement;
-    expect(within(failed).getByText('Ошибка: Вектор CAD')).toBeInTheDocument();
+    // Состояние - одним словом, что упало и почему - строками ниже.
+    expect(within(failed).getByText('Ошибка')).toBeInTheDocument();
+    expect(within(failed).getByText('Ошибка: контуры чертежа')).toBeInTheDocument();
     expect(
-      within(failed).getByText('Движок CAD не выдал проверенный результат.'),
+      within(failed).getByText('Расчёт листа не дал проверенного результата.'),
     ).toBeInTheDocument();
     expect(within(failed).queryByText(/3D DXF/)).not.toBeInTheDocument();
   });
@@ -351,15 +354,13 @@ describe('панель обработки документа', () => {
       await user.click(toggle);
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(within(sheet).getByRole('list', { name: 'Шаги листа' })).toBeInTheDocument();
-      // Не начатое преобразование: главная кнопка следующего шага и «Преобразовать в CAD» у шага.
+      // Не начатое преобразование: главная кнопка следующего шага и «Посчитать лист» у шага.
       expect(
-        within(sheet).getByRole('button', { name: 'Следующий шаг: Вектор CAD' }),
+        within(sheet).getByRole('button', { name: 'Следующий шаг: Контуры чертежа' }),
       ).toBeInTheDocument();
-      expect(
-        within(sheet).getByRole('button', { name: 'Преобразовать в CAD' }),
-      ).toBeInTheDocument();
+      expect(within(sheet).getByRole('button', { name: 'Посчитать лист' })).toBeInTheDocument();
       // «Открыть» не переключает раскрытие.
-      await user.click(within(sheet).getByRole('link', { name: 'Открыть Лист 1 в CAD' }));
+      await user.click(within(sheet).getByRole('link', { name: 'Открыть Лист 1' }));
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
       await user.click(toggle);
@@ -378,7 +379,7 @@ describe('панель обработки документа', () => {
       const sheet = (await screen.findByText('Лист 1')).closest('li') as HTMLElement;
       await user.click(within(sheet).getByRole('button', { expanded: false }));
       expect(
-        within(sheet).getByRole('button', { name: 'Следующий шаг: Вектор CAD' }),
+        within(sheet).getByRole('button', { name: 'Следующий шаг: Контуры чертежа' }),
       ).toBeInTheDocument();
       expect(within(sheet).queryByRole('link', { name: 'Перейти: Масштаб / Оси' })).toBeNull();
       expect(within(sheet).getByRole('link', { name: 'Откалибровать вручную' })).toHaveAttribute(
@@ -387,7 +388,7 @@ describe('панель обработки документа', () => {
       );
     });
 
-    it('«Преобразовать в CAD» ставит задание с auto_scale', async () => {
+    it('«Посчитать лист» ставит задание с auto_scale', async () => {
       const user = userEvent.setup();
       mocks.pipeline.mockResolvedValue({
         data: pipelineWith([
@@ -399,7 +400,7 @@ describe('панель обработки документа', () => {
 
       const sheet = (await screen.findByText('Лист 1')).closest('li') as HTMLElement;
       await user.click(within(sheet).getByRole('button', { expanded: false }));
-      await user.click(within(sheet).getByRole('button', { name: 'Преобразовать в CAD' }));
+      await user.click(within(sheet).getByRole('button', { name: 'Посчитать лист' }));
 
       await waitFor(() => expect(mocks.createJob).toHaveBeenCalledTimes(1));
       expect(mocks.createJob.mock.calls[0]?.[0]).toMatchObject({
@@ -523,7 +524,7 @@ describe('панель обработки документа', () => {
       expect(within(sheet).getByRole('button', { name: 'Копировать' })).toBeInTheDocument();
     });
 
-    it('«Преобразовать заново» у готового CAD - только после подтверждения', async () => {
+    it('«Посчитать заново» у готового CAD - только после подтверждения', async () => {
       const user = userEvent.setup();
       mocks.pipeline.mockResolvedValue({
         data: pipelineWith([
@@ -537,11 +538,11 @@ describe('панель обработки документа', () => {
 
       const sheet = (await screen.findByText('Лист 1')).closest('li') as HTMLElement;
       await user.click(within(sheet).getByRole('button', { expanded: false }));
-      await user.click(within(sheet).getByRole('button', { name: 'Преобразовать заново' }));
+      await user.click(within(sheet).getByRole('button', { name: 'Посчитать заново' }));
       expect(mocks.createJob).not.toHaveBeenCalled();
 
       const dialog = await screen.findByRole('dialog');
-      await user.click(within(dialog).getByRole('button', { name: 'Преобразовать заново' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Посчитать заново' }));
       await waitFor(() => expect(mocks.createJob).toHaveBeenCalledTimes(1));
       expect(mocks.createJob.mock.calls[0]?.[0]).toMatchObject({
         path: { project_id: 'p-1', revision_id: 'rev-1' },

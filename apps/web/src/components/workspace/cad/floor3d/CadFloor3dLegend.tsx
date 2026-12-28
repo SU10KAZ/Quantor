@@ -1,47 +1,62 @@
 'use client';
 
-import { cx } from '@quantor/ui';
 import type { FC } from 'react';
 
-const WINDOW_LEGEND: readonly { readonly label: string; readonly className: string }[] = [
-  // Как в сцене: кладка, осветлённая на 40% к белому; стекло - токен слоя 9 с прозрачностью 0.5 / 0.22.
-  {
-    label: 'Подоконная часть',
-    className: 'bg-[color-mix(in_srgb,var(--cad-construction-masonry)_60%,white)]',
-  },
-  { label: 'Окно по фасаду', className: 'bg-[var(--cad-layer-9)]/50' },
+import { cx } from '@/components/ui';
+import type { SlabTone } from '@/lib/cad/building-viewer-colors';
+import { floor3dTokens, type IFloor3dColors } from '@/lib/cad/floor3d-scene';
+
+interface ILegendItem {
+  readonly label: string;
+  /** Цвет категории в сцене. */
+  readonly color: keyof IFloor3dColors;
+  /** Осветлена к белому, как подоконная часть, или прозрачна, как стекло: доля цвета, %. */
+  readonly mix?: { readonly share: number; readonly to: 'white' | 'transparent' };
+}
+
+const WINDOW_LEGEND: readonly ILegendItem[] = [
+  { label: 'Подоконная часть', color: 'sill', mix: { share: 60, to: 'white' } },
+  { label: 'Окно по фасаду', color: 'glass', mix: { share: 50, to: 'transparent' } },
 ];
 
-const CANDIDATE_WINDOW_LEGEND = {
+const CANDIDATE_WINDOW_LEGEND: ILegendItem = {
   label: 'Окно — кандидат (вид фасада не принят)',
-  className: 'bg-[var(--cad-layer-9)]/20',
-} as const;
+  color: 'glass',
+  mix: { share: 20, to: 'transparent' },
+};
 
-const LEGEND: readonly { readonly label: string; readonly className: string }[] = [
-  { label: 'Плита', className: 'bg-border-strong' },
-  { label: 'Кладка', className: 'bg-[var(--cad-construction-masonry)]' },
-  { label: 'Монолит', className: 'bg-[var(--cad-construction-monolith)]' },
+const LEGEND: readonly ILegendItem[] = [
+  { label: 'Плита', color: 'slab' },
+  { label: 'Кладка', color: 'masonry' },
+  { label: 'Монолит', color: 'monolith' },
   // Цвет как у кладки (так же в 2D): перегородка отличается штрихом, отдельного токена нет.
-  { label: 'Перегородки ГКЛ', className: 'bg-[var(--cad-construction-masonry)]' },
-  { label: 'Перемычки', className: 'bg-[var(--cad-construction-check)]' },
-  { label: 'Двери', className: 'bg-[var(--cad-layer-6)]' },
-  { label: 'Отверстие (кандидат)', className: 'bg-danger' },
-  { label: 'Отверстие (включено)', className: 'bg-success' },
-  { label: 'Не отверстие', className: 'bg-[var(--muted)]' },
+  { label: 'Перегородки ГКЛ', color: 'framePartition' },
+  { label: 'Перемычки', color: 'lintel' },
+  { label: 'Двери', color: 'door' },
+  { label: 'Отверстие (кандидат)', color: 'candidate' },
+  { label: 'Отверстие (включено)', color: 'enabled' },
+  { label: 'Не отверстие', color: 'muted' },
 ];
 
 interface ICadFloor3dLegendProps {
+  /** Тон плиты этажа - тот же, что у сцены. */
+  readonly slabTone?: SlabTone;
   /** В модели есть окна по фасаду. */
   readonly hasWindows?: boolean;
   /** Среди окон есть кандидаты (вид фасада не принят). */
   readonly hasCandidateWindows?: boolean;
+  /** Стоит в панели узкого экрана, а не поверх сцены. */
+  readonly inline?: boolean;
 }
 
 /** Условные обозначения 3D-вида этажа: цвета категорий конструкций и отверстий плиты. */
 export const CadFloor3dLegend: FC<ICadFloor3dLegendProps> = ({
+  slabTone,
   hasWindows = false,
   hasCandidateWindows = false,
+  inline = false,
 }) => {
+  const tokens = floor3dTokens(slabTone);
   const items = [
     ...LEGEND,
     ...(hasWindows ? WINDOW_LEGEND : []),
@@ -50,13 +65,22 @@ export const CadFloor3dLegend: FC<ICadFloor3dLegendProps> = ({
   return (
     <ul
       aria-label="Условные обозначения"
-      className="pointer-events-none absolute bottom-[var(--s-4)] left-[var(--s-4)] flex max-w-[calc(100%-16px)] flex-wrap gap-x-[var(--s-4)] gap-y-[var(--s-2)] rounded-[var(--radius-sm)] bg-surface/80 px-[var(--s-3)] py-[var(--s-2)] text-xs"
+      className={cx(
+        'flex flex-wrap gap-x-[var(--s-4)] gap-y-[var(--s-2)] text-xs',
+        !inline &&
+          'pointer-events-none absolute bottom-[var(--s-4)] left-[var(--s-4)] max-w-[calc(100%-16px)] rounded-[var(--radius-sm)] bg-surface/80 px-[var(--s-3)] py-[var(--s-2)]',
+      )}
     >
       {items.map((item) => (
         <li key={item.label} className="flex items-center gap-[var(--s-2)]">
           <span
             aria-hidden="true"
-            className={cx('h-[10px] w-[10px] rounded-[2px]', item.className)}
+            className="h-[10px] w-[10px] rounded-[2px]"
+            style={{
+              backgroundColor: item.mix
+                ? `color-mix(in srgb, var(${tokens[item.color]}) ${item.mix.share}%, ${item.mix.to})`
+                : `var(${tokens[item.color]})`,
+            }}
           />
           {item.label}
         </li>

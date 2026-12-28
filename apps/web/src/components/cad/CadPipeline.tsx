@@ -57,7 +57,7 @@ export const CadPipeline: FC<ICadPipelineProps> = ({
   return (
     <section className="flex flex-col gap-[var(--s-5)] rounded-[var(--radius-md)] border border-border-strong bg-surface p-[var(--s-6)]">
       <header className="flex flex-wrap items-center gap-[var(--s-4)]">
-        <h2 className="text-sm font-medium">Ход преобразования</h2>
+        <h2 className="text-sm font-medium">Ход расчёта</h2>
         {isLatest && <StatusBadge tone={jobTone(job.status)}>{jobLabel(job.status)}</StatusBadge>}
         <span className="mono text-xs text-muted">попытка {attempt.attempt}</span>
         <StatusBadge
@@ -86,13 +86,13 @@ export const CadPipeline: FC<ICadPipelineProps> = ({
               {pagesText(plan.requested)}
             </>
           ) : (
-            <span className="text-muted">План страниц ещё не сообщён движком</span>
+            <span className="text-muted">Список страниц ещё не известен</span>
           )}
         </dd>
 
         {attempt.engine && (
           <>
-            <dt className="text-muted">Движок</dt>
+            <dt className="text-muted">Этап</dt>
             <dd className="m-0 [overflow-wrap:anywhere]">
               <span className="mono">
                 {attempt.engine.stage} · {attempt.engine.status}

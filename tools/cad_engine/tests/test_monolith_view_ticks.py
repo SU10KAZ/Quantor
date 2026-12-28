@@ -69,7 +69,7 @@ def test_view_passes_bold_ticks_and_loose_marks_to_the_scale(
             masks.process(
                 pdf, page, load_params(None), [view], [], "vertical", empty_sheet=False
             )
-    assert seen == {"check_only": True, "loose": loose}
+    assert seen == {"check_only": True, "loose": loose, "plan": None}
 
 
 def test_review_contours_alone_do_not_make_a_sheet() -> None:

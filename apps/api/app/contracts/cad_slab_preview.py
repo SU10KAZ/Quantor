@@ -261,3 +261,138 @@ class CadSlabExportRequest(BaseModel):
     """Ревизия → опубликованное задание. Количества клиент не передаёт."""
 
     publications: dict[UUID, UUID] = Field(min_length=1, max_length=32)
+
+
+# `building` — мм сетки здания из выпуска базы, общие для всех томов; `volume` — свои у тома.
+SheetFrame = Literal["building", "volume"]
+
+
+class CadSheetVerticalRead(CadMaskVerticalRead):
+    height_mm: int
+    counted_share: float | None = Field(
+        default=None,
+        description="Доля сечения, вошедшая в объём: остальное на другом листе или без высоты, "
+        "контур целый. null — сечение посчитано целиком",
+    )
+    height_note: str | None = Field(
+        default=None, description="Почему высота на этом этаже может быть меньше, чем на чертеже"
+    )
+
+
+class CadSheetViewRead(BaseModel):
+    """Вид, посаженный на общие оси."""
+
+    view: str
+    title: str | None
+    common_axes: tuple[int, int] = Field(description="Согласные марки осей по X и по Y")
+    residual_mm: float
+    frame: SheetFrame = Field(
+        description="`building` — на сетке здания, `volume` — на опорном виде тома: "
+        "координаты разных систем, вместе не показывать"
+    )
+    frame_note: str | None = Field(
+        description="Почему вид не на сетке здания, через какие виды посажен, какие марки спорят"
+    )
+    sheet_accepted: bool = Field(
+        default=False, description="Маски листа приняты человеком: вид входит в принятую часть"
+    )
+
+
+class CadSheetSlabRead(BaseModel):
+    shape: str = Field(description="Ключ `shapes_m`")
+    kind: Literal["slab", "foundation"]
+    top_mm: int
+    thickness_mm: int
+    area_m2: float
+    volume_m3: float
+    holes: int
+    repeated_m2: float | None = Field(
+        default=None,
+        description="Посчитано на более раннем листе: в `volume_m3` не входит, контур целый",
+    )
+
+
+class CadSheetVerticalGapRead(BaseModel):
+    """Вертикали этажа, поставленные ниже, чем на чертеже."""
+
+    reason: str
+    count: int
+    volume_gap_m3: float | None = Field(
+        description="Подтверждённый, но не поставленный объём; null — высоты нет, объём неизвестен"
+    )
+
+
+class CadSheetFloorRead(BaseModel):
+    """Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх."""
+
+    view: str
+    frame: SheetFrame = Field(description="Система координат тел этажа, как у его вида")
+    floor: int | None = Field(description="Номер из заголовка; нет однозначного — null")
+    top_mm: int
+    slabs: list[CadSheetSlabRead]
+    verticals: str | None = Field(description="Ключ `verticals_m`")
+    vertical_gaps: list[CadSheetVerticalGapRead]
+
+
+class CadSheetOmittedRead(BaseModel):
+    """Что есть на листах, а телами не нарисовано."""
+
+    count: int
+    volume_m3: float = Field(
+        description="Без повторов; у участка — разница с его плитой, бывает < 0"
+    )
+    without_volume: int = Field(
+        description="Сколько из `count` без объёма: движок его не определил"
+    )
+
+
+class CadSheetBuildingSplitRead(BaseModel):
+    """Объёмы модели по приёмке листов; null — тел этого вида в части нет."""
+
+    slabs_accepted_m3: float | None
+    slabs_review_m3: float | None
+    verticals_accepted_m3: float | None
+    verticals_review_m3: float | None
+
+
+class CadSheetBuildingRead(BaseModel):
+    """Черновая 3D-модель одного тома по маскам КР. Корпус не назначается."""
+
+    revision_id: UUID
+    job_id: UUID
+    document_id: UUID
+    filename: str
+    source_sha256: str
+    masks_sha256: str
+    generator_version: str
+    accepted: Literal[False] = False
+    note: str
+    grid_release_id: UUID | None = Field(
+        description="Выпуск базы, чья сетка — система `building`. Тома с разным выпуском вместе "
+        "не показывать; null — сетки нет, все виды `volume`"
+    )
+    views_total: int = Field(
+        description="Все схемы тома: посаженные, непосаженные и без масок. Схема без масок и "
+        "непостроенная рамка одного листа движком не связаны и могут считаться дважды"
+    )
+    views_seated: int
+    reference: str | None = Field(
+        description="Опорный вид системы `volume`; без отметки его нет в `views`. "
+        "null — все посаженные виды на сетке здания"
+    )
+    residual_mm: float | None = Field(description="Худшая невязка осей посаженных видов")
+    views: list[CadSheetViewRead]
+    floors: list[CadSheetFloorRead]
+    # Ключ → части → внешнее кольцо и отверстия → точки в метрах системы `frame` своего вида.
+    shapes_m: dict[str, list[list[list[tuple[float, float]]]]]
+    verticals_m: dict[str, list[CadSheetVerticalRead]]
+    excluded: dict[str, list[str]]
+    slabs_m3: float
+    verticals_m3: float
+    split: CadSheetBuildingSplitRead | None = Field(
+        default=None, description="`slabs_m3` и `verticals_m3`: принято и на проверке"
+    )
+    volume_gap_m3: float = Field(description="Сумма известных `vertical_gaps` этажей")
+    omitted_zones: CadSheetOmittedRead = Field(description="Участки плит другой толщины")
+    omitted_beams: CadSheetOmittedRead
+    omitted_capitals: CadSheetOmittedRead

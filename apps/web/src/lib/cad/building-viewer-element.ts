@@ -26,8 +26,8 @@ export const elementAtHits = (hits: readonly THREE.Intersection[]): string | nul
 };
 
 /**
- * Заливка и рёбра выбора поверх своих граней. Цвет выбора отличен от акцента: выбранный этаж
- * целиком красится акцентом.
+ * Заливка и рёбра выбора поверх своих граней. Цвет выбора отличен от акцента: акцентом оттеняется
+ * выбранный этаж.
  */
 export const createElementHighlight = () => {
   const marks: (THREE.Mesh | THREE.LineSegments)[] = [];

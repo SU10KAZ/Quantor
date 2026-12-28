@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain import HEAVY_JOB_TYPES, URGENT_JOB_TYPES, JobStatus, JobType
+from app.domain import AUTO_START_KEY, HEAVY_JOB_TYPES, URGENT_JOB_TYPES, JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import Job, Project
 
@@ -48,6 +48,8 @@ RETRYABLE_ERROR_CODES: frozenset[str] = frozenset(
         ErrorCode.TENDERHUB_RATE_LIMITED.value,
         ErrorCode.JOB_LEASE_LOST.value,
         ErrorCode.JOB_TIMEOUT.value,
+        # Пин движка CAD откатили после постановки: вернут пин - то же задание выполнимо.
+        ErrorCode.CAD_STYLE_PROFILE_UNSUPPORTED.value,
     }
 )
 
@@ -328,7 +330,8 @@ CLAIM_SQL = text(
                            and source.payload->>'role' = 'coordination'))
            ))
          order by case when job_type = any(:urgent_types) then 0
-                       when job_type = any(:heavy_types) then 2
+                       when job_type = any(:heavy_types)
+                       then case when payload->>'auto_start' = 'true' then 3 else 2 end
                        else 1 end,
                   available_at, created_at
          limit 1
@@ -337,6 +340,17 @@ CLAIM_SQL = text(
     returning id
     """
 )
+
+
+def is_auto_start(job: Job) -> bool:
+    """Задание поставил автозапуск, и человек его ещё не просил."""
+    return job.payload.get(AUTO_START_KEY) is True
+
+
+def take_over(job: Job) -> None:
+    """Человек сам попросил это задание: дальше оно ждёт наравне с ручными."""
+    if is_auto_start(job):
+        job.payload = {key: value for key, value in job.payload.items() if key != AUTO_START_KEY}
 
 
 async def claim(
@@ -354,7 +368,8 @@ async def claim(
 
     Порядок `(ранг типа, available_at, created_at)`. Ранг (`domain.job_claim_rank`): короткие
     дочерние CAD-задания (cad_walls, зоны, трассы) идут раньше длинных преобразований листов,
-    иначе секундная работа стоит в очереди десятки минут за cad_pdf_convert. Внутри ранга FIFO.
+    иначе секундная работа стоит в очереди десятки минут за cad_pdf_convert. Преобразования
+    автозапуска (`AUTO_START_KEY`) - последними, за ручными. Внутри ранга FIFO.
     `available_at` в порядке, а не только `created_at`: иначе отсрочка повтора игнорируется и
     упавшее задание берут снова немедленно.
     """
@@ -483,6 +498,7 @@ async def retry(session: AsyncSession, *, job: Job) -> Job:
         )
 
     _ensure_transition(job, JobStatus.QUEUED)
+    take_over(job)
     job.status = JobStatus.QUEUED
     job.max_attempts = job.attempt + 1
     job.worker_id = None

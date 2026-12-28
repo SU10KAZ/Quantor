@@ -483,7 +483,7 @@ async def _node(session: AsyncSession, project_id: uuid.UUID, node_id: uuid.UUID
         .execution_options(populate_existing=True)
     )
     if row is None:
-        raise not_found("Узел каркаса")
+        raise not_found("Элемент раздела «Этажи и корпуса»")
     return row
 
 
@@ -495,7 +495,7 @@ async def _node_out_by_id(
     for row in rows:
         if row.id == node_id:
             return _node_out(row, heights.get(str(row.id)))
-    raise not_found("Узел каркаса")
+    raise not_found("Элемент раздела «Этажи и корпуса»")
 
 
 def _stamp(row: FrameNode, status: NodeStatus, user_id: uuid.UUID) -> None:
@@ -549,7 +549,7 @@ async def bulk_status(
         .where(FrameNode.project_id == project_id, FrameNode.id.in_(unique))
     )
     if int(found or 0) != len(unique):
-        raise not_found("Узел каркаса")
+        raise not_found("Элемент раздела «Этажи и корпуса»")
     review = status is not NodeStatus.CANDIDATE
     updated = await session.scalars(
         update(FrameNode)
@@ -580,7 +580,7 @@ async def create_node(
         body.code,
     )
     if target in by_key:
-        raise _invalid("такой узел каркаса уже есть")
+        raise _invalid("такой корпус, секция или этаж уже есть")
 
     chain: list[NodeKey] = []
     current: NodeKey | None = target

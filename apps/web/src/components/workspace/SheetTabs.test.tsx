@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { DrawingScaleBadge } from './DrawingScaleBadge';
 import { SheetTabs, type ISheetTab } from './SheetTabs';
 
 const tab = (position: number, floorTitle = ''): ISheetTab => ({
@@ -47,21 +46,5 @@ describe('SheetTabs', () => {
       target: screen.getByRole('tab', { name: /15 эт/ }),
     });
     expect(onClose).toHaveBeenLastCalledWith(1);
-  });
-});
-
-describe('DrawingScaleBadge', () => {
-  it('масштаб, источник и масштаб вида', () => {
-    render(
-      <DrawingScaleBadge scale={{ text: '1:200', source: 'калибровка CAD', zoomPercent: 94 }} />,
-    );
-    const badge = screen.getByTestId('drawing-scale');
-    expect(badge).toHaveTextContent('Масштаб1:200калибровка CAD');
-    expect(badge).toHaveTextContent('вид 94 %');
-  });
-
-  it('без масштаба - «не задан», а не число', () => {
-    render(<DrawingScaleBadge scale={{ text: null, source: null, zoomPercent: 100 }} />);
-    expect(screen.getByTestId('drawing-scale')).toHaveTextContent('Масштабне задан');
   });
 });

@@ -122,6 +122,17 @@ describe('непрозрачность подложки PDF', () => {
     expect(screen.getByTestId('regions-layer').style.opacity).toBe('');
   });
 
+  it('под приглушённой страницей лежит бумага, под обычной её нет', () => {
+    const { unmount } = mount(null, 0.4);
+    expect(screen.getByTestId('page-paper')).toHaveStyle({
+      width: `${SHEET.width}px`,
+      height: `${SHEET.height}px`,
+    });
+    unmount();
+    mount();
+    expect(screen.queryByTestId('page-paper')).toBeNull();
+  });
+
   it('ноль скрывает подложку, единица возвращает', () => {
     const view = mount(null, 0);
     expect(stackOf().style.opacity).toBe('0');

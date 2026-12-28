@@ -135,6 +135,28 @@ describe('useWorkspaceCadRemarks', () => {
     expect(result.current.marks).toEqual([]);
   });
 
+  it('onDraftStart начинает черновик с готовым местом и гасит режим отметки', () => {
+    const { result } = mountHook();
+    act(() => result.current.remarks?.onMarkingChange(true));
+    expect(result.current.capturing).toBe(true);
+
+    act(() => result.current.remarks?.onDraftStart([10, 20, 30, 40]));
+    expect(result.current.remarks?.draft).toEqual([10, 20, 30, 40]);
+    expect(result.current.remarks?.marking).toBe(false);
+    expect(result.current.activeId).toBe(WORKSPACE_DRAFT_ID);
+  });
+
+  it('onDraftStart не затирает начатый черновик; после отмены берёт новое место', () => {
+    const { result } = mountHook();
+    act(() => result.current.onDrawn([500, 100, 600, 200]));
+    act(() => result.current.remarks?.onDraftStart([10, 20, 30, 40]));
+    expect(result.current.remarks?.draft).toEqual([500, 100, 600, 200]);
+
+    act(() => result.current.remarks?.onDraftCancel());
+    act(() => result.current.remarks?.onDraftStart([10, 20, 30, 40]));
+    expect(result.current.remarks?.draft).toEqual([10, 20, 30, 40]);
+  });
+
   describe('ссылка на замечание', () => {
     const mountFocus = (focusKey: string, camera: Camera, onFocus = vi.fn()) =>
       renderHook(

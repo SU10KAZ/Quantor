@@ -84,6 +84,62 @@ describe('видимость слоёв листа', () => {
     });
   });
 
+  describe('«Контуры» - всё разом', () => {
+    const hiddenNow = (value: ReturnType<typeof useCadLayerVisibility>) => ({
+      layers: [...value.hiddenLayers].sort(),
+      categories: [...value.hiddenCategories].sort(),
+    });
+
+    it('скрывает слои, монолит и плиту, потом возвращает ровно то, что было скрыто', () => {
+      const { result } = renderHook(() => useCadLayerVisibility(KEY, NAMES));
+      act(() => result.current.toggleLayer(2));
+      act(() => result.current.setExtraHidden('monolith_column', true));
+      const before = hiddenNow(result.current);
+
+      act(() => result.current.setContoursVisible(false));
+      expect(hiddenNow(result.current)).toEqual({
+        layers: [0, 2],
+        categories: ['masonry', 'monolith_column', 'monolith_vertical', 'slab'],
+      });
+      expect(result.current.categories).toMatchObject({
+        monolithVertical: false,
+        monolithColumn: false,
+        slab: false,
+      });
+      act(() => result.current.setContoursVisible(true));
+      expect(hiddenNow(result.current)).toEqual(before);
+    });
+
+    it('набор переживает перезагрузку страницы', () => {
+      const first = renderHook(() => useCadLayerVisibility(KEY, NAMES));
+      act(() => first.result.current.toggleLayer(0));
+      act(() => first.result.current.setContoursVisible(false));
+      first.unmount();
+
+      const again = renderHook(() => useCadLayerVisibility(KEY, NAMES));
+      act(() => again.result.current.setContoursVisible(true));
+      expect(hiddenNow(again.result.current)).toEqual({ layers: [0], categories: ['masonry'] });
+    });
+
+    it('после правки по одному слою прежний набор забыт: возвращается всё', () => {
+      const { result } = renderHook(() => useCadLayerVisibility(KEY, NAMES));
+      act(() => result.current.toggleLayer(2));
+      act(() => result.current.setContoursVisible(false));
+      act(() => result.current.toggleLayer(0));
+      act(() => result.current.setContoursVisible(true));
+      expect(hiddenNow(result.current)).toEqual({ layers: [], categories: [] });
+    });
+
+    it('слои расчётов TENDER общий переключатель не трогает', () => {
+      const { result } = renderHook(() => useCadLayerVisibility(KEY, NAMES));
+      act(() => result.current.setNamesHidden(['tender:1'], true));
+      act(() => result.current.setContoursVisible(false));
+      expect(result.current.hiddenLayerNames.has('tender:1')).toBe(true);
+      act(() => result.current.setContoursVisible(true));
+      expect([...result.current.hiddenLayerNames]).toEqual(['tender:1']);
+    });
+  });
+
   it('смена листа читает его собственный выбор', () => {
     const other = layerVisibilityKey('rev-1', 4);
     window.localStorage.setItem(other, JSON.stringify({ layers: ['01_КЛАДКА'], extra: [] }));

@@ -25,7 +25,7 @@ export const CadScaleSection: FC<ICadScaleSectionProps> = ({ scale }) => {
   if (!scale) {
     return (
       <InspectorSection title="Масштаб">
-        <p className="text-xs text-muted">Движок не записал проверку масштаба для этого вида.</p>
+        <p className="text-xs text-muted">Для этого вида нет данных о проверке масштаба.</p>
       </InspectorSection>
     );
   }

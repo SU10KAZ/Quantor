@@ -72,3 +72,26 @@ def test_sheet_axes_reads_oblique_items() -> None:
     axes = ms.sheet_axes(raw)
     assert [(a.label, a.orient) for a in axes] == [("7н", "vertical"), ("7/А", "oblique")]
     assert axes[1].angle_deg == 7.0 and axes[1].point_pt == (258.9, 1985.0)
+
+
+def _fan(step: float) -> tuple[ms.SheetFit | None, str | None]:
+    """Две пары параллельных осей под углом `step` градусов друг к другу."""
+    model = []
+    for tag, angle, x in (
+        ("1", 63.4, 0),
+        ("2", 63.4, 9000),
+        ("3", 63.4 + step, 20000),
+        ("4", 63.4 + step, 29000),
+    ):
+        dx, dy = 30000 * math.cos(math.radians(angle)), 30000 * math.sin(math.radians(angle))
+        model.append(ms.ModelAxis(tag, (x - dx, -dy), (x + dx, dy)))
+    sheet = _sheet_from_model(model, 0.0, 35.2744, (49017.0, 129334.0))
+    return ms.fit_sheet(sheet, model, frame_scale=35.2744)
+
+
+def test_close_directions_do_not_fix_the_sheet() -> None:
+    # 63,4° и 63,8°: СКО мало, а положение вдоль осей не определено
+    for step in (0.4, 1.5, 15.0):
+        fit, why = _fan(step)
+        assert fit is None and why is not None and "параллельны" in why
+    assert _fan(30.0)[0] is not None

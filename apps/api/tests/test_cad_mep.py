@@ -346,7 +346,7 @@ def test_params_hash_and_version_come_from_pins(tools: Path, tmp_path: Path) -> 
 
     # Исполнитель: параметры в образе другие, чем в пине, - понятная ошибка.
     (tools / "params" / "v1.json").write_text(json.dumps({**PARAMS, "extra": 1}), encoding="utf-8")
-    with pytest.raises(Exception, match="не совпадает с пином"):
+    with pytest.raises(Exception, match="обновлён не полностью"):
         cad_mep_service.load_params(settings)
 
     # Нет pins.json - отказ, а не умолчание.
@@ -605,7 +605,7 @@ async def test_worker_builds_routes_and_acceptance_opens_the_dxf(
     [
         (99999, "CAD_INPUT_INVALID", "scale_missing", "Нет масштаба вида"),
         (88888, "CAD_MEP_NOT_BUILT", "no_risers", "Стояки не найдены"),
-        (77777, "CAD_ENGINE_FAILED", None, "состав out/"),
+        (77777, "CAD_ENGINE_FAILED", None, "не тот набор файлов"),
     ],
 )
 async def test_worker_maps_generator_failures_and_publishes_nothing(

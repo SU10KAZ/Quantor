@@ -22,14 +22,36 @@ export const layerVisibilityKey = (revisionId: string, pageIndex: number): strin
 export const legacyLayerVisibilityKey = (jobId: string, pageIndex: number): string =>
   `quantor.cad.layers-hidden.v1:${jobId}:${pageIndex}`;
 
-interface IStored {
+interface IHidden {
   /** Имена скрытых слоёв DXF (не индексы: индексы зависят от вида). */
   readonly layers: readonly string[];
   /** Скрытые строки без слоя DXF: «Монолит - …» и «Плита». Прежнее `lintel` при чтении отбрасывается. */
   readonly extra: readonly CadExtraCategory[];
 }
 
+interface IStored extends IHidden {
+  /** Контуры скрыты все разом: что было скрыто до этого - к тому и вернёмся. */
+  readonly before?: IHidden;
+}
+
 const EMPTY: IStored = { layers: [], extra: [] };
+
+const parseHidden = (value: object): IHidden => {
+  const { layers, extra } = value as { layers?: unknown; extra?: unknown };
+  const names = Array.isArray(layers)
+    ? layers.filter((item): item is string => typeof item === 'string')
+    : [];
+  // Прежний слой `02_МОНОЛИТ…` в скрытых - теперь скрыты обе монолитные строки.
+  const legacyMonolith = names.some(isMonolithLayer);
+  const stored = Array.isArray(extra) ? extra : [];
+  return {
+    layers: names.filter((name) => !isMonolithLayer(name)),
+    extra: EXTRA_CATEGORIES.filter(
+      (category) =>
+        stored.includes(category) || (legacyMonolith && MONOLITH_CATEGORIES.includes(category)),
+    ),
+  };
+};
 
 /** Разбор записи; `null` - записи нет. Битый JSON и чужой формат - ничего не скрыто. */
 const parseStored = (raw: string | null): IStored | null => {
@@ -37,20 +59,10 @@ const parseStored = (raw: string | null): IStored | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== 'object' || parsed === null) return EMPTY;
-    const { layers, extra } = parsed as { layers?: unknown; extra?: unknown };
-    const names = Array.isArray(layers)
-      ? layers.filter((item): item is string => typeof item === 'string')
-      : [];
-    // Прежний слой `02_МОНОЛИТ…` в скрытых - теперь скрыты обе монолитные строки.
-    const legacyMonolith = names.some(isMonolithLayer);
-    const stored = Array.isArray(extra) ? extra : [];
-    return {
-      layers: names.filter((name) => !isMonolithLayer(name)),
-      extra: EXTRA_CATEGORIES.filter(
-        (category) =>
-          stored.includes(category) || (legacyMonolith && MONOLITH_CATEGORIES.includes(category)),
-      ),
-    };
+    const { before } = parsed as { before?: unknown };
+    return typeof before === 'object' && before !== null
+      ? { ...parseHidden(parsed), before: parseHidden(before) }
+      : parseHidden(parsed);
   } catch {
     return EMPTY;
   }
@@ -103,6 +115,8 @@ export interface ICadLayerVisibility {
    */
   readonly setNamesHidden: (names: readonly string[], hidden: boolean) => void;
   readonly setExtraHidden: (category: CadExtraCategory, hidden: boolean) => void;
+  /** Скрыть все контуры листа разом, с монолитом и плитой, или вернуть вид, что был до этого. */
+  readonly setContoursVisible: (visible: boolean) => void;
   /** Строки без слоя DXF вкладки «Слои»: показаны ли и как переключить. */
   readonly categories: {
     readonly monolithVertical: boolean;
@@ -177,6 +191,26 @@ export const useCadLayerVisibility = (
     commit({ layers: current.layers, extra: [...extra] });
   };
 
+  const setContoursVisible = (visible: boolean) => {
+    // Слои расчётов TENDER в списке DXF не стоят: общий переключатель их не касается.
+    const onSheet = new Set(layerNames);
+    const others = current.layers.filter((name) => !onSheet.has(name));
+    if (!visible) {
+      commit({
+        // Монолит скрывают его строки, а не слой: слой у стен и колонн один.
+        layers: [...others, ...layerNames.filter((name) => !isMonolithLayer(name))],
+        extra: EXTRA_CATEGORIES,
+        before: { layers: current.layers, extra: current.extra },
+      });
+      return;
+    }
+    const before = current.before ?? EMPTY;
+    commit({
+      layers: [...others, ...before.layers.filter((name) => onSheet.has(name))],
+      extra: before.extra,
+    });
+  };
+
   return {
     hiddenLayers,
     hiddenCategories,
@@ -185,6 +219,7 @@ export const useCadLayerVisibility = (
     setLayersHidden,
     setNamesHidden,
     setExtraHidden,
+    setContoursVisible,
     categories: {
       monolithVertical: !hiddenExtra.has('monolith_vertical'),
       monolithColumn: !hiddenExtra.has('monolith_column'),

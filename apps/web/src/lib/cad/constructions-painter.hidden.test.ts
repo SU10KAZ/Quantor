@@ -8,6 +8,8 @@ import { withoutHiddenCategories } from './layer-categories';
 const COLORS = {
   masonry: 'brown',
   monolith: 'indigo',
+  monolithLine: 'indigo',
+  monolithHalo: 'white',
   slab: 'teal',
   check: 'amber',
   accent: 'blue',

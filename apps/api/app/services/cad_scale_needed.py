@@ -21,12 +21,10 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from typing import Any, Final
+from typing import Final
 
-from sqlalchemy import Text, cast, func, select
-from sqlalchemy.dialects import postgresql as pg
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import Label
 
 from app.contracts.cad_scale_needed import (
     CadScaleNeededItem,
@@ -46,8 +44,6 @@ from app.services.cad_views import (
 )
 
 _TYPES: Final = (JobType.CAD_PDF_CONVERT, JobType.CAD_ZONES, JobType.CAD_EOM_ROUTE)
-# Крупные ключи payload, которым здесь нечего делать: события попыток и итоги прошлых попыток.
-_HEAVY_KEYS: Final = ("cad_attempts", "cad_results")
 
 
 def _operator_scale_diverged(row: dict[str, object]) -> bool:
@@ -116,15 +112,6 @@ def _unconfirmed(job: Job, page: int) -> bool:
     return page in listed
 
 
-def _light_payload() -> Label[dict[str, Any]]:
-    """`payload` без событий и истории попыток: JSONB `payload - 'ключ' - ...`."""
-    first, second = _HEAVY_KEYS
-    expr = Job.payload.op("-", return_type=pg.JSONB)(cast(first, Text)).op(
-        "-", return_type=pg.JSONB
-    )(cast(second, Text))
-    return expr.label("payload")
-
-
 async def _load_jobs(
     session: AsyncSession,
     *,
@@ -142,7 +129,7 @@ async def _load_jobs(
             Job.created_at,
             Job.error_code,
             Job.error_message,
-            _light_payload(),
+            cad_pipeline.light_payload(),
         ).where(
             Job.workspace_id == workspace_id,
             Job.project_id == project_id,

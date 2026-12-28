@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 
+import {
+  HOVER_TINT,
+  readBuildingViewerColors,
+  SELECTED_TINT,
+  sheetFloorTone,
+  type IBuildingViewerColors,
+  type SlabTone,
+} from './building-viewer-colors';
 import type { IBuildingFloorSpec, IBuildingPlan } from './building3d-geometry';
 
 /**
@@ -9,33 +17,18 @@ import type { IBuildingFloorSpec, IBuildingPlan } from './building3d-geometry';
  * в `dispose`. Модуль грузится вместе с колонкой: `three` не попадает в общий чанк маршрута.
  */
 
-export interface IBuilding3dColors {
-  readonly accent: string;
-  readonly muted: string;
+/** Палитра здания (та же, что на вкладке «Здание») и цвет рёбер. */
+export interface IBuilding3dColors extends IBuildingViewerColors {
   readonly border: string;
-  readonly surface: string;
 }
 
-const FALLBACK_COLOR = 'gray';
-
-export const readBuilding3dColors = (): IBuilding3dColors => {
-  if (typeof document === 'undefined') {
-    return {
-      accent: FALLBACK_COLOR,
-      muted: FALLBACK_COLOR,
-      border: FALLBACK_COLOR,
-      surface: FALLBACK_COLOR,
-    };
-  }
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
-  return {
-    accent: token('--accent'),
-    muted: token('--muted'),
-    border: token('--border'),
-    surface: token('--surface'),
-  };
-};
+export const readBuilding3dColors = (): IBuilding3dColors => ({
+  ...readBuildingViewerColors(),
+  border:
+    typeof document === 'undefined'
+      ? 'gray'
+      : getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || 'gray',
+});
 
 export interface IBuilding3dOptions {
   /** Наведение (только мышь): ключ этажа или `null`; точка - от угла холста. */
@@ -66,6 +59,7 @@ const MARGIN = 1.1;
 
 interface IFloorMeshes {
   readonly key: string;
+  readonly tone: SlabTone;
   readonly slab: THREE.Mesh;
   readonly volume: THREE.Mesh;
   readonly edges: THREE.LineSegments;
@@ -198,15 +192,19 @@ export const createBuilding3dView = (
     for (const item of floors) {
       const current = item.key === currentKey;
       const hovered = item.key === hoverKey;
-      const tone = current || hovered ? colors.accent : colors.muted;
+      const tone = new THREE.Color(colors[item.tone]).lerp(
+        new THREE.Color(colors.accent),
+        current ? SELECTED_TINT : hovered ? HOVER_TINT : 0,
+      );
       const slab = item.slab.material as THREE.MeshLambertMaterial;
       const volume = item.volume.material as THREE.MeshLambertMaterial;
       const edges = item.edges.material as THREE.LineBasicMaterial;
-      slab.color.set(tone);
-      slab.opacity = current ? 1 : hovered ? 0.9 : 0.75;
-      volume.color.set(tone);
+      slab.color.copy(tone);
+      // Бледные тона плит: выбранный этаж держится ещё и на прозрачности остальных.
+      slab.opacity = current ? 1 : hovered ? 0.75 : currentKey === null ? 0.9 : 0.6;
+      volume.color.copy(tone);
       volume.opacity = current ? 0.3 : hovered ? 0.35 : 0.1;
-      edges.color.set(current || hovered ? colors.accent : colors.border);
+      edges.color.set(current ? colors.accent : hovered ? colors.muted : colors.border);
     }
     requestRender();
   };
@@ -307,7 +305,7 @@ export const createBuilding3dView = (
           new THREE.LineBasicMaterial(),
         );
         next.add(slab, volume, edges);
-        built.push({ key: spec.key, slab, volume, edges });
+        built.push({ key: spec.key, tone: sheetFloorTone(spec.floor), slab, volume, edges });
       }
       group = next;
       floors = built;

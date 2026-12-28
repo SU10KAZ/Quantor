@@ -4,6 +4,7 @@ import type { CadZoneRead } from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
 import { Button, Dialog, DialogActions, StatusBadge } from '@/components/ui';
+import { versionHint } from '@/lib/cad/engine-version';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   useAcceptCadZone,
@@ -52,7 +53,7 @@ const CONFIRM_TEXT: Readonly<Record<Confirm, { title: string; action: string; bo
   recreate: {
     title: 'Разметить зоны листа заново?',
     action: 'Разметить заново',
-    body: 'Все зоны листа созданы авторазметкой: они будут удалены и построены заново текущей версией генератора.',
+    body: 'Все зоны листа созданы авторазметкой: они будут удалены и построены заново по действующим правилам.',
   },
 };
 
@@ -116,10 +117,12 @@ export const CadZonesQuality: FC<ICadZonesQualityProps> = ({
               ? `Квартиры: ${area(data.apartments_area_m2)} против ${area(data.apartments_expl_area_m2)} по экспликации${percent(data.apartments_delta_percent)}, зон в сверке: ${data.apartments_compared}`
               : 'Квартиры: нет данных экспликации для сверки'}
           </p>
-          <p className="m-0 text-xs text-muted [overflow-wrap:anywhere]">
+          <p
+            className="m-0 text-xs text-muted [overflow-wrap:anywhere]"
+            title={versionHint(data.generator_versions.join(', '))}
+          >
             {`Авто: ${data.auto} · человек: ${data.human}`}
             {data.unknown > 0 && ` · происхождение неизвестно: ${data.unknown}`}
-            {data.generator_versions.length > 0 && ` · ${data.generator_versions.join(', ')}`}
           </p>
           {data.unmatched_marks.length > 0 && (
             <div className="flex min-w-0 flex-col gap-[var(--s-2)]">

@@ -14,11 +14,19 @@ from typing import Any, Final
 
 from sqlalchemy import ColumnElement, case, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.orm import aliased
 
 from app.contracts.cad_queue import CadQueueItemRead, CadQueueRead
-from app.domain import HEAVY_JOB_TYPES, URGENT_JOB_TYPES, JobStatus, JobType, job_claim_rank
+from app.domain import (
+    AUTO_START_KEY,
+    HEAVY_JOB_TYPES,
+    URGENT_JOB_TYPES,
+    JobStatus,
+    JobType,
+    job_claim_rank,
+)
 from app.models import Document, DocumentRevision, Job
+from app.services.jobs import is_auto_start
 
 # Типы, которые берёт исполнитель CAD (ключи `app.cad_worker.HANDLERS`).
 QUEUE_JOB_TYPES: Final = (
@@ -39,11 +47,14 @@ RECENT_FINISHED_LIMIT: Final = 10
 _TERMINAL: Final = (JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED)
 
 
-def _claim_rank(job_type: InstrumentedAttribute[JobType]) -> ColumnElement[int]:
+def _claim_rank(job: type[Job]) -> ColumnElement[int]:
     """Ранг захвата в SQL - то же, что `domain.job_claim_rank` и `CLAIM_SQL`."""
     return case(
-        (job_type.in_(URGENT_JOB_TYPES), 0),
-        (job_type.in_(HEAVY_JOB_TYPES), 2),
+        (job.job_type.in_(URGENT_JOB_TYPES), 0),
+        (
+            job.job_type.in_(HEAVY_JOB_TYPES),
+            case((job.payload[AUTO_START_KEY].astext == "true", 3), else_=2),
+        ),
         else_=1,
     )
 
@@ -98,8 +109,8 @@ async def _project_jobs(
         .where(
             earlier.job_type.in_(QUEUE_JOB_TYPES),
             earlier.status == JobStatus.QUEUED,
-            tuple_(_claim_rank(earlier.job_type), earlier.available_at, earlier.created_at)
-            < tuple_(_claim_rank(Job.job_type), Job.available_at, Job.created_at),
+            tuple_(_claim_rank(earlier), earlier.available_at, earlier.created_at)
+            < tuple_(_claim_rank(Job), Job.available_at, Job.created_at),
         )
         .correlate(Job)
         .scalar_subquery()
@@ -123,7 +134,11 @@ async def _project_jobs(
             queued.append((job, running_total + int(before or 0)))
     running.sort(key=lambda row: (row[0].started_at is None, row[0].started_at, row[0].created_at))
     queued.sort(
-        key=lambda row: (job_claim_rank(row[0].job_type), row[0].available_at, row[0].created_at)
+        key=lambda row: (
+            job_claim_rank(row[0].job_type, auto_start=is_auto_start(row[0])),
+            row[0].available_at,
+            row[0].created_at,
+        )
     )
 
     finished = await session.scalars(

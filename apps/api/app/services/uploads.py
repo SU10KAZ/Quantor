@@ -82,7 +82,7 @@ XLSX_BOOK = FileKind(
     processing_status=ProcessingStatus.UNPROCESSED,
     content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     schedules_import=False,
-    capability="Сохранить, например ВОР Заказчика для сверки в CAD",
+    capability="Сохранить, например ВОР Заказчика для сверки объёмов",
 )
 
 

@@ -90,7 +90,9 @@ export const QueueRow: FC<IQueueRowProps> = ({
       </div>
 
       <div>
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <StatusBadge tone={status.tone} busy={job.status === 'running'}>
+          {status.label}
+        </StatusBadge>
       </div>
       <div className="mono text-xs text-muted">
         <span className="md:hidden">Попытка </span>

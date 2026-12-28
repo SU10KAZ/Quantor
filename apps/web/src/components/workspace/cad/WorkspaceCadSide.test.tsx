@@ -2,8 +2,13 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { diagnostics } from '@/components/cad/viewer/fixtures';
+import { construction } from '@/lib/cad/constructions-fixtures';
 
-const mocks = vi.hoisted(() => ({ detail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ detail: vi.fn(), permissions: [] as string[] }));
+
+vi.mock('@/lib/session', () => ({
+  useHasPermission: (name: string) => mocks.permissions.includes(name),
+}));
 
 vi.mock('@/components/cad/CadJobDetail', () => ({
   CadJobDetail: (props: { jobId: string; selectedPage: number | null }) => {
@@ -67,6 +72,8 @@ vi.mock('@/components/cad/roof/RoofPanel', async () => {
     },
   };
 });
+// Мокрые помещения читают сервер; раздел проверяет WetPanel.test.tsx.
+vi.mock('@/components/cad/wet/WetPanel', () => ({ WetPanel: () => <p>панель помещений</p> }));
 // Отделка читает сервер; её раздел проверяет WorkspaceCadSideFinishes.test.tsx.
 vi.mock('@/components/cad/finishes/CadFinishPanel', () => ({
   CadFinishPanel: () => <p>панель отделки</p>,
@@ -90,6 +97,7 @@ import {
   type IWorkspaceCadSideJobs,
   type IWorkspaceCadSidePipeline,
   type IWorkspaceCadSideSource,
+  type IWorkspaceCadSideWet,
 } from './WorkspaceCadSide';
 
 const DETAIL = { job_id: 'j1', attempt: 2, result_attempt: 1 } as CadJobRead;
@@ -163,11 +171,10 @@ const EDIT: IWorkspaceCadSideEdit = {
   available: true,
   reader: false,
   viewing: false,
-  blocked: false,
   formFor: null,
+  linked: null,
   session: 0,
   drafts: null,
-  onEditConstruction: vi.fn(),
 };
 const REVIEW: IWorkspaceCadSideEdit = { ...EDIT, editing: false };
 
@@ -424,13 +431,14 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByRole('tabpanel', { name: 'Проверка' })).toHaveTextContent('Проверить оси');
     expect(screen.getAllByText(/Проверить оси/)).toHaveLength(1);
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Контуры' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'На проверку' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Принять маску' }));
-    expect(onSetStatus).toHaveBeenCalledWith('approved');
+    // Принимают лист над чертежом: второй кнопки в панели нет.
+    expect(screen.queryByRole('button', { name: /Принять/ })).toBeNull();
+    expect(onSetStatus).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
-    expect(screen.getByRole('table', { name: 'Спецификация обводок' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Принять маску' })).toBeNull();
+    expect(screen.getByRole('table', { name: 'Спецификация контуров' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Принять/ })).toBeNull();
     expect(screen.queryByText(/не запускалось/)).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Плиты (1)' }));
     expect(onToggleLayer).toHaveBeenCalledWith('slab');
@@ -438,7 +446,7 @@ describe('WorkspaceCadSide', () => {
     mount({ ...sheet, edit: EDIT });
     expect(tabNames()).toEqual(['Зоны']);
     expect(screen.getByText('панель зон')).toBeVisible();
-    expect(screen.queryByRole('checkbox', { name: 'Маска КР' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Контуры' })).toBeNull();
   });
 
   it('узкий экран: у того, кто может править, зоны видны в проверке, но без правки', () => {
@@ -511,7 +519,7 @@ describe('WorkspaceCadSide', () => {
     // Том КР ещё не обрабатывали: у листа нет записи, но кнопка есть.
     mount({ ...base, monolith: null, monolithVolume: volume });
     expect(screen.getByText('запуск КР, версия тома')).toBeVisible();
-    expect(screen.getByText('Лист не преобразовывался')).toBeVisible();
+    expect(screen.getByText('Лист ещё не считали')).toBeVisible();
   });
 
   it('принятый лист открывает просмотр, проверка позволяет вернуть его в работу', () => {
@@ -551,7 +559,7 @@ describe('WorkspaceCadSide', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Просмотр' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Проверка' }));
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Лист А-2');
-    fireEvent.click(screen.getByRole('button', { name: 'Принять маску' }));
+    // Решение отправлено кнопкой над чертежом.
     rerender(panel({ ...MONOLITH, updateError: 'нет связи' }));
     expect(screen.getByRole('alert')).toHaveTextContent('нет связи');
     expect(onSideTabChange).toHaveBeenLastCalledWith('review');
@@ -581,7 +589,6 @@ describe('WorkspaceCadSide', () => {
           drawFrame: vi.fn(),
           saveFrame: vi.fn(),
           locateFrame: vi.fn(),
-          nextPage: vi.fn(),
         },
         onFocusMask,
         onFitMask,
@@ -648,7 +655,7 @@ describe('WorkspaceCadSide', () => {
         },
       },
     });
-    expect(screen.getByRole('checkbox', { name: 'Маска КР' })).toBeEnabled();
+    expect(screen.getByRole('checkbox', { name: 'Контуры' })).toBeEnabled();
     expect(screen.getByText('Масштаб ✓')).toBeInTheDocument();
     expect(screen.getByText('Оси ✓')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Оси (6)' })).toBeChecked();
@@ -700,14 +707,14 @@ describe('WorkspaceCadSide', () => {
     openSheet();
     expect(screen.queryByText('Действия')).toBeNull();
     expect(screen.queryByText(/Запустить по выбранным/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Преобразовать лист в CAD' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Посчитать лист' })).toBeNull();
   });
 
   it('«Лист» с видом: ход свёрнут, инструменты документа не монтируются', () => {
     mount({ style: {} as NonNullable<IWorkspaceCadSideProps['style']>, jobs: JOBS() });
     openSheet();
-    expect(fold('Ход преобразования')).not.toHaveAttribute('open');
-    expect(fold('Ход преобразования')).toHaveTextContent('ход задания j1');
+    expect(fold('Ход расчёта')).not.toHaveAttribute('open');
+    expect(fold('Ход расчёта')).toHaveTextContent('ход задания j1');
     expect(screen.queryByText('панель профиля')).toBeNull();
     expect(screen.queryByText(/список заданий/)).toBeNull();
   });
@@ -723,7 +730,7 @@ describe('WorkspaceCadSide', () => {
     mount({ view: null, job: { ...JOB, failed: true } });
     expect(tabNames()).toEqual(['Лист']);
     expect(screen.getByText('ход задания j1')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Преобразовать лист в CAD' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Посчитать лист' })).toBeNull();
   });
 
   it('вкладки «Обработка» нет, по умолчанию открыты «Слои»', () => {
@@ -768,11 +775,11 @@ describe('WorkspaceCadSide', () => {
     expect(screen.getByText('ход задания j1')).toBeVisible();
   });
 
-  it('«Лист»: блок «Ход преобразования» показывает ход выбранного задания для листа', () => {
+  it('«Лист»: блок «Ход расчёта» показывает ход выбранного задания для листа', () => {
     mount();
     openSheet();
-    fireEvent.click(screen.getByText('Ход преобразования'));
-    expect(fold('Ход преобразования')).toHaveTextContent('ход задания j1');
+    fireEvent.click(screen.getByText('Ход расчёта'));
+    expect(fold('Ход расчёта')).toHaveTextContent('ход задания j1');
     expect(mocks.detail.mock.calls.at(-1)?.[0]).toMatchObject({ jobId: 'j1', selectedPage: 0 });
   });
 
@@ -819,13 +826,13 @@ describe('WorkspaceCadSide', () => {
 
   it('отказ чтения вида показан, задание остаётся доступным', () => {
     mount({ view: null, viewError: { code: 'CAD_JOB', text: 'не вышло' } });
-    expect(screen.getByText('Результат CAD не загружен')).toBeInTheDocument();
+    expect(screen.getByText('Результат расчёта не загружен')).toBeInTheDocument();
     expect(screen.getByText('ход задания j1')).toBeInTheDocument();
   });
 
   it('лист-источник без преобразования: вместо приглашения - данные с листа', () => {
     mount({ state: 'none', job: null, view: null, sourcePanel: <p>Панель листа</p> });
-    expect(screen.queryByText('Лист не преобразовывался')).toBeNull();
+    expect(screen.queryByText('Лист ещё не считали')).toBeNull();
     expect(
       screen.getByText('Данные с листа уже в расчётах, преобразование в CAD ему не нужно.'),
     ).toBeInTheDocument();
@@ -834,13 +841,13 @@ describe('WorkspaceCadSide', () => {
 
   it('лист не преобразовывался: подсказка, панели с разделами нет, запуска здесь нет', () => {
     mount({ state: 'none', job: null, view: null });
-    expect(screen.getByText('Лист не преобразовывался')).toBeInTheDocument();
+    expect(screen.getByText('Лист ещё не считали')).toBeInTheDocument();
     expect(screen.queryByRole('tab')).toBeNull();
   });
 
-  it('лист не преобразовывался: подсказка ведёт к статусу листа в шапке', () => {
+  it('лист не преобразовывался: подсказка ведёт к кнопке над чертежом', () => {
     mount({ state: 'none', job: null, view: null });
-    expect(screen.getByText(/нажмите статус листа вверху справа/)).toBeInTheDocument();
+    expect(screen.getByText(/кнопка «Посчитать лист» над чертежом/)).toBeInTheDocument();
   });
 
   it('лист не выбран', () => {
@@ -850,7 +857,7 @@ describe('WorkspaceCadSide', () => {
 
   it('загрузка заданий и отказ с повтором', () => {
     const { unmount } = mount({ state: 'loading', job: null, view: null });
-    expect(screen.getByRole('status', { name: 'Загрузка заданий CAD' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Загрузка заданий листа' })).toBeInTheDocument();
     unmount();
 
     const onRetry = vi.fn();
@@ -875,7 +882,7 @@ describe('WorkspaceCadSide', () => {
     const { unmount } = mount({ ...sheet, edit: REVIEW });
     expect(tabNames()).toEqual(['Лист']);
     expect(screen.getByRole('tab', { name: 'Лист' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Лист не преобразовывался')).toBeVisible();
+    expect(screen.getByText('Лист ещё не считали')).toBeVisible();
     unmount();
     mount({ ...sheet, edit: EDIT });
     expect(tabNames()).toEqual(['Зоны']);
@@ -964,6 +971,15 @@ describe('раздел «Кровля»', () => {
     expect(names[names.indexOf('Конструкции') + 1]).toBe('Кровля');
   });
 
+  it('«Мокрые помещения» стоят после «Кровли» и есть, только когда они у листа есть', () => {
+    const wet = { params: roof.params } as NonNullable<IWorkspaceCadSideWet['wet']>;
+    const { rerender } = render(<WorkspaceCadSide {...props} roof={roof} />);
+    expect(tabs()).not.toContain('Мокрые помещения');
+    rerender(<WorkspaceCadSide {...props} roof={roof} wet={wet} />);
+    const names = tabs();
+    expect(names[names.indexOf('Кровля') + 1]).toBe('Мокрые помещения');
+  });
+
   it('у другого листа свой экземпляр раздела: ошибка и подтверждение не переносятся', () => {
     const { rerender } = render(<WorkspaceCadSide {...props} roof={roof} />);
     expect(screen.getByText('панель кровли листа 0')).toBeInTheDocument();
@@ -974,5 +990,28 @@ describe('раздел «Кровля»', () => {
   it('без показанного вида раздела нет', () => {
     render(<WorkspaceCadSide {...props} view={null} roof={roof} />);
     expect(screen.queryByRole('tab', { name: 'Кровля' })).toBeNull();
+  });
+});
+
+describe('выбранная конструкция в панели', () => {
+  const card = {
+    construction: construction({ id: 'wall' }),
+    place: [10, 20, 30, 40] as const,
+    doors: 0,
+    groupCount: 1,
+    saving: false,
+    error: null,
+    onClose: vi.fn(),
+    onSave: vi.fn(),
+    onBulk: vi.fn(),
+    onAccept: vi.fn(),
+  };
+
+  it('форма есть только в правке: без неё конструкцию показывает карточка над чертежом', () => {
+    const { unmount } = mount({ constructionCard: card, edit: REVIEW });
+    expect(screen.queryByTestId('construction-card')).toBeNull();
+    unmount();
+    mount({ constructionCard: card, edit: EDIT });
+    expect(screen.getByTestId('construction-card')).toBeInTheDocument();
   });
 });

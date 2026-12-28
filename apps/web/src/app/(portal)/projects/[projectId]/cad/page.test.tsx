@@ -21,10 +21,15 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/queries', () => ({
   useMeta: () => ({ isSuccess: mocks.metaLoaded }),
   useFeatures: () => mocks.features,
+  useProject: () => ({ data: { name: 'ЖК Пример' } }),
   useSheets: (revisionId: string | null) => {
     mocks.sheetsArg(revisionId);
     return mocks.sheets;
   },
+}));
+
+vi.mock('@/components/shell/TopBar', () => ({
+  TopBar: ({ project }: { project: { name?: string } }) => <header>{project.name}</header>,
 }));
 
 import CadPage from './page';
@@ -100,12 +105,14 @@ describe('страница CAD: перевод в рабочую область'
     mocks.features = {};
     await mount();
     expect(screen.getByText('Страница не найдена')).toBeInTheDocument();
+    expect(screen.getByRole('banner')).toHaveTextContent('ЖК Пример');
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
   it('мета не пришла - ждём, перевода нет', async () => {
     mocks.metaLoaded = false;
     await mount();
+    expect(screen.getByRole('banner')).toHaveTextContent('ЖК Пример');
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 });

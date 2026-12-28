@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # apps/api/app/core/config.py -> apps/api/app/core -> app -> api -> apps -> корень репозитория
@@ -167,6 +167,18 @@ class Settings(BaseSettings):
     cad_ai_timeout_seconds: int = Field(default=900, ge=60, le=3600)
     # Автопайплайн (S0-A): JSON пилота `PipelineAutoPilot`; пусто или невалидно - выключен.
     pipeline_auto: str = ""
+    # Кому расчёт листов начинается сам (ADR-0075). `pilot` - только проекты из `pipeline_auto`;
+    # `all` - ещё и все проекты пространств с флагом `cad.export`: только расчёт планов АР, без ИИ.
+    pipeline_auto_scope: Literal["pilot", "all"] = "pilot"
+    # Порог режима `all`, дата и время с часовым поясом: сами считаются только версии файлов,
+    # загруженные не раньше. Пусто - режим `all` не работает (ошибка в журнале): без порога
+    # первая же загрузка запустила бы старые тома.
+    pipeline_auto_since: AwareDatetime | None = None
+    # Сколько преобразований автозапуска одновременно ждут и идут: на проект и на пространство.
+    # Том АР в 100 обычно помещается, большой проект - нет (дамп боя 2026-12-25: в томе с планами
+    # медиана 22 и максимум 146 планов, в проекте - от 12 до 501). Остаток запускает человек.
+    pipeline_auto_max_sheets_per_project: int = Field(default=100, ge=0, le=1000)
+    pipeline_auto_max_sheets_per_workspace: int = Field(default=200, ge=0, le=5000)
     # ЭОМ и СС этажа (`cad_eom`): как `cad_mep` — скрипт и параметры из каталога генераторов.
     cad_eom_runner: str = ""
     cad_eom_params: str = ""
@@ -249,6 +261,12 @@ class Settings(BaseSettings):
     # Переопределение флагов возможностей: `takeoff.ai=true,reports=true`.
     # Включение флага не создаёт функциональность — оно лишь перестаёт её прятать.
     feature_flags: str = ""
+
+    @field_validator("pipeline_auto_since", mode="before")
+    @classmethod
+    def _blank_since(cls, value: object) -> object:
+        """Пустая строка в окружении - порог не задан."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("api_cors_origins")
     @classmethod

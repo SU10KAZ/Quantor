@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FC, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FC, type KeyboardEvent, type ReactNode } from 'react';
 
 import { cx } from '@/components/ui';
 
@@ -40,12 +40,22 @@ export const CadSidePanel: FC<ICadSidePanelProps> = ({
 }) => {
   const [inner, setInner] = useState(tabs[0]?.id ?? '');
   const refs = useRef(new Map<string, HTMLButtonElement>());
+  const strip = useRef<HTMLDivElement>(null);
   const wanted = active ?? inner;
   const current = tabs.some((tab) => tab.id === wanted) ? wanted : (tabs[0]?.id ?? '');
   const setActive = (id: string) => {
     setInner(id);
     onActiveChange?.(id);
   };
+
+  // Открытая вкладка видна целиком: прокручивается только полоса, а не страница.
+  useEffect(() => {
+    const list = strip.current?.getBoundingClientRect();
+    const tab = refs.current.get(current)?.getBoundingClientRect();
+    if (!strip.current || !list || !tab) return;
+    if (tab.left < list.left) strip.current.scrollLeft -= list.left - tab.left;
+    else if (tab.right > list.right) strip.current.scrollLeft += tab.right - list.right;
+  }, [current, tabs.length]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -61,6 +71,7 @@ export const CadSidePanel: FC<ICadSidePanelProps> = ({
   return (
     <section aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
+        ref={strip}
         role="tablist"
         aria-label={`${label}: разделы`}
         className="scroll-area flex flex-none overflow-x-auto overscroll-x-contain border-b border-border"

@@ -65,9 +65,9 @@ from app.contracts.cad_floor3d import (
 )
 from app.domain import JobStatus, JobType
 from app.models import Document, DocumentRevision, Job, Sheet, SheetPassport
+from app.services import axes_proof, cad_construction_store, cad_site_cores, cad_views, cad_walls
 from app.services import cad as cad_service
 from app.services import cad_building3d_heights as wall_heights
-from app.services import cad_construction_store, cad_site_cores, cad_views, cad_walls
 from app.services import cad_site_pins_math as pins_math
 from app.services import documents as documents_service
 from app.services.cad_constructions import EffectiveLevels, ProjectSlab, effective_levels
@@ -134,6 +134,7 @@ GROUP_NONE_LABEL: Final = "Корпус не указан"
 MESSAGE_AXES_OUTDATED: Final = "оси не распознаны: пересчитайте конструкции листа"
 MESSAGE_AXES_EMPTY: Final = "оси на листе не распознаны"
 MESSAGE_FRAME_MISSING: Final = "кадр вида не установлен"
+MESSAGE_FRAME_UNREADABLE: Final = "масштаб или проверки вида не читаются"
 MESSAGE_NO_REFERENCE: Final = "в группе нет этажа с осями в обоих направлениях"
 # Постановка зданий на объект: не меньше марок всего и доля согласованных среди общих.
 SITE_MIN_AXES: Final = 3
@@ -359,6 +360,15 @@ class SheetRef:
         """Задание конструкций, чей `walls.json` взят для листа (из ключа артефакта)."""
         return walls_job_id_of_key(self.walls_key)
 
+    @property
+    def is_summary(self) -> bool:
+        """Сводный лист: перечень секций стоит в штампе или в паспорте листа.
+
+        В новой версии тома перечня в штампе может не быть (объект 342, АР1.2_ver7, стр. 4) -
+        тогда его вписывают в секцию паспорта листа: «8, 9, 10, 15-16».
+        """
+        return is_summary_sheet(self.stamp_title) or is_summary_section(self.passport_section)
+
 
 # «Секции 8, 9, 10, 15-16, 17, …»: перечень секций через запятую в названии листа.
 SUMMARY_SECTIONS: Final = re.compile(r"Секци[ия]\s+([\d\s,\-–]+)", re.IGNORECASE)
@@ -378,7 +388,12 @@ def is_summary_sheet(stamp_title: str | None) -> bool:
     found = SUMMARY_SECTIONS.search(stamp_title)
     if found is None:
         return False
-    items = [item for item in found.group(1).split(",") if item.strip(" -–")]
+    return is_summary_section(found.group(1))
+
+
+def is_summary_section(sections: str | None) -> bool:
+    """Три и больше секций через запятую; «7-14» - одна запись, а не перечень."""
+    items = [item for item in (sections or "").split(",") if item.strip(" -–")]
     return len(items) >= SUMMARY_MIN_SECTIONS
 
 
@@ -533,7 +548,7 @@ def build_floor(
     corps = _clean(title.corps) if title is not None else None
     section = _clean(title.section) if title is not None else None
     group_key, group_label = group_of(corps, section)
-    if is_summary_sheet(sheet.stamp_title):
+    if sheet.is_summary:
         group_key = f"summary-{sheet.document_id.hex[:8]}-{sheet.page_index}"
         group_label = f"{GROUP_SUMMARY_LABEL} · {sheet.label}"
     walls: list[CadBuilding3dWallRead] | None = None
@@ -570,6 +585,11 @@ def build_floor(
                     id=construction.id,
                     kind=construction.kind,
                     shell=ring,
+                    holes=[
+                        hole
+                        for hole in map(wall_ring, construction.polygon.holes)
+                        if hole is not None
+                    ],
                     top_mm=None if height_pending else top,
                     height_pending=height_pending,
                 )
@@ -743,12 +763,15 @@ class FloorAxes:
 
     `message` - почему оси непригодны для совмещения (нет блока, нет кадра, одно направление).
     `oblique` - оси под углом к листу: в совмещение этажей не идут, только в координационный файл.
+    `lines` - те же оси прямыми с признаком «подтверждена линией на листе»: место по ним не ищется,
+    ими проверяется уже найденная посадка (`axes_proof`); у прежнего прогона - `None`.
     """
 
     vertical: dict[str, float]
     horizontal: dict[str, float]
     message: str | None
     oblique: tuple[ObliqueAxis, ...] = ()
+    lines: tuple[axes_proof.Line, ...] | None = field(default=None, compare=False)
 
     @property
     def usable(self) -> bool:
@@ -851,7 +874,13 @@ def axes_in_mm(raw_walls: Any, frame: CadFrameRead) -> FloorAxes:
     origin, factor = frame.origin_pt, frame.mm_per_pdf_point
     if not frame.confirmed or origin is None or factor is None or factor <= 0:
         return FloorAxes({}, {}, frame.reason or MESSAGE_FRAME_MISSING)
-    oblique = _oblique_in_mm(slanted, (origin[0], origin[1]), factor)
+    x0, y0 = origin[0], origin[1]
+    oblique = _oblique_in_mm(slanted, (x0, y0), factor)
+    lines = axes_proof.sheet_lines(raw_walls)
+    if lines is not None:
+        lines = tuple(
+            line.moved(lambda x, y: ((x - x0) * factor, (y0 - y) * factor)) for line in lines
+        )
     values: dict[tuple[str, str], list[float]] = {}
     for label, orient, pos in rows:
         mm = (pos - origin[0]) * factor if orient == "vertical" else (origin[1] - pos) * factor
@@ -863,16 +892,17 @@ def axes_in_mm(raw_walls: Any, frame: CadFrameRead) -> FloorAxes:
             continue
         (vertical if orient == "vertical" else horizontal)[label] = sum(mms) / len(mms)
     if vertical and horizontal:
-        return FloorAxes(vertical, horizontal, None, oblique)
+        return FloorAxes(vertical, horizontal, None, oblique, lines)
     if not vertical and not horizontal:
         message = MESSAGE_AXES_OBLIQUE_ONLY if oblique else MESSAGE_AXES_EMPTY
-        return FloorAxes({}, {}, message, oblique)
+        return FloorAxes({}, {}, message, oblique, lines)
     found = "вертикальные" if vertical else "горизонтальные"
     return FloorAxes(
         vertical,
         horizontal,
         f"найдены только {found} оси: для совмещения нужны оба направления",
         oblique,
+        lines,
     )
 
 
@@ -1210,6 +1240,7 @@ def _shifted(floor: CadBuilding3dFloorRead, dx: float, dy: float) -> CadBuilding
                 id=wall.id,
                 kind=wall.kind,
                 shell=[[x + ix, y + iy] for x, y in wall.shell],
+                holes=[[[x + ix, y + iy] for x, y in ring] for ring in wall.holes],
                 top_mm=wall.top_mm,
                 height_pending=wall.height_pending,
             )
@@ -1517,7 +1548,7 @@ def _align_by_coordination(
             "alignment_source": "ai_coordination",
             "alignment_note": (
                 f"оси сопоставлены ИИ (координация): {len(hint.pairs)} пар, "
-                "смещение посчитано движком"
+                "смещение посчитано автоматически"
             ),
         }
     )
@@ -1671,6 +1702,8 @@ class GroupPlacement:
     share: float | None = None
     # Ручная привязка по двум парам точек (`placement = manual`): id применённого пина.
     pin_id: uuid.UUID | None = None
+    # Доказано ли место подтверждёнными осями по всей цепочке опор (`axes_proof.mark`).
+    axes_confirmed: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2636,7 +2669,7 @@ class _ManualPins:
                 self._ignore(
                     pin.id,
                     f"лист {role} (стр. {which[1] + 1}, вид {which[2]}) не найден среди этажей "
-                    "сборки: ревизия документа заменена или лист не построен",
+                    "сборки: загружена новая версия файла или лист не посчитан",
                 )
                 continue
             source_key, target_key = aligned[source].group_key, aligned[target].group_key
@@ -3075,6 +3108,7 @@ def _rotated(
                 id=wall.id,
                 kind=wall.kind,
                 shell=ints(wall.shell),
+                holes=[ints(hole) for hole in wall.holes],
                 top_mm=wall.top_mm,
                 height_pending=wall.height_pending,
             )
@@ -3136,6 +3170,7 @@ def build_groups(
                 site_rotation_deg=0.0 if placement is None else placement.rotation_deg,
                 placement_share=None if placement is None else placement.share,
                 placement_axes=[] if placement is None else list(placement.axes),
+                placement_axes_confirmed=None if placement is None else placement.axes_confirmed,
                 placement_anchor=None if placement is None else placement.anchor_key,
                 placement_message=None if placement is None else placement.message,
                 site_pin_id=None if placement is None else placement.pin_id,
@@ -3414,7 +3449,7 @@ def _pick_run(
             continue
         state = _walls_state(walls_latest.get((str(head.id), page_index, view)))
         note = (
-            f"{label}: конструкции нового прогона {state}, "
+            f"{label}: конструкции нового расчёта {state}, "
             f"показан прежний результат от {older.created_at:%d.%m.%Y}."
         )
         return older, key, note
@@ -3424,9 +3459,18 @@ def _pick_run(
 # --------------------------------------------------------------------------- хранилище
 
 
-async def _read_walls(
+def _walls_unreadable(sheet: SheetRef) -> CadBuilding3dWarningRead:
+    return CadBuilding3dWarningRead(
+        code="walls_unreadable",
+        message=f"{sheet.label}: walls.json не читается, лист пропущен.",
+    )
+
+
+async def read_walls(
     storage: ObjectStorage, sheet: SheetRef, gate: asyncio.Semaphore
 ) -> tuple[Any, CadBuilding3dWarningRead | None]:
+    """walls.json листа или предупреждение, почему его нет. Сбой хранилища преходящ и не
+    предупреждение: `StorageUnavailableError` уходит вызывающему."""
     if sheet.walls_key is None:
         return None, CadBuilding3dWarningRead(
             code="walls_not_ready",
@@ -3435,16 +3479,18 @@ async def _read_walls(
     async with gate:
         try:
             return await cad_views.read_json(storage, sheet.walls_key), None
-        except (
-            ObjectNotFoundError,
-            StorageUnavailableError,
-            cad_views.ArtifactTooLargeError,
-            ValueError,
-        ):
-            return None, CadBuilding3dWarningRead(
-                code="walls_unreadable",
-                message=f"{sheet.label}: walls.json не читается, лист пропущен.",
-            )
+        except (ObjectNotFoundError, cad_views.ArtifactTooLargeError, ValueError):
+            return None, _walls_unreadable(sheet)
+
+
+async def _read_walls(
+    storage: ObjectStorage, sheet: SheetRef, gate: asyncio.Semaphore
+) -> tuple[Any, CadBuilding3dWarningRead | None]:
+    """`read_walls` для показа: сбой хранилища - такое же предупреждение, как битый файл."""
+    try:
+        return await read_walls(storage, sheet, gate)
+    except StorageUnavailableError:
+        return None, _walls_unreadable(sheet)
 
 
 async def _read_frame(
@@ -3467,9 +3513,9 @@ async def _read_frame(
             scale = cad_views.scale_from(await cad_views.read_json(storage, sheet.scale_key))
             checks = await cad_views.read_json(storage, sheet.checks_key)
         except StorageUnavailableError:
-            return unconfirmed("масштаб или проверки вида не читаются"), False
+            return unconfirmed(MESSAGE_FRAME_UNREADABLE), False
         except (ObjectNotFoundError, cad_views.ArtifactTooLargeError, ValueError):
-            return unconfirmed("масштаб или проверки вида не читаются"), True
+            return unconfirmed(MESSAGE_FRAME_UNREADABLE), True
     return cad_views.frame_from(scale, checks), True
 
 
@@ -3501,6 +3547,11 @@ class _SheetFloor:
     coord_axes: tuple[CoordAxis, ...] = ()
     # Отпечатки конструкций (только у листа с `SheetRef.plan_parts`).
     footprints: PackedFootprints = field(default_factory=PackedFootprints)
+    # Толщина плиты прочитана в документации или введена человеком, а не принята по умолчанию.
+    slab_read: bool = False
+    # Хранилище не ответило при чтении листа: этаж пропущен или без кадра только сейчас, в кеш не
+    # кладётся. Показу хватает предупреждения, а сохраняемый итог по такому листу неверен.
+    storage_failed: bool = False
 
 
 # Ключ - всё, от чего зависит этаж листа: адрес и подпись листа, ключи артефактов (неизменны в
@@ -3582,6 +3633,7 @@ def _sheet_key(sheet: SheetRef, project_slab: ProjectSlab | None, include_walls:
         sheet.stamp_title,
         sheet.passport_kind,
         sheet.passport_building,
+        sheet.passport_section,
         sheet.overrides.model_dump_json(),
         project_slab,
         include_walls,
@@ -3640,7 +3692,7 @@ def _sheet_floor(
             )
         )
     # Оси сводного листа не связывают здания: планы секций на нём разложены не как на объекте.
-    summary = is_summary_sheet(sheet.stamp_title)
+    summary = sheet.is_summary
     axes = NO_AXES if frame is None or summary else axes_in_mm(raw, frame)
     coord_axes = () if frame is None or summary else tuple(coordination_axes(raw, frame))
     corps_of_sheet = (title.corps if title is not None else None) or sheet.passport_building
@@ -3670,7 +3722,7 @@ def _sheet_floor(
         + sum(len(ring) for ring in cores)
         + len(floor.outline)
         + sum(len(ring) for ring in floor.outline_parts)
-        + sum(len(wall.shell) for wall in floor.walls or ())
+        + sum(len(wall.shell) + sum(map(len, wall.holes)) for wall in floor.walls or ())
         + sum(len(zone.shell) + sum(len(h) for h in zone.holes) for zone in floor.levels)
     )
     return _SheetFloor(
@@ -3685,6 +3737,7 @@ def _sheet_floor(
         title_marked=title is not None and bool(title.marks_mm),
         coord_axes=coord_axes,
         footprints=prints,
+        slab_read=levels.slab_thickness.source not in (None, "assumption"),
     )
 
 
@@ -3745,7 +3798,10 @@ async def _load_sheet_floor_cached(
     cached = floor_cache.get(key, generation)
     if cached is not None:
         return cached
-    raw, problem = await _read_walls(storage, sheet, gate)
+    try:
+        raw, problem = await read_walls(storage, sheet, gate)
+    except StorageUnavailableError:
+        return _SheetFloor(None, (_walls_unreadable(sheet),), NO_AXES, storage_failed=True)
     if problem is not None:
         # Не посчитан или не читается: состояние может смениться без смены ключа - не кешируем.
         return _SheetFloor(None, (problem,), NO_AXES)
@@ -3761,10 +3817,11 @@ async def _load_sheet_floor_cached(
                 code="partition_frame_unavailable",
                 message=f"{sheet.label}: кадр помещений временно недоступен, лист пропущен.",
             )
-            return _SheetFloor(None, (warning,), NO_AXES)
+            return _SheetFloor(None, (warning,), NO_AXES, storage_failed=True)
     # Проверка контракта и сборка тысяч стен - в потоке: на event loop они останавливали бы
     # все запросы процесса.
     item = await asyncio.to_thread(_sheet_floor, sheet, raw, frame, project_slab, include_walls)
-    if cacheable:
-        floor_cache.put(key, item, generation)
+    if not cacheable:
+        return dataclasses.replace(item, storage_failed=True)
+    floor_cache.put(key, item, generation)
     return item

@@ -185,7 +185,7 @@ async def read_cad_finishes(
         await cad_service.revision_in_project(session, project=project, revision_id=revision_id)
         is None
     ):
-        raise not_found("Ревизия")
+        raise not_found("Файл")
     # Зоны, отклонённые сверкой с экспликацией, в отделку не идут до принятия человеком.
     zones = cad_zones_review.usable(
         await cad_zones.list_zones(session, revision_id=revision_id, page_index=page_index)

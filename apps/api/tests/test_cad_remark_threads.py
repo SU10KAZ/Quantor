@@ -331,7 +331,7 @@ async def test_old_runs_are_hidden_and_deleted_does_not_resurface(
 
         # Открыть заново закрытое на прежнем прогоне нельзя: открытое там никто бы не увидел.
         refused = await world.act("closed-old", "reopen", 409)
-        assert "прежнем прогоне" in refused["detail"]["message"]
+        assert "прежнем расчёте" in refused["detail"]["message"]
         await world.act("closed-old", "comment", text="Ответить можно")
         assert (await world.items())["closed-old"]["status"] == "resolved"
 

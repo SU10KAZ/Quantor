@@ -1,4 +1,4 @@
-/** Общий список замечаний: фильтры, поиск, адрес, группы и тексты истории. Без DOM и React. */
+/** Общий список замечаний: фильтры, поиск, адрес и тексты истории. Без DOM и React. */
 
 import type { CadRemarkEventRead, CadRemarkListItem } from '@quantor/api-client';
 
@@ -7,23 +7,22 @@ import { extractCode, extractMessage } from '@/lib/errors';
 import { cadErrorText } from './errors';
 import { remarkState, remarkTypeLabel, type RemarkState } from './remarks';
 
-export type RemarkFilter = 'open' | 'mine' | 'check' | 'closed';
+/** `check` - часть открытых: исправленные, которые осталось сверить. */
+export type RemarkFilter = 'open' | 'mine' | 'closed' | 'check';
 
-export const REMARK_FILTERS: readonly { readonly value: RemarkFilter; readonly label: string }[] = [
+export const REMARK_FILTERS: readonly {
+  readonly value: Exclude<RemarkFilter, 'check'>;
+  readonly label: string;
+}[] = [
   { value: 'open', label: 'Открытые' },
   { value: 'mine', label: 'Мне' },
-  { value: 'check', label: 'Сверить' },
   { value: 'closed', label: 'Закрытые' },
 ];
 
-export const parseRemarkFilter = (value: string | null): RemarkFilter | null =>
-  REMARK_FILTERS.find((item) => item.value === value)?.value ?? null;
+const FILTER_VALUES: readonly RemarkFilter[] = ['open', 'mine', 'closed', 'check'];
 
-/** Без `?filter=`: открытые, а если их нет и есть что сверить - «Сверить». */
-export const defaultRemarkFilter = (counts: {
-  readonly open: number;
-  readonly fixed: number;
-}): RemarkFilter => (counts.open === 0 && counts.fixed > 0 ? 'check' : 'open');
+export const parseRemarkFilter = (value: string | null): RemarkFilter | null =>
+  FILTER_VALUES.find((item) => item === value) ?? null;
 
 export const matchesRemarkFilter = (
   item: CadRemarkListItem,
@@ -34,7 +33,7 @@ export const matchesRemarkFilter = (
   if (filter === 'closed') return state === 'closed';
   if (filter === 'check') return state === 'fixed';
   if (filter === 'mine') return state === 'open' && userId !== null && item.assignee?.id === userId;
-  return state === 'open';
+  return state !== 'closed';
 };
 
 /** Поиск по тексту (и типу), листу с документом и исполнителю. */
@@ -53,24 +52,6 @@ export const matchesRemarkSearch = (item: CadRemarkListItem, search: string): bo
 /** Значение `?remark=`: `<ревизия>:<ключ>`; в ключе двоеточие допустимо. */
 export const remarkRef = (item: Pick<CadRemarkListItem, 'revision_id' | 'remark_key'>): string =>
   `${item.revision_id}:${item.remark_key}`;
-
-export interface IRemarkGroup {
-  readonly key: string;
-  readonly title: string;
-  readonly items: readonly CadRemarkListItem[];
-}
-
-/** Группы по документу и листу; порядок - серверный, соседние строки одного листа вместе. */
-export const groupRemarks = (items: readonly CadRemarkListItem[]): IRemarkGroup[] => {
-  const groups: { key: string; title: string; items: CadRemarkListItem[] }[] = [];
-  for (const item of items) {
-    const key = `${item.revision_id}:${item.page_index}`;
-    const last = groups[groups.length - 1];
-    if (last?.key === key) last.items.push(item);
-    else groups.push({ key, title: `${item.document} · ${item.sheet_label}`, items: [item] });
-  }
-  return groups;
-};
 
 export type RemarkStateAction = 'fixed' | 'returned' | 'close' | 'reopen';
 

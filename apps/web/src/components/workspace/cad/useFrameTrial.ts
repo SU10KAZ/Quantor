@@ -24,21 +24,21 @@ export interface FrameTrialControls {
 }
 
 function reviewMessage({ query, start }: ReturnType<typeof useCadFrameReview>, message?: string) {
-  if (query.isError) return 'Не удалось получить результат обводки.';
-  if (start.isPending) return 'Запускаем повторную обводку…';
+  if (query.isError) return 'Не удалось получить результат построения контуров.';
+  if (start.isPending) return 'Запускаем построение контуров…';
   switch (query.data?.status) {
     case 'idle':
       return start.isError
-        ? 'Не удалось запустить обводку. Обновите данные листа.'
-        : 'Повторная обводка замечаний листа ещё не запускалась.';
+        ? 'Не удалось запустить построение контуров. Обновите данные листа.'
+        : 'Контуры по замечаниям листа ещё не строились.';
     case 'queued':
-      return 'Повторная обводка в очереди.';
+      return 'Построение контуров в очереди.';
     case 'running':
       return 'Проверяем границы по PDF…';
     case 'failed':
       return 'Не удалось построить вариант. Сверьте границы по PDF.';
     case 'unavailable':
-      return 'Повторная обводка для этого листа недоступна.';
+      return 'Построить контуры по замечаниям для этого листа нельзя.';
     case 'ready':
       return message;
     default:

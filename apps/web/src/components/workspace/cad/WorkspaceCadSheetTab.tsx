@@ -69,7 +69,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
 }) => {
   const volumeLaunch =
     !monolith && monolithVolume ? (
-      <MonolithLaunch {...monolithVolume} title="Маски КР" canEdit={canEdit} />
+      <MonolithLaunch {...monolithVolume} title="Контуры всего тома" canEdit={canEdit} />
     ) : null;
   const monolithSpec = monolith ? (
     <>
@@ -115,10 +115,9 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
           {monolithSpec}
           {!fromSource && !monolith && (
             <>
-              <p className="text-sm">Лист не преобразовывался</p>
+              <p className="text-sm">Лист ещё не считали</p>
               <p className="text-xs text-muted">
-                Запустите преобразование: нажмите статус листа вверху справа, результат появится
-                здесь.
+                Расчёт запускает кнопка «Посчитать лист» над чертежом. Результат появится здесь.
               </p>
             </>
           )}
@@ -158,7 +157,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
         )}
         {viewError && (
           <ErrorState
-            title="Результат CAD не загружен"
+            title="Результат расчёта не загружен"
             code={viewError.code}
             description={viewError.text}
           />
@@ -190,7 +189,7 @@ export const WorkspaceCadSheetTab: FC<IWorkspaceCadSheetTabProps> = ({
           diagnostics={view.diagnostics}
         />
       </div>
-      <Fold title="Ход преобразования">{detail}</Fold>
+      <Fold title="Ход расчёта">{detail}</Fold>
     </div>
   );
 };

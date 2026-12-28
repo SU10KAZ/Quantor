@@ -3,9 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
 import { buildMaskPickIndex } from '@/lib/cad/mask-pick';
-import { useCompact } from '@/lib/use-compact';
 import type { Camera } from '@/lib/viewer/camera';
-import { useWorkspaceStore } from '@/store/workspace';
 
 import { ESC_OWNERS } from './ConstructionCard';
 import type { IWorkspaceCadConstructionPicker, IWorkspaceCadMonolith } from './types';
@@ -46,7 +44,6 @@ export const useMaskPick = ({
   blocked,
   measureDraft,
 }: IUseMaskPick): IWorkspaceCadConstructionPicker | null => {
-  const compact = useCompact();
   const masks = state?.masks ?? null;
   const layers = state?.layers;
   const focusId = state?.focusId ?? '';
@@ -80,9 +77,6 @@ export const useMaskPick = ({
     camera,
     page,
     index,
-    onPick: (id) => {
-      // На узком экране карточка элемента - в закрытой панели: выбор её открывает.
-      if (pickMask(state, id) !== null && compact) useWorkspaceStore.getState().openRight();
-    },
+    onPick: (id) => void pickMask(state, id),
   };
 };

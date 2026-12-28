@@ -4,7 +4,7 @@ import { use } from 'react';
 
 import { VorFillScreen } from '@/components/vor-fill/VorFillScreen';
 
-/** Заполнение ВОР Заказчика (ADR-0055, п. 7). Закрыто флагом `cad.export`. */
+/** «Объёмы» проекта и ВОР Заказчика (ADR-0067, ADR-0055 п. 7). Закрыто флагом `cad.export`. */
 
 interface IPageProps {
   params: Promise<{ projectId: string }>;

@@ -49,8 +49,8 @@ from app.contracts.cad_building3d import (
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.models import Job, SheetPassport
-from app.services import cad as cad_service
 from app.services import (
+    axes_proof,
     cad_axis_coordination_jobs,
     cad_building3d_grid,
     cad_building3d_overviews,
@@ -63,6 +63,7 @@ from app.services import (
     calc_sheets,
     sheet_passports,
 )
+from app.services import cad as cad_service
 from app.services import cad_building3d as b3d
 from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_building3d_windows as b3d_windows
@@ -325,6 +326,7 @@ def _lifted(floor: CadBuilding3dFloorRead, dz: int) -> CadBuilding3dFloorRead:
                 id=wall.id,
                 kind=wall.kind,
                 shell=wall.shell,
+                holes=wall.holes,
                 top_mm=wall.top_mm + dz,
                 height_pending=wall.height_pending,
             )
@@ -398,10 +400,14 @@ PROJECT_FLOORS_MAX: Final = 60
 
 def _sheet_floors(sheet: b3d.SheetRef, item: b3d._SheetFloor) -> list[int]:
     """Номера этажей листа: из заголовка плана (cad_walls), иначе «от - до» паспорта."""
-    numbers = [int(f) for f in item.title_floors if f.lstrip("-").isdigit()]
+    return floor_numbers(item.title_floors, sheet.passport_floor_from, sheet.passport_floor_to)
+
+
+def floor_numbers(title_floors: Sequence[str], first: int | None, last: int | None) -> list[int]:
+    """Номера этажей по заголовку плана, без него - по диапазону паспорта; не названы - пусто."""
+    numbers = [int(f) for f in title_floors if f.lstrip("-").isdigit()]
     if numbers:
         return numbers
-    first, last = sheet.passport_floor_from, sheet.passport_floor_to
     if first is None:
         return []
     last = first if last is None else last
@@ -690,6 +696,7 @@ def build_stack(
         placements, aligned = cad_building3d_grid.place_and_align_by_grid(
             items, aligned, placements, grid_version
         )
+    aligned, placements = axes_proof.mark(items, aligned, placements)
     lost = unplaced_summaries(placements)
     unplaced = {i for i, floor in enumerate(aligned) if floor.group_key in lost}
     summaries = tuple(kept[i] for i in sorted(unplaced) if kept[i] not in covered)
@@ -1004,7 +1011,7 @@ def _window_warnings(
         warnings.append(
             CadBuilding3dWarningRead(
                 code=b3d_windows.CODE_UNACCEPTED,
-                message=f"Окна по непринятым видам фасадов: {candidates}, показаны как кандидаты.",
+                message=f"Окна по непринятым видам фасадов: {candidates}, показаны предварительно.",
             )
         )
     if dropped > 0:
@@ -1015,6 +1022,15 @@ def _window_warnings(
             )
         )
     return warnings
+
+
+@dataclass(frozen=True, slots=True)
+class Assembly:
+    """Ответ «Здания» и то, из чего он собран: листы стопки с осями и листы вне расчёта."""
+
+    building: CadBuilding3dRead
+    sheets: Mapping[tuple[uuid.UUID, int, int], tuple[b3d.SheetRef, b3d._SheetFloor]]
+    excluded: tuple[calc_sheets.ExcludedSheet, ...]
 
 
 async def build_building3d(
@@ -1028,6 +1044,27 @@ async def build_building3d(
 ) -> CadBuilding3dRead:
     """Здание проекта. `all_sections` - вместе с листами других разделов: кадры и привязки видов ВК
     и ОВ нужны контексту объекта, а в объёмы и показ идёт один раздел (`calc_sheets`)."""
+    assembly = await assemble_building3d(
+        session,
+        storage,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        include_walls=include_walls,
+        all_sections=all_sections,
+    )
+    return assembly.building
+
+
+async def assemble_building3d(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    include_walls: bool = False,
+    all_sections: bool = False,
+) -> Assembly:
+    """То же, что `build_building3d`, вместе с листами: их оси нужны сверке с КР."""
     sheets, warnings, project_slab = await b3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
@@ -1237,11 +1274,18 @@ async def build_building3d(
             )
         )
     warnings.extend(missing)
-    return CadBuilding3dRead(
-        units="mm",
-        floors=stack.floors,
-        groups=stack.groups,
-        warnings=warnings,
-        service_sheets=service,
-        reduced_sheets=reduced_sheets,
+    return Assembly(
+        CadBuilding3dRead(
+            units="mm",
+            floors=stack.floors,
+            groups=stack.groups,
+            warnings=warnings,
+            service_sheets=service,
+            reduced_sheets=reduced_sheets,
+        ),
+        {
+            (sheet.revision_id, sheet.page_index, sheet.view): (sheet, item)
+            for sheet, item in zip(sheets, loaded, strict=True)
+        },
+        tuple(selection.excluded),
     )

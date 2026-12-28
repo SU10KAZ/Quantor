@@ -2,6 +2,9 @@
 
 Посадка — по маркам осей и масштабу, которые нашёл движок; зеркало и невязка больше допуска —
 отказ. Без внешней сетки листы сопоставимы только внутри своего тома.
+
+Координаты марок наклонной сетки записаны в осях, повёрнутых на `tilt_deg`, а маски — в пунктах
+листа. Маркам нужна посадка осей (`axes_seat`), маскам и линиям листа — посадка листа (`seat`).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from shapely import union_all
 from shapely.affinity import affine_transform
 from shapely.geometry import Polygon
 
+type Point = tuple[float, float]
 type Affine = tuple[float, float, float, float, float, float]
 # Марка оси → единичная нормаль и смещение вдоль неё, мм.
 type Grid = dict[str, tuple[float, float, float]]
@@ -31,6 +35,8 @@ DISPUTED: Final = "slab_unconfirmed"
 SUPPORTED: Final = "supported_edge"
 # Невязка осей листа к общей сетке; больше — марка отбрасывается, вместе с ней и доверие к ней.
 _AXIS_TOL_MM: Final = 100.0
+# Запись наклона в контракте листа: от −45° до 45°.
+_MAX_TILT_DEG: Final = 45.0
 _LATIN: Final = str.maketrans("AБBCEHKMOPTX", "АБВСЕНКМОРТХ")
 
 
@@ -81,8 +87,38 @@ def _axis(axes: Mapping[str, object], name: str) -> dict[str, float]:
     return {str(a): float(b) for a, b in row.items()} if isinstance(row, dict) else {}
 
 
+def tilt_of(axes: Mapping[str, object]) -> float | None:
+    """Наклон осей к рамке листа, градусы. None — запись есть, а угла в ней нет."""
+    value = axes.get("tilt_deg", 0.0)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    # Сравнение отсекает и NaN.
+    return float(value) if abs(value) <= _MAX_TILT_DEG else None
+
+
 def seat(axes: Mapping[str, object], grid: Grid, k: float) -> Affine | None:
-    """Перевод pt листа в мм сетки. Масштаб — движка; сетка его только проверяет."""
+    """Перевод pt листа в мм сетки: посадка осей и поворот листа к своим осям."""
+    place = axes_seat(axes, grid, k)
+    return None if place is None else from_page(axes, place)
+
+
+def from_page(axes: Mapping[str, object], place: Affine) -> Affine:
+    """Посадка осей → посадка листа. Единственное место, где учитывается наклон."""
+    tilt = tilt_of(axes)
+    if not tilt:
+        return place
+    a, b, c, d, e, f = place
+    cos, sin = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
+    return (a * cos - b * sin, a * sin + b * cos, c * cos - d * sin, c * sin + d * cos, e, f)
+
+
+def axes_seat(axes: Mapping[str, object], grid: Grid, k: float) -> Affine | None:
+    """Перевод координат марок в мм сетки. Масштаб — движка; сетка его только проверяет.
+
+    У прямого листа это и есть пункты листа. Наклон без угла — отказ.
+    """
+    if tilt_of(axes) is None:
+        return None
     first = _family(_axis(axes, "x_pt"), grid, k)
     second = _family(_axis(axes, "y_pt"), grid, k)
     if first is None or second is None:
@@ -105,7 +141,8 @@ def seat(axes: Mapping[str, object], grid: Grid, k: float) -> Affine | None:
 
 def volume_grid(sheets: Iterable[tuple[Mapping[str, object], float]]) -> Grid:
     """Сетка тома по его собственным листам: первый — лист с наибольшим числом осей."""
-    rest = sorted(sheets, key=lambda s: -len(_axis(s[0], "x_pt")) - len(_axis(s[0], "y_pt")))
+    known = [s for s in sheets if tilt_of(s[0]) is not None]
+    rest = sorted(known, key=lambda s: -len(_axis(s[0], "x_pt")) - len(_axis(s[0], "y_pt")))
     grid: Grid = {}
     if not rest:
         return grid
@@ -118,7 +155,7 @@ def volume_grid(sheets: Iterable[tuple[Mapping[str, object], float]]) -> Grid:
     while changed:
         changed = False
         for item in list(rest):
-            place = seat(item[0], grid, item[1])
+            place = axes_seat(item[0], grid, item[1])
             if place is None:
                 continue
             rest.remove(item)
@@ -134,6 +171,34 @@ def volume_grid(sheets: Iterable[tuple[Mapping[str, object], float]]) -> Grid:
                     normal = (1.0, 0.0) if name == "x_pt" else (0.0, 1.0)
                     grid[_norm(label)] = (*normal, normal[0] * px + normal[1] * py)
     return grid
+
+
+def linked_grid(grid: Grid, sheets: Iterable[tuple[Mapping[str, object], float]]) -> Grid:
+    """Сетка, продолженная листами другого тома: каждый садится на уже известные марки.
+
+    Нормаль новой марки берётся из посадки: ряд `x_pt` соседа бывает рядом `y_pt` своей сетки.
+    """
+    wide, rest, size = dict(grid), list(sheets), 0
+    while size != len(wide):
+        size = len(wide)
+        for item in list(rest):
+            axes, k = item
+            if (place := axes_seat(axes, wide, k)) is None:
+                continue
+            rest.remove(item)
+            swap = axes.get("rotation_deg") == 90
+            for name in ("x_pt", "y_pt"):
+                first = (name == "x_pt") != swap
+                nx, ny = (place[0] / k, place[2] / k) if first else (place[1] / k, place[3] / k)
+                # У марок одного ряда нормаль одна и та же, знак — как у основных осей сетки.
+                sign = -1.0 if nx + ny < 0 else 1.0
+                nx, ny = sign * nx, sign * ny
+                for label, value in _axis(axes, name).items():
+                    x, y = (value, 0.0) if first else (0.0, value)
+                    px = place[0] * x + place[1] * y + place[4]
+                    py = place[2] * x + place[3] * y + place[5]
+                    wide.setdefault(_norm(label), (nx, ny, nx * px + ny * py))
+    return wide
 
 
 def centre_line(band: Sequence[Sequence[Sequence[float]]]) -> Polygon | None:
@@ -222,6 +287,108 @@ def page_views(
     return found
 
 
+def common_marks(
+    axes: Mapping[str, object], grid: Grid, place: Affine | None = None
+) -> tuple[int, int, float]:
+    """Сколько марок листа знает сетка в каждом ряду и их наибольшая невязка, мм.
+
+    С посадкой осей считаются только марки в пределах допуска: остальные она отбросила.
+    """
+    swap = axes.get("rotation_deg") == 90
+    counts, worst = [0, 0], 0.0
+    for row, name in enumerate(("x_pt", "y_pt")):
+        for label, value in _axis(axes, name).items():
+            known = grid.get(_norm(label))
+            if known is None:
+                continue
+            if place is not None:
+                x, y = (value, 0.0) if (name == "x_pt") != swap else (0.0, value)
+                px = place[0] * x + place[1] * y + place[4]
+                py = place[2] * x + place[3] * y + place[5]
+                residual = abs(known[0] * px + known[1] * py - known[2])
+                if residual > _AXIS_TOL_MM:
+                    continue
+                worst = max(worst, residual)
+            counts[row] += 1
+    return counts[0], counts[1], worst
+
+
+def _crossings(
+    second: Iterable[Mapping[str, object]], place: Affine
+) -> dict[frozenset[str], Point]:
+    """Пересечения осей вторых сеток вида в общей сетке, мм."""
+    found: dict[frozenset[str], Point] = {}
+    for axes in second:
+        if tilt_of(axes) is None:
+            continue
+        a, b, c, d = from_page(axes, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))[:4]
+        swap = axes.get("rotation_deg") == 90
+        for one, x in _axis(axes, "x_pt").items():
+            for two, y in _axis(axes, "y_pt").items():
+                u, v = (y, x) if swap else (x, y)
+                # Поворот к осям обратен своей транспонированной матрице.
+                px, py = a * u + c * v, b * u + d * v
+                found[frozenset((_norm(one), _norm(two)))] = (
+                    place[0] * px + place[1] * py + place[4],
+                    place[2] * px + place[3] * py + place[5],
+                )
+    return found
+
+
+def doubtful_tilts(
+    views: Sequence[tuple[Mapping[str, object], Sequence[Mapping[str, object]], Affine]],
+) -> set[int]:
+    """Номера наклонных видов, угол которых опровергают вторые сетки: оси, вторые сетки, посадка.
+
+    Своими марками ошибка угла не видна: ряд сдвигается целиком. Вторая сетка того же вида при
+    неверном угле встаёт не туда, где она у других видов. Спор двух видов не решён — оба без места.
+    """
+    marks = [_crossings(second, place) for _, second, place in views]
+    found: set[int] = set()
+    for i, (axes, _, _) in enumerate(views):
+        if not tilt_of(axes):
+            continue
+        gaps = [
+            max(math.dist(marks[i][key], other[key]) for key in common)
+            for j, other in enumerate(marks)
+            if j != i and (common := marks[i].keys() & other.keys())
+        ]
+        if 2 * sum(gap > _AXIS_TOL_MM for gap in gaps) > len(gaps):
+            found.add(i)
+    return found
+
+
+def second_axes(page: Mapping[str, object], view: int | None) -> list[Mapping[str, object]]:
+    """Вторые сетки вида: у листа с одной сеткой — его единственной рамки."""
+    diagnostics = page.get("diagnostics")
+    regions = diagnostics.get("region_candidates") if isinstance(diagnostics, dict) else None
+    rows = [r for r in regions or [] if view is None or r["roi"] == view]
+    return list(rows[0].get("second_axes") or []) if len(rows) == 1 else []
+
+
+def sheet_of(
+    volume: str,
+    page: int,
+    view: int | None,
+    order: int,
+    elements: Sequence[Mapping[str, object]],
+    place: Affine,
+    levels_mm: Sequence[float] = (),
+) -> Sheet:
+    """Посаженный лист или вид из его элементов."""
+    return Sheet(
+        volume=volume,
+        page=page,
+        view=view,
+        order=order,
+        levels_mm=tuple(levels_mm),
+        plates=outline(_shapes(elements, _PLATES, place)),
+        disputed=tuple((name, affine_transform(g, place)) for name, g in _disputed(elements)),
+        walls=tuple(_shapes(elements, _WALLS, place)),
+        place=place,
+    )
+
+
 def load_volume(
     volume: str,
     pages: Iterable[Mapping[str, object]],
@@ -237,18 +404,6 @@ def load_volume(
         if place is None:
             continue
         number = int(str(page["page"]))
-        disputed = [(name, affine_transform(g, place)) for name, g in _disputed(elements)]
-        sheets.append(
-            Sheet(
-                volume=volume,
-                page=number,
-                view=view,
-                order=order,
-                levels_mm=tuple((levels_mm or {}).get(str(number), ())),
-                plates=outline(_shapes(elements, _PLATES, place)),
-                disputed=tuple(disputed),
-                walls=tuple(_shapes(elements, _WALLS, place)),
-                place=place,
-            )
-        )
+        levels = (levels_mm or {}).get(str(number), ())
+        sheets.append(sheet_of(volume, number, view, order, elements, place, levels))
     return sheets

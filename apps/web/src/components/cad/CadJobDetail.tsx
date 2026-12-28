@@ -92,7 +92,7 @@ export const CadJobDetail: FC<ICadJobDetailProps> = ({
       {attempt === null ? (
         <section className="flex flex-col gap-[var(--s-3)] rounded-[var(--radius-md)] border border-border-strong bg-surface p-[var(--s-6)]">
           <div className="flex items-center gap-[var(--s-4)]">
-            <h2 className="text-sm font-medium">Ход преобразования</h2>
+            <h2 className="text-sm font-medium">Ход расчёта</h2>
             <StatusBadge tone={jobTone(job.status)}>{jobLabel(job.status)}</StatusBadge>
           </div>
           <p className="text-xs text-muted">Попытка ещё не началась: задание ждёт исполнителя.</p>

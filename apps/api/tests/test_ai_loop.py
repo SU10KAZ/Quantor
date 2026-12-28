@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -23,6 +24,7 @@ from app.errors import DomainError, ErrorCode
 from app.models import CadRemark, DocumentRevision, Job
 from app.services import ai_loop, cad_ai_feedback, cad_convert_hints, cad_walls
 from app.storage.base import StorageUnavailableError
+from tests.cad_pins_helper import write_style_pins
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
 from tests.doc_questions_support import add_pdf, make_project
 from tests.test_cad_queue import add_job
@@ -754,16 +756,52 @@ async def test_same_hints_fall_back_to_false_wall_rebuild_then_verifier(
     assert len(await _reviews(db_session, "verifier")) == 1
 
 
-def _stagnated(monkeypatch: pytest.MonkeyPatch) -> None:
+def _round_progress(
+    monkeypatch: pytest.MonkeyPatch, status: Literal["improved", "stagnated"]
+) -> None:
     monkeypatch.setattr(ai_loop, "_read_walls_json", AsyncMock(return_value={}))
     monkeypatch.setattr(ai_loop, "_read_convert_checks", AsyncMock(return_value=None))
     monkeypatch.setattr(
         cad_ai_feedback,
         "check_round_progress",
         lambda *args, **kwargs: cad_ai_feedback.RoundProgress(
-            status="stagnated", prev_score=1.0, curr_score=1.0, reasons=()
+            status=status, prev_score=1.0, curr_score=1.0, reasons=()
         ),
     )
+
+
+async def test_refused_reconvert_keeps_the_reason_and_goes_to_the_verifier(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Пин откатили: профиль задания движку не подходит, преобразование по замечаниям отклонено."""
+    ctx = await _context(db_session, fake_storage, build_api, workspace_id)
+    style = {"profile": {"masonry_hatch_samples": []}}
+    ctx.convert.payload = {
+        **ctx.convert.payload,
+        "params": {**ctx.convert.payload["params"], "style_profile": style},
+    }
+    await _remark(db_session, ctx.convert, "ai-1", "missing_wall")
+    walls = await _walls(db_session, ctx.convert)
+    _round_progress(monkeypatch, "improved")
+    review = await _review(db_session, walls, "needs_correction")
+    settings = _settings(ctx.project_id).model_copy(
+        update={"cad_engine_pins": write_style_pins(tmp_path, [])}
+    )
+    await ai_loop.after_review(db_session, fake_storage, review, settings)
+    await db_session.commit()
+    await db_session.refresh(review)
+    marker = review.payload["ai_loop"]
+    assert marker["stop_reason"] == "reconvert_refused"
+    assert marker["stop_error_code"] == "CAD_STYLE_PROFILE_UNSUPPORTED"
+    assert marker["progress_status"] == "improved", "маркеры хода не откатились"
+    assert len(await _jobs(db_session, JobType.CAD_PDF_CONVERT)) == 1
+    [verifier] = await _reviews(db_session, "verifier")
+    assert verifier.payload["walls_job_id"] == str(walls.id)
 
 
 async def test_first_false_wall_rebuild_records_bboxes_in_marker(
@@ -810,7 +848,7 @@ async def test_repeated_false_wall_with_stagnation_stops_as_engine_blocked(
         reason="false_wall",
         false_wall_bboxes=[[10.0, 20.0, 30.0, 40.0]],
     )
-    _stagnated(monkeypatch)
+    _round_progress(monkeypatch, "stagnated")
     rebuild = AsyncMock()
     monkeypatch.setattr(cad_walls, "schedule_rebuild_by_remarks", rebuild)
     review = await _review(db_session, walls, "needs_correction")

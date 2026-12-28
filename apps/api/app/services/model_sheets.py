@@ -28,9 +28,12 @@ from typing import Any, Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad import CadFrameRead
+from app.contracts.cad_floor3d import WallsSlab
 from app.contracts.model_sheets import ModelSheetOverlayList, ModelSheetOverlayRead
 from app.core.logging import get_logger
 from app.models import BuildingModelVersion, ModelStorey
+from app.services import axes_proof
 from app.services import cad_building3d as b3d
 from app.storage.base import ObjectNotFoundError, ObjectStorage
 from app.storage.keys import model_part_key
@@ -304,7 +307,48 @@ def fit_sheet(
         deviation = abs(fit.scale / frame_scale - 1.0)
         if deviation > MAX_SCALE_DEVIATION:
             return None, f"масштаб по осям расходится с масштабом листа на {deviation * 100:.1f} %"
+    directions = [(_image(axis, theta), normalize_label(axis.label)) for axis, _model in used]
+    if not axes_proof.two_directions(directions, MIN_PER_DIRECTION):
+        return None, "оси листа почти параллельны: положение вдоль них не определить"
     return fit, None
+
+
+def _walls_box(raw_walls: Any, frame: CadFrameRead) -> list[float] | None:
+    """Габарит конструкций и плиты walls.json на странице (pt, Y вниз); не читается - `None`."""
+    if not frame.confirmed or frame.origin_pt is None or not frame.mm_per_pdf_point:
+        return None
+    (x0, y0), factor = frame.origin_pt, frame.mm_per_pdf_point
+    try:
+        walls = [*raw_walls["constructions"], *raw_walls.get("frame_partitions", ())]
+        rings = [item["polygon"]["shell"] for item in walls]
+        if raw_walls.get("slab"):
+            rings += WallsSlab.model_validate(raw_walls["slab"]).rings
+        box = b3d.bbox_of(rings) if walls else None
+        if box is None or not all(math.isfinite(v) for v in box):
+            return None
+        if box[0] == box[2] or box[1] == box[3]:
+            return None
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    return [x0 + box[0] / factor, y0 - box[3] / factor, x0 + box[2] / factor, y0 - box[1] / factor]
+
+
+def axes_confirmed(
+    raw_walls: Any, model: Sequence[ModelAxis], fit: SheetFit, frame: CadFrameRead | None = None
+) -> bool | None:
+    """Доказана ли привязка подтверждёнными осями листа (`axes_proof`): сетка утверждённой модели -
+    эталон, её оси подтверждены. Место листа в модели доказывают только марки с номером секции.
+    Край листа - по стенам и осям; габарита стен нет - `None`."""
+    lines = axes_proof.sheet_lines(raw_walls)
+    box = None if frame is None else _walls_box(raw_walls, frame)
+    if lines is None or box is None:
+        return None
+    base = tuple(axes_proof.Line(normalize_label(axis.tag), axis.p0, axis.p1) for axis in model)
+    return axes_proof.proven(
+        axes_proof.plan(lines, box).moved(fit.apply),
+        axes_proof.Plan(base, ()),
+        axes_proof.numbered,
+    )
 
 
 def sheet_axes(raw_walls: Any) -> list[SheetAxis]:
@@ -529,7 +573,11 @@ def building_floors(sheets: Iterable[b3d.SheetRef], building_name: str | None) -
 
 
 def _item(
-    match: SheetMatch, fit: SheetFit | None, reason: str | None, frame_scale: float | None
+    match: SheetMatch,
+    fit: SheetFit | None,
+    reason: str | None,
+    frame_scale: float | None,
+    confirmed: bool | None = None,
 ) -> ModelSheetOverlayRead:
     sheet = match.sheet
     number = building_number(sheet.passport_building)
@@ -552,6 +600,7 @@ def _item(
         max_mm=fit.max_mm if fit is not None else None,
         axes_used=list(fit.used) if fit is not None else [],
         axes_rejected=list(fit.rejected) if fit is not None else [],
+        axes_confirmed=confirmed,
     )
 
 
@@ -605,7 +654,7 @@ async def storey_sheets(
         have = building_floors(sheets, getattr(storey, "building_name", None))
         tail = f" У здания посчитаны листы этажей: {have}." if have else ""
         return empty.model_copy(
-            update={"message": f"Листов плана этого этажа среди посчитанных листов CAD нет.{tail}"}
+            update={"message": f"Плана этого этажа среди посчитанных листов нет.{tail}"}
         )
     key = (
         version.id,
@@ -625,11 +674,12 @@ async def storey_sheets(
         frame, _cacheable = await b3d._read_frame(storage, match.sheet, gate)
         frame_scale = frame.mm_per_pdf_point if frame.confirmed else None
         fit, reason = fit_sheet(sheet_axes(raw), axes, frame_scale)
+        confirmed = None if fit is None else axes_confirmed(raw, axes, fit, frame)
         if fit is not None and not _overlaps(fit, axes, storey.bbox_mm):
             return None  # оси листа - другого здания
         if fit is None and not _pairs(sheet_axes(raw), axes):
             return None  # оси листа к этой модели не относятся
-        return match, _item(match, fit, reason, frame_scale)
+        return match, _item(match, fit, reason, frame_scale, confirmed)
 
     gathered = await asyncio.gather(*(register(m) for m in matches))
     results = [r for r in gathered if r is not None]

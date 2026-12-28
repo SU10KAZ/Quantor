@@ -17,7 +17,7 @@ export const PendingRequestsLink = () => {
   return (
     <Link
       href="/users"
-      className="press inline-flex h-[32px] flex-none items-center rounded-full bg-warning-soft px-[var(--s-4)] text-xs font-semibold text-warning max-lg:h-[44px]"
+      className="press inline-flex h-[32px] flex-none items-center rounded-[var(--radius-md)] bg-warning-soft px-[var(--s-4)] text-xs font-semibold text-warning max-lg:h-[44px]"
     >
       Заявки: {data}
     </Link>

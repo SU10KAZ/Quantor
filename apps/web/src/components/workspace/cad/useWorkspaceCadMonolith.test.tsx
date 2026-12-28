@@ -7,10 +7,12 @@ import { cadMonolithSheetsKey } from '@/lib/cad/monolith-queries';
 import { MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 import { Camera } from '@/lib/viewer/camera';
 
+import { DecisionBar } from '../sheet-frame/decision-fixture';
 import { CadMonolithLayers, CadMonolithPanel } from './CadMonolithPanel';
 import { MaskAcceptance } from './MaskAcceptance';
 import { MaskFramePopover } from './MaskFramePopover';
 import type { IWorkspaceCadMonolith } from './types';
+import { useSheetApproval, type SheetApprovalTarget } from './useSheetApproval';
 import { useWorkspaceCadMonolith } from './useWorkspaceCadMonolith';
 
 const api = vi.hoisted(() => ({
@@ -27,6 +29,22 @@ vi.mock('@quantor/api-client', () => ({
   createCadMonolithJob: vi.fn(),
   listCadMonolithVolumes: api.volumes,
 }));
+
+/** Решение по листу КР над чертежом - так же, как его собирает страница. */
+const useApproval = (
+  state: ReturnType<typeof useWorkspaceCadMonolith>,
+  onOpen: (target: SheetApprovalTarget) => void,
+) =>
+  useSheetApproval({
+    sheets: [],
+    masks: state.sheetsByPageIndex,
+    mask: state.side,
+    volumeRunning: state.jobActive,
+    publication: state.publication,
+    params: null,
+    onOpen,
+    onOpenRemarks: vi.fn(),
+  });
 
 it('необработанный том КР отличает от прочих документов по реестру томов', async () => {
   api.sheets.mockResolvedValue({ data: { revision_id: 'r', sheets: [], latest_job: null } });
@@ -454,12 +472,12 @@ it('сравнивает на одном листе, сохраняет выбо
       <Panel />
     </QueryClientProvider>,
   );
-  const selection = await screen.findByLabelText('Выделить одну маску');
+  const selection = await screen.findByLabelText('Выделить один контур');
   fireEvent.change(selection, { target: { value: 'a' } });
   const toggle = screen.getByLabelText('Примерить контур по рёбрам PDF');
   const before = screen.getByTestId('canvas').textContent;
   fireEvent.click(toggle);
-  expect(screen.getByText('Исходная маска · пунктир')).toBeVisible();
+  expect(screen.getByText('Исходный контур · пунктир')).toBeVisible();
   expect(screen.getByText('По рёбрам PDF · сплошная')).toBeVisible();
   expect(screen.getByTestId('canvas').textContent).toBe(
     JSON.stringify(['a', [[proof.source_ring_pt]], { snapshot_id: 'j', mask_id: 'a' }]),
@@ -477,10 +495,10 @@ it('сравнивает на одном листе, сохраняет выбо
   expect(screen.getByTestId('canvas').textContent).toBe(before);
   expect(onFit).toHaveBeenCalledTimes(2);
   fireEvent.click(toggle);
-  fireEvent.click(screen.getByLabelText('Следующая маска'));
+  fireEvent.click(screen.getByLabelText('Следующий контур'));
   expect(selection).toHaveValue('b');
   expect(screen.queryByLabelText('Примерить контур по рёбрам PDF')).toBeNull();
-  fireEvent.click(screen.getByLabelText('Предыдущая маска'));
+  fireEvent.click(screen.getByLabelText('Предыдущий контур'));
   expect(screen.getByTestId('canvas').textContent).toBe(before);
   fireEvent.click(screen.getByLabelText('Примерить контур по рёбрам PDF'));
   fireEvent.click(screen.getByText('Отметить на PDF'));
@@ -488,8 +506,8 @@ it('сравнивает на одном листе, сохраняет выбо
   fireEvent.click(screen.getByText('Рамка'));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Проверить грань' } });
   expect(screen.getByLabelText('Примерить контур по рёбрам PDF')).toBeDisabled();
-  expect(screen.getByLabelText('Следующая маска')).toBeDisabled();
-  expect(screen.getByLabelText('Маска КР')).toBeDisabled();
+  expect(screen.getByLabelText('Следующий контур')).toBeDisabled();
+  expect(screen.getByLabelText('Контуры')).toBeDisabled();
   for (const button of screen.getAllByText('Весь лист')) expect(button).toBeDisabled();
   act(() => {
     client.setQueryData(cadMonolithSheetsKey('p', 'r'), { ...report, published_job_id: 'new' });
@@ -502,7 +520,7 @@ it('сравнивает на одном листе, сохраняет выбо
   camera.dispose();
 });
 
-it('показывает слои, ждёт решения сервера и переходит к следующей готовой маске тома', async () => {
+it('показывает слои, ждёт решения сервера и переходит к следующему непроверенному листу тома', async () => {
   const client = new QueryClient();
   const onOpenPage = vi.fn();
   const sheet = {
@@ -544,16 +562,19 @@ it('показывает слои, ждёт решения сервера и п�
     .mockRejectedValueOnce(new Error('Ошибка сохранения'))
     .mockResolvedValueOnce({ data: { ...sheet, mask_status: 'approved' } });
   function Panel() {
-    const { side, paintData } = useWorkspaceCadMonolith({
+    const state = useWorkspaceCadMonolith({
       projectId: 'p',
       revisionId: 'r',
       pageIndex: 0,
       load: true,
-      onOpenPage,
+      onOpenPage: vi.fn(),
       onFit: vi.fn(),
     });
+    const { side, paintData } = state;
+    const approval = useApproval(state, (target) => onOpenPage(target.pageIndex));
     return side?.review ? (
       <>
+        {approval && <DecisionBar approval={approval} mask={side} />}
         <MaskAcceptance {...side} review={side.review} />
         <output>
           {side.updateError
@@ -578,20 +599,21 @@ it('показывает слои, ждёт решения сервера и п�
   expect(screen.getByText('Плита видна')).toBeVisible();
   fireEvent.click(screen.getByText('Только PDF'));
   expect(screen.getByText(/Сверено/)).toBeDisabled();
-  fireEvent.click(screen.getByText('Вернуть обводку'));
+  fireEvent.click(screen.getByText('Вернуть контуры'));
+  expect(screen.queryByText('Принять и дальше')).toBeNull();
   for (let i = 0; i < 3; i++) fireEvent.click(screen.getByText(/Сверено/));
   expect(api.update).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Принять лист → лист 6'));
+  fireEvent.click(screen.getByText('Принять и дальше'));
   await screen.findByText('Ошибка');
   expect(onOpenPage).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Принять лист → лист 6'));
+  fireEvent.click(screen.getByText('Принять и дальше'));
   await waitFor(() => expect(onOpenPage).toHaveBeenCalledWith(5));
   expect(api.update).toHaveBeenLastCalledWith(
     expect.objectContaining({ body: { mask_status: 'approved', expected_updated_at: 'v1' } }),
   );
 });
 
-it('возвращает в очередь прежние замечания только после публикации и приближает первую открытую рамку', async () => {
+it('прежние замечания выходят вперёд листов на доработке только после публикации и приближает первую открытую рамку', async () => {
   const client = new QueryClient();
   const onFit = vi.fn();
   const row = {
@@ -629,7 +651,7 @@ it('возвращает в очередь прежние замечания т�
     }),
   );
   function Panel({ pageIndex }: { pageIndex: number }) {
-    const { side } = useWorkspaceCadMonolith({
+    const state = useWorkspaceCadMonolith({
       projectId: 'p',
       revisionId: 'r',
       pageIndex,
@@ -637,9 +659,11 @@ it('возвращает в очередь прежние замечания т�
       onOpenPage: vi.fn(),
       onFit,
     });
+    const { side } = state;
+    const approval = useApproval(state, vi.fn());
     return side?.review ? (
       <>
-        <output>{side.review.next ?? 'Конец'}</output>
+        <output>{approval?.nextLabel ?? 'Конец'}</output>
         <MaskAcceptance {...side} review={side.review} />
       </>
     ) : null;
@@ -650,11 +674,12 @@ it('возвращает в очередь прежние замечания т�
     </QueryClientProvider>
   );
   const { rerender } = render(page(0));
-  await screen.findByText('Конец');
+  // Оба листа с замечаниями ждут новых контуров: очередь идёт по порядку страниц.
+  await screen.findByText('лист 2');
   act(() => {
     client.setQueryData(cadMonolithSheetsKey('p', 'r'), { ...report, published_job_id: 'new' });
   });
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('3'));
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('лист 3'));
   rerender(page(2));
   const jump = await screen.findByText('К замечанию №2');
   fireEvent.click(screen.getByText('Диагностика листа · 1'));
@@ -664,7 +689,7 @@ it('возвращает в очередь прежние замечания т�
   expect(onFit).toHaveBeenCalledWith({ x: 0.125, y: 0.25, width: 0.25, height: 0.5 });
   expect(screen.getByText('№1 · Закрыт')).toBeVisible();
   expect(screen.getByText('№2 · Сверить заново')).toBeVisible();
-  expect(screen.getByRole('status')).toHaveTextContent('1');
+  expect(screen.getByRole('status')).toHaveTextContent('лист 1');
   expect(api.update).not.toHaveBeenCalled();
 });
 
@@ -706,7 +731,7 @@ async function mountReviewPanel() {
   const camera = new Camera();
   api.update.mockReset();
   function Panel({ revisionId, pageIndex }: { revisionId: string; pageIndex: number }) {
-    const { side } = useWorkspaceCadMonolith({
+    const state = useWorkspaceCadMonolith({
       projectId: 'p',
       revisionId,
       pageIndex,
@@ -714,8 +739,11 @@ async function mountReviewPanel() {
       onOpenPage,
       onFit,
     });
+    const { side } = state;
+    const approval = useApproval(state, (target) => onOpenPage(target.pageIndex));
     return side?.review ? (
       <>
+        {approval && <DecisionBar approval={approval} mask={side} />}
         <aside>
           <MaskAcceptance {...side} review={side.review} />
         </aside>
@@ -818,13 +846,14 @@ it.each([false, true])(
     fireEvent.click(screen.getByText('Начать со сверки осей'));
     expect(onFit).toHaveBeenLastCalledWith(null);
     for (let i = 0; i < 4; i++) fireEvent.click(screen.getByText('Сверено · далее →'));
-    expect(screen.getByText('Принять весь лист')).toBeEnabled();
+    expect(screen.getByText('Принять лист')).toBeEnabled();
     fireEvent.click(jump);
     expect(onFit).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 0.25, height: 0.25 });
-    expect(screen.queryByText('Принять весь лист')).toBeNull();
+    expect(screen.getByText('Принять лист')).toBeDisabled();
+    expect(screen.getByRole('note')).toHaveTextContent('вернитесь к листу целиком');
     fireEvent.click(screen.getByText('Вернуться к листу целиком'));
     expect(onFit).toHaveBeenLastCalledWith(null);
-    expect(screen.getByText('Принять весь лист')).toBeEnabled();
+    expect(screen.getByText('Принять лист')).toBeEnabled();
     expect(screen.queryByRole('button', { current: true })).toBeNull();
     expect(api.update).not.toHaveBeenCalled();
   },
@@ -918,7 +947,7 @@ it('после рамки фокусирует поле, сохраняет ис
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(onFit).toHaveBeenCalledWith({ x: 0.25, y: 0, width: 0.25, height: 0.75 });
   expect(screen.queryByRole('textbox')).toBeNull();
-  fireEvent.click(screen.getByText('Следующий лист → 5'));
+  fireEvent.click(screen.getByText('Следующий лист'));
   expect(onOpenPage).toHaveBeenCalledWith(4);
 });
 
@@ -1147,16 +1176,16 @@ it('приближает марку со всеми отметками и ном
   fireEvent.click(screen.getByText('Отметить на PDF'));
   expect(screen.queryByText(/Толщина и отметки/)).toBeNull();
   expect(screen.getByText('Показать контур')).toBeDisabled();
-  expect(screen.queryByRole('link', { name: /Приёмка КР/ })).toBeNull();
+  expect(screen.queryByRole('link', { name: /Все листы тома/ })).toBeNull();
   fireEvent.click(screen.getByText('Отмена · Esc'));
   expect(screen.getByText('Показать контур')).toBeEnabled();
-  expect(screen.getByRole('link', { name: /Приёмка КР/ })).toBeVisible();
+  expect(screen.getByRole('link', { name: /Все листы тома/ })).toBeVisible();
   expect(api.update).not.toHaveBeenCalled();
 });
 
-/** Кнопки, после которых сервер меняет лист: без права правки их быть не должно. */
+/** Кнопки, после которых сервер меняет лист: без права правки их быть не должно. «Принять» - над чертежом. */
 const WRITE =
-  /^(Отметить на PDF|Принять .+|Вернуть на проверку|На проверку|Доработать \(ИИ\)|Пересчитать|Запустить обводку замечаний листа)$/;
+  /^(Отметить на PDF|Принять .+|Вернуть на проверку|На проверку|Доработать \(ИИ\)|Пересчитать|Построить контуры по замечаниям)$/;
 const writeButtons = () =>
   screen
     .queryAllByRole('button')
@@ -1234,19 +1263,19 @@ const rightsPanel = (
             show: vi.fn(),
           },
           locateFrame: vi.fn(),
-          nextPage: vi.fn(),
         },
 });
 
-const MARK = ['Отметить на PDF', 'Запустить обводку замечаний листа'];
+const MARK = ['Отметить на PDF', 'Построить контуры по замечаниям'];
 // Задание монолита не снимок: ИИ-доработка и пересчёт есть на листе в любом состоянии.
 const RERUN = ['Доработать (ИИ)', 'Пересчитать'];
 
 it.each([
   ['обход не начат', 'needs_review', null, [...MARK, ...RERUN]],
-  ['решение по листу', 'needs_review', 4, [...MARK, 'Принять весь лист', ...RERUN]],
+  ['решение по листу', 'needs_review', 4, [...MARK, ...RERUN]],
   ['принятый лист', 'approved', null, ['Вернуть на проверку', ...RERUN]],
-  ['без обхода', 'ready', 'без обхода', ['Принять маску', 'На проверку', ...RERUN]],
+  ['без обхода', 'ready', 'без обхода', RERUN],
+  ['принятый без обхода', 'approved', 'без обхода', ['Вернуть на проверку', ...RERUN]],
 ] as const)('кнопки записи КР только с правом правки: %s', (_, status, step, expected) => {
   const props = rightsPanel(status, step);
   const { unmount } = render(<CadMonolithPanel {...props} />);
@@ -1308,7 +1337,7 @@ it('снимает отметки человека с листа без масо
       <Panel />
     </QueryClientProvider>,
   );
-  const group = await screen.findByRole('group', { name: 'Отметки на листе без масок' });
+  const group = await screen.findByRole('group', { name: 'Отметки на листе без контуров' });
   expect(group).toHaveTextContent('Это не план');
   expect(group).not.toHaveTextContent('Обработка целого листа');
   fireEvent.click(screen.getByRole('button', { name: 'Снять отметки' }));
@@ -1327,6 +1356,6 @@ it('читатель видит отметки на листе без масок
   const props = rightsPanel('needs_review', null);
   const sheet = { ...props.sheet, marks: ['Это не план'] };
   render(<CadMonolithPanel {...props} sheet={sheet} onClearMarks={vi.fn()} canEdit={false} />);
-  expect(screen.getByRole('group', { name: 'Отметки на листе без масок' })).toBeVisible();
+  expect(screen.getByRole('group', { name: 'Отметки на листе без контуров' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Снять отметки' })).toBeNull();
 });

@@ -75,7 +75,7 @@ def check_file_binding(job: Job, file: CadRemarksFile) -> None:
     if file.project_id != str(job.project_id):
         wrong.append("проект")
     if file.revision_id != str(job.payload.get("revision_id")):
-        wrong.append("ревизия")
+        wrong.append("версия файла")
     if file.job_id != str(job.id):
         wrong.append("задание")
     if file.legacy_pdf_page != file.page_index + 1:

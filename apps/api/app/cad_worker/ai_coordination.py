@@ -251,7 +251,7 @@ async def _resolve_pair(
     reference_walls_id = resolved.reference.walls_job_id
     if resolved.target.walls_job_id != target.walls_job_id or reference_walls_id is None:
         return AiCoordinationSkipped(
-            reason="сборка «Здания» берёт для вида иной прогон конструкций", target=target
+            reason="сборка «Здания» берёт для вида другой расчёт конструкций", target=target
         )
     reference_walls = await session.get(Job, reference_walls_id)
     if reference_walls is None:

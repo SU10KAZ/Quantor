@@ -7,7 +7,7 @@ import type {
 } from '@quantor/api-client';
 
 import type { Point2 } from './building3d-geometry';
-import type { SlabTone } from './building-viewer-colors';
+import { floorTone, type SlabTone } from './building-viewer-colors';
 import type { ScenePlan } from './building-viewer-geometry';
 import type { MaskLayer } from './slab-preview';
 
@@ -37,7 +37,7 @@ export const slabTone = (
   if (patch?.source === 'opening') return 'opening';
   if (patch?.source === 'closed_fill') return 'lower';
   if (r.separate) return patch?.top_mm === r.top_mm ? 'lower' : 'step';
-  if (r.zone === 'tower') return r.grid === '2' ? 'towerAlt' : 'slab';
+  if (r.zone === 'tower') return floorTone(r.grid, r.top_mm);
   if (r.zone === 'podium') {
     if (!patch || tops.length < 2) return 'podium';
     if (patch.top_mm === tops[0]) return 'lower';

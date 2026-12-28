@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   createCadMepRoutes: vi.fn(),
   recomputeCadMepRoutes: vi.fn(),
   recomputeCadWalls: vi.fn(),
+  updateCadMonolithSheet: vi.fn(),
 }));
 
 vi.mock('@quantor/api-client', async (importOriginal) => ({
@@ -19,8 +20,10 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 
 import { useRecomputeCadWalls } from './constructions-queries';
 import { useApproveCadView, useBuildMepRoutes, useRecomputeMepRoutes } from './mep-queries';
+import { useUpdateCadMonolithSheet } from './monolith-queries';
 import { cadPipelineKey } from './pipeline-queries';
 import { cadKeys, useCreateCadJob, useRetryCadJob } from './queries';
+import { cadSummaryKey } from './queue-queries';
 import type { ICadViewParams } from './view-queries';
 
 const PARAMS: ICadViewParams = {
@@ -79,6 +82,20 @@ describe('мутации заданий CAD обновляют конвейер 
     await act(async () => result.current.mutate({}));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expectBoth(spy);
+    expect(keysOf(spy)).toContainEqual(cadSummaryKey('p1'));
+  });
+
+  it('приёмка маски КР обновляет сводку проекта', async () => {
+    const { spy, wrapper } = setup();
+    const { result } = renderHook(() => useUpdateCadMonolithSheet('p1', 'r1'), { wrapper });
+    await act(async () =>
+      result.current.mutate({
+        pageIndex: 4,
+        body: { mask_status: 'approved', expected_updated_at: '2026-12-01T10:00:00Z' },
+      }),
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(keysOf(spy)).toContainEqual(cadSummaryKey('p1'));
   });
 
   it('постройка трасс', async () => {

@@ -276,7 +276,7 @@ async def edit(
     if body.height_mm:
         count = len(draft.site.views[row.vertical_view].verticals_m) if row.vertical_view else 0
         if not count:
-            raise _invalid("На уровне нет контуров вертикалей")
+            raise _invalid("На уровне нет контуров стен и колонн")
         if body.parts:
             if max(body.parts) >= count or len(set(body.parts)) != len(body.parts):
                 raise _invalid("Проверьте выбранные контуры")

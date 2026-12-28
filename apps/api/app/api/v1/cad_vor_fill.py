@@ -1,10 +1,10 @@
 """Заполнение ВОР Заказчика (ADR-0055, п. 7): сравнение количеств и выгрузка копии формы.
 
 Объекты сверки - общая сборка `cad_vor_collect`: последние успешные конструкции листов проекта,
-ведомости отделки зон МОП и принятые участки кровли; количества - только от движка, количества
-Заказчика ни во что не подставляются. Маршруты закрыты флагом пространства `cad.export` (флаг
-наследуется от роутера `cad_vor`); чтение - DOCUMENT_READ, выгрузка - DOCUMENT_UPLOAD. Цен в
-выгрузке нет.
+ведомости отделки зон МОП, принятые участки кровли, гидроизоляция; количества - только от
+движка, количества Заказчика ни во что не подставляются. Маршруты закрыты флагом пространства
+`cad.export` (флаг наследуется от роутера `cad_vor`); чтение - DOCUMENT_READ, выгрузка -
+DOCUMENT_UPLOAD. Цен в выгрузке нет.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from fastapi import APIRouter, Path, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
-from app.api.v1.cad_vor_collect import build_project_objects, collect
+from app.api.v1.cad_vor_collect import build_project_objects, collect, collected_objects
 from app.api.v1.deps import AuthDep, SessionDep, SettingsDep, StorageDep, require
 from app.auth.permissions import Permission
 from app.cad_worker import ai_vor_map
@@ -37,9 +37,9 @@ from app.contracts.vor_fill import VorFillExportRead, VorFillRead, VorObjectKind
 from app.domain import JobStatus
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import CadVorDocument, CadVorItem, Job, Project
+from app.services import cad_summary, project_volumes, vor_fill, vor_fill_export
 from app.services import cad_vor as vor_service
 from app.services import projects as projects_service
-from app.services import vor_fill, vor_fill_export
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 
 XLSX_CONTENT_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -67,7 +67,25 @@ async def _build(
     project: Project,
 ) -> tuple[VorFillRead, CadVorDocument | None]:
     built = await build_project_objects(session, storage, settings, context, project)
-    objects = built.objects
+    collected = built.collected
+    pages = await cad_summary.page_states(
+        session, workspace_id=context.tenant, project_id=project.id
+    )
+    objects = project_volumes.with_object_split(
+        built.objects,
+        project_volumes.contributions(
+            collected.sheets,
+            collected.finishes,
+            collected.roofs,
+            wet=collected.wet,
+            wet_templates=collected.wet_templates,
+            underground=collected.underground,
+        ),
+        pages.states,
+        await project_volumes.sheet_ids_of(
+            session, (source.revision_id for obj in built.objects for source in obj.sources)
+        ),
+    )
     by_key = {obj.group_key: obj for obj in objects}
     document = await vor_service.current_document(session, project_id=project.id)
     links = [
@@ -84,7 +102,7 @@ async def _build(
         objects=objects,
         unavailable=built.unavailable,
         warnings=built.warnings,
-        skipped_sheets=built.collected.skipped,
+        skipped_sheets=collected.skipped,
     )
     return read, document
 
@@ -199,6 +217,10 @@ def _object_kind(key: str) -> VorObjectKind:
         return "door"
     if key.startswith("roof|"):
         return "roof"
+    if key.startswith("wet|"):
+        return "waterproofing"
+    if key.startswith("underground|"):
+        return "underground"
     return "finish" if key.startswith("finish|") else "construction"
 
 
@@ -211,7 +233,7 @@ async def _project_objects(
 ) -> list[VorObjectRead]:
     """Объекты проекта тем же расчётом, что у `GET /vor/fill`."""
     collected = await collect(session, storage, settings, context, project)
-    return vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
+    return collected_objects(collected)
 
 
 @router.post(

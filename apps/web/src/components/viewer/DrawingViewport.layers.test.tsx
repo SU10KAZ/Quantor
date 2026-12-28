@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Profiler, act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DrawingViewport, type ViewportSheet } from './DrawingViewport';
+import { DEFAULT_LOOK, DrawingViewport, type ViewportSheet } from './DrawingViewport';
 import { createPlanPainter } from '@/lib/cad/monolith-painter';
 import type { PageRegion, RenderBackend, RenderRequest } from '@/lib/viewer/backend';
 import { Camera } from '@/lib/viewer/camera';
@@ -135,18 +135,19 @@ it('режимы проверки зависят от слоёв видимог�
     ],
     { clear: true },
   );
-  mount({ extraPainter });
+  const onMasksChange = vi.fn();
+  mount({ extraPainter, onMasksChange, look: { ...DEFAULT_LOOK, mode: 'source' } });
   await frame();
-  const mode = screen.getByLabelText('Режим проверки');
-  expect(screen.getByText('Различия')).toBeInTheDocument();
-  expect(screen.getByText('Только контуры')).toBeInTheDocument();
-  fireEvent.change(mode, { target: { value: 'source' } });
+  // От контуров на листе зависит, какие виды предложит меню листа.
+  expect(onMasksChange).toHaveBeenLastCalledWith(true);
   expect(layer('extra-layer')).toHaveClass('hidden');
-  fireEvent.change(mode, { target: { value: 'outline' } });
+  cleanup();
+
+  mount({ extraPainter, look: { ...DEFAULT_LOOK, mode: 'outline' } });
   expect(layer('extra-layer')).not.toHaveClass('hidden');
-  fireEvent.keyDown(mode, { code: 'KeyH' });
+  fireEvent.keyDown(document, { code: 'KeyH' });
   expect(layer('extra-layer')).toHaveClass('hidden');
-  fireEvent.keyUp(mode, { code: 'KeyH' });
+  fireEvent.keyUp(document, { code: 'KeyH' });
   expect(layer('extra-layer')).not.toHaveClass('hidden');
 });
 
@@ -167,9 +168,8 @@ it('H временно возвращает непрозрачный PDF, кро
 });
 
 it('лупа запрашивает отдельный фрагмент PDF в тройном масштабе', async () => {
-  const { backend, camera } = mount();
+  const { backend, camera } = mount({ look: { ...DEFAULT_LOOK, lens: true } });
   await frame();
-  fireEvent.click(screen.getByLabelText('Лупа PDF ×3'));
   fireEvent.pointerMove(screen.getByTestId('viewport'), { clientX: 400, clientY: 300 });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 110));

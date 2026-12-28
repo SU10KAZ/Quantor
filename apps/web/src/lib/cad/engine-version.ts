@@ -1,5 +1,5 @@
 /**
- * Метка версии движка у обводок: сравнение строгим равенством строк, без догадок о порядке версий.
+ * Состояние контуров относительно действующих правил расчёта: сравнение строгим равенством строк, без догадок о порядке версий.
  */
 
 export interface IEngineVersionInput {
@@ -14,8 +14,13 @@ export interface IEngineVersionInput {
 export interface IEngineVersionLabel {
   readonly state: 'current' | 'stale' | 'unknown';
   readonly text: string;
+  /** Номера версий - для всплывающей подсказки: на самом экране их не пишем. */
+  readonly hint?: string;
 }
 
+/** Подсказка с версией расчёта; версии нет - подсказки нет. */
+export const versionHint = (version: string | null | undefined): string | undefined =>
+  version ? `Версия расчёта ${version}` : undefined;
 /** `cad_monolith.v0.20` → `v0.20`; незнакомый формат показывается целиком. */
 export const shortEngineVersion = (version: string): string =>
   /\.(v\d[\w.-]*)$/.exec(version)?.[1] ?? version;
@@ -33,15 +38,23 @@ export const engineVersionLabel = ({
   const now = current ? shortEngineVersion(current) : null;
   if (!built) {
     const date = dateText(builtAt);
-    const details = [date && `маски от ${date}`, now && `сейчас ${now}`].filter(Boolean).join(', ');
     return {
       state: 'unknown',
-      text: ['Версия неизвестна', details].filter(Boolean).join(' · '),
+      text: date ? `Контуры от ${date}` : 'Версия расчёта неизвестна',
+      hint:
+        (date ? `Контуры от ${date}. ` : '') +
+        ['Версия расчёта неизвестна', now && `сейчас ${now}`].filter(Boolean).join(', '),
     };
   }
-  const name = `Движок ${shortEngineVersion(built)}`;
-  if (!now) return { state: 'unknown', text: `${name} · действующая версия недоступна` };
+  const name = `Посчитано версией ${shortEngineVersion(built)}`;
+  if (!now) {
+    return {
+      state: 'unknown',
+      text: 'Актуальность не проверена',
+      hint: `${name}, действующая версия недоступна`,
+    };
+  }
   return built === current
-    ? { state: 'current', text: `${name} · актуально` }
-    : { state: 'stale', text: `${name} · устарело, сейчас ${now}` };
+    ? { state: 'current', text: 'Расчёт актуален', hint: name }
+    : { state: 'stale', text: 'Доступен пересчёт', hint: `${name}, сейчас ${now}` };
 };

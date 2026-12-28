@@ -39,7 +39,7 @@ export const InferenceStepCard: FC<IInferenceStepCardProps> = ({ network, stepId
           {tool?.model_id ? ` · модель ${tool.model_id}` : ''}
           {tool?.rule_source ? ` · ${tool.rule_source}` : ''}
         </Field>
-        <Field label="Прогон">
+        <Field label="Запуск">
           {step.run_id ?? '—'}
           {network.run
             ? ` · ${network.run.git_commit}${network.run.dirty ? ' (dirty)' : ''} · config ${short(network.run.config_sha256)}`

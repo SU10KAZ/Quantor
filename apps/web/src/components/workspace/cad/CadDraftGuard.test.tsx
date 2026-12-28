@@ -19,6 +19,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   listCadVorDocuments: mocks.vorDocs,
   readCadVorCoverage: mocks.vorCoverage,
 }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/lib/session', () => ({ useHasPermission: () => true }));
 vi.mock('./CadOutlineReviewPanel', () => ({ CadOutlineReviewPanel: () => null }));
 vi.mock('./CadAiReviewPanel', () => ({ CadAiReviewPanel: () => null }));

@@ -7,6 +7,8 @@ import { createConstructionsPainter, type IConstructionPaintData } from './const
 const COLORS = {
   masonry: 'brown',
   monolith: 'indigo',
+  monolithLine: 'indigo',
+  monolithHalo: 'white',
   slab: 'teal',
   check: 'amber',
   accent: 'blue',
@@ -79,6 +81,20 @@ describe('рисовальщик конструкций', () => {
     const fills = calls.filter((call) => call.name === 'fill');
     expect(new Set(fills.map((call) => call.fill))).toEqual(new Set(['brown', 'indigo', 'amber']));
     expect(fills.every((call) => call.args[0] === 'evenodd')).toBe(true);
+  });
+
+  it('контур монолита - свой токен поверх ореола, у прочих - цвет заливки', () => {
+    const { context, calls } = recording();
+    const painter = createConstructionsPainter(
+      { ...data(), colors: { ...COLORS, monolithLine: 'navy' } },
+      { clear: true },
+    );
+    painter.paint(context, PLACEMENT, 1, null);
+    const strokes = calls.filter((call) => call.name === 'stroke');
+    const of = (fill: string) =>
+      strokes.filter((call) => call.fill === fill).map(({ stroke }) => stroke);
+    expect(of('indigo')).toEqual(['white', 'navy']);
+    expect(new Set(of('brown'))).toEqual(new Set(['brown']));
   });
 
   it('принятая заливка плотнее, выделенная - контур акцента потолще', () => {
@@ -167,7 +183,7 @@ describe('плита перекрытия', () => {
     );
     const fills = calls.filter((call) => call.name === 'fill');
     expect(fills.map((call) => call.fill)).toEqual(['teal', 'brown']);
-    expect(fills.map((call) => call.alpha)).toEqual([0.45, 0.45]);
+    expect(fills.map((call) => call.alpha)).toEqual([0.45, 0.75]);
     const strokes = calls.filter((call) => call.name === 'stroke');
     expect(strokes.map((call) => call.stroke)).toEqual(['blue', 'blue']);
     expect(strokes[0]?.width).toBeGreaterThan(1.5);
@@ -201,7 +217,7 @@ describe('показ только выбранных (showAll = false)', () => {
     const fills = calls.filter((call) => call.name === 'fill');
     expect(fills).toHaveLength(1);
     expect(fills[0]?.fill).toBe('brown');
-    expect(fills[0]?.alpha).toBe(0.45);
+    expect(fills[0]?.alpha).toBe(0.75);
     const strokes = calls.filter((call) => call.name === 'stroke');
     expect(strokes).toHaveLength(1);
     expect(strokes[0]?.stroke).toBe('blue');

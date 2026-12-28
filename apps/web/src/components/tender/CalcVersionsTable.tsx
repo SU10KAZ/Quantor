@@ -57,7 +57,7 @@ export const CalcVersionsTable: FC<ITableProps> = ({ projectId, calc, onBack, on
         <div className="rounded-[var(--radius-md)] border border-border-strong bg-surface">
           <table
             aria-label="История версий"
-            className="w-full border-collapse text-left max-md:block"
+            className="relative w-full border-collapse text-left max-md:block"
           >
             <thead className="max-md:sr-only">
               <tr className="border-b border-border-strong bg-surface-muted text-micro font-semibold tracking-[0.06em] text-muted uppercase">

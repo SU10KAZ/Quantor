@@ -11,10 +11,11 @@ import {
   vorItemQuantity,
   vorItemTitle,
 } from '@/lib/cad/vor';
+import { useHasPermission } from '@/lib/session';
 
 import type { IWorkspaceCadVor } from './types';
 import { VorLinkDialog } from './VorLinkDialog';
-import { VorSourcePicker } from './VorSourcePicker';
+import { VorLoadButton } from './VorLoadButton';
 
 interface IConstructionsVorProps {
   vor: IWorkspaceCadVor;
@@ -69,7 +70,7 @@ const GroupRow: FC<IGroupRowProps> = ({ group, onMatch }) => (
 );
 
 /**
- * Блок «ВОР Заказчика» раздела «Конструкции» (ADR-0038 п. 5): выбор книги из документов проекта,
+ * Блок «ВОР Заказчика» раздела «Конструкции» (ADR-0038 п. 5): загрузка и замена книги,
  * статус каждой группы свода в ВОР, сопоставление с его строками, толщины ВОР. ВОР - только объект
  * сверки: количества ВОР показываются справочно, на расчёт не влияют и с количествами CAD не
  * сравниваются.
@@ -78,20 +79,9 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [matching, setMatching] = useState<CadVorCoverageGroupRead | null>(null);
 
+  const canUpload = useHasPermission('document.upload');
+
   const { document, coverage } = vor;
-  const busy = vor.importing || vor.deleting;
-
-  const picker = (
-    <VorSourcePicker
-      projectId={vor.projectId}
-      sources={vor.sources}
-      loading={vor.sourcesLoading}
-      currentSha256={document?.sha256 ?? null}
-      disabled={busy}
-      onPick={vor.onImport}
-    />
-  );
-
   const error = vor.error;
   const missing = coverage?.thickness_not_in_vor ?? [];
   const missingThicknesses = thicknessesOfKeys(missing);
@@ -104,11 +94,6 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
           {error}
         </p>
       )}
-      {vor.importing && (
-        <p role="status" className="text-xs text-muted">
-          ВОР берётся из документа и разбирается…
-        </p>
-      )}
 
       {document === null ? (
         vor.loading ? (
@@ -116,10 +101,7 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
             Загрузка ВОР…
           </p>
         ) : (
-          <>
-            <p className="text-xs text-muted">ВОР — только для сверки, на расчёт не влияет.</p>
-            {picker}
-          </>
+          <p className="text-xs text-muted">ВОР — только для сверки, на расчёт не влияет.</p>
         )
       ) : (
         <>
@@ -131,58 +113,64 @@ export const ConstructionsVor: FC<IConstructionsVorProps> = ({ vor }) => {
             </span>
           </p>
           <p className="text-xs text-muted">
-            ВОР — только для сверки, на расчёт не влияет. Выбор другой книги сбрасывает
-            сопоставления.
+            ВОР — только для сверки, на расчёт не влияет. При замене связи совпавших позиций
+            сохранятся.
           </p>
-          {picker}
-          <div className="flex flex-wrap gap-[var(--s-3)]">
+        </>
+      )}
+      {/* Кнопка на одном месте и до, и после загрузки: иначе окно с итогом закрылось бы само. */}
+      {canUpload && vor.documents !== null && (
+        <div className="flex flex-wrap gap-[var(--s-3)]">
+          <VorLoadButton
+            projectId={vor.projectId}
+            documents={vor.documents}
+            disabled={vor.deleting}
+          />
+          {document !== null && (
             <Button
               variant="danger"
-              disabled={busy}
+              disabled={vor.deleting}
               className="max-md:h-[44px]"
               onClick={() => setConfirmDelete(true)}
             >
               Удалить
             </Button>
-          </div>
-
-          {coverage?.has_vor === true && (
-            <>
-              <label className="flex min-h-[44px] items-center gap-[var(--s-3)] text-xs md:min-h-[32px]">
-                <input
-                  type="checkbox"
-                  checked={vor.showNotInVor}
-                  onChange={(event) => vor.onShowNotInVorChange(event.target.checked)}
-                  className="size-5 shrink-0"
-                />
-                <span
-                  aria-hidden="true"
-                  className="size-3 shrink-0 border-2 border-dashed border-[var(--cad-construction-not-in-vor)]"
-                />
-                Не в ВОР
-              </label>
-              {coverage.groups.length === 0 ? (
-                <p className="text-xs text-muted">
-                  Посчитанных групп на листе нет: сверять нечего.
-                </p>
-              ) : (
-                <ul aria-label="Группы и ВОР" className="m-0 flex list-none flex-col p-0">
-                  {coverage.groups.map((group) => (
-                    <GroupRow key={group.group_key} group={group} onMatch={setMatching} />
-                  ))}
-                </ul>
-              )}
-              {missingThicknesses.length > 0 && (
-                <p className="text-xs text-danger">
-                  Толщины, которых нет в ВОР: {thicknessListText(missingThicknesses)}
-                </p>
-              )}
-              {coverage.vor_thicknesses.length > 0 && (
-                <p className="text-xs text-muted">
-                  Толщины в ВОР: {thicknessListText(coverage.vor_thicknesses)}
-                </p>
-              )}
-            </>
+          )}
+        </div>
+      )}
+      {document !== null && coverage?.has_vor === true && (
+        <>
+          <label className="flex min-h-[44px] items-center gap-[var(--s-3)] text-xs md:min-h-[32px]">
+            <input
+              type="checkbox"
+              checked={vor.showNotInVor}
+              onChange={(event) => vor.onShowNotInVorChange(event.target.checked)}
+              className="size-5 shrink-0"
+            />
+            <span
+              aria-hidden="true"
+              className="size-3 shrink-0 border-2 border-dashed border-[var(--cad-construction-not-in-vor)]"
+            />
+            Не в ВОР
+          </label>
+          {coverage.groups.length === 0 ? (
+            <p className="text-xs text-muted">Посчитанных групп на листе нет: сверять нечего.</p>
+          ) : (
+            <ul aria-label="Группы и ВОР" className="m-0 flex list-none flex-col p-0">
+              {coverage.groups.map((group) => (
+                <GroupRow key={group.group_key} group={group} onMatch={setMatching} />
+              ))}
+            </ul>
+          )}
+          {missingThicknesses.length > 0 && (
+            <p className="text-xs text-danger">
+              Толщины, которых нет в ВОР: {thicknessListText(missingThicknesses)}
+            </p>
+          )}
+          {coverage.vor_thicknesses.length > 0 && (
+            <p className="text-xs text-muted">
+              Толщины в ВОР: {thicknessListText(coverage.vor_thicknesses)}
+            </p>
           )}
         </>
       )}

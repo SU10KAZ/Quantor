@@ -21,6 +21,24 @@ export const CAD_PIPELINE_POLL_MS = 3000;
 /** Свежесть ответа, в котором ничего не идёт; решения человека сбрасывают его явно. */
 const SETTLED_STALE_MS = 15_000;
 
+/** Чтение конвейера ревизии: им пользуются и хук, и разовый запрос вне отрисовки. */
+export const fetchCadPipeline = async (
+  projectId: string,
+  revisionId: string,
+): Promise<CadPipelineRead> => {
+  const pipeline = unwrap(
+    await readCadPipeline({
+      throwOnError: true,
+      path: { project_id: projectId, revision_id: revisionId },
+    }),
+  );
+  // Ответ чужой ревизии не показываем: защита сверх ключа запроса.
+  if (pipeline.revision_id !== revisionId) {
+    throw new Error('Ответ относится к другой версии файла');
+  }
+  return pipeline;
+};
+
 export const useCadPipeline = (
   projectId: string,
   revisionId: string | null,
@@ -29,19 +47,7 @@ export const useCadPipeline = (
   useQuery({
     queryKey: cadPipelineKey(projectId, revisionId ?? ''),
     enabled: enabled && revisionId !== null,
-    queryFn: async () => {
-      const pipeline = unwrap(
-        await readCadPipeline({
-          throwOnError: true,
-          path: { project_id: projectId, revision_id: revisionId ?? '' },
-        }),
-      );
-      // Ответ чужой ревизии не показываем: защита сверх ключа запроса.
-      if (pipeline.revision_id !== revisionId) {
-        throw new Error('Ответ не относится к выбранной ревизии');
-      }
-      return pipeline;
-    },
+    queryFn: () => fetchCadPipeline(projectId, revisionId ?? ''),
     staleTime: (query) => (pipelineHasActive(query.state.data) ? 0 : SETTLED_STALE_MS),
     refetchInterval: (query) =>
       pipelineHasActive(query.state.data) ? CAD_PIPELINE_POLL_MS : false,

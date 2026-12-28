@@ -18,6 +18,10 @@ import { categoryOfKind, withoutHiddenCategories, type CadLayerCategory } from '
 export interface IConstructionColors {
   readonly masonry: string;
   readonly monolith: string;
+  /** Контур монолита: контрастнее заливки, чтобы не теряться среди линий чертежа. */
+  readonly monolithLine: string;
+  /** Светлый ореол под этим контуром: на затемнённой бумаге тёмную линию держит он. */
+  readonly monolithHalo: string;
   /** Плита перекрытия: приглушённый фон под стенами. */
   readonly slab: string;
   readonly check: string;
@@ -52,15 +56,19 @@ export interface IConstructionPaintData {
   readonly alwaysCategories?: ReadonlySet<CadLayerCategory>;
 }
 
-const FILL_ALPHA = 0.22;
-const ACCEPTED_FILL_ALPHA = 0.36;
-const SELECTED_FILL_ALPHA = 0.45;
-/** Плита перекрытия лежит под стенами: заливка слабее, принятие её не сгущает. */
-const SLAB_FILL_ALPHA = 0.1;
+/** Заливка плотная: стены и колонны на плане того же тона, что в 3D, чертёж под ней виден. */
+const FILL_ALPHA = 0.5;
+const ACCEPTED_FILL_ALPHA = 0.7;
+const SELECTED_FILL_ALPHA = 0.75;
+/** Плита перекрытия лежит под стенами и подписями помещений: заливка слабее, принятие её не сгущает. */
+const SLAB_FILL_ALPHA = 0.3;
+const SELECTED_SLAB_FILL_ALPHA = 0.45;
 const LINE_WIDTH = 1;
 const ACCEPTED_LINE_WIDTH = 1.5;
 const SELECTED_LINE_WIDTH = 3;
 const NOT_IN_VOR_LINE_WIDTH = 2;
+/** Добавка ореола к контуру монолита: вместе они тоньше контура выделенной конструкции. */
+const HALO_EXTRA_WIDTH = 1.4;
 const NOT_IN_VOR_DASH: readonly number[] = [5, 3];
 /** Каркасная перегородка ГКЛ: цвет кладки (токен), отличие - пунктир контура. */
 const FRAME_PARTITION_DASH: readonly number[] = [3, 2];
@@ -86,6 +94,8 @@ export const readConstructionColors = (): IConstructionColors => {
     return {
       masonry: 'CanvasText',
       monolith: 'CanvasText',
+      monolithLine: 'CanvasText',
+      monolithHalo: 'Canvas',
       slab: 'CanvasText',
       check: 'CanvasText',
       accent: 'CanvasText',
@@ -97,6 +107,8 @@ export const readConstructionColors = (): IConstructionColors => {
   return {
     masonry: token('--cad-construction-masonry'),
     monolith: token('--cad-construction-monolith'),
+    monolithLine: token('--cad-construction-monolith-line'),
+    monolithHalo: token('--cad-construction-monolith-halo'),
     slab: token('--cad-construction-slab'),
     check: token('--cad-construction-check'),
     accent: token('--accent'),
@@ -183,24 +195,24 @@ const drawShape = (
   const selected = data.selected.has(shape.id);
   const color = constructionColor(data.colors, shape);
   trace(context, shape, placement);
-  context.globalAlpha = selected
-    ? SELECTED_FILL_ALPHA
-    : shape.kind === 'floor_slab'
-      ? SLAB_FILL_ALPHA
-      : shape.accepted
-        ? ACCEPTED_FILL_ALPHA
-        : FILL_ALPHA;
+  if (shape.kind === 'floor_slab') {
+    context.globalAlpha = selected ? SELECTED_SLAB_FILL_ALPHA : SLAB_FILL_ALPHA;
+  } else if (selected) context.globalAlpha = SELECTED_FILL_ALPHA;
+  else context.globalAlpha = shape.accepted ? ACCEPTED_FILL_ALPHA : FILL_ALPHA;
   context.fillStyle = color;
   // Чётно-нечётное правило: отверстия остаются пустыми.
   context.fill('evenodd');
   context.globalAlpha = 1;
-  context.strokeStyle = selected ? data.colors.accent : color;
-  context.lineWidth = selected
-    ? SELECTED_LINE_WIDTH
-    : shape.accepted
-      ? ACCEPTED_LINE_WIDTH
-      : LINE_WIDTH;
+  const monolith = color === data.colors.monolith;
+  const width = selected ? SELECTED_LINE_WIDTH : shape.accepted ? ACCEPTED_LINE_WIDTH : LINE_WIDTH;
   context.lineJoin = 'round';
+  if (monolith && !selected) {
+    context.strokeStyle = data.colors.monolithHalo;
+    context.lineWidth = width + HALO_EXTRA_WIDTH;
+    context.stroke();
+  }
+  context.strokeStyle = selected ? data.colors.accent : monolith ? data.colors.monolithLine : color;
+  context.lineWidth = width;
   if (shape.kind === 'frame_partition') context.setLineDash([...FRAME_PARTITION_DASH]);
   context.stroke();
   context.setLineDash([]);

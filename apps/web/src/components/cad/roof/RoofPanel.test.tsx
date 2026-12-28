@@ -26,7 +26,7 @@ import { roofKeys } from '@/lib/cad/roof-queries';
 import { vorFillKey } from '@/lib/vor-fill/queries';
 
 import { RoofPanel } from './RoofPanel';
-import { ROOF_PARAMS, roofArea, roofSheet, roofTemplate } from './roof-fixtures';
+import { ROOF_PARAMS, roofArea, roofLayer, roofSheet, roofTemplate } from './roof-fixtures';
 
 const renderPanel = (patch: Partial<IWorkspaceCadRoof> = {}) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -108,24 +108,84 @@ describe('панель кровли: показ', () => {
             decision: 'accepted',
             template_id: 't1',
             template_name: 'Кровля 1',
-            layers: [
-              {
-                work: 'Разуклонка',
-                material: null,
-                thickness_mm: 50,
-                coats: 1,
-                by_slope: true,
-                area_m2: 50,
-                volume_m3: null,
-              },
-            ],
+            layers: [roofLayer()],
           }),
         ],
       }),
     });
     expect(screen.getByRole('list', { name: 'Слои участка 1' })).toHaveTextContent(
-      'по уклону, не определён',
+      'не определён: подъём участка не определён',
     );
+  });
+
+  it('завод отдельным числом, подъём и подсказка о подписанных уклонах', () => {
+    renderPanel({
+      data: roofSheet({
+        areas: [
+          roofArea({
+            decision: 'accepted',
+            rise: {
+              status: 'partial',
+              reason: 'residual,step',
+              volume_m3: 8,
+              mean_mm: 80,
+              max_mm: 160,
+              residual_mm: 45,
+              drains: 1,
+              basis: 'labels',
+              label_conflicts: 1,
+            },
+            layers: [
+              roofLayer({
+                by_slope: false,
+                volume_m3: 1,
+                upstand_mm: 300,
+                upstand_area_m2: 24,
+                upstand_volume_m3: 0.12,
+              }),
+            ],
+          }),
+        ],
+        warnings: [
+          { code: 'rise_assumed', area_ids: ['r1'] },
+          { code: 'slope_labels_conflict', area_ids: ['r1'] },
+        ],
+      }),
+    });
+    const row = screen.getByRole('listitem', { name: 'Участок 1' });
+    const text = row.textContent?.replace(/\s/g, ' ');
+    expect(text).toContain('Завод на стены и парапет, 300 мм: ещё 24 м², 0,12 м³');
+    expect(text).toContain(
+      'средний 80 мм, наибольший 160 мм (проверьте: отметки и уклоны не сходятся на 45 мм; ' +
+        'внутри участка есть ступень)',
+    );
+    expect(text).toContain('по подписанным уклонам, отметок не хватило');
+    expect(screen.getByLabelText('Предупреждения кровли')).toHaveTextContent(
+      'Подъём посчитан с допущением — проверьте перед приёмкой. Участки: 1.',
+    );
+    expect(screen.getByLabelText('Предупреждения кровли')).toHaveTextContent(
+      'Подписи уклона противоречат друг другу. Участки: 1.',
+    );
+    expect(row).toHaveTextContent('Подписи уклона противоречат друг другу.');
+  });
+
+  it('рампы - своим разделом и суммой, номера участков общие', () => {
+    renderPanel({
+      data: roofSheet({
+        areas: [
+          roofArea({ id: 'p1', kind: 'ramp', area_m2: 40, slope_area_m2: 41 }),
+          roofArea({ id: 'r1' }),
+        ],
+        ramps: { accepted_m2: 0, unreviewed_m2: 41, excluded_m2: 0, no_template_m2: 0 },
+      }),
+    });
+    expect(sum('Не проверено')).toBe('50 м²');
+    expect(sum('Рампы, не проверено')).toBe('41 м²');
+    const ramps = within(screen.getByRole('region', { name: 'Рампы' }));
+    const ramp = ramps.getByRole('listitem', { name: 'Участок 1' });
+    expect(ramp.textContent?.replace(/\s/g, ' ')).toContain('41 м² по уклону');
+    expect(ramps.queryByRole('listitem', { name: 'Участок 2' })).toBeNull();
+    expect(screen.getByRole('listitem', { name: 'Участок 2' })).toBeInTheDocument();
   });
 
   it('выбор строки подсвечивает контур, повторный щелчок снимает', () => {
@@ -161,7 +221,12 @@ describe('панель кровли: решения', () => {
     expect(mocks.putCadRoofDecision).toHaveBeenLastCalledWith({
       throwOnError: true,
       path: { ...PATH, area_id: 'r1' },
-      body: { decision: 'accepted', template_id: null, walls_sha256: 'sha-1' },
+      body: {
+        decision: 'accepted',
+        template_id: null,
+        low_thickness_mm: null,
+        walls_sha256: 'sha-1',
+      },
     });
     expect(client.getQueryState(vorFillKey('p1'))?.isInvalidated).toBe(true);
 
@@ -171,6 +236,7 @@ describe('панель кровли: решения', () => {
     expect(mocks.putCadRoofDecision.mock.lastCall?.[0].body).toEqual({
       decision: 'excluded',
       template_id: null,
+      low_thickness_mm: null,
       walls_sha256: 'sha-1',
     });
   });
@@ -184,8 +250,71 @@ describe('панель кровли: решения', () => {
     expect(mocks.putCadRoofDecision.mock.lastCall?.[0].body).toEqual({
       decision: 'accepted',
       template_id: 't1',
+      low_thickness_mm: null,
       walls_sha256: 'sha-1',
     });
+  });
+
+  it('толщина по участку: запись вместе с составом, смена состава её сохраняет', async () => {
+    const accepted = roofArea({
+      decision: 'accepted',
+      template_id: 't1',
+      template_name: 'Кровля 1',
+      layers: [roofLayer()],
+      low_thickness_mm: 60,
+    });
+    renderPanel({ data: roofSheet({ areas: [accepted] }) });
+    const field = screen.getByRole('textbox', { name: 'Толщина у воронки на участке 1, мм' });
+    const save = button('Сохранить толщину участка 1');
+    expect(field).toHaveValue('60');
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: '1000,1' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: '72,5' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.putCadRoofDecision).toHaveBeenCalledTimes(1));
+    expect(mocks.putCadRoofDecision.mock.lastCall?.[0].body).toEqual({
+      decision: 'accepted',
+      template_id: 't1',
+      low_thickness_mm: 72.5,
+      walls_sha256: 'sha-1',
+    });
+    const select = screen.getByRole('combobox', { name: 'Состав участка 1' });
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(mocks.putCadRoofDecision).toHaveBeenCalledTimes(2));
+    expect(mocks.putCadRoofDecision.mock.lastCall?.[0].body).toMatchObject({
+      template_id: null,
+      low_thickness_mm: 60,
+    });
+  });
+
+  it('состав без слоя по уклону: толщина не предлагается, заданная - с подсказкой', () => {
+    const flat = { decision: 'accepted' as const, layers: [roofLayer({ by_slope: false })] };
+    renderPanel({
+      data: roofSheet({
+        areas: [
+          roofArea(flat),
+          roofArea({ ...flat, id: 'r2', low_thickness_mm: 70 }),
+          roofArea({
+            ...flat,
+            id: 'r3',
+            low_thickness_mm: 70,
+            layers: [roofLayer(), roofLayer({ volume_reason: 'slope_layers' })],
+          }),
+        ],
+      }),
+    });
+    expect(screen.queryByRole('form', { name: 'Толщина участка 1' })).toBeNull();
+    expect(screen.getByRole('form', { name: 'Толщина участка 2' })).toHaveTextContent(
+      'В составе нет слоя по уклону: эта толщина не применяется',
+    );
+    expect(screen.getByRole('form', { name: 'Толщина участка 3' })).toHaveTextContent(
+      'больше одного слоя по уклону: эта толщина не применяется',
+    );
+    expect(screen.getByRole('list', { name: 'Слои участка 3' })).toHaveTextContent(
+      'не определён: в составе больше одного слоя по уклону',
+    );
   });
 
   it('конфликт: пояснение и «Снять решение» - DELETE участка', async () => {
@@ -224,6 +353,17 @@ describe('панель кровли: решения', () => {
     expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
   });
 
+  it('кровля не посчитана, но рампы есть - потерянные решения всё равно не удалить', () => {
+    renderPanel({
+      data: roofSheet({
+        status: 'missing',
+        areas: [roofArea({ kind: 'ramp' })],
+        lost_decisions: 1,
+      }),
+    });
+    expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
+  });
+
   it('отказ записи - текстом на панели', async () => {
     mocks.putCadRoofDecision.mockRejectedValue({
       detail: { code: 'CAD_CALIBRATION_REQUIRED' },
@@ -247,7 +387,13 @@ describe('панель кровли: решения', () => {
   it('устаревшее решение: пояснение, «Принять» с прежним составом, «Снять решение»', async () => {
     renderPanel({
       data: roofSheet({
-        areas: [roofArea({ outdated_m2: 44.5, previous_template_id: 't1' })],
+        areas: [
+          roofArea({
+            outdated_m2: 44.5,
+            previous_template_id: 't1',
+            previous_low_thickness_mm: 70,
+          }),
+        ],
         warnings: [{ code: 'decision_outdated', area_ids: ['r1'] }],
       }),
     });
@@ -262,6 +408,7 @@ describe('панель кровли: решения', () => {
     expect(mocks.putCadRoofDecision.mock.lastCall?.[0].body).toEqual({
       decision: 'accepted',
       template_id: 't1',
+      low_thickness_mm: 70,
       walls_sha256: 'sha-1',
     });
   });

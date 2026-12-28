@@ -36,11 +36,11 @@ interface IConfirmText {
 }
 
 const CONFIRM_CONVERT: IConfirmText = {
-  title: 'Преобразовать лист заново?',
-  action: 'Преобразовать заново',
+  title: 'Посчитать лист заново?',
+  action: 'Посчитать заново',
   body:
-    'Лист будет преобразован текущей версией CAD-движка. Конструкции пересчитаются автоматически, ' +
-    'зоны листа сохранятся. Одобрение вида и трассы нужно будет сделать заново; ручные параметры ' +
+    'Лист будет посчитан по действующим правилам. Конструкции пересчитаются автоматически, ' +
+    'зоны листа сохранятся. Приёмку вида и трассы нужно будет сделать заново; ручные параметры ' +
     'части конструкций могут сброситься.',
 };
 
@@ -48,8 +48,8 @@ const CONFIRM_ZONES: IConfirmText = {
   title: 'Разметить зоны листа заново?',
   action: 'Разметить заново',
   body:
-    'Все зоны листа созданы авторазметкой: они будут удалены и построены заново текущей версией ' +
-    'генератора. Назначенные типы помещений и шаблоны отделки на этом листе не сохранятся.',
+    'Все зоны листа созданы авторазметкой: они будут удалены и построены заново по действующим ' +
+    'правилам. Назначенные типы помещений и шаблоны отделки на этом листе не сохранятся.',
 };
 
 export const CadPipelineSheetControls: FC<ICadPipelineSheetControlsProps> = ({
@@ -87,7 +87,7 @@ export const CadPipelineSheetControls: FC<ICadPipelineSheetControlsProps> = ({
           {next.action.kind === 'link' && next.action.href && (
             <ButtonLink
               href={next.action.href}
-              variant="primary"
+              variant="default"
               compact
               className="max-md:h-[44px] max-md:w-full"
             >
@@ -96,7 +96,7 @@ export const CadPipelineSheetControls: FC<ICadPipelineSheetControlsProps> = ({
           )}
           {isMachineAction(next.action) && (
             <Button
-              variant="primary"
+              variant="default"
               compact
               loading={actions.pendingId === next.action.id}
               loadingLabel="Запуск…"

@@ -21,6 +21,7 @@ from app.auth.context import TenantScope
 from app.contracts.cad_building3d import CadBuilding3dServiceReason
 from app.contracts.cad_constructions import WallsDocument
 from app.contracts.cad_roof import CadRoofSheetRead
+from app.contracts.cad_waterproofing import CadWaterproofingTemplateRead
 from app.contracts.vor_fill import VorKindUnavailableRead, VorObjectRead
 from app.errors import DomainError
 from app.models import CadZone, Project
@@ -34,13 +35,20 @@ from app.services import (
     cad_plan_parts,
     cad_roof,
     cad_roof_templates,
+    cad_waterproofing,
+    cad_waterproofing_templates,
     cad_zones,
     cad_zones_review,
     calc_sheets,
     vor_fill,
+    vor_fill_underground,
+    vor_fill_waterproofing,
 )
+from app.services.cad_floor_states import _TITLE_LEVELS
 from app.services.cad_floor_title import floors_text
 from app.services.cad_walls_version import current_walls_generator
+from app.services.cad_waterproofing_sheet import WetSheetKey
+from app.services.consistency.building_frame import level_code
 
 OVERVIEW_NOTE: Final = "общий план: без конструкций, посчитанных на планах частей"
 SLAB_NOTE: Final = "общий план: плита учтена частью"
@@ -75,19 +83,40 @@ class _Floors:
     note: str | None
     # Заголовок плана и паспорт листа называют разные этажи: взят заголовок.
     conflict: str | None = None
+    # Сами этажи, ровно `count` штук; пусто - не определены.
+    levels: tuple[vor_fill.Level, ...] = ()
 
 
-def _sheet_floors(title: Sequence[int], floor_from: int | None, floor_to: int | None) -> _Floors:
-    """Число этажей листа: по заголовку плана, без него - по диапазону паспорта."""
+def _levels(numbers: Sequence[int], count: int) -> tuple[vor_fill.Level, ...]:
+    """Этажи, на которые умножен лист; номеров не столько же, сколько этажей, - не определены."""
+    if len(numbers) != count:
+        return ()
+    return tuple((number, level_code(number)) for number in numbers)
+
+
+def _sheet_floors(
+    title: Sequence[int], floor_from: int | None, floor_to: int | None, kind: str | None = None
+) -> _Floors:
+    """Этажи листа: по заголовку плана, без него - по диапазону паспорта.
+
+    `kind` - вид плана из заголовка: этажей не названо - уровень без номера (кровля).
+    """
     if not title:
-        return _Floors(_floors_count(floor_from, floor_to), _floors_note(floor_from, floor_to))
+        count = _floors_count(floor_from, floor_to)
+        levels = _levels(cad_building3d_assembly.floor_numbers((), floor_from, floor_to), count)
+        named = _TITLE_LEVELS.get(kind or "")
+        if floor_from is None and named is not None:
+            levels = ((None, named),)
+        return _Floors(count, _floors_note(floor_from, floor_to), levels=levels)
     text = floors_text([str(floor) for floor in title])
     count = len(title)
     note = f"типовой лист: этажи {text}, ×{count}" if count > 1 else None
+    levels = _levels(title, count)
     if floor_from is None or (title[0], title[-1]) == (floor_from, floor_to or floor_from):
-        return _Floors(count, note)
+        return _Floors(count, note, levels=levels)
     passport = f"{floor_from}–{floor_to}" if floor_to not in (None, floor_from) else f"{floor_from}"
-    return _Floors(count, note, f"в заголовке плана - {text}, в паспорте листа - {passport}")
+    conflict = f"в заголовке плана - {text}, в паспорте листа - {passport}"
+    return _Floors(count, note, conflict, levels)
 
 
 def _without_repeated_floor(document: WallsDocument, floors: _Floors) -> _Floors:
@@ -100,7 +129,8 @@ def _without_repeated_floor(document: WallsDocument, floors: _Floors) -> _Floors
         return dataclasses.replace(floors, count=0)
     count = floors.count - 1
     note = f"{floors.note}; один этаж есть на другом листе, сложено ×{count}"
-    return dataclasses.replace(floors, count=count, note=note)
+    # Какой из этажей на другом листе - неизвестно: этажи остатка не называются.
+    return dataclasses.replace(floors, count=count, note=note, levels=())
 
 
 def _reason(error: DomainError | HTTPException) -> str:
@@ -117,6 +147,9 @@ class _Collected:
         self.sheets: list[vor_fill.SheetObjects] = []
         self.finishes: list[vor_fill.FinishObjects] = []
         self.roofs: list[vor_fill.RoofObjects] = []
+        self.wet: list[vor_fill_waterproofing.WetObjects] = []
+        self.underground: vor_fill_underground.UndergroundObjects | None = None
+        self.wet_templates: list[CadWaterproofingTemplateRead] = []
         self.skipped: list[str] = []
         self.mop_zones = 0
         self.typical_sheets = 0
@@ -240,6 +273,9 @@ async def collect(
         cad_roof_templates.template_read(row)
         for row in await cad_roof_templates.list_templates(session, project_id=project.id)
     ]
+    collected.wet_templates = await cad_waterproofing_templates.read_templates(
+        session, project_id=project.id
+    )
     pages_done: set[tuple[uuid.UUID, int]] = set()
     for ref in selection.sheets:
         if ref.walls_key is None:
@@ -257,7 +293,24 @@ async def collect(
                 walls_sha256=walls.sha256,
                 templates=roof_templates,
             )
+            wet = await cad_waterproofing.load_wet_sheet(
+                session,
+                storage,
+                parent=sheet.parent,
+                key=WetSheetKey(project.id, ref.revision_id, ref.page_index, ref.view),
+                document=walls.document,
+                walls_sha256=walls.sha256,
+                templates=collected.wet_templates,
+            )
+            wet_skipped = vor_fill_waterproofing.skipped_note(wet)
             title = walls.document.heights.title
+            title_kind = None if title is None else title.kind
+            floors = _sheet_floors(
+                _title_floors(walls.document),
+                ref.passport_floor_from,
+                ref.passport_floor_to,
+                title_kind,
+            )
             roof_objects = (
                 vor_fill.RoofObjects(
                     vor_fill.SheetSource(
@@ -266,10 +319,12 @@ async def collect(
                         ref.page_index,
                         ref.view,
                         revision_id=ref.revision_id,
+                        # Кровля листа одна: на несколько этажей она не раскладывается.
+                        levels=floors.levels if len(floors.levels) == 1 else (),
                     ),
                     roof,
                 )
-                if _relevant_roof(roof, None if title is None else title.kind)
+                if _relevant_roof(roof, title_kind)
                 else None
             )
             problem = cad_building3d.plan_problem(walls.document, ref.passport_kind)
@@ -280,11 +335,8 @@ async def collect(
                     collected.roofs.append(roof_objects)
                     if roof_objects.accepted_m2:
                         only_roof = " (в ВОР вошла только кровля)"
-                collected.skipped.append(f"{ref.label}: {problem}{only_roof}")
+                collected.skipped.append(f"{ref.label}: {problem}{only_roof}{wet_skipped}")
                 continue
-            floors = _sheet_floors(
-                _title_floors(walls.document), ref.passport_floor_from, ref.passport_floor_to
-            )
             view_key = (ref.revision_id, ref.page_index, ref.view)
             covered = repeats.covered.get(view_key)
             duplicate = repeats.duplicates.get(view_key, covered)
@@ -309,7 +361,7 @@ async def collect(
                                 f" Зоны МОП этого листа ({len(mop)}) в отделку не вошли: разметьте "
                                 "их на планах частей."
                             )
-                    collected.skipped.append(duplicate)
+                    collected.skipped.append(duplicate + wet_skipped)
                     continue
             excluded, slab_left = repeats.reduced.get(view_key, (frozenset(), {}))
             result, _levels = await _totals(
@@ -332,10 +384,16 @@ async def collect(
                 note,
                 floors.count,
                 revision_id=ref.revision_id,
+                levels=floors.levels,
             )
             collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
             if roof_objects is not None:
                 collected.roofs.append(roof_objects)
+            collected.wet.append(
+                vor_fill_waterproofing.WetObjects.on_overview(source, wet, excluded)
+                if view_key in repeats.reduced
+                else vor_fill_waterproofing.WetObjects(source, wet)
+            )
             page = (ref.revision_id, ref.page_index)
             if page in pages_done:
                 continue
@@ -378,6 +436,11 @@ async def collect(
                     f"{ref.label}: план части этажа не прочитан, а общий план мог быть уменьшен на "
                     "его участок - этот участок в объёмы не вошёл."
                 )
+    collected.wet = vor_fill_waterproofing.in_project(collected.wet, collected.wet_templates)
+    collected.underground = await vor_fill_underground.load(
+        session, project_id=project.id, templates=collected.wet_templates
+    )
+    collected.skipped.extend(vor_fill_underground.skipped_sheets(collected.underground))
     return collected
 
 
@@ -409,6 +472,8 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
         warnings.append(excluded)
     warnings.extend(collected.overview_warnings)
     warnings.extend(vor_fill.roof_warnings(collected.roofs))
+    warnings.extend(vor_fill_waterproofing.wet_warnings(collected.wet))
+    warnings.extend(vor_fill_underground.underground_warnings(collected.underground))
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:
         warnings.append(missing)
@@ -420,6 +485,13 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
     return warnings
 
 
+def collected_objects(collected: _Collected) -> list[VorObjectRead]:
+    """Объекты сверки собранных листов; одни и те же у ВОР, «Объёмов» и ИИ-сопоставления."""
+    objects = vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
+    objects += vor_fill_waterproofing.build_wet_objects(collected.wet, collected.wet_templates)
+    return objects + vor_fill_underground.build_underground_objects(collected.underground)
+
+
 async def build_project_objects(
     session: SessionDep,
     storage: StorageDep,
@@ -428,11 +500,13 @@ async def build_project_objects(
     project: Project,
 ) -> ProjectObjects:
     collected = await collect(session, storage, settings, context, project)
-    objects = vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
+    objects = collected_objects(collected)
     unavailable = vor_fill.unavailable_kinds(
         objects,
         sheets_count=len(collected.sheets),
         mop_zones_count=collected.mop_zones,
         roof_areas_count=sum(len(roof.sheet.areas) for roof in collected.roofs),
     )
+    unavailable += vor_fill_waterproofing.wet_unavailable(objects, collected.wet)
+    unavailable += vor_fill_underground.underground_unavailable(collected.underground)
     return ProjectObjects(objects, unavailable, _warnings(collected, objects), collected)

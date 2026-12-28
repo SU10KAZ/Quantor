@@ -22,17 +22,22 @@ import { errorMessage, extractCode } from '@/lib/errors';
  */
 
 interface ICreateProjectDialogProps {
+  initialFiles?: readonly File[];
   open: boolean;
   onClose: () => void;
 }
 
-export const CreateProjectDialog = ({ open, onClose }: ICreateProjectDialogProps) => {
+export const CreateProjectDialog = ({
+  open,
+  onClose,
+  initialFiles = [],
+}: ICreateProjectDialogProps) => {
   const router = useRouter();
   const queryClient = useQueryClient();
   const nameId = useId();
 
-  const [name, setName] = useState('');
-  const [files, setFiles] = useState<readonly PickedFile[]>([]);
+  const [name, setName] = useState(() => initialFiles[0]?.name.replace(/\.pdf$/i, '') ?? '');
+  const [files, setFiles] = useState<readonly PickedFile[]>(() => classifyFiles([...initialFiles]));
   const [creating, setCreating] = useState(false);
   const [failure, setFailure] = useState<{ code: string; text: string } | null>(null);
 
@@ -74,6 +79,7 @@ export const CreateProjectDialog = ({ open, onClose }: ICreateProjectDialogProps
       onClose={onClose}
       busy={busy}
       title="Новый проект"
+      description="Добавьте чертежи. После загрузки откроется проект с инструментами обработки и проверки листов."
       // Окно живёт в разметке постоянно, поэтому введённое имя и прошлую очередь
       // нужно обнулить явно: иначе они встретят пользователя при следующем открытии.
       onExited={() => {

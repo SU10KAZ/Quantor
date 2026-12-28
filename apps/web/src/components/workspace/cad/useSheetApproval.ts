@@ -1,14 +1,17 @@
 'use client';
 
-import type { CadPipelineSheetRead } from '@quantor/api-client';
+import type { CadMonolithSheetRead, CadPipelineSheetRead } from '@quantor/api-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { reviewState } from '@/lib/cad/manual-mask-review';
 import { mepErrorText, openRemarksBlock } from '@/lib/cad/mep-gates';
 import { useApproveCadView } from '@/lib/cad/mep-queries';
-import { isReviewed, nextUnreviewed, type IReviewTarget } from '@/lib/cad/sheet-results';
+import { MASK_VIEW, maskJobId, nextInQueue, reviewQueue } from '@/lib/cad/review-queue';
+import { isReviewed, type IReviewTarget } from '@/lib/cad/sheet-results';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 
-import type { IWorkspaceSheetApproval } from './types';
+import { closedByApproval, MASK_APPROVAL_HINT, maskApprovalBlock } from './mask-approval';
+import type { IWorkspaceCadMonolith, IWorkspaceSheetApproval } from './types';
 
 /** Без вида запрос не отправляется, но хуку мутации нужны параметры. */
 const NO_VIEW: ICadViewParams = {
@@ -20,12 +23,22 @@ const NO_VIEW: ICadViewParams = {
   view: 0,
 };
 
-/** Куда перейти: лист, вид и задание вида. */
+const NO_MASKS: ReadonlyMap<number, CadMonolithSheetRead> = new Map();
+
+/** Куда перейти: лист, вид и задание вида. У листа КР вида и задания нет (`named` - `false`). */
 export type SheetApprovalTarget = Pick<IReviewTarget, 'pageIndex' | 'view' | 'jobId' | 'named'>;
 
 interface IInput {
-  /** Листы ревизии из конвейера, без листов КР: у них своя приёмка масок. */
+  /** Листы ревизии из конвейера. */
   readonly sheets: readonly CadPipelineSheetRead[];
+  /** Строки КР ревизии по индексу страницы. */
+  readonly masks?: ReadonlyMap<number, CadMonolithSheetRead>;
+  /** Контуры КР открытого листа: если они есть, решение - по ним, а не по виду. */
+  readonly mask?: IWorkspaceCadMonolith | null;
+  readonly volumeRunning?: boolean;
+  readonly publication?: string;
+  /** Листы ревизии: подписи листов, которых в конвейере нет. */
+  readonly pages?: readonly { readonly page_index: number; readonly page_label: string | null }[];
   /** Показанный вид и попытка; `null` - вида нет или решать здесь нечего. */
   readonly params: ICadViewParams | null;
   readonly onOpen: (target: SheetApprovalTarget) => void;
@@ -40,12 +53,17 @@ const labelOf = (row: Pick<CadPipelineSheetRead, 'page_label' | 'page_index'>): 
   row.page_label ?? String(row.page_index + 1);
 
 /**
- * Одобрение показанного вида и переход к следующему непроверенному. Правила блокировки и запрос - те
- * же, что у «Одобрить вид» в «Трассах»; состояние вида - из конвейера листа. Переход - только после
- * ответа сервера и только если человек остался на этом виде.
+ * Приёмка открытого листа и переход к следующему непроверенному, АР и КР в одной очереди. Правила и
+ * запросы у них свои: вид АР - как «Одобрить вид» в «Трассах», лист КР - после сверки контуров.
+ * Переход - только после ответа сервера и только если человек остался на этом листе.
  */
 export const useSheetApproval = ({
   sheets,
+  masks = NO_MASKS,
+  mask = null,
+  volumeRunning = false,
+  publication,
+  pages,
   params,
   onOpen,
   onOpenRemarks,
@@ -59,87 +77,52 @@ export const useSheetApproval = ({
     at: string | null;
   } | null>(null);
 
-  const currentKey = keyOf(params);
-  // Пока шёл запрос, человек мог уйти с вида или открыть вкладки: переход берёт свежий адрес.
+  const maskSheet = mask?.sheet.has_masks ? mask.sheet : null;
+  const maskJob = maskSheet && maskJobId(maskSheet);
+  const pageIndex = maskSheet ? maskSheet.page_index - 1 : (params?.pageIndex ?? null);
+  const view = maskSheet ? MASK_VIEW : (params?.view ?? null);
+  const jobId = maskJob ?? params?.jobId ?? null;
+  const current =
+    pageIndex === null || view === null || jobId === null ? null : { pageIndex, view, jobId };
+  const currentKey = keyOf(current);
+  // Пока шёл запрос, человек мог уйти с листа или открыть вкладки: переход берёт свежий адрес.
   const latest = useRef({ key: currentKey, onOpen });
   useEffect(() => {
     latest.current = { key: currentKey, onOpen };
   });
 
-  const row = params ? sheets.find((item) => item.page_index === params.pageIndex) : undefined;
-  const view = row?.views.find((item) => item.view === params?.view);
-  // Ответ конвейера отстаёт от решения: только что одобренный вид следующим не предлагаем.
-  const doneKey = done === null ? null : keyOf(done.from);
-  const next = useMemo(
+  const queue = useMemo(
     () =>
-      params === null
+      pageIndex === null
         ? null
-        : nextUnreviewed(
-            sheets.map((item) => ({
-              ...item,
-              // Вид остаётся в списке: по их числу понятно, нужно ли называть вид в адресе.
-              views: item.views.map((candidate) =>
-                item.convert !== null &&
-                doneKey ===
-                  keyOf({
-                    jobId: item.convert.job_id,
-                    pageIndex: item.page_index,
-                    view: candidate.view,
-                  })
-                  ? { ...candidate, approved: true, open_remarks: 0 }
-                  : candidate,
-              ),
-            })),
-            { pageIndex: params.pageIndex, view: params.view },
-          ),
-    [sheets, params, doneKey],
+        : reviewQueue({
+            sheets,
+            masks,
+            volumeRunning,
+            publication,
+            labelOf: (page) => pages?.find((item) => item.page_index === page)?.page_label ?? null,
+            currentPage: pageIndex,
+          }),
+    [sheets, masks, volumeRunning, publication, pages, pageIndex],
   );
+  if (current === null || queue === null) return null;
+  // Ответ сервера отстаёт от решения: только что принятое следующим не предлагаем.
+  const next = nextInQueue(queue, current, done?.from ?? null);
 
-  // Прежний прогон, открытый по ссылке, не одобряют: решение относится к показываемому заданию листа.
-  if (params === null || !row || !view?.has_dxf || row.convert?.job_id !== params.jobId)
-    return null;
-
-  const named = row.views.length > 1;
-  const openRemarks = view.open_remarks ?? 0;
-  // Замечание, поставленное после одобрения, решают в «Замечаниях»; повторно одобрять нечего.
-  const block = openRemarksBlock(openRemarks);
-
-  return {
-    reviewed: isReviewed(view),
+  /** Решение принято: пометка и переход, если человек остался на этом листе. */
+  const advance = (label: string, from: SheetApprovalTarget) => {
+    if (next === null || latest.current.key !== currentKey) return;
+    setDone({ label, from, at: keyOf(next) });
+    latest.current.onOpen(next);
+  };
+  const common = {
     nextLabel:
       next === null
         ? null
         : next.sameSheet
           ? `вид ${next.view}`
           : `лист ${next.pageLabel ?? next.pageIndex + 1}`,
-    block,
-    hasOpenRemarks: openRemarks > 0,
-    pending: approve.isPending,
-    error: problem?.key === currentKey ? problem.text : null,
     justApproved: done !== null && done.at === currentKey ? done.label : null,
-    onApprove: () => {
-      if (approve.isPending) return;
-      setProblem(null);
-      setDone(null);
-      const from: SheetApprovalTarget = {
-        pageIndex: params.pageIndex,
-        view: params.view,
-        jobId: params.jobId,
-        named,
-      };
-      approve.mutate(
-        {},
-        {
-          onSuccess: () => {
-            if (next === null || latest.current.key !== currentKey) return;
-            const label = `Лист ${labelOf(row)}${named ? `, вид ${params.view}` : ''}`;
-            setDone({ label, from, at: keyOf(next) });
-            latest.current.onOpen(next);
-          },
-          onError: (error) => setProblem({ key: currentKey, text: mepErrorText(error) }),
-        },
-      );
-    },
     onNext: () => {
       if (next !== null) onOpen(next);
     },
@@ -149,5 +132,79 @@ export const useSheetApproval = ({
       onOpen(done.from);
     },
     onOpenRemarks,
+  };
+
+  if (mask && maskSheet) {
+    const block = maskApprovalBlock(mask);
+    const drafting = !!mask.review?.drawing || !!mask.review?.draft;
+    const label =
+      sheets.find((item) => item.page_index === current.pageIndex)?.page_label ??
+      pages?.find((item) => item.page_index === current.pageIndex)?.page_label ??
+      maskSheet.page_index;
+    return {
+      ...common,
+      byMask: true,
+      reviewed: maskSheet.mask_status === 'approved',
+      block,
+      // Замечания листа КР приёмке не мешают: она их закрывает.
+      hasOpenRemarks: false,
+      closes: closedByApproval(maskSheet),
+      hint: MASK_APPROVAL_HINT,
+      canSkip: !drafting && reviewState(maskSheet, publication) === 'returned',
+      pending: mask.updating,
+      error: problem?.key === currentKey ? mask.updateError : null,
+      onApprove: () => {
+        if (mask.updating || block !== null) return;
+        // Текст отказа живёт у листа, здесь - только то, что решали отсюда.
+        setProblem({ key: currentKey, text: '' });
+        setDone(null);
+        const after = () => advance(`Лист ${label}`, { ...current, named: false });
+        if (mask.review) mask.review.accept(after);
+        else mask.onSetStatus('approved', after);
+      },
+    };
+  }
+
+  // Прежний прогон, открытый по ссылке, не одобряют: решение относится к показываемому заданию листа.
+  const row = sheets.find((item) => item.page_index === current.pageIndex);
+  const shown = row?.views.find((item) => item.view === current.view);
+  if (
+    params === null ||
+    masks.get(current.pageIndex)?.has_masks ||
+    !row ||
+    !shown?.has_dxf ||
+    row.convert?.job_id !== current.jobId ||
+    // Сервер принимает вид только по успешному расчёту; конструкции, зоны и трассы ему не важны.
+    row.convert.status !== 'succeeded'
+  )
+    return null;
+
+  const named = row.views.length > 1;
+  const openRemarks = shown.open_remarks ?? 0;
+
+  return {
+    ...common,
+    reviewed: isReviewed(shown),
+    // Замечание, поставленное после одобрения, решают в «Замечаниях»; повторно одобрять нечего.
+    block: openRemarksBlock(openRemarks),
+    hasOpenRemarks: openRemarks > 0,
+    pending: approve.isPending,
+    error: problem?.key === currentKey ? problem.text : null,
+    onApprove: () => {
+      if (approve.isPending) return;
+      setProblem(null);
+      setDone(null);
+      approve.mutate(
+        {},
+        {
+          onSuccess: () =>
+            advance(`Лист ${labelOf(row)}${named ? `, вид ${current.view}` : ''}`, {
+              ...current,
+              named,
+            }),
+          onError: (error) => setProblem({ key: currentKey, text: mepErrorText(error) }),
+        },
+      );
+    },
   };
 };

@@ -43,6 +43,21 @@ def model_part_key(project_id: uuid.UUID, version_id: uuid.UUID, path: str) -> s
     return f"models/{project_id}/{version_id}/{path}"
 
 
+def model_ifc_key(project_id: uuid.UUID, job_id: uuid.UUID, attempt: int) -> str:
+    """Ключ выгрузки модели «Здания» в IFC (ADR-0071): файл на попытку задания, прежние целы."""
+    return f"models/{project_id}/ifc-export/{job_id}/attempt-{attempt}/model.ifc"
+
+
+def cad_mask_ifc_key(project_id: uuid.UUID, job_id: uuid.UUID, attempt: int) -> str:
+    """Ключ черновой выгрузки тома по маскам КР: отдельно от выгрузки принятой модели."""
+    return f"models/{project_id}/ifc-masks/{job_id}/attempt-{attempt}/model-preliminary.ifc"
+
+
+def building_snapshot_key(project_id: uuid.UUID) -> str:
+    """Ключ снимка модели здания: один на проект, новый заменяет прежний (ADR-0077)."""
+    return f"models/{project_id}/building-snapshot"
+
+
 def display_filename(filename: str) -> str:
     """Имя для показа и для заголовка скачивания.
 

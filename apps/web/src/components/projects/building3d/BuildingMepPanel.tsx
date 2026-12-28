@@ -3,18 +3,15 @@
 import { useId, useState, type FC } from 'react';
 
 import { cx } from '@/components/ui';
-import { groupMepRows, type IMepSystem } from '@/lib/tender/mep-groups';
+import { groupMepRows, loadingPercent, type IMepSystem } from '@/lib/tender/mep-groups';
 import { systemColorToken } from '@/lib/tender/systems';
 
-import { ClipsOverflowNote } from './BuildingCalcPanel';
 import type { IBuildingCalc, IBuildingCalcRow } from './useBuildingCalc';
 
 interface IBuildingMepPanelProps extends Pick<IBuildingCalc, 'rows' | 'onToggle'> {
   /** Стены этажей показаны; по умолчанию на вкладке скрыты. */
   readonly wallsShown: boolean;
   readonly onWalls: (shown: boolean) => void;
-  /** Крепления не построены из-за предела. */
-  readonly clipsOverflow?: boolean;
 }
 
 interface IGroupCheckProps {
@@ -108,51 +105,29 @@ const SystemRow: FC<
 };
 
 /**
- * Панель вкладки «ВИС (ЭОМ СС)»: сети по разделам и системам, под ними - то, что включают по необходимости:
- * остальные системы и стены. Отдельные расчёты системы раскрываются в её строке.
+ * «ВИС (ЭОМ СС)» внутри панели «Сети»: сети по разделам и системам, под ними - то, что включают по
+ * необходимости: остальные системы и стены. Отдельные расчёты системы раскрываются в её строке.
  */
 export const BuildingMepPanel: FC<IBuildingMepPanelProps> = ({
   rows,
   onToggle,
   wallsShown,
   onWalls,
-  clipsOverflow = false,
 }) => {
-  // На телефоне панель закрыла бы модель: там она открывается нажатием.
-  const [open, setOpen] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches,
-  );
-  const bodyId = useId();
   const sections = groupMepRows(rows);
-  const selected = rows.filter((row) => row.selected);
-  const total = selected.reduce((sum, row) => sum + row.floors, 0);
-  const done = selected.reduce((sum, row) => sum + row.loaded + row.failed, 0);
-  const failed = selected.reduce((sum, row) => sum + row.failed, 0);
+  const loading = loadingPercent(rows);
+  const failed = rows.reduce((sum, row) => sum + (row.selected ? row.failed : 0), 0);
 
   return (
-    <div
-      data-testid="building-mep"
-      className="absolute top-[var(--s-3)] right-[var(--s-3)] z-10 flex max-h-[calc(100%-24px)] w-[min(300px,calc(100%-24px))] flex-col overflow-hidden rounded-[var(--radius-sm)] border border-border bg-surface/95 text-sm"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={() => setOpen((value) => !value)}
-        className="flex min-h-[44px] flex-none cursor-pointer items-center justify-between gap-[var(--s-3)] px-[var(--s-3)] text-left font-medium md:min-h-9"
-      >
-        <span>Что показать</span>
-        <span role="status" className="tabular text-xs font-normal text-muted">
-          {done < total ? `загрузка ${Math.floor((done / total) * 100)} %` : null}
-          {done >= total && failed > 0 ? `не загружено: ${failed}` : null}
+    <div data-testid="building-mep" className="px-[var(--s-5)] py-[var(--s-4)]">
+      <div className="flex items-center justify-between gap-[var(--s-3)]">
+        <h3 className="text-xs font-medium text-muted">Что показать</h3>
+        <span role="status" className="tabular text-xs text-muted">
+          {loading !== null ? `загрузка ${loading} %` : null}
+          {loading === null && failed > 0 ? `не загружено: ${failed}` : null}
         </span>
-      </button>
-      {clipsOverflow && <ClipsOverflowNote />}
-      <div
-        id={bodyId}
-        hidden={!open}
-        className="min-h-0 divide-y divide-border overflow-y-auto border-t border-border px-[var(--s-3)] [overscroll-behavior:contain]"
-      >
+      </div>
+      <div className="divide-y divide-border">
         {sections.map((section) => (
           <section key={section.key} aria-label={section.label} className="py-[var(--s-2)]">
             <GroupCheck

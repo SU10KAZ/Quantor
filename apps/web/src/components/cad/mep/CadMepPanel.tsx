@@ -41,7 +41,7 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
   canEdit = true,
 }) => (
   <div className="flex min-w-0 flex-col gap-[var(--s-6)]" data-testid="cad-mep">
-    <InspectorSection title="1. Одобрение вида">
+    <InspectorSection title="1. Приёмка вида">
       <CadMepApproval
         parent={parent}
         approval={approval}
@@ -69,7 +69,7 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
                 </details>
               )}
               {!approval ? (
-                <p className="text-xs text-muted">Трассы строятся только по одобренному виду.</p>
+                <p className="text-xs text-muted">Трассы строятся только по принятому виду.</p>
               ) : (
                 canEdit && (
                   <CadMepBuild
@@ -122,7 +122,7 @@ export const CadMepPanel: FC<IWorkspaceCadMep & ICadMepPanelProps> = ({
             <CadMepSpec parent={parent} routeParams={route?.params ?? null} />
           ) : (
             <p className="text-xs text-muted">
-              Спецификация появится после построения по одобренному виду.
+              Спецификация появится после построения по принятому виду.
             </p>
           )}
         </InspectorSection>

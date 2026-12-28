@@ -11,6 +11,65 @@
    ============================================================================ */
 
 /* ============================================================================
+   Шрифт Inter (OFL, fonts/OFL.txt). Переменный, свой файл на каждый алфавит: браузер берёт только
+   нужные. Файлы лежат рядом, поэтому сборка даёт им имена с хешем в /_next/static - их кэширует и
+   service worker; внешних запросов нет.
+
+   Не next/font/local: он не разводит файлы одного шрифта по unicode-range.
+   ============================================================================ */
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-cyrillic-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-cyrillic-wght-normal.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Пока Inter грузится: Arial, подогнанный под его метрики, - строки не прыгают при подмене. */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Arial');
+  size-adjust: 107.12%;
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+}
+
+/* ============================================================================
    Дизайн-токены Quantor.
 
    Единственный источник цвета и размера. Хардкод в компонентах запрещён без
@@ -58,6 +117,14 @@
   --danger-soft: #fae7e4;
   --info: #1a5fa8;
   --info-soft: #e2edf9;
+
+  /* --- заливки состояний ---
+     Полосы хода и точки листов: крупное пятно цветом текста выглядело бы грязным. В тёмной теме
+     значения те же, кроме «не посчитан»: светло-серый на тёмном выглядел бы главным. Текст и границы - только цветами статусов выше: здесь контраст ниже 4.5:1. */
+  --fill-success: #4f8f6d;
+  --fill-warning: #d9a441;
+  --fill-danger: #c4594e;
+  --fill-idle: #c3cad2;
 
   /* --- просмотрщик --- */
   --canvas: #fbfbf8;
@@ -161,13 +228,17 @@
   --cad-zone-apt-7: #b0246f;
   --cad-zone-apt-8: #8a6d00;
 
-  /* Конструкции листа (вкладка CAD): кладка, монолит, плита перекрытия, конструкция без толщины или высоты */
-  --cad-construction-masonry: #a8501a;
-  --cad-construction-monolith: #3b4cc0;
+  /* Конструкции на плане и в 3D: кладка, монолит, плита на плане, конструкция без толщины или высоты.
+     Материалы одинаковы в обеих темах, как вся палитра здания (--site-* в apps/web);
+     -line и -halo - контур монолита на плане и его ореол: яркость бумаги задаёт ползунок PDF, а не тема. */
+  --cad-construction-masonry: #9f7e63;
+  --cad-construction-monolith: #697f91;
+  --cad-construction-monolith-line: #1f4e73;
+  --cad-construction-monolith-halo: #d6e9fb;
   --cad-construction-check: #c07a00;
-  --cad-construction-slab: #5f7f8c;
+  --cad-construction-slab: #5b83a7;
   --cad-construction-not-in-vor: #c4182c;
-  /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+  /* Выбранный элемент в 3D: не акцент и не цвет материала. */
   --cad-pick: #f59e0b;
 
   /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
@@ -239,16 +310,14 @@
   --h-row-tree: 26px;
   --h-row-region: 24px;
   --h-topbar: 44px;
-  --h-ws-tabs: 34px;
+  --h-ws-tabs: 40px;
   --h-ws-toolbar: 34px;
-  --h-ws-status: 24px;
+  --h-ws-status: 34px;
 
   /* --- ширины --- */
-  --w-rail: 52px;
   --w-pane-left: 264px;
   --w-pane-right: 300px;
-  /* Нижняя навигация на телефоне: рейка туда не помещается, а до низа экрана
-     дотягивается большой палец. */
+  /* Нижняя навигация на телефоне: до низа экрана дотягивается большой палец. */
   --h-bottom-nav: 56px;
 
   /* --- движение ---
@@ -263,7 +332,9 @@
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-sans:
+    'Inter', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial,
+    sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
 
   /* --- вырез экрана ---
@@ -308,6 +379,7 @@
     --success: #5cb887;
     --success-soft: #152a20;
     --warning: #d6a34a;
+    --fill-idle: #5b6673;
     --warning-soft: #2a2114;
     --danger: #ea7a70;
     --danger-soft: #2d1a18;
@@ -396,12 +468,14 @@
     --cad-zone-apt-6: #20b0b0;
     --cad-zone-apt-7: #d84a92;
     --cad-zone-apt-8: #b89000;
-    --cad-construction-masonry: #c8672a;
-    --cad-construction-monolith: #6b7bdc;
+    --cad-construction-masonry: #9f7e63;
+    --cad-construction-monolith: #697f91;
+    --cad-construction-monolith-line: #1f4e73;
+    --cad-construction-monolith-halo: #d6e9fb;
     --cad-construction-check: #d99a14;
-    --cad-construction-slab: #7f9ca8;
+    --cad-construction-slab: #5b83a7;
     --cad-construction-not-in-vor: #ff6b7a;
-    /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+    /* Выбранный элемент в 3D: не акцент и не цвет материала. */
     --cad-pick: #fbbf24;
 
     /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
@@ -471,6 +545,7 @@
   --success: #5cb887;
   --success-soft: #152a20;
   --warning: #d6a34a;
+  --fill-idle: #5b6673;
   --warning-soft: #2a2114;
   --danger: #ea7a70;
   --danger-soft: #2d1a18;
@@ -559,12 +634,14 @@
   --cad-zone-apt-6: #20b0b0;
   --cad-zone-apt-7: #d84a92;
   --cad-zone-apt-8: #b89000;
-  --cad-construction-masonry: #c8672a;
-  --cad-construction-monolith: #6b7bdc;
+  --cad-construction-masonry: #9f7e63;
+  --cad-construction-monolith: #697f91;
+  --cad-construction-monolith-line: #1f4e73;
+  --cad-construction-monolith-halo: #d6e9fb;
   --cad-construction-check: #d99a14;
-  --cad-construction-slab: #7f9ca8;
+  --cad-construction-slab: #5b83a7;
   --cad-construction-not-in-vor: #ff6b7a;
-  /* Выбранный элемент в 3D: не акцент и не синий монолита. */
+  /* Выбранный элемент в 3D: не акцент и не цвет материала. */
   --cad-pick: #fbbf24;
 
   /* Системы расчётов TENDER (lib/tender/systems.ts): цвет слоя «Расчёты» и значков систем */
@@ -613,6 +690,10 @@
 
 /* Токены → утилиты Tailwind. inline, чтобы значения оставались ссылками
    на переменные и продолжали меняться вместе с темой. */
+/* Движение решает `data-motion` (`motion.ts`), а не прямой запрос к системе. */
+@custom-variant motion-safe (&:where([data-motion='full'] *));
+@custom-variant motion-reduce (&:where([data-motion='reduce'] *));
+
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -638,6 +719,10 @@
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-fill-success: var(--fill-success);
+  --color-fill-warning: var(--fill-warning);
+  --color-fill-danger: var(--fill-danger);
+  --color-fill-idle: var(--fill-idle);
   --color-canvas: var(--canvas);
   --color-canvas-ink: var(--canvas-ink);
   --color-canvas-well: var(--canvas-well);
@@ -835,20 +920,17 @@
    если вместе с содержимым уезжает и шапка с навигацией, кажется, что дёрнулось
    всё окно, и непонятно, что именно сменилось. */
 ::view-transition-group(shell-topbar),
-::view-transition-group(shell-sidenav),
 ::view-transition-group(shell-bottomnav) {
   animation: none;
   z-index: 100;
 }
 
 ::view-transition-old(shell-topbar),
-::view-transition-old(shell-sidenav),
 ::view-transition-old(shell-bottomnav) {
   display: none;
 }
 
 ::view-transition-new(shell-topbar),
-::view-transition-new(shell-sidenav),
 ::view-transition-new(shell-bottomnav) {
   animation: none;
 }
@@ -926,6 +1008,30 @@
   }
 }
 
+/* Индикатор работы, когда просят меньше движения: только яркость. */
+@keyframes process-fade {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Полоса состояний листов вырастает слева при первом показе. */
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Луч над чертежом: слой высотой с окно, светлая кромка - его низ. */
+@keyframes scan-beam {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(40%);
+  }
+}
+
 @layer components {
   .dialog-scrim {
     background-color: var(--scrim);
@@ -977,6 +1083,21 @@
 
   .animate-process-sweep {
     animation: process-sweep 1.8s var(--ease-in-out) infinite;
+  }
+
+  .animate-bar-grow {
+    transform-origin: left;
+    animation: bar-grow 400ms var(--ease-out) both;
+  }
+
+  .scan-beam {
+    border-bottom: 2px solid var(--accent);
+    background: linear-gradient(
+      to bottom,
+      transparent 60%,
+      color-mix(in srgb, var(--accent) 26%, transparent)
+    );
+    animation: scan-beam 2.8s linear infinite;
   }
 
   /* Нажатие на контрол. Отдача под пальцем важнее, чем на мыши: на телефоне
@@ -1072,26 +1193,38 @@
    инвертируют порядок слоёв — важное вне слоя перебивает важное в любом
    из них. Этот предохранитель обязан выигрывать всегда. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :root:not([data-motion]),
+  :root:not([data-motion]) *,
+  :root:not([data-motion]) *::before,
+  :root:not([data-motion]) *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
 
-  /* Кольцо индикатора иначе замирает в случайном положении: длительность
-     сведена к 0,01 мс, но анимация формально продолжается. */
-  .spinner,
-  .animate-process-sweep {
-    animation: none !important;
-  }
+/* Итог выбора в портале и настройки системы (`motion.ts`). Правило выше - на случай, если скрипт
+   в <head> не выполнился. */
+:root[data-motion='reduce'],
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
 
-  /* Переходы между страницами тоже отключаем: они самые заметные. */
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
+/* Меньше движения - не значит «не видно, что идёт работа»: индикатор не вращается, а медленно
+   меняет яркость. Иначе кольцо замирало бы в случайном положении. */
+:root[data-motion='reduce'] :is(.spinner, .animate-process-sweep) {
+  animation: process-fade 1.8s ease-in-out infinite !important;
+}
+
+/* Переходы между страницами тоже отключаем: они самые заметные. */
+:root[data-motion='reduce']::view-transition-group(*),
+:root[data-motion='reduce']::view-transition-old(*),
+:root[data-motion='reduce']::view-transition-new(*) {
+  animation: none !important;
 }

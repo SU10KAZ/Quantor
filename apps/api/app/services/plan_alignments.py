@@ -55,8 +55,7 @@ log = get_logger(__name__)
 
 ALIGN_FAILED_CODE: Final = ErrorCode.PLAN_ALIGN_FAILED.value
 NO_CAD: Final = (
-    "последняя ревизия листа не преобразована в CAD: преобразуйте лист (флаг cad.export), "
-    "оси берутся из подсчёта конструкций"
+    "последняя версия листа не посчитана: посчитайте лист, оси берутся из подсчёта конструкций"
 )
 NO_WALLS: Final = "конструкции вида не посчитаны: оси берутся из подсчёта конструкций"
 WALLS_UNREADABLE: Final = "walls.json вида не читается"
@@ -153,7 +152,9 @@ async def _read_view(
     if sheet.walls_key is None:
         return unusable(NO_WALLS)
     if sheet.scale_key is None or sheet.checks_key is None:
-        return unusable("в итоге CAD нет масштаба или проверок вида: кадр координат не установлен")
+        return unusable(
+            "в расчёте листа нет масштаба или проверок вида: положение плана не установлено"
+        )
     try:
         raw_walls = await cad_views.read_json(storage, sheet.walls_key)
         scale = cad_views.scale_from(await cad_views.read_json(storage, sheet.scale_key))

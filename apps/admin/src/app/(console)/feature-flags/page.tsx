@@ -1,8 +1,9 @@
 'use client';
 
 import type { FlagStateRead } from '@quantor/api-client';
-import { Button, ErrorState, SkeletonRows, StatusBadge } from '@quantor/ui';
+import { Button, ErrorState, SearchInput, SkeletonRows, StatusBadge } from '@quantor/ui';
 
+import { useState } from 'react';
 import { Section } from '@/components/common/Section';
 import { useFeatureFlags, useResetFlag, useSession, useSetFlag } from '@/lib/queries';
 import { sourceLabel, sourceTone } from '@/lib/status';
@@ -50,7 +51,7 @@ const Row = ({ flag, workspaceName, hasWorkspace }: IRowProps) => {
 
   return (
     <tr>
-      <td>
+      <td data-label="">
         <div className="flex flex-col gap-[var(--s-2)]">
           <span className="font-medium">{flag.title}</span>
           <span className="mono text-micro text-muted">{flag.key}</span>
@@ -58,26 +59,29 @@ const Row = ({ flag, workspaceName, hasWorkspace }: IRowProps) => {
         </div>
       </td>
 
-      <td>
+      <td data-label="Сейчас">
         <StatusBadge tone={flag.effective ? 'success' : 'neutral'}>
           {flag.effective ? 'включено' : 'выключено'}
         </StatusBadge>
       </td>
 
-      <td className="text-xs text-muted">{flag.default ? 'включено' : 'выключено'}</td>
+      <td data-label="По умолчанию" className="text-xs text-muted">
+        {flag.default ? 'включено' : 'выключено'}
+      </td>
 
-      <td>
+      <td data-label="Источник">
         <div className="flex flex-col gap-[var(--s-2)]">
           <StatusBadge tone={sourceTone(flag.source)}>{sourceLabel(flag.source)}</StatusBadge>
           <span className="max-w-[32ch] text-micro text-muted">{flag.reason}</span>
         </div>
       </td>
 
-      <td>
+      <td data-label="Готовность">
         <StatusBadge tone={flag.admin_editable ? 'success' : 'warning'}>{flag.stage}</StatusBadge>
       </td>
 
-      <td>
+      <td data-label="">
+        <p className="mb-2 text-xs text-muted">Вся платформа</p>
         <div className="flex flex-wrap gap-[var(--s-3)]">
           <Button
             compact
@@ -136,7 +140,7 @@ const Row = ({ flag, workspaceName, hasWorkspace }: IRowProps) => {
           </div>
         )}
         {lockReason && <p className="mt-[var(--s-2)] text-micro text-muted">{lockReason}</p>}
-        {save.isError && (
+        {(save.isError || reset.isError) && (
           <p className="mt-[var(--s-2)] text-xs text-danger">Сервер отклонил изменение.</p>
         )}
       </td>
@@ -146,6 +150,13 @@ const Row = ({ flag, workspaceName, hasWorkspace }: IRowProps) => {
 
 const Page = () => {
   const flags = useFeatureFlags();
+  const [search, setSearch] = useState('');
+  const rows =
+    flags.data?.filter((flag) =>
+      [flag.title, flag.key, flag.description].some((text) =>
+        text?.toLowerCase().includes(search.trim().toLowerCase()),
+      ),
+    ) ?? [];
   const session = useSession();
   // Переопределение на пространство сервер пишет в текущее пространство запроса, поэтому
   // и подпись берётся из сеанса, а не выбирается на странице.
@@ -167,8 +178,20 @@ const Page = () => {
   return (
     <Section
       title="Флаги возможностей"
-      description="Флаг показывает возможность, а не создаёт её. Незавершённое включается кодом после проверки готовности, а не отсюда. Пилотные возможности включаются на пространство."
+      description="Системные настройки действуют на всю платформу. Для пилотных функций можно выбрать текущее пространство."
     >
+      <div className="flex flex-wrap items-center gap-3">
+        <SearchInput
+          className="w-full sm:max-w-sm"
+          label="Название или код функции"
+          value={search}
+          onClear={() => setSearch('')}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <span className="text-sm text-muted" role="status">
+          {rows.length ? 'Показано ' + rows.length + ' из ' + flags.data.length : 'Нет совпадений'}
+        </span>
+      </div>
       <div className="table-scroll rounded-[var(--radius-md)] border border-border bg-surface">
         <table className="admin-table">
           <thead>
@@ -182,7 +205,7 @@ const Page = () => {
             </tr>
           </thead>
           <tbody>
-            {flags.data.map((flag) => (
+            {rows.map((flag) => (
               <Row
                 key={flag.key}
                 flag={flag}

@@ -20,7 +20,8 @@ const STATES: Record<TenderBaseStatusRead['state'], { label: string; tone: Badge
   revoked: { label: 'Выпуск отозван', tone: 'warning' },
 };
 
-const LINK = 'text-accent underline-offset-4 hover:underline max-md:py-[var(--s-4)]';
+const LINK =
+  'inline-flex items-center text-accent underline-offset-4 hover:underline max-lg:min-h-[44px]';
 
 /** База общая для проекта: смена выбранного документа не меняет выпуск. */
 export const ProjectBaseStatus: FC<{ readonly projectId: string }> = ({ projectId }) => {

@@ -98,7 +98,7 @@ def test_flag_is_off_by_default_and_admin_editable() -> None:
     assert flag.default is False
     assert flag.admin_editable is True
     assert flag.workspace_scoped is True
-    assert flag.title == "PDF → CAD (пилот)"
+    assert flag.title == "Расчёт листов (пилот)"
 
 
 def test_routes_exist_always_and_are_closed_by_the_flag() -> None:

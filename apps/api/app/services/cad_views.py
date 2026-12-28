@@ -149,7 +149,7 @@ def hold_reasons(raw: dict[str, Any]) -> list[str]:
     if unassociated:
         reasons.append(f"Числовых подписей без размерной цепочки: {unassociated}.")
     if not reasons:
-        reasons.append(f"Движок вернул статус проверки «{raw.get('status')}» без подробностей.")
+        reasons.append(f"Проверка закончилась статусом «{raw.get('status')}» без подробностей.")
     return reasons
 
 
@@ -269,7 +269,7 @@ def frame_from(scale: CadScaleRead | None, cad_checks: Any) -> CadFrameRead:
     elif units != "mm":
         reason = "Единицы DXF не указаны как мм."
     elif origin is None:
-        reason = "Движок не указал начало координат DXF на странице PDF."
+        reason = "Не определено начало координат DXF на странице PDF."
     elif factor is None or factor <= 0:
         reason = "Нет подобранного коэффициента мм на точку PDF."
     return CadFrameRead(

@@ -369,7 +369,7 @@ describe('3D-вид этажа', () => {
       );
       await open();
       expect(
-        await screen.findByText('Трассы построены старой версией генератора — перестройте трассы.'),
+        await screen.findByText('Трассы построены по прежним правилам — перестройте трассы.'),
       ).toBeTruthy();
     });
 

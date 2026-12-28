@@ -21,7 +21,7 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop-1440',
-      testMatch: /smoke\.spec\.ts/,
+      testMatch: /(smoke|volumes)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
     },
     {

@@ -3,13 +3,16 @@
 # Обновление Quantor на сервере (ADR-0032).
 #
 #   ./update.sh <git-sha>   # выкатить сборку конкретного коммита (так же делается откат)
-#   ./update.sh             # перевыкатить текущий выпуск из файла RELEASE
+#   ./update.sh             # перевыкатить текущий выпуск из файла RELEASE: перезапуск всех сервисов
+#
+# Перезапускаются только сервисы, у которых сменился образ или настройки (compose, .env): правка
+# страниц не прерывает API и идущий CAD-расчёт. RESTART_ALL=1 — перезапустить все.
 #
 # Тег выпуска хранится в RELEASE, а не в .env: .env заполняет владелец, скрипт его не
 # меняет. Ручные команды compose — через ./compose.sh, он берёт тег оттуда же.
 #
 # Порядок: образ API → сверить описание развёртывания с образом → остальные образы → бакет → миграции →
-# перезапуск → проверка, что все контейнеры из одной сборки и API готов.
+# перезапуск изменившегося → проверка, что образы контейнеров — этого выпуска, и API готов.
 #
 # docker-compose.yml руками здесь не правится: скрипт берёт его из образа API того же
 # коммита. Всё, что настраивается, — в .env; в compose только имена и умолчания.
@@ -20,6 +23,9 @@ cd "$(dirname "$0")"
 TAG="${1:-$(cat RELEASE 2>/dev/null || true)}"
 [ -n "$TAG" ] || { echo "Укажите выпуск: ./update.sh <git-sha>"; exit 1; }
 export IMAGE_TAG="$TAG"
+SERVICES=(api worker cad-worker web admin)
+# Повтор текущего выпуска — осознанный перезапуск, а не обновление.
+if [ "$TAG" = "$(cat RELEASE 2>/dev/null || true)" ]; then RESTART_ALL="${RESTART_ALL:-1}"; fi
 
 COMPOSE=(docker compose -p quantor -f docker-compose.yml)
 # Пилотные настройки api, worker и cad-worker (пилоты обводки, ИИ-петли и автопайплайна, ADR-0055)
@@ -28,6 +34,28 @@ if [ "${QUANTOR_PILOT_OVERLAY:-1}" = 1 ] && [ -f compose.pilot.ui.yml ]; then
   COMPOSE+=(-f compose.pilot.ui.yml)
   echo "→ пилотные настройки: compose.pilot.ui.yml"
 fi
+
+image_of() {
+  local image="quantor-$1"
+  [ "$1" = worker ] && image="quantor-api"
+  echo "ghcr.io/baldmaxim/${image}:${TAG}"
+}
+
+# Нужен ли перезапуск: контейнер не работает, образ другой или другие настройки. Настройки сверяются
+# по хешу compose с тегом, под которым контейнер запущен: сам новый тег — не изменение. Не удалось
+# сравнить — перезапуск.
+needs_restart() {
+  local running id ref label hash
+  [ "${RESTART_ALL:-0}" = 1 ] && return 0
+  read -r running id ref label < <(docker inspect "quantor-$1" --format \
+    '{{.State.Running}} {{.Image}} {{.Config.Image}} {{index .Config.Labels "com.docker.compose.config-hash"}}' \
+    2>/dev/null) || return 0
+  [ "$running" = true ] || return 0
+  [ "$id" = "$(docker image inspect "$(image_of "$1")" --format '{{.Id}}' 2>/dev/null)" ] || return 0
+  hash="$(IMAGE_TAG="${ref##*:}" "${COMPOSE[@]}" config --hash "$1" 2>/dev/null | awk '{print $2}')"
+  [ -n "$hash" ] && [ "$hash" = "$label" ] || return 0
+  return 1
+}
 
 echo "→ выкатывается ${TAG}"
 # Сначала только образ API: из него берётся docker-compose.yml этого выпуска. Остальные
@@ -82,17 +110,28 @@ done
 echo "→ миграции"
 "${COMPOSE[@]}" --profile tools run --rm migrate
 
-"${COMPOSE[@]}" up -d --force-recreate api worker cad-worker web admin
+restart=()
+keep=()
+for name in "${SERVICES[@]}"; do
+  if needs_restart "$name"; then restart+=("$name"); else keep+=("$name"); fi
+done
+echo "→ перезапуск: ${restart[*]:-не нужен}"
+[ "${#keep[@]}" = 0 ] || echo "   без изменений, работают дальше: ${keep[*]}"
+# --no-deps: иначе вместе с web пересоздался бы и неизменившийся api — у него другой тег.
+# Пустой список передавать нельзя: `up` без имён поднимает все сервисы.
+if [ "${#restart[@]}" != 0 ]; then
+  "${COMPOSE[@]}" up -d --no-deps --force-recreate "${restart[@]}"
+fi
 
+# Сверяется образ, а не тег: у сервиса без изменений тег остаётся от выпуска, где он запущен.
 echo "→ из чего собраны контейнеры:"
 fail=0
-for name in api worker cad-worker web admin; do
-  image="quantor-${name}"
-  [ "$name" = worker ] && image="quantor-api"
-  want="ghcr.io/baldmaxim/${image}:${TAG}"
-  got="$(docker inspect "quantor-${name}" --format '{{.Config.Image}}')"
-  printf '   %-16s %s\n' "quantor-${name}" "$got"
-  [ "$got" = "$want" ] || { echo "   ✗ ожидался $want"; fail=1; }
+for name in "${SERVICES[@]}"; do
+  want="$(docker image inspect "$(image_of "$name")" --format '{{.Id}}' 2>/dev/null || true)"
+  got="$(docker inspect "quantor-${name}" --format '{{.Image}}' 2>/dev/null || true)"
+  printf '   %-18s %s\n' "quantor-${name}" \
+    "$(docker inspect "quantor-${name}" --format '{{.Config.Image}}' 2>/dev/null || echo 'контейнера нет')"
+  [ -n "$want" ] && [ "$got" = "$want" ] || { echo "   ✗ образ не из выпуска ${TAG}"; fail=1; }
 done
 
 echo -n "→ готовность API: "

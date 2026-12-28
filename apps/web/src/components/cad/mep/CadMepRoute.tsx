@@ -4,6 +4,7 @@ import type { FC } from 'react';
 
 import type { IWorkspaceCadMepRoute } from '@/components/workspace/cad/types';
 import { StatusBadge } from '@/components/ui';
+import { versionHint } from '@/lib/cad/engine-version';
 import { cadCodeText } from '@/lib/cad/errors';
 import { routeLevelsText, sectionWarningText } from '@/lib/cad/sections';
 import { jobLabel, jobTone } from '@/lib/cad/stages';
@@ -50,7 +51,9 @@ export const CadMepRoute: FC<ICadMepRouteProps> = ({
         <div className="flex min-w-0 flex-col gap-[var(--s-2)]" role="status" aria-live="polite">
           <span className="flex flex-wrap items-center gap-[var(--s-3)]">
             <StatusBadge tone={jobTone(job.status)}>{jobLabel(job.status)}</StatusBadge>
-            <span className="mono text-xs text-muted">попытка {job.attempt}</span>
+            <span className="mono text-xs text-muted" title={versionHint(job.generator_version)}>
+              попытка {job.attempt}
+            </span>
           </span>
           {running && (
             <p className="text-xs text-muted">
@@ -62,9 +65,6 @@ export const CadMepRoute: FC<ICadMepRouteProps> = ({
               {job.error_code ? cadCodeText(job.error_code) : 'Трассы не построены.'}
               {job.error_message ? ` ${job.error_message}` : ''}
             </p>
-          )}
-          {job.generator_version && (
-            <p className="mono text-xs text-muted">{job.generator_version}</p>
           )}
           <p className="text-xs text-muted" data-testid="mep-route-levels">
             {routeLevelsText(job)}
@@ -81,7 +81,7 @@ export const CadMepRoute: FC<ICadMepRouteProps> = ({
           ))}
           {job.approval_revoked && (
             <p role="note" className="text-xs text-danger" data-testid="mep-approval-revoked">
-              Одобрение вида отозвано: принять эти трассы нельзя, просмотр доступен.
+              Приёмка вида отозвана: принять эти трассы нельзя, просмотр доступен.
             </p>
           )}
         </div>

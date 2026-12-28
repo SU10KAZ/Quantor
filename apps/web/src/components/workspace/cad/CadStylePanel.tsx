@@ -25,7 +25,7 @@ import type { IWorkspaceCadStyle } from './types';
 const CLASS_OPTIONS: readonly ISegmentedOption<(typeof STYLE_CLASSES)[number]['id']>[] =
   STYLE_CLASSES.map((item) => ({ value: item.id, label: item.label }));
 
-const ENGINE_NOTE = 'движок пока не учитывает';
+const ENGINE_NOTE = 'пока не учитывается';
 
 /**
  * Раздел «Профиль оформления» (ADR-0049): текущая версия профиля тома, снятие нового профиля
@@ -100,7 +100,7 @@ export const CadStylePanel: FC<IWorkspaceCadStyle> = ({
         aria-label="Текущий профиль"
       >
         {current === null ? (
-          <p className="text-muted">Профиль не задан — движок выбирает оформление сам.</p>
+          <p className="text-muted">Профиль не задан — оформление определяется автоматически.</p>
         ) : (
           <>
             <p className="text-sm">
@@ -235,7 +235,7 @@ export const CadStylePanel: FC<IWorkspaceCadStyle> = ({
 
           {preview?.running === true && (
             <p role="status" aria-live="polite" className="text-xs text-muted">
-              Движок читает лист. Результат появится сам.
+              Лист читается. Результат появится сам.
             </p>
           )}
           {preview?.error != null && (

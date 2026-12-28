@@ -68,6 +68,8 @@ class MepParams:
     path: Path
     sha256: str
     generator_version: str
+    # Закреплённая разметка зон понимает `--cad-checks`.
+    supports_cad_checks: bool = False
 
 
 def runner_path(settings: Settings) -> Path | None:
@@ -91,7 +93,10 @@ def load_params(settings: Settings) -> MepParams:
     if configured:
         cad_pins.verify_params_file(path, pin, "cad_mep")
     return MepParams(
-        path=path, sha256=pin.params_canonical_sha256, generator_version=pin.generator_version
+        path=path,
+        sha256=pin.params_canonical_sha256,
+        generator_version=pin.generator_version,
+        supports_cad_checks=pin.supports_cad_checks,
     )
 
 

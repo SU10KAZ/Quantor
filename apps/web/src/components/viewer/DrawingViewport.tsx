@@ -3,6 +3,7 @@
 import { cx } from '@quantor/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { PagePaper } from '@/components/viewer/PagePaper';
 import { SourceLens } from '@/components/viewer/SourceLens';
 import { usePageRaster } from '@/components/viewer/usePageRaster';
 import { useViewportInput } from '@/components/viewer/useViewportInput';
@@ -37,6 +38,18 @@ export type ViewportTool = 'pointer' | 'pan' | 'scale';
  * компонент подписан на неё и двигает стопку стилями. Через состояние React каждое движение
  * мыши перерисовывало бы панели и список областей (ADR-0004).
  */
+
+/** Как показаны контуры поверх чертежа; выбирают в меню листа, холст только рисует. */
+export interface IDrawingLook {
+  /** `source` - чертёж без наложений. */
+  readonly mode: MaskMode | 'source';
+  /** Тонкие линии контуров. */
+  readonly thin: boolean;
+  /** Лупа по исходному PDF у курсора. */
+  readonly lens: boolean;
+}
+
+export const DEFAULT_LOOK: IDrawingLook = { mode: 'fill', thin: false, lens: false };
 
 /**
  * Страница, готовая к отрисовке.
@@ -98,14 +111,15 @@ interface IDrawingViewportProps {
   compact?: boolean;
   onViewChange?: (state: CameraState) => void;
   onError?: (code: string) => void;
+  /** Вид контуров; не передан - заливка, без лупы. */
+  look?: IDrawingLook;
+  /** На листе появились или пропали контуры КР: от этого зависит, какие виды предлагать. */
+  onMasksChange?: (shown: boolean) => void;
   /** Растр листа поставлен: ошибка отрисовки, о которой сообщал `onError`, больше не актуальна. */
   onRendered?: () => void;
 }
 
 /** Холст слоя перекрывает область просмотра, а не лист; сдвигается от левого верхнего угла. */
-/** Лупа ходит за курсором, «H» нажимают на клавиатуре: на касании ни того, ни другого нет. */
-const NO_HOVER_HIDDEN = '[@media(hover:none)]:hidden';
-
 const LAYER_CLASS = 'pointer-events-none absolute top-0 left-0 origin-top-left';
 
 /**
@@ -140,6 +154,8 @@ export const DrawingViewport = ({
   onViewChange,
   onError,
   onRendered,
+  look = DEFAULT_LOOK,
+  onMasksChange,
 }: IDrawingViewportProps) => {
   const shared = beside || compact;
   const host = useRef<HTMLDivElement>(null);
@@ -153,10 +169,8 @@ export const DrawingViewport = ({
   const scaleCanvas = useRef<HTMLCanvasElement>(null);
   const measurementCanvas = useRef<HTMLCanvasElement>(null);
   const extraCanvas = useRef<HTMLCanvasElement>(null);
-  const [lens, setLens] = useState(false);
+  const { mode, thin, lens } = look;
   const [peek, setPeek] = useState(false);
-  const [mode, setMode] = useState<MaskMode | 'source'>('fill');
-  const [thin, setThin] = useState(false);
   const [masks, setMasks] = useState(false);
   const source = peek || (extraPainter && mode === 'source');
   const opacity = source ? 1 : pageOpacity;
@@ -190,7 +204,6 @@ export const DrawingViewport = ({
         return;
       if (
         event.target instanceof HTMLElement &&
-        !event.target.closest('[data-viewport-review]') &&
         (event.target.isContentEditable ||
           event.target.closest('input, textarea, select, [role="textbox"]'))
       )
@@ -310,6 +323,12 @@ export const DrawingViewport = ({
     applyCamera(camera.getState());
     return camera.subscribe(applyCamera);
   }, [camera, applyCamera]);
+
+  const masksChanged = useRef(onMasksChange);
+  useEffect(() => {
+    masksChanged.current = onMasksChange;
+  }, [onMasksChange]);
+  useEffect(() => masksChanged.current?.(masks), [masks]);
 
   // Актуальный applyCamera для наблюдателя размера: сам наблюдатель от него не зависит,
   // иначе каждая новая функция заново вписывала бы лист.
@@ -447,7 +466,7 @@ export const DrawingViewport = ({
       data-testid="viewport"
       className={cx(
         // Жесты касания ведёт сам просмотрщик: без touch-none браузер прокручивал бы страницу.
-        'relative h-full w-full touch-none overflow-hidden bg-canvas-well select-none',
+        'relative isolate h-full w-full touch-none overflow-hidden bg-canvas-well select-none',
         panning
           ? 'cursor-grab'
           : measuring
@@ -461,6 +480,7 @@ export const DrawingViewport = ({
       >
         <div ref={pageHost} />
       </div>
+      {page && opacity > 0 && opacity < 1 && <PagePaper camera={camera} page={page} />}
       <canvas
         ref={overlayCanvas}
         data-testid="regions-layer"
@@ -485,56 +505,6 @@ export const DrawingViewport = ({
       {backend && page && lens && (
         <SourceLens backend={backend} camera={camera} page={page} host={host} />
       )}
-      {page && (backend || extraPainter) && (
-        <div
-          data-viewport-review=""
-          className={cx(
-            'absolute bottom-12 left-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-surface px-2 py-1 text-micro shadow',
-            !extraPainter && NO_HOVER_HIDDEN,
-          )}
-          onPointerDown={(event) => event.stopPropagation()}
-          onPointerMove={(event) => event.stopPropagation()}
-          onPointerUp={(event) => event.stopPropagation()}
-          onWheel={(event) => event.stopPropagation()}
-        >
-          {extraPainter && (
-            <select
-              aria-label="Режим проверки"
-              value={selectedMode}
-              onChange={(event) => setMode(event.target.value as MaskMode | 'source')}
-            >
-              <option value="source">Исходник</option>
-              {masks && <option value="outline">Только контуры</option>}
-              <option value="fill">{masks ? 'Заливка' : 'Наложения'}</option>
-              {extraPainter.hasDifferences && <option value="differences">Различия</option>}
-            </select>
-          )}
-          {extraPainter && masks && (
-            <label>
-              <input
-                type="checkbox"
-                checked={thin}
-                onChange={(event) => setThin(event.target.checked)}
-              />{' '}
-              Тонкие линии
-            </label>
-          )}
-          {backend && (
-            <label className={NO_HOVER_HIDDEN}>
-              <input
-                type="checkbox"
-                checked={lens}
-                onChange={(event) => setLens(event.target.checked)}
-              />{' '}
-              Лупа PDF ×3
-            </label>
-          )}
-          <span title="Удерживайте H, чтобы скрыть наложения" className={NO_HOVER_HIDDEN}>
-            H — исходник
-          </span>
-        </div>
-      )}
-
       {rendering && (
         <span
           role="status"

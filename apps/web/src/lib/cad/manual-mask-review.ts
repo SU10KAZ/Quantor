@@ -8,7 +8,7 @@ export const reviewLabels = {
   open: 'К проверке',
   returned: 'На доработке',
   approved: 'Принято',
-  blocked: 'Нет готовой маски',
+  blocked: 'Нет готовых контуров',
 };
 
 export function reviewState(
@@ -41,7 +41,7 @@ export const reviewSteps: readonly {
   },
   {
     title: 'Плиты и вырезы',
-    hint: 'Обойдите края плит. Найдите на PDF отверстия, которые остались без обводки.',
+    hint: 'Обойдите края плит. Найдите на PDF отверстия, которые остались без контура.',
     layers: ['slab', 'slab_hole', 'shaft_review', 'zone', 'capital', 'beam', 'depth_label'],
   },
   {
@@ -71,17 +71,17 @@ export const manualMaskReview = (
     'Том',
     'Страница PDF',
     'Название',
-    'Есть маски',
-    'Вырезы в маске',
+    'Есть контуры',
+    'Вырезы в контурах',
     'Зоны проверки проёмов',
     'Переходы лестниц в пробе',
     'Статус',
     'Комментарии к рамкам PDF',
     'Диагностика',
     'Обновлено',
-    'Ревизия',
+    'Версия файла',
     'Публикация',
-    'SHA-256 масок',
+    'SHA-256 контуров',
   ];
   const lines = [header.map(cell).join(';')];
   for (const source of sources) {

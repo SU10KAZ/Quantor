@@ -60,7 +60,7 @@ export const CadFloor3dDxfButton: FC<ICadFloor3dDxfButtonProps> = ({
           ref={link}
           href={dxf.url ?? undefined}
           download={dxf.fileName}
-          className="press flex h-[var(--h-ctl-ws)] flex-none items-center rounded-[var(--radius-sm)] px-[var(--s-4)] text-xs whitespace-nowrap text-accent hover:bg-surface-muted"
+          className="press flex h-[var(--h-ctl-ws)] flex-none items-center rounded-[var(--radius-sm)] px-[var(--s-4)] text-xs whitespace-nowrap text-accent hover:bg-surface-muted max-lg:min-h-[44px]"
         >
           Скачать ещё раз
         </a>

@@ -131,7 +131,7 @@ async def _title_of(
         sheet.view,
         sheet.label,
         title,
-        summary=cad_building3d.is_summary_sheet(sheet.stamp_title),
+        summary=sheet.is_summary,
         unreadable=unreadable,
     )
 
@@ -155,11 +155,11 @@ async def apply_to_section(
     refs, _warnings, _slab = await cad_building3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
-    # Сводный лист - отдельная группа: узнаётся по названию из штампа, walls.json не нужен.
+    # Сводный лист - отдельная группа: узнаётся по штампу или паспорту, walls.json не нужен.
     own = next(
         (ref for ref in refs if (ref.revision_id, ref.page_index, ref.view) == source.key), None
     )
-    if own is not None and cad_building3d.is_summary_sheet(own.stamp_title):
+    if own is not None and own.is_summary:
         source = dataclasses.replace(source, summary=True)
     sheets: list[SectionSheet] = []
     if not source.summary and section_group(source.title) is not None:

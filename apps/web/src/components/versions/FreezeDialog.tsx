@@ -89,7 +89,7 @@ export const FreezeDialog = ({ open, onClose, projectId, version }: IFreezeDialo
           </p>
           <p className="text-sm text-muted">
             После заморозки состав, разделы и подпись не меняются: исправить комплект можно только
-            новой версией. Удалить ревизию, входящую в версию, тоже будет нельзя.
+            новой версией. Удалить файл, входящий в версию, тоже будет нельзя.
           </p>
           {freeze.error && (
             <p role="alert" className="text-sm text-danger">

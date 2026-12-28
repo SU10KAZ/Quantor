@@ -9,7 +9,9 @@
 Подсчёт кладки и монолита в пилоте CAD и сверка с ВОР Заказчика — [ADR-0038](../../adr/0038-podschyot-kladki-i-monolita-v-pilote-cad.md):
 контур «Конструкции CAD» за `cad.export`, скрипт `tools/cad_walls` в исполнителе CAD, не обмер и не calc.
 Монолит по схемам КР — [ADR-0061](../../adr/0061-monolit-po-skhemam-kr-v-konture-cad.md): генератор `cad_monolith`,
-контур «Конструкции CAD» за `cad.export`, 3D без генерации IFC.
+контур «Конструкции CAD» за `cad.export`, 3D — от модели Quantor.
+Модель здания одна — модель Quantor, IFC — формат её выгрузки, входящие IFC — слой для сравнения
+([ADR-0071](../../adr/0071-odna-model-zdaniya-ifc-kak-vygruzka.md)); ветку IFC → QMP не развивать.
 Работа ведётся по пакету промтов `_prompts/stage2b_ai_geometry_qwen/` строго по порядку,
 по одному промту за раз. Параллельно идёт изолированный MEP-эксперимент по пакету
 `_prompts/mep_p_to_rd_v3/` (правила — [docs/ai/rules/mep.md](mep.md)). Третий трек — расчётный контур стадии П

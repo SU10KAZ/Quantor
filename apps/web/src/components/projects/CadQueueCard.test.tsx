@@ -70,9 +70,7 @@ describe('CadQueueCard', () => {
     });
     respond([]);
     renderCard();
-    expect(
-      await screen.findByText('Конвейер CAD: готово 3 из 4 листов · 75 %'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Принято 3 из 4 листов · 75 %')).toBeInTheDocument();
     expect(mocks.summary).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p-1' } }),
     );
@@ -89,17 +87,17 @@ describe('CadQueueCard', () => {
     );
   });
 
-  it('пусто: «Заданий CAD нет»', async () => {
+  it('пусто: «Заданий нет»', async () => {
     respond([], { running_total: 0, queued_total: 0 });
     renderCard();
-    expect(await screen.findByText('Заданий CAD нет')).toBeInTheDocument();
+    expect(await screen.findByText('Заданий нет')).toBeInTheDocument();
   });
 
   it('в очереди: место и ссылка на лист', async () => {
     respond([item({ ahead: 3 })]);
     renderCard();
     const row = (await screen.findAllByRole('listitem'))[0] as HTMLElement;
-    expect(row).toHaveTextContent('CAD');
+    expect(row).toHaveTextContent('Контуры чертежа');
     expect(row).toHaveTextContent('В очереди · перед ним 3 задания');
     expect(row).toHaveTextContent('АР План.pdf · стр. 82');
     expect(within(row).getByRole('link')).toHaveAttribute(
@@ -162,6 +160,6 @@ describe('CadQueueCard', () => {
   it('отказ загрузки: ошибка и повтор', async () => {
     mocks.queue.mockRejectedValue(new Error('сеть'));
     renderCard();
-    expect(await screen.findByText('Не удалось получить очередь CAD')).toBeInTheDocument();
+    expect(await screen.findByText('Не удалось получить очередь расчёта')).toBeInTheDocument();
   });
 });

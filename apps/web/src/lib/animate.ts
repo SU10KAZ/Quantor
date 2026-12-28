@@ -3,6 +3,8 @@
 import autoAnimate from '@formkit/auto-animate';
 import { useEffect, useRef, type RefObject } from 'react';
 
+import { prefersReducedMotion } from '@/lib/motion';
+
 /**
  * Анимация перестроения списка.
  *
@@ -24,11 +26,13 @@ export const useListAnimation = <T extends HTMLElement>(enabled = true): RefObje
     const element = ref.current;
     if (!element || !enabled) return;
 
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = prefersReducedMotion();
     if (reduced) return;
 
     const controller = autoAnimate(element, {
       duration: DURATION_MS,
+      // Библиотека спрашивает систему сама и выбор в портале не видит: он уже проверен выше.
+      disrespectUserMotionPreference: true,
       easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
     });
 

@@ -4,8 +4,8 @@ import { expect, test } from '@playwright/test';
  * Портал на телефоне.
  *
  * Проверяется то, ради чего делалась адаптивность: ничто не уезжает вбок, разделы
- * доступны снизу, до кнопок можно дотянуться, а рабочая область честно говорит,
- * что ей нужен экран шире, вместо того чтобы ужиматься в нечитаемое.
+ * доступны снизу, до кнопок можно дотянуться, а лист открывается чертежом со своими
+ * кнопками внизу.
  *
  * Бэкенд не поднят: сюда входит только оболочка.
  */
@@ -108,7 +108,10 @@ test.describe('телефон', () => {
     await page.goto('/settings');
 
     const before = await page.evaluate(() => document.documentElement.dataset['theme'] ?? null);
-    await page.getByRole('button', { name: /Включить (тёмную|светлую) тему/ }).click();
+    await page.getByRole('button', { name: /^Учётная запись/ }).click();
+    await page
+      .getByRole('menuitemradio', { name: before === 'dark' ? 'Светлая' : 'Тёмная' })
+      .click();
 
     const after = await page.evaluate(() => document.documentElement.dataset['theme']);
     expect(after).not.toBe(before);
@@ -144,11 +147,9 @@ test.describe('телефон: контролы', () => {
   test('квадратная кнопка шапки не вытягивается в овал', async ({ page }) => {
     await page.goto('/projects');
 
-    // Переключатель темы, а не кнопка учётной записи: сеанса в этом прогоне нет,
-    // и аватар не отрисовывается. Правило одно и то же — тап-цель тянет кнопку по
-    // высоте, и без такой же ширины квадрат превращается в овал.
-    const toggle = page.getByRole('button', { name: /Включить (тёмную|светлую) тему/ });
-    const box = await toggle.boundingBox();
+    // Тап-цель тянет кнопку по высоте, и без такой же ширины квадрат превращается в овал.
+    const account = page.getByRole('button', { name: /^Учётная запись/ });
+    const box = await account.boundingBox();
 
     expect(box).not.toBeNull();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP);
@@ -190,5 +191,132 @@ test.describe('телефон: контролы', () => {
     expect(track).not.toBeNull();
     expect(segment).not.toBeNull();
     expect((segment?.height ?? 0) <= (track?.height ?? 0) + 1, 'сегмент выше дорожки').toBe(true);
+  });
+});
+
+test('IFC на телефоне: поворот экрана, выбор этажа, план и возврат к 3D', async ({ page }) => {
+  await page.goto('/projects');
+  await page.getByRole('button', { name: 'Открыть IFC' }).tap();
+  const viewer = page.frameLocator('iframe[title="Модель IFC"]');
+  await viewer.locator('#example').tap();
+  await expect(viewer.locator('#stats')).toContainText('504', { timeout: 15000 });
+  const size = page.viewportSize()!;
+  for (const viewport of [size, { width: size.height, height: size.width }, size]) {
+    await page.setViewportSize(viewport);
+    await expect
+      .poll(() => viewer.locator('html').evaluate((node) => node.scrollWidth - node.clientWidth))
+      .toBe(0);
+    await expect(viewer.locator('#level')).toBeInViewport();
+    await expect(viewer.locator('#fit')).toBeInViewport();
+    await viewer.locator('#level').selectOption({ index: 1 });
+    await viewer.locator('#plan').tap();
+    await expect(viewer.locator('#stats')).toContainText('84 из 504');
+    await viewer.locator('#iso').tap();
+    await viewer.locator('#fit').tap();
+    await expect(page.getByRole('button', { name: 'Закрыть просмотр' })).toBeInViewport();
+  }
+  await page.getByRole('button', { name: 'Закрыть просмотр' }).tap();
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
+
+test.describe('IFC из карточки', () => {
+  test.use({ serviceWorkers: 'block' });
+  test('показывает причину и открывает позицию листа с учётом пропущенных страниц', async ({
+    page,
+  }) => {
+    const project = {
+      id: '11111111-1111-4111-8111-111111111111',
+      name: 'Проверка IFC · Жилой комплекс',
+      document_count: 1,
+      sheet_count: 22,
+      status: 'active',
+      last_job: null,
+      created_at: '2026-12-22T10:00:00Z',
+      updated_at: '2026-12-23T10:00:00Z',
+    };
+    const source = {
+      revision_id: '22222222-2222-4222-8222-222222222222',
+      job_id: 'job',
+      filename: '01-04-00-11-06 ПД-423655-2024-КР2.ГЧ.К6.pdf',
+    };
+    const omit = { count: 0, volume_m3: 0, without_volume: 0 };
+    await page.context().route('**/api/v1/**', (r) => {
+      const u = new URL(r.request().url()).pathname;
+      const json = u.endsWith('/meta')
+        ? {
+            api_version: 'v1',
+            environment: 'test',
+            features: {
+              projects: true,
+              uploads: true,
+              viewer: true,
+              'cad.export': true,
+              'cad.ifc_export': true,
+            },
+          }
+        : u.endsWith('/projects')
+          ? { items: [project], total: 1, limit: 50, offset: 0 }
+          : u.endsWith(project.id)
+            ? project
+            : u.endsWith('/floors')
+              ? {
+                  sheets_done: 0,
+                  sheets_total: 1,
+                  sheets_review: 1,
+                  groups: [],
+                  unknown_floor: [
+                    {
+                      revision_id: source.revision_id,
+                      page_index: 7,
+                      title: 'Технический этаж на отм. −3,150',
+                      state: 'review',
+                      document_id: 'd',
+                    },
+                  ],
+                }
+              : u.endsWith('/masks')
+                ? { project_id: project.id, sources: [source] }
+                : u.endsWith('/masks/sheets')
+                  ? {
+                      ...source,
+                      views: [],
+                      shapes_m: {},
+                      verticals_m: {},
+                      floors: [
+                        {
+                          view: '8',
+                          frame: 'volume',
+                          slabs: [],
+                          verticals: null,
+                          vertical_gaps: [],
+                        },
+                      ],
+                      excluded: { '8': ['Схема «Технический этаж» без контуров'] },
+                      omitted_zones: omit,
+                      omitted_beams: omit,
+                      omitted_capitals: omit,
+                    }
+                  : u.endsWith('/sheets')
+                    ? { items: [{ page_index: 2 }, { page_index: 7 }] }
+                    : u.endsWith('/documents')
+                      ? { items: [{ id: 'd', display_name: source.filename }], total: 1 }
+                      : u.endsWith('/ifc')
+                        ? { file: null }
+                        : [];
+      return r.fulfill({ json });
+    });
+    await page.goto('/projects');
+    const go = page.getByRole('link', { name: /Получить IFC/ });
+    await expect(go).toBeVisible();
+    expect((await go.boundingBox())?.height).toBeGreaterThanOrEqual(MIN_TAP);
+    await go.click();
+    await expect(page.getByText('Стр. 8')).toBeVisible();
+    await expect(page.getByText(/Выделите область схемы/)).toBeVisible();
+    expect(await page.evaluate(horizontalOverflow)).toBeLessThanOrEqual(0);
+    await page.getByRole('button', { name: 'Модель здания' }).click();
+    await expect(page.getByText('Принято листов · 0 из 1')).toBeVisible();
+    await page.getByRole('button', { name: 'Черновик КР' }).click();
+    await page.getByRole('button', { name: 'Открыть лист' }).click();
+    await expect(page).toHaveURL(/revision=22222222-2222-4222-8222-222222222222&page=2&tab=cad/);
   });
 });

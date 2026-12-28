@@ -42,9 +42,9 @@ describe('экран «Листы комплекта»', () => {
     expect(screen.queryByTestId('passports-view')).toBeNull();
   });
 
-  it('флаг открыт — таблица и крошка', () => {
+  it('флаг открыт — таблица и заголовок', () => {
     setup(true, { 'project.consistency': true });
     expect(screen.getByTestId('passports-view')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Листы комплекта' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Сведения о листах' })).toBeInTheDocument();
   });
 });

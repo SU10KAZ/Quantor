@@ -36,7 +36,7 @@ export type TenderObject =
 export interface ITenderRef {
   readonly source: ITenderSource;
   readonly object: TenderObject;
-  /** Изделия ADR-0072, раскрытые по справочнику вида; у старых расчётов пусто. */
+  /** Изделия ADR-0080, раскрытые по справочнику вида; у старых расчётов пусто. */
   readonly products?: ITenderProducts | undefined;
 }
 

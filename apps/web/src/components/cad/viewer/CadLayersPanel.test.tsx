@@ -93,7 +93,7 @@ describe('CadLayersPanel', () => {
   it('геометрия CAD не показана: слоёв нет, причина названа', () => {
     mount({ cadShown: false, pdfOpacityActive: false });
     expect(screen.queryByTestId('layer-swatch')).toBeNull();
-    expect(screen.getByText(/Геометрия CAD пока не наложена/)).toBeInTheDocument();
+    expect(screen.getByText(/Контуры пока не наложены/)).toBeInTheDocument();
   });
 
   it('предпросмотра нет совсем: другая причина, ползунка нет', () => {

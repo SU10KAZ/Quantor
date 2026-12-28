@@ -10,10 +10,18 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { vorItem } from '@/lib/cad/vor-fixtures';
+import { vorDocument, vorItem } from '@/lib/cad/vor-fixtures';
 import * as queries from '@/lib/queries';
+import * as session from '@/lib/session';
 
 import { VorFillScreen } from './VorFillScreen';
+
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('view=vor') }));
+
+vi.mock('@/lib/session', async (importOriginal) => ({
+  ...(await importOriginal<typeof session>()),
+  useHasPermission: vi.fn(),
+}));
 
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof queries>()),
@@ -26,7 +34,9 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
   readVorFill: vi.fn(),
   readVorAiMap: vi.fn(),
-  exportVorFill: vi.fn(),
+  readProjectVolumes: vi.fn(),
+  readCadFloorStates: vi.fn(),
+  listCadVorDocuments: vi.fn(),
   listCadVorLinks: vi.fn(),
   suggestCadVorItems: vi.fn(),
   listCadVorItems: vi.fn(),
@@ -53,6 +63,9 @@ const fillItem = (patch: Partial<VorFillItemRead> & { id: string }): VorFillItem
     customer_quantity: 10,
     unit: 'm3',
     quantor_quantity: 10,
+    accepted_quantity: 10,
+    review_quantity: 0,
+    awaiting: false,
     incomplete: false,
     difference: 0,
     difference_percent: 0,
@@ -82,6 +95,7 @@ const fill = (patch: Partial<VorFillRead> = {}): VorFillRead => ({
       id: 'b',
       status: 'differs',
       quantor_quantity: 14,
+      accepted_quantity: 14,
       difference: 4,
       difference_percent: 40,
     }),
@@ -89,6 +103,8 @@ const fill = (patch: Partial<VorFillRead> = {}): VorFillRead => ({
       id: 'c',
       status: 'unit_mismatch',
       quantor_quantity: null,
+      accepted_quantity: null,
+      review_quantity: null,
       difference: null,
       difference_percent: null,
     }),
@@ -117,6 +133,10 @@ beforeEach(() => {
   vi.mocked(queries.useMeta).mockReturnValue({ isSuccess: true } as never);
   vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true });
   vi.mocked(queries.useProject).mockReturnValue({ data: { name: 'Объект' } } as never);
+  vi.mocked(session.useHasPermission).mockReturnValue(true);
+  vi.mocked(client.readProjectVolumes).mockReturnValue(new Promise(() => undefined) as never);
+  vi.mocked(client.readCadFloorStates).mockReturnValue(ok({ sheets_review: 0, next_review: null }));
+  vi.mocked(client.listCadVorDocuments).mockReturnValue(ok([vorDocument()]));
   vi.mocked(client.readVorAiMap).mockReturnValue(
     ok({
       available: false,
@@ -137,7 +157,49 @@ beforeEach(() => {
   vi.mocked(client.listRevisionSheets).mockReturnValue(ok({ items: [] }));
 });
 
-describe('заполнение ВОР', () => {
+describe('связь с ВОР', () => {
+  it('приёмка и полнота: разницы нет, непринятое рядом, статус словами', async () => {
+    const rows = [
+      fillItem({ id: 'a' }),
+      fillItem({ id: 'b', incomplete: true }),
+      fillItem({ id: 'c', accepted_quantity: 6, review_quantity: 4, awaiting: true }),
+    ];
+    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows })));
+    mount();
+    const table = await screen.findByRole('table');
+    const partial = within(table).getByText('Позиция b').closest('tr');
+    expect(partial).toHaveTextContent('неполно');
+    expect(partial).toHaveTextContent('Часть величин Quantor не посчитана');
+    const waiting = within(table).getByText('Позиция c').closest('tr');
+    expect(waiting).toHaveTextContent('6 м³');
+    expect(waiting).toHaveTextContent('ещё 4 м³ на проверке');
+    expect(waiting).toHaveTextContent('ждёт приёмки');
+    expect(within(table).getAllByText('Совпало')).toHaveLength(1);
+  });
+
+  it('ВОР нет: таблицы связей нет, объекты и пропущенные листы на месте', async () => {
+    vi.mocked(client.listCadVorDocuments).mockReturnValue(ok([]));
+    vi.mocked(client.readVorFill).mockReturnValue(
+      ok(fill({ has_vor: false, document_id: null, items: [], skipped_sheets: ['Лист 9'] })),
+    );
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Все объекты Quantor (1)' }));
+    expect(screen.getByText('Дверь 900 x 2100 мм')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Связать с ВОР' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Пропущено листов: 1' }));
+    expect(screen.getByText('Лист 9')).toBeInTheDocument();
+  });
+
+  it('сравнение не загрузилось - ошибка с повтором', async () => {
+    vi.mocked(client.readVorFill).mockImplementation(
+      () => Promise.reject({ detail: { code: 'STORAGE_UNAVAILABLE' } }) as never,
+    );
+    mount();
+    expect(await screen.findByText('Сравнение не загрузилось')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeEnabled();
+  });
+
   it('показывает таблицу с количествами, разницей и статусами', async () => {
     vi.mocked(client.readVorFill).mockReturnValue(ok(fill()));
     mount();
@@ -150,55 +212,12 @@ describe('заполнение ВОР', () => {
     expect(screen.getByText(/Отделка МОП: зон МОП в проекте нет/)).toBeInTheDocument();
   });
 
-  it('неполное количество связанной позиции помечено «неполно»', async () => {
-    const rows = [fillItem({ id: 'a' }), fillItem({ id: 'b', incomplete: true })];
-    vi.mocked(client.readVorFill).mockReturnValue(ok(fill({ items: rows })));
-    mount();
-    const table = await screen.findByRole('table');
-    const marks = within(table).getAllByText('неполно');
-    expect(marks).toHaveLength(1);
-    expect(marks[0]?.closest('tr')).toHaveTextContent('Позиция b');
-  });
-
   it('список «нет в ВОР» с количеством объекта', async () => {
     vi.mocked(client.readVorFill).mockReturnValue(ok(fill()));
     mount();
     const section = await screen.findByRole('region', { name: 'Нет в ВОР' });
     expect(within(section).getByText('Дверь 900 x 2100 мм')).toBeInTheDocument();
     expect(within(section).getByText(/12 шт/)).toBeInTheDocument();
-  });
-
-  it('кнопка выгрузки зовёт сервер и показывает ссылку на скачивание', async () => {
-    vi.mocked(client.readVorFill).mockReturnValue(ok(fill()));
-    vi.mocked(client.exportVorFill).mockReturnValue(
-      ok({
-        file_name: 'ВОР_Quantor.xlsx',
-        size: 10,
-        created_at: '2026-11-25T10:00:00Z',
-        download_url: '/api/v1/projects/p1/vor/fill/files/20261125T100000Z',
-      }),
-    );
-    mount();
-    const user = userEvent.setup();
-    await user.click(
-      await screen.findByRole('button', { name: 'Выгрузить заполненный ВОР (xlsx)' }),
-    );
-    const link = await screen.findByRole('link', { name: 'Скачать ВОР_Quantor.xlsx' });
-    expect(link.getAttribute('href')).toContain(
-      '/api/v1/projects/p1/vor/fill/files/20261125T100000Z',
-    );
-    expect(client.exportVorFill).toHaveBeenCalledTimes(1);
-  });
-
-  it('без ВОР выгрузка недоступна', async () => {
-    vi.mocked(client.readVorFill).mockReturnValue(
-      ok(fill({ has_vor: false, document_id: null, items: [] })),
-    );
-    mount();
-    expect(
-      await screen.findByRole('button', { name: 'Выгрузить заполненный ВОР (xlsx)' }),
-    ).toBeDisabled();
-    expect(screen.getByText(/ВОР Заказчика не загружен/)).toBeInTheDocument();
   });
 
   it('флаг выключен: страницы нет, запросов нет', () => {
@@ -213,7 +232,8 @@ describe('заполнение ВОР', () => {
     mount();
     const user = userEvent.setup();
     const section = await screen.findByRole('region', { name: 'Нет в ВОР' });
-    await user.click(within(section).getByRole('button', { name: 'Связать с ВОР' }));
+    // Кнопка ждёт прочитанных связей.
+    await user.click(await within(section).findByRole('button', { name: 'Связать с ВОР' }));
     expect(await screen.findByText('Связать со строками ВОР')).toBeInTheDocument();
     expect(client.suggestCadVorItems).toHaveBeenCalled();
   });

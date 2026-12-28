@@ -26,7 +26,7 @@ const message = {
   conflict: 'Сначала проверьте противоречие с текстом или разрезом.',
   no_change: 'Точных дублей одного класса и подходящих краевых выступов нет.',
   rejected: 'Проба отклонена: качество ухудшилось или нет улучшения.',
-  review: 'Кандидат для проверки инженером. Решение сохраняется отдельно от масок и объёмов.',
+  review: 'Вариант для проверки инженером. Решение сохраняется отдельно от контуров и объёмов.',
 };
 
 const fraction = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 8 });
@@ -71,8 +71,8 @@ export function FloorTrial({
     return (
       <div className="space-y-2 border-t border-border pt-3">
         <p>
-          Проверить на копии точные дубли и выходы вертикалей до 1 мм с потерей площади не более 0,1
-          %. Сверить с доступными соседними этажами.
+          Проверить на копии точные дубли и выходы стен и колонн до 1 мм с потерей площади не более
+          0,1 %. Сверить с доступными соседними этажами.
         </p>
         <Button compact onClick={onRun}>
           Проверить пробную правку
@@ -99,7 +99,7 @@ export function FloorTrial({
             const after = direct ? trial.vertical_iou : trial.opposite_iou_after;
             return (
               <p key={direction}>
-                IoU вертикалей {direction === 'above' ? 'сверху' : 'снизу'}:{' '}
+                Совпадение стен и колонн {direction === 'above' ? 'сверху' : 'снизу'}:{' '}
                 {before === null ? 'нет сравнения' : `${metric(before)} → ${metric(after)}`}
               </p>
             );

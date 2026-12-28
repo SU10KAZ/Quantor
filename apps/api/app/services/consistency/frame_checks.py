@@ -199,7 +199,11 @@ def check_ar_plan_per_level(
     """У каждого подтверждённого уровня есть подтверждённый план АР своего корпуса и секции."""
     code = CheckCode.AR_PLAN_PER_LEVEL
     if not levels:
-        return [CheckResult(code, CheckStatus.NOT_RUN, "В каркасе нет подтверждённых уровней.")]
+        return [
+            CheckResult(
+                code, CheckStatus.NOT_RUN, "В разделе «Этажи и корпуса» нет подтверждённых этажей."
+            )
+        ]
     plans = [row for row in passports if _is(row, SheetKind.FLOOR_PLAN)]
     results = []
     for level in _ordered(levels):
@@ -334,7 +338,11 @@ def check_level_sequence(levels: list[LevelView]) -> list[CheckResult]:
     """Номерные надземные уровни секции идут с 1 до верхнего без пропусков."""
     code = CheckCode.LEVEL_SEQUENCE
     if not levels:
-        return [CheckResult(code, CheckStatus.NOT_RUN, "В каркасе нет подтверждённых уровней.")]
+        return [
+            CheckResult(
+                code, CheckStatus.NOT_RUN, "В разделе «Этажи и корпуса» нет подтверждённых этажей."
+            )
+        ]
     results = []
     for (building, section), group in _by_section(levels).items():
         numbers = {item.ordinal for item in group if item.ordinal is not None and item.ordinal >= 1}
@@ -379,7 +387,11 @@ def check_level_elevations(levels: list[LevelView]) -> list[CheckResult]:
     """Отметка уровня однозначна, и отметки растут снизу вверх."""
     code = CheckCode.LEVEL_ELEVATIONS
     if not levels:
-        return [CheckResult(code, CheckStatus.NOT_RUN, "В каркасе нет подтверждённых уровней.")]
+        return [
+            CheckResult(
+                code, CheckStatus.NOT_RUN, "В разделе «Этажи и корпуса» нет подтверждённых этажей."
+            )
+        ]
     results = []
     for (building, section), group in _by_section(levels).items():
         problems = 0
@@ -512,7 +524,7 @@ def _check_count(
                     code,
                     CheckStatus.NOT_RUN,
                     f"По ПЗ {answer.number} ({where}); "
-                    "в каркасе нет подтверждённых уровней области.",
+                    "в разделе «Этажи и корпуса» нет подтверждённых этажей этой области.",
                     answer.scope_building,
                     answer.scope_section,
                     refs=(_answer_ref(answer),),
@@ -534,7 +546,7 @@ def _check_count(
             CheckResult(
                 code,
                 status,
-                f"По ПЗ {answer.number} ({where}); по каркасу - {frame_text}. "
+                f"По ПЗ {answer.number} ({where}); по разделу «Этажи и корпуса» - {frame_text}. "
                 f"{verdict.capitalize()}.",
                 answer.scope_building,
                 answer.scope_section,
@@ -588,8 +600,8 @@ def check_pz_floor_height(levels: list[LevelView], answers: list[AnswerView]) ->
             CheckResult(
                 code,
                 CheckStatus.MATCH if ok else CheckStatus.MISMATCH,
-                f"По ПЗ {answer.number} мм ({where}); по отметкам каркаса чаще всего {typical} мм "
-                f"({count} из {len(heights)} уровней){tail}. "
+                f"По ПЗ {answer.number} мм ({where}); по отметкам этажей чаще всего "
+                f"{typical} мм ({count} из {len(heights)} уровней){tail}. "
                 f"{'Совпадает' if ok else 'Не совпадает'} (допуск {FLOOR_HEIGHT_TOLERANCE_MM} мм).",
                 answer.scope_building,
                 answer.scope_section,

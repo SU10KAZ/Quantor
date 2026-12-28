@@ -57,11 +57,11 @@ const topLevelBlocks = (): string[] => {
 
 describe('base.css', () => {
   it('не оставляет правил классов и тегов вне слоёв', () => {
-    // Вне слоёв законно живут только токены, регистрация свойства, кадры
+    // Вне слоёв законно живут только токены, шрифты, регистрация свойства, кадры
     // анимаций, переходы между страницами и медиазапросы тем. Селектор класса
     // или тега здесь означал бы правило, выигрывающее у любой утилиты.
     const allowed =
-      /^(:root|@theme|@property|@keyframes|@media|::view-transition|html, body|html,body)/;
+      /^(:root|@theme|@font-face|@property|@keyframes|@custom-variant|@media|::view-transition|html, body|html,body)/;
 
     const offenders = topLevelBlocks().filter((selector) => !allowed.test(selector));
 

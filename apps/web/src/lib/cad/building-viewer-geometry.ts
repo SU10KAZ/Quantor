@@ -9,7 +9,7 @@ import {
   type IBuildingFloorSpec,
   type Point2,
 } from './building3d-geometry';
-import type { SlabTone } from './building-viewer-colors';
+import { sheetFloorTone, type SlabTone } from './building-viewer-colors';
 import type { IViewerStep } from './stair-preview';
 
 /**
@@ -74,6 +74,8 @@ export interface IViewerFloorSpec extends IBuildingFloorSpec {
   readonly windows: readonly IViewerWindow[];
   /** Участки уровней плиты; пусто - одна плита по `shell`. */
   readonly levels: readonly IViewerLevel[];
+  /** Тон плиты этажа; у участка `levels` может быть свой. Нет - плита корпуса. */
+  readonly tone?: SlabTone;
   /** Верх стен, м, от общего центра по высоте (низ стен = верх плиты). */
   readonly wallTop: number;
   /** Этаж здания, не поставленного на объект («Весь объект»): рисуется полупрозрачным. */
@@ -117,10 +119,17 @@ export type SceneFloor = Omit<IViewerFloorSpec, 'floor'> & {
   /** Для обзора КР: поверхность без выдуманной толщины. */
   readonly surfaceOnly?: boolean;
 };
+/** Что скрыто у этажа без пересборки геометрии: весь этаж, плиты или вертикали масок. */
+export type HiddenPart = 'all' | 'slabs' | 'verticals';
 export type ScenePlan = Omit<IViewerPlan, 'floors'> & {
   readonly startDirection?: readonly [number, number, number];
-  /** Площадка КР: палитра по зонам и осмотр нижних граней. */
+  /** Площадка КР: осмотр нижних граней и свой кадр. */
   readonly siteModel?: boolean;
+  /** Центр модели в плане, м. Нет - контуры отсчитаны от общего центра. */
+  readonly center?: Point2;
+  /** Камера вписывается при смене этого ключа; нет - при смене набора этажей. */
+  readonly cameraKey?: string;
+  readonly hidden?: ReadonlyMap<string, HiddenPart>;
   readonly floors: readonly SceneFloor[];
   /** В разнесённой подземной части подписываем уровни вместо общей группы. */
   readonly explodedLabels?: readonly IViewerGroupLabel[];
@@ -265,6 +274,7 @@ export const buildViewerPlan = (floors: readonly CadBuilding3dFloorRead[]): IVie
       walls,
       windows,
       levels,
+      tone: sheetFloorTone(spec.floor),
       wallTop: spec.slabTop + wallHeightMm(spec.floor) / MM_IN_M,
     };
   });
@@ -308,14 +318,17 @@ export const viewerBounds = (plan: ScenePlan, exploded: boolean): IViewerBounds 
   let minY = Infinity;
   let maxY = -Infinity;
   for (const spec of plan.floors) {
+    if (plan.hidden?.get(spec.key) === 'all') continue;
     const shift = offsets?.get(spec.key) ?? 0;
     minY = Math.min(minY, spec.slabBottom + shift);
     maxY = Math.max(maxY, spec.volumeTop + shift);
   }
-  const height = Math.max(0, maxY - minY);
+  if (minY > maxY) [minY, maxY] = [0, 0];
+  const height = maxY - minY;
   const { width, depth } = plan.size;
+  const [u, v] = plan.center ?? [0, 0];
   return {
-    center: [0, (minY + maxY) / 2, 0],
+    center: [u, (minY + maxY) / 2, -v],
     radius: Math.max(0.5, Math.sqrt(width * width + depth * depth + height * height) / 2),
   };
 };

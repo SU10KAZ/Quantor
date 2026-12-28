@@ -454,7 +454,8 @@ ADR-0047, `generators/cad_facades` — виды фасадов, ADR-0048) и б�
 `cad_eom.vN.M`, `cad_facades.vN.M`, `cad_model.vN`)
 и sha256 файлов параметров: `params_sha256` — байты файла (по нему CI сверяет файл движка),
 `params_canonical_sha256` — канонический JSON (так считают API и генератор, он идёт в ключи заданий).
-API читает из pins только это (`CAD_ENGINE_PINS`, по умолчанию `tools/cad_engine/pins.json`);
+API читает из pins раздел `generators` и из раздела `engine` — `version` и `style_profile_optional_fields`
+(сверка профиля оформления, ADR-0049); путь — `CAD_ENGINE_PINS`, по умолчанию `tools/cad_engine/pins.json`;
 исполнитель берёт скрипты из `CAD_GENERATORS_ROOT` (в образе `/opt/cad-engine/generators`) и при
 `CAD_MEP_PARAMS` / `CAD_WALLS_PARAMS` / `CAD_EOM_PARAMS` / `CAD_FACADES_PARAMS` / `CAD_MODEL_PARAMS` сверяет параметры с пином. Нет `CAD_GENERATORS_ROOT` и явных
 `CAD_MEP_RUNNER` / `CAD_WALLS_RUNNER` / `CAD_EOM_RUNNER` / `CAD_FACADES_RUNNER` / `CAD_MODEL_RUNNER` — генератор не настроен, задание отказывает.
@@ -469,13 +470,18 @@ API читает из pins только это (`CAD_ENGINE_PINS`, по умол
 1. Правки генераторов коммитятся и пушатся в репозиторий движка (CAD_engine), не в Quantor.
 2. В чистом checkout CAD_engine на запушенном коммите:
    `python tools/cad_engine/pin_engine.py --engine <путь к checkout CAD_engine>`
-   — скрипт пишет `engine.repo_ref` и раздел `generators` (версии из исходников, sha256 параметров).
+   — скрипт пишет `engine.repo_ref` и раздел `generators` (версии из исходников, sha256 параметров),
+   а также `engine.style_profile_optional_fields` — необязательные поля профиля оформления (ADR-0049),
+   которые понимает движок: список `OPTIONAL_FIELDS` из `material_profiles.py` закреплённого архива.
    Архив движка только сверяется: при расхождении обновите поля `engine.archive_*` вручную по
    `engine/dist/<имя>.json`.
 3. `python tools/cad_engine/pin_engine.py --engine <путь> --check` — сверка без записи, код выхода 1
    при расхождении (грязный checkout тоже ошибка).
 4. Коммит `tools/cad_engine/pins.json` в Quantor. Образ `quantor-cad-worker` собирает `publish.yml`:
-   берёт движок и `generators/` по `repo_ref` и сверяет sha256 параметров с pins.
+   берёт движок и `generators/` по `repo_ref` и сверяет sha256 параметров с pins, а список
+   `engine.style_profile_optional_fields` — с самим архивом:
+   `python3 tools/cad_engine/pin_engine.py --check-archive deploy/cad-engine/engine.zip` (checkout не нужен,
+   Python 3.10+). Не совпал — код выхода 1, образ не собирается. То же делает `deploy/ship-local.sh`.
 
 Локальная сборка образа: скопируйте `generators/cad_mep` и `generators/cad_walls` из checkout движка
 в `deploy/cad-engine/generators/` (без `tests/`) — см. шапку `deploy/Dockerfile.cad-worker`.

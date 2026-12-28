@@ -41,6 +41,11 @@ x-api-env: &api-env
   TENDERHUB_API_TOKEN: ${TENDERHUB_API_TOKEN:-}
   # Флаг calc.portal сюда не добавлять: он включается только отдельным решением владельца.
   FEATURE_FLAGS: ${FEATURE_FLAGS:-}
+  # Расчёт листов сам после загрузки (ADR-0075): `all` и дата с поясом; по умолчанию - только пилот.
+  PIPELINE_AUTO_SCOPE: ${PIPELINE_AUTO_SCOPE:-pilot}
+  PIPELINE_AUTO_SINCE: ${PIPELINE_AUTO_SINCE:-}
+  PIPELINE_AUTO_MAX_SHEETS_PER_PROJECT: ${PIPELINE_AUTO_MAX_SHEETS_PER_PROJECT:-100}
+  PIPELINE_AUTO_MAX_SHEETS_PER_WORKSPACE: ${PIPELINE_AUTO_MAX_SHEETS_PER_WORKSPACE:-200}
   MALLOC_ARENA_MAX: '2'
 
 services:

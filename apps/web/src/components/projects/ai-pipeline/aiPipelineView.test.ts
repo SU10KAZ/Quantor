@@ -51,3 +51,12 @@ describe('rowView этап 1', () => {
     expect(rowView(row(), 1)?.detail).toBeNull();
   });
 });
+
+describe('rowView этап 4', () => {
+  it('вид принят или ждёт приёмки', () => {
+    const label = (approved: boolean) =>
+      rowView(row({ stage4: { approved, open_remarks: 0 } }), 4)?.badge.label;
+    expect(label(true)).toBe('Принят');
+    expect(label(false)).toBe('Ждёт приёмки');
+  });
+});

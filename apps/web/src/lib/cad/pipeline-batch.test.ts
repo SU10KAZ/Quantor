@@ -163,7 +163,7 @@ describe('следующий шаг листа в массовом запуск�
     if (first.kind !== 'run') throw new Error('ожидался запуск');
     expect(step(s, new Set([first.key]))).toEqual({
       kind: 'failed',
-      message: batchStepFailedAgain('Вектор CAD'),
+      message: batchStepFailedAgain('Контуры чертежа'),
     });
   });
 

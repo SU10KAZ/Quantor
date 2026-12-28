@@ -72,7 +72,7 @@ describe('WorkspaceCadPipeline', () => {
     expect(items[3]).toHaveTextContent('Зоныготово');
     expect(items[4]).toHaveTextContent('Приёмканужно решение');
     expect(
-      screen.getByText(/Конструкции и зоны считаются сами после преобразования/),
+      screen.getByText(/Конструкции и зоны считаются сами вслед за контурами чертежа/),
     ).toBeInTheDocument();
   });
 
@@ -91,7 +91,7 @@ describe('WorkspaceCadPipeline', () => {
     );
   });
 
-  it('порог качества и метка «устарел»: «на проверку» с причинами, этап и версии', () => {
+  it('порог качества и доступный пересчёт: причины и этапы на экране, версии - в подсказке', () => {
     const walls = stage({
       job_id: 'w1',
       job_type: 'cad_walls',
@@ -111,8 +111,11 @@ describe('WorkspaceCadPipeline', () => {
     const reasons = screen.getByTestId('pipeline-quality-reasons');
     expect(reasons).toHaveTextContent('на плане нет конструкций');
     expect(reasons).toHaveTextContent('высота этажа не определена');
-    expect(screen.getByTestId('pipeline-stale')).toHaveTextContent(
-      'Устарел: Конструкции: было cad_walls.v1.14, стало cad_walls.v1.15',
+    const stale = screen.getByTestId('pipeline-stale');
+    expect(stale).toHaveTextContent(/^Доступен пересчёт: конструкции$/);
+    expect(stale).toHaveAttribute(
+      'title',
+      'Конструкции: было cad_walls.v1.14, стало cad_walls.v1.15',
     );
   });
 
@@ -123,13 +126,13 @@ describe('WorkspaceCadPipeline', () => {
     expect(screen.getAllByRole('listitem')[0]).toContainElement(stub);
   });
 
-  it('калибровка есть, преобразования не было: запуск под шагом «CAD», один раз', () => {
+  it('калибровка есть, преобразования не было: запуск под шагом «Контуры чертежа», один раз', () => {
     mount(pipelineOfSheet(pipelineSheet({ convert: null, views: [] })));
     expect(screen.getAllByTestId('convert-stub')).toHaveLength(1);
     expect(screen.getAllByRole('listitem')[1]).toContainElement(screen.getByTestId('convert-stub'));
   });
 
-  it('лист преобразован: «заново» под шагом «CAD» с id текущего задания', () => {
+  it('лист преобразован: «заново» под шагом «Контуры чертежа» с id текущего задания', () => {
     mount(pipelineOfSheet(pipelineSheet({ convert: stage({ job_id: 'conv-7' }) })));
     const stub = screen.getByTestId('convert-stub');
     expect(screen.getAllByTestId('convert-stub')).toHaveLength(1);
@@ -137,7 +140,7 @@ describe('WorkspaceCadPipeline', () => {
     expect(stub).toHaveTextContent('заново conv-7');
   });
 
-  it('идёт новый прогон CAD: под шагом «обновляется», второго «заново» нет', () => {
+  it('идёт новый расчёт: под шагом сказано, что показано, второго «заново» нет', () => {
     mount(
       pipelineOfSheet(
         pipelineSheet({
@@ -148,11 +151,11 @@ describe('WorkspaceCadPipeline', () => {
     );
     const item = screen.getAllByRole('listitem')[1];
     expect(item).toContainElement(screen.getByTestId('pipeline-convert-update'));
-    expect(item).toHaveTextContent('обновляется');
+    expect(item).toHaveTextContent('Идёт новый расчёт, показан прежний результат');
     expect(screen.queryByTestId('convert-stub')).toBeNull();
   });
 
-  it('новый прогон CAD упал: причина под шагом, «заново» остаётся', () => {
+  it('новый расчёт упал: причина под шагом, «заново» остаётся', () => {
     mount(
       pipelineOfSheet(
         pipelineSheet({
@@ -162,8 +165,8 @@ describe('WorkspaceCadPipeline', () => {
       ),
     );
     const item = screen.getAllByRole('listitem')[1];
-    expect(item).toHaveTextContent('обновление не удалось');
-    expect(item).toHaveTextContent('Движок CAD не выдал проверенный результат.');
+    expect(item).toHaveTextContent('Новый расчёт не удался');
+    expect(item).toHaveTextContent('Расчёт листа не дал проверенного результата.');
     expect(screen.getByTestId('convert-stub')).toHaveTextContent('заново conv-7');
   });
 
@@ -173,7 +176,7 @@ describe('WorkspaceCadPipeline', () => {
     expect(screen.queryByText(/заново/)).toBeNull();
   });
 
-  it('преобразование упало: запуск заново под шагом «CAD»', () => {
+  it('преобразование упало: запуск заново под шагом «Контуры чертежа»', () => {
     mount(
       pipelineOfSheet(
         pipelineSheet({
@@ -184,7 +187,7 @@ describe('WorkspaceCadPipeline', () => {
     );
     const item = screen.getAllByRole('listitem')[1];
     expect(item).toContainElement(screen.getByTestId('convert-stub'));
-    expect(item).toHaveTextContent('Движок CAD не выдал проверенный результат.');
+    expect(item).toHaveTextContent('Расчёт листа не дал проверенного результата.');
   });
 
   it('конструкции упали: «Открыть Конструкции» открывает раздел', () => {
@@ -258,10 +261,11 @@ describe('WorkspaceCadPipeline', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('На виде уже есть зоны');
   });
 
-  it('конструкции и зоны готовы: «Перейти к одобрению» открывает «Трассы»', () => {
+  it('конструкции и зоны готовы: «Перейти к приёмке» открывает «Трассы»', () => {
     const onOpenPanel = vi.fn();
     mount(pipelineOfSheet(pipelineSheet()), { onOpenPanel });
-    fireEvent.click(screen.getByRole('button', { name: 'Перейти к одобрению' }));
+    expect(screen.getByText(/проверьте их и примите лист/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Перейти к приёмке' }));
     expect(onOpenPanel).toHaveBeenCalledWith('mep');
     expect(screen.queryByRole('button', { name: 'Проверить трассы' })).toBeNull();
   });
@@ -279,7 +283,7 @@ describe('WorkspaceCadPipeline', () => {
 
   it('раздела «Трассы» нет: действие не показывается', () => {
     mount(pipelineOfSheet(pipelineSheet()), { openablePanels: [] });
-    expect(screen.queryByRole('button', { name: 'Перейти к одобрению' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Перейти к приёмке' })).toBeNull();
   });
 
   it('идущий шаг: ход показан, кнопок нет', () => {
@@ -331,7 +335,7 @@ describe('WorkspaceCadPipeline', () => {
     it('слово «в очереди» и строка «Перед ним N заданий»', () => {
       mount(pipelineOfSheet(queuedSheet(), { queueAhead: new Map([['job-q', 5]]) }));
       const convert = screen.getAllByRole('listitem')[1];
-      expect(convert).toHaveTextContent('CADв очереди');
+      expect(convert).toHaveTextContent('Контуры чертежав очереди');
       expect(screen.getByTestId('pipeline-queue-position')).toHaveTextContent(
         'Перед ним 5 заданий',
       );
@@ -360,21 +364,21 @@ describe('WorkspaceCadPipeline', () => {
 
     it('очередь ещё не загружена: только «в очереди», без строки', () => {
       mount(pipelineOfSheet(queuedSheet()));
-      expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('CADв очереди');
+      expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('Контуры чертежав очереди');
       expect(screen.queryByTestId('pipeline-queue-position')).toBeNull();
     });
   });
 });
 
 describe('WorkspaceCadPipeline: роль без права на правку', () => {
-  it('запусков зон и конструкций нет, переходы остаются, запуску CAD сказано «нельзя»', () => {
+  it('запусков зон и конструкций нет, переходы остаются, запуску расчёта сказано «нельзя»', () => {
     const empty = pipelineView({ zones: null, zones_count: 0 });
     mount(pipelineOfSheet(pipelineSheet({ views: [empty] })), { canEdit: false });
     expect(screen.queryByRole('button', { name: /Разметить зоны/ })).toBeNull();
     expect(screen.queryByTestId('convert-stub')).toBeNull();
   });
 
-  it('первый запуск CAD получает признак права, «заново» не предлагается', () => {
+  it('первый запуск получает признак права, «заново» не предлагается', () => {
     mount(pipelineOfSheet(pipelineSheet({ convert: null, views: [] })), { canEdit: false });
     expect(screen.getByTestId('convert-stub')).toHaveAttribute('data-can-edit', 'false');
   });

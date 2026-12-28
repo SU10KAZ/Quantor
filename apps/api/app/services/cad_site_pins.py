@@ -86,7 +86,7 @@ async def create_pin(
             await cad_service.revision_in_project(session, project=project, revision_id=revision_id)
             is None
         ):
-            raise not_found("Ревизия")
+            raise not_found("Файл")
     p1, p2 = body.source_points
     q1, q2 = body.target_points
     try:

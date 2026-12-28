@@ -21,6 +21,9 @@ import {
 } from '@/lib/format';
 import { SHEETS_FORMS } from '@/lib/format';
 import { documentOpenState, isViewable, latestOpenableRevision } from '@/lib/openability';
+import { progressSegments } from '@/lib/project-progress';
+
+import { SheetStatesBar } from './SheetStatesBar';
 
 /**
  * Строка документа в карточке проекта.
@@ -144,7 +147,7 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
     documentKind(document.document_kind),
     latest ? formatBytes(latest.source_size) : null,
     typeof sheets === 'number' ? countOf(sheets, SHEETS_FORMS) : null,
-    total > 1 ? `ревизий: ${total}` : null,
+    total > 1 ? `версий файла: ${total}` : null,
     packageCount > 0 ? `пакет распознавания${packageCount > 1 ? ` ×${packageCount}` : ''}` : null,
   ].filter((part): part is string => part !== null);
 
@@ -208,6 +211,13 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
               </StatusBadge>
             )}
           </div>
+        )}
+
+        {progress && cadSummary && (
+          <SheetStatesBar
+            segments={progressSegments(cadSummary)}
+            className="mt-[var(--s-3)] h-[8px] rounded-[4px]"
+          />
         )}
 
         {latest?.processing_error_code && (
@@ -276,7 +286,7 @@ export const DocumentRow: FC<IDocumentRowProps> = ({
             <ButtonLink
               href={href}
               compact
-              variant="primary"
+              variant="default"
               aria-label={`Открыть ${document.display_name}`}
               className="relative z-10 flex-none"
             >

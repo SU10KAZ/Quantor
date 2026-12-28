@@ -29,7 +29,7 @@ const stepsOf = (
   }));
 
 const items = () =>
-  within(screen.getByRole('list', { name: 'Шаги конвейера' })).getAllByRole('listitem');
+  within(screen.getByRole('list', { name: 'Шаги расчёта' })).getAllByRole('listitem');
 
 describe('PipelineStepper', () => {
   it('шесть шагов, 3D DXF в дорожке нет', () => {

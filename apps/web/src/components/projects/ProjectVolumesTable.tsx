@@ -1,133 +1,68 @@
-'use client';
+import type { FC } from 'react';
 
-import type { ProjectVolumeGroupRead } from '@quantor/api-client';
-import { useState, type FC } from 'react';
-
-import { SheetLinks } from '@/components/vor-fill/SheetLinks';
 import { cx } from '@/components/ui';
-import { objectQuantitiesText } from '@/lib/vor-fill/format';
-import { sheetKey } from '@/lib/vor-fill/sheet-links';
+import { NUMBER_CELL, ROW } from '@/components/volumes/cells';
+import { PartCells } from '@/components/volumes/PartCells';
+import { UNIT_LABELS } from '@/lib/vor-fill/format';
+import type { IVolumeSection } from '@/lib/volumes/table-model';
 
-/** Свод объёмов по видам: на смартфоне - карточки, от 768 px - таблица; объекты - по раскрытию. */
+/** Свод объёмов по видам на «Обзоре»: принято и на проверке. Строки, этажи и ВОР - в «Объёмах». */
 
-const CELL =
-  'block px-[var(--s-4)] py-[var(--s-1)] align-top md:table-cell md:px-[var(--s-3)] md:py-[var(--s-3)]';
-// Подпись колонки в карточке: шапка таблицы на узком экране скрыта.
-const LABEL = 'mr-[var(--s-3)] text-muted md:hidden';
+const TITLE = 'text-left text-md font-medium max-md:col-span-full md:py-[var(--s-4)]';
+const HEAD = 'px-[var(--s-4)] py-[var(--s-2)] font-medium';
 
-const groupSheets = (group: ProjectVolumeGroupRead): number =>
-  new Set(group.objects.flatMap((object) => object.sources.map(sheetKey))).size;
-
-const totalsText = (group: ProjectVolumeGroupRead): string => {
-  if (group.quantities.length > 0)
-    return objectQuantitiesText({ quantities: group.quantities, incomplete: false });
-  // Слои отделки и кровли не складываются: количества - в объектах.
-  return group.objects.some((object) => object.quantities.length > 0)
-    ? `по позициям: ${group.objects.length}`
-    : 'не определено';
-};
-
-interface IGroupProps {
-  readonly projectId: string;
-  readonly group: ProjectVolumeGroupRead;
-}
-
-const GroupRows: FC<IGroupProps> = ({ projectId, group }) => {
-  const [open, setOpen] = useState(false);
-  const row = 'block border-t border-border py-[var(--s-2)] md:table-row md:py-0';
-  if (group.unavailable !== null) {
-    return (
-      <tr className={row}>
-        <th scope="row" className={`${CELL} text-left font-normal text-muted`}>
-          {group.title}
-        </th>
-        <td colSpan={3} className={`${CELL} text-muted`}>
-          не посчитано: {group.unavailable}
-        </td>
-      </tr>
-    );
-  }
+const SectionRow: FC<{ readonly section: IVolumeSection }> = ({ section }) => {
+  const summed = section.parts !== null || section.undivided !== null;
+  let words: string | null = null;
+  if (section.unavailable !== null) words = `нет данных: ${section.unavailable}`;
+  else if (!summed) words = `по позициям: ${section.rows.length}`;
   return (
-    <>
-      <tr className={row}>
-        <th scope="row" className={`${CELL} text-left font-medium`}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className="flex min-h-[44px] w-full cursor-pointer items-center gap-[var(--s-2)] text-left [-webkit-tap-highlight-color:transparent] [touch-action:manipulation] md:min-h-0"
-          >
-            <span aria-hidden className="w-[1em] text-muted">
-              {open ? '▾' : '▸'}
-            </span>
-            {group.title}
-          </button>
-        </th>
-        <td className={`${CELL} tabular-nums`}>
-          <span className={LABEL}>Посчитано</span>
-          {totalsText(group)}
+    <tr className={ROW}>
+      <th scope="row" className={TITLE}>
+        {section.title}
+        {summed && <span className="font-normal text-muted">, {UNIT_LABELS[section.unit]}</span>}
+        {section.incompleteReason !== null && (
+          <span className="block text-xs font-normal text-warning">
+            неполно: {section.incompleteReason}
+          </span>
+        )}
+      </th>
+      {words !== null ? (
+        <td colSpan={2} className={cx(NUMBER_CELL, 'text-sm text-muted max-md:col-span-full')}>
+          {words}
         </td>
-        <td className={cx(CELL, group.incomplete && 'text-warning')}>
-          <span className={LABEL}>Полнота</span>
-          {group.incomplete ? `неполно: ${group.incomplete_reason ?? ''}` : 'полностью'}
-        </td>
-        <td className={`${CELL} tabular-nums md:text-right`}>
-          <span className={LABEL}>Листы</span>
-          {groupSheets(group)}
-        </td>
-      </tr>
-      {open && (
-        <tr className="block md:table-row">
-          <td colSpan={4} className="block px-[var(--s-4)] pb-[var(--s-4)] md:table-cell">
-            <ul className="m-0 flex list-none flex-col p-0">
-              {group.objects.map((object) => (
-                <li
-                  key={object.group_key}
-                  className="border-t border-border py-[var(--s-2)] [overflow-wrap:anywhere] first:border-t-0"
-                >
-                  <span className="text-text">{object.title}</span>
-                  <span className="block text-muted tabular-nums">
-                    {objectQuantitiesText(object)}
-                  </span>
-                  <SheetLinks
-                    projectId={projectId}
-                    sources={object.sources}
-                    groupFor={() => object.group_key}
-                  />
-                </li>
-              ))}
-            </ul>
-          </td>
-        </tr>
+      ) : (
+        <PartCells
+          unit={section.unit}
+          parts={section.parts}
+          total={section.undivided ?? { state: 'unknown' }}
+          strong
+        />
       )}
-    </>
+    </tr>
   );
 };
 
-export const ProjectVolumesTable: FC<{
-  readonly projectId: string;
-  readonly groups: readonly ProjectVolumeGroupRead[];
-}> = ({ projectId, groups }) => (
-  <table className="block w-full border-collapse text-left text-xs md:table">
+export const ProjectVolumesTable: FC<{ readonly sections: readonly IVolumeSection[] }> = ({
+  sections,
+}) => (
+  <table className="block w-full border-collapse text-left text-md md:table">
     <thead className="sr-only md:not-sr-only md:table-header-group">
-      <tr className="text-muted">
-        <th scope="col" className="px-[var(--s-3)] py-[var(--s-2)] font-medium">
-          Группа
+      <tr className="text-sm text-muted">
+        <th scope="col" className={cx(HEAD, 'pl-0')}>
+          Конструкция
         </th>
-        <th scope="col" className="px-[var(--s-3)] py-[var(--s-2)] font-medium">
-          Посчитано
+        <th scope="col" className={cx(HEAD, 'text-right')}>
+          Принято
         </th>
-        <th scope="col" className="px-[var(--s-3)] py-[var(--s-2)] font-medium">
-          Полнота
-        </th>
-        <th scope="col" className="px-[var(--s-3)] py-[var(--s-2)] text-right font-medium">
-          Листы
+        <th scope="col" className={cx(HEAD, 'text-right')}>
+          На проверке
         </th>
       </tr>
     </thead>
     <tbody className="block md:table-row-group">
-      {groups.map((group) => (
-        <GroupRows key={group.kind} projectId={projectId} group={group} />
+      {sections.map((section) => (
+        <SectionRow key={section.kind} section={section} />
       ))}
     </tbody>
   </table>

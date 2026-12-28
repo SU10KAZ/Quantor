@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
 
-import { Button } from '@/components/ui';
+import { Button, cx } from '@/components/ui';
 import { ToolButton, ToolDivider } from '@/components/workspace/Toolbar';
 import {
   WALLS_NOT_READY,
@@ -10,6 +10,7 @@ import {
   useCadConstructions,
   wallsJobStatus,
 } from '@/lib/cad/constructions-queries';
+import { floorTone, type SlabTone } from '@/lib/cad/building-viewer-colors';
 import { cadErrorText } from '@/lib/cad/errors';
 import { formatFloorTitle, formatFloorTitleFull } from '@/lib/cad/floor-title';
 import { buildFloor3dPlan, isWindowPart } from '@/lib/cad/floor3d-geometry';
@@ -33,6 +34,7 @@ import type { ICadViewParams } from '@/lib/cad/view-queries';
 import { extractCode } from '@/lib/errors';
 import { tenderFloor3dInput } from '@/lib/tender/floor3d';
 import { useMepEngineEnabled, useTenderViewLayers } from '@/lib/tender/layers';
+import { useCompact } from '@/lib/use-compact';
 
 import { layerVisibilityKey, readLayerVisibility } from '../useCadLayerVisibility';
 import {
@@ -48,6 +50,8 @@ import { CadFloor3dLegend } from './CadFloor3dLegend';
 import { CadFloor3dMepPopover } from './CadFloor3dMepPopover';
 import { CadFloor3dPopover } from './CadFloor3dPopover';
 import { CadFloor3dWarnings } from './CadFloor3dWarnings';
+import { CadFloor3dBuildingSlot } from './CadFloor3dBuildingSlot';
+import { SCENE_3D_ROOT, Scene3dControls } from './Scene3dControls';
 import { ESC_OWNERS } from '../ConstructionCard';
 import { useFloor3dMepPick } from './useFloor3dMepPick';
 
@@ -69,6 +73,8 @@ export interface ICadFloor3dViewProps {
   readonly hiddenConstructionIds?: ReadonlySet<string>;
   /** Только просмотр (страница объекта): без правки высот, отверстий и выгрузки DXF. */
   readonly readOnly?: boolean;
+  /** Тон плиты этажа, если он известен (вкладка «Здание»); нет - по отметке этажа. */
+  readonly slabTone?: SlabTone;
   /**
    * Route-задание, которое показывает план: 3D рисует те же трассы. `null` - на плане трасс нет.
    * Не задано (страница объекта) - автовыбор плана по заданию листа.
@@ -85,6 +91,8 @@ export interface ICadFloor3dViewProps {
   readonly planBusy?: boolean;
   /** Режим «Рядом»: на плане начат обмер, Esc отменяет его, а не выбор конструкции. */
   readonly measureDraft?: () => boolean;
+  /** Колонка «Здание» для узкого экрана: места рядом нет, она открывается из панели «Вид 3D». */
+  readonly building?: ReactNode;
 }
 
 /** Связь 3D-вида с общим выбором, слоями и трассами рабочей области: всё, кроме листа. */
@@ -132,11 +140,13 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   hiddenCategories,
   hiddenConstructionIds,
   readOnly = false,
+  slabTone: knownTone,
   routeJobId,
   hiddenLayerNames,
   panelCardId = null,
   planBusy = false,
   measureDraft,
+  building = null,
 }) => {
   const query = useCadFloor3d(params, true);
   const projectLevels = useCadProjectLevels(params.projectId, true);
@@ -156,6 +166,9 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   if (groupKeys.signature !== keysNow.signature) setGroupKeys(keysNow);
 
   const model = query.data ?? null;
+  const slabTone =
+    knownTone ??
+    (model?.elevation_known ? floorTone(model.title?.corps ?? null, model.base_z_mm) : undefined);
   const plan = useMemo(() => (model ? buildFloor3dPlan(model) : null), [model]);
 
   // Трассы ВИС движка закрыты флагом `cad.mep_engine` (ADR-0051): выключен - ни запросов, ни трасс.
@@ -237,6 +250,10 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   // закрывает плашку, но не этот признак; выбор из плана его не ставит - первый клик открывает плашку.
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const narrow = useCompact();
+  // Узкий экран: панель управления раскрыта. С плашкой у курсора они друг друга сменяют.
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const controlsShown = narrow && controlsOpen;
   const stage = useRef<HTMLDivElement>(null);
   // Выбор ВИС - по тем же данным, что в сцене: механика и ЭОМ/СС одним списком.
   const mep = useFloor3dMepPick(routes, stage);
@@ -270,6 +287,15 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   const toggleMeasuring = () => {
     closeLocal();
     setMeasuring((on) => !on);
+    setControlsOpen(false);
+  };
+  const toggleControls = (open: boolean) => {
+    setControlsOpen(open);
+    if (!open) return;
+    // Как при движении камеры: плашка уходит, выделение остаётся.
+    setPicked(null);
+    setPopoverError(null);
+    mep.hidePopup();
   };
 
   useEffect(() => {
@@ -283,7 +309,8 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Раскрытую панель закрывает она сама, выбор под ней этого Esc не видит.
+      if (event.key !== 'Escape' || event.defaultPrevented || controlsShown) return;
       // Esc в поле карточки справа относится к полю: выбор и черновик параметров остаются.
       if (event.target instanceof Element && event.target.closest(ESC_OWNERS)) return;
       if (measuring) {
@@ -319,6 +346,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     measuring,
     planBusy,
     measureDraft,
+    controlsShown,
     onSelectConstruction,
     changeSelection,
   ]);
@@ -350,6 +378,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
     const rect = stage.current?.getBoundingClientRect();
     const apply = () => {
       setPopoverError(null);
+      if (pick !== null) setControlsOpen(false);
       mep.clear();
       setSelected(pick !== null && !construction ? pick : null);
       setChosenId(pick !== null && construction ? pick.id : null);
@@ -379,6 +408,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       setChosenId(null);
       setPopoverError(null);
       onSelectConstruction?.(null);
+      setControlsOpen(false);
       mep.select(pick, anchor);
     });
   };
@@ -464,6 +494,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
       <>
         <CadFloor3dCanvas
           plan={plan}
+          slabTone={slabTone}
           routes={routes}
           hiddenRoutesMask={routesMask}
           hiddenLayerNames={storedHidden}
@@ -526,91 +557,169 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
   const interactive =
     model !== null && plan !== null && plan.prisms.length > 0 && canvasError === null;
 
+  // Кнопка вида нажата - смотрят на модель: панель её больше не закрывает.
+  const look = (kind: IFloor3dViewRequest['kind']) => {
+    request(kind);
+    setControlsOpen(false);
+  };
+  // `walls_outdated` уже есть среди предупреждений модели.
+  const attention =
+    (model?.warnings.length ?? 0) +
+    [skipped > 0, routesStale, routesMismatch].filter(Boolean).length;
+  const notices = (outdated || skipped > 0 || routesStale || routesMismatch) && (
+    <div
+      className={cx(
+        'flex flex-none flex-col gap-[var(--s-2)]',
+        !narrow && 'border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-3)]',
+      )}
+    >
+      {outdated && (
+        <p role="alert" className="text-xs text-danger">
+          Пересчитайте конструкции: они посчитаны по прежним правилам или без плиты и перемычек.
+        </p>
+      )}
+      {routesStale && (
+        <p role="note" className="text-xs text-warning">
+          Трассы построены по прежним правилам — перестройте трассы.
+        </p>
+      )}
+      {routesMismatch && (
+        <p role="note" className="text-xs text-warning">
+          Высоты трасс не совпадают с уровнями листа — перестройте трассы.
+        </p>
+      )}
+      {skipped > 0 && (
+        <p role="note" className="text-xs text-muted">
+          Стены без высоты не построены: {skipped}.
+        </p>
+      )}
+    </div>
+  );
+  const legend = (
+    <CadFloor3dLegend
+      slabTone={slabTone}
+      hasWindows={(model?.windows ?? []).length > 0}
+      hasCandidateWindows={(model?.windows ?? []).some((item) => !item.accepted)}
+      inline={narrow}
+    />
+  );
+
   return (
-    <div data-testid="floor3d-view" className="absolute inset-0 z-20 flex min-h-0 flex-col bg-bg">
+    <div
+      data-testid="floor3d-view"
+      className={cx('absolute inset-0 z-20 flex min-h-0 flex-col bg-bg', narrow && SCENE_3D_ROOT)}
+    >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="relative z-30 flex flex-none flex-wrap items-center gap-x-[var(--s-2)] gap-y-[var(--s-1)] border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-2)]">
-          {floorTitle !== '' && (
+        <Scene3dControls
+          compact={narrow}
+          open={controlsOpen}
+          onOpenChange={toggleControls}
+          attention={attention}
+          wideClassName="relative z-30 flex flex-none flex-wrap items-center gap-x-[var(--s-2)] gap-y-[var(--s-1)] border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-2)]"
+          lead={
             <>
-              <h3
-                data-testid="floor3d-title"
-                title={formatFloorTitleFull(model?.title) ?? undefined}
-                className="min-w-0 text-xs font-semibold [overflow-wrap:anywhere]"
-              >
-                {floorTitle}
-              </h3>
-              <ToolDivider />
+              {narrow && measuring ? (
+                <>
+                  <p role="status" className="min-w-0 truncate text-xs">
+                    Укажите две точки
+                  </p>
+                  {/* На телефоне Esc нет: из измерения выходят кнопкой. */}
+                  <Button className="h-[44px] flex-none" onClick={toggleMeasuring}>
+                    Закончить
+                  </Button>
+                </>
+              ) : (
+                floorTitle !== '' && (
+                  <h3
+                    data-testid="floor3d-title"
+                    title={formatFloorTitleFull(model?.title) ?? undefined}
+                    className={cx(
+                      'min-w-0 text-xs font-semibold',
+                      narrow ? 'truncate' : '[overflow-wrap:anywhere]',
+                    )}
+                  >
+                    {floorTitle}
+                  </h3>
+                )
+              )}
+              {!narrow && floorTitle !== '' && <ToolDivider />}
             </>
-          )}
-          <ToolButton
-            wide
-            label="Сверху"
-            hint="вид сверху на план"
-            disabled={!interactive}
-            onClick={() => request('top')}
-          >
-            Сверху
-          </ToolButton>
-          <ToolButton
-            wide
-            label="Изометрия"
-            hint="вид под углом"
-            disabled={!interactive}
-            onClick={() => request('iso')}
-          >
-            Изометрия
-          </ToolButton>
-          <ToolButton
-            wide
-            label="Вписать"
-            hint="весь этаж в экран"
-            disabled={!interactive}
-            onClick={() => request('fit')}
-          >
-            Вписать
-          </ToolButton>
-          <ToolButton
-            wide
-            label="Измерить"
-            hint="две точки на модели, Esc — выход"
-            active={measuring}
-            disabled={!interactive}
-            onClick={toggleMeasuring}
-          >
-            Измерить
-          </ToolButton>
-          <ToolDivider />
-          <ToolButton
-            wide
-            label="Плита сверху"
-            hint="показать или скрыть плиту перекрытия"
-            active={showSlabCap}
-            disabled={!interactive}
-            onClick={() => setShowSlabCap((v) => !v)}
-          >
-            Плита сверху
-          </ToolButton>
-          {!readOnly && (
-            <>
-              <ToolDivider />
-              <CadFloor3dDxfButton
-                params={params}
-                model={model}
-                title={model?.title}
-                disabled={!interactive}
-                hasCandidates={
-                  model?.slab_holes.some((hole) => hole.state === 'candidate') ?? false
-                }
-              />
-            </>
-          )}
+          }
+        >
+          <div className={narrow ? 'flex flex-none flex-wrap items-center' : 'contents'}>
+            <ToolButton
+              wide
+              label="Сверху"
+              hint="вид сверху на план"
+              disabled={!interactive}
+              onClick={() => look('top')}
+            >
+              Сверху
+            </ToolButton>
+            <ToolButton
+              wide
+              label="Изометрия"
+              hint="вид под углом"
+              disabled={!interactive}
+              onClick={() => look('iso')}
+            >
+              Изометрия
+            </ToolButton>
+            <ToolButton
+              wide
+              label="Вписать"
+              hint="весь этаж в экран"
+              disabled={!interactive}
+              onClick={() => look('fit')}
+            >
+              Вписать
+            </ToolButton>
+            <ToolButton
+              wide
+              label="Измерить"
+              hint="две точки на модели, Esc — выход"
+              active={measuring}
+              disabled={!interactive}
+              onClick={toggleMeasuring}
+            >
+              Измерить
+            </ToolButton>
+            {!narrow && <ToolDivider />}
+            <ToolButton
+              wide
+              label="Плита сверху"
+              hint="показать или скрыть плиту перекрытия"
+              active={showSlabCap}
+              disabled={!interactive}
+              onClick={() => setShowSlabCap((v) => !v)}
+            >
+              Плита сверху
+            </ToolButton>
+            {!readOnly && (
+              <>
+                {!narrow && <ToolDivider />}
+                <CadFloor3dDxfButton
+                  params={params}
+                  model={model}
+                  title={model?.title}
+                  disabled={!interactive}
+                  hasCandidates={
+                    model?.slab_holes.some((hole) => hole.state === 'candidate') ?? false
+                  }
+                />
+              </>
+            )}
+          </div>
+          {narrow && notices}
+          {narrow && interactive && legend}
+          {narrow && building && <CadFloor3dBuildingSlot>{building}</CadFloor3dBuildingSlot>}
           {model !== null && readOnly && model.warnings.length > 0 && (
-            <CadFloor3dInfoPanel label="Предупреждения модели этажа">
+            <CadFloor3dInfoPanel label="Предупреждения модели этажа" inline={narrow}>
               <CadFloor3dWarnings warnings={model.warnings} />
             </CadFloor3dInfoPanel>
           )}
           {model !== null && !readOnly && (
-            <CadFloor3dInfoPanel>
+            <CadFloor3dInfoPanel inline={narrow}>
               <CadFloor3dHeights
                 heights={model.heights}
                 elevationKnown={model.elevation_known}
@@ -648,35 +757,11 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
               <CadFloor3dWarnings warnings={model.warnings} />
             </CadFloor3dInfoPanel>
           )}
-        </div>
-        {(outdated || skipped > 0 || routesStale || routesMismatch) && (
-          <div className="flex flex-none flex-col gap-[var(--s-2)] border-b border-border bg-surface px-[var(--s-4)] py-[var(--s-3)]">
-            {outdated && (
-              <p role="alert" className="text-xs text-danger">
-                Пересчитайте конструкции: результат построен прежней версией, плиты и перемычек в
-                нём нет.
-              </p>
-            )}
-            {routesStale && (
-              <p role="note" className="text-xs text-warning">
-                Трассы построены старой версией генератора — перестройте трассы.
-              </p>
-            )}
-            {routesMismatch && (
-              <p role="note" className="text-xs text-warning">
-                Высоты трасс не совпадают с уровнями листа — перестройте трассы.
-              </p>
-            )}
-            {skipped > 0 && (
-              <p role="note" className="text-xs text-muted">
-                Стены без высоты не построены: {skipped}.
-              </p>
-            )}
-          </div>
-        )}
+        </Scene3dControls>
+        {!narrow && notices}
         <div ref={stage} className="relative min-h-0 flex-1 overflow-hidden">
           {content}
-          {interactive && measuring && (
+          {interactive && measuring && !narrow && (
             <p
               role="status"
               className="pointer-events-none absolute top-[var(--s-4)] left-[var(--s-4)] max-w-[calc(100%-16px)] rounded-[var(--radius-sm)] bg-surface/80 px-[var(--s-3)] py-[var(--s-2)] text-xs"
@@ -684,12 +769,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
               Измерение: укажите две точки. Esc - выход.
             </p>
           )}
-          {interactive && (
-            <CadFloor3dLegend
-              hasWindows={(model?.windows ?? []).length > 0}
-              hasCandidateWindows={(model?.windows ?? []).some((item) => !item.accepted)}
-            />
-          )}
+          {interactive && !narrow && legend}
         </div>
       </div>
     </div>

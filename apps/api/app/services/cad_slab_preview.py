@@ -85,7 +85,7 @@ class SlabInputs(_Input):
 
 def _area(ring: Ring) -> float:
     if ring[0] != ring[-1]:
-        raise ValueError("Разомкнутая маска")
+        raise ValueError("Контур не замкнут")
     area = abs(math.fsum(x * v - y * u for (x, y), (u, v) in pairwise(ring))) / 2
     if area <= 0:
         raise ValueError("Пустое кольцо")
@@ -203,7 +203,7 @@ async def current_revision(
 ) -> DocumentRevision:
     revision = await cad.revision_in_project(session, project=project, revision_id=revision_id)
     if revision is None:
-        raise ValueError("Ревизия недоступна")
+        raise ValueError("Файл недоступен")
     latest = await session.scalar(
         select(DocumentRevision.id)
         .where(DocumentRevision.document_id == revision.document_id)
@@ -211,7 +211,7 @@ async def current_revision(
         .limit(1)
     )
     if latest != revision_id:
-        raise ValueError("Есть новая ревизия PDF")
+        raise ValueError("Есть новая версия PDF")
     return revision
 
 
@@ -226,7 +226,8 @@ async def read(
         return await asyncio.to_thread(assemble, data, revision)
     except (ValueError, ObjectNotFoundError) as exc:
         raise DomainError(
-            ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок и ревизию PDF"
+            ErrorCode.CAD_RESULT_NOT_READY,
+            "Не удалось прочитать контуры КР: проверьте версию PDF или повторите расчёт",
         ) from exc
     except StorageUnavailableError as exc:
         raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc

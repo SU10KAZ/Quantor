@@ -8,6 +8,8 @@ import { coverage, vorDocument } from '@/lib/cad/vor-fixtures';
 import { ConstructionsPanel } from './ConstructionsPanel';
 import type { IWorkspaceCadConstructions } from './types';
 
+vi.mock('@/lib/session', () => ({ useHasPermission: () => true }));
+
 const base = construction({ id: 'a' });
 const check = construction({
   id: 'c',
@@ -230,7 +232,7 @@ describe('ConstructionsPanel: свод', () => {
     expect(onRebuild).toHaveBeenCalledTimes(1);
     expect(onReconvert).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Повторное преобразование с подсказками поставлено в очередь.',
+      'Повторный расчёт листа с подсказками поставлен в очередь.',
     );
   });
 });
@@ -311,14 +313,11 @@ describe('ConstructionsPanel: ВОР Заказчика', () => {
     const vor = {
       projectId: 'p1',
       document: vorDocument(),
+      documents: [vorDocument()],
       coverage: coverage(),
       loading: false,
-      importing: false,
       deleting: false,
-      sources: [],
-      sourcesLoading: false,
       error: null,
-      onImport: vi.fn(),
       onDelete: vi.fn(),
       showNotInVor: true,
       onShowNotInVorChange: vi.fn(),

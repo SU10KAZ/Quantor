@@ -1,141 +1,161 @@
 'use client';
 
 import type { SessionResponse } from '@quantor/api-client';
-import { ThemeToggle, cx } from '@quantor/ui';
+import { ThemeToggle } from '@quantor/ui';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
+import { Glyph } from '@/components/common/Glyph';
 import { PendingRequestsLink } from '@/components/shell/PendingRequestsLink';
 import { PendingUsersBadge } from '@/components/shell/PendingUsersBadge';
 import { env } from '@/lib/env';
 
-/**
- * Оболочка контура управления.
- *
- * Десктоп-первый: таблицы прав, настроек и журнала не сжимаются до телефона без потери
- * смысла. На узком экране колонка разделов уезжает в выдвижную панель, а таблицы
- * прокручиваются вбок внутри себя — страница по горизонтали не едет.
- *
- * Разделы перечислены здесь, а не собираются из прав: администратор должен видеть контур
- * целиком, включая то, что пока пусто. Прятать раздел, потому что в нём нечего показать,
- * значит скрывать границу этапа.
- */
+const GROUPS = [
+  ['', [['dashboard', 'Обзор']]],
+  [
+    'Доступ',
+    [
+      ['users', 'Пользователи и доступ'],
+      ['workspaces', 'Пространства'],
+    ],
+  ],
+  [
+    'Мониторинг',
+    [
+      ['jobs', 'Задания и воркеры'],
+      ['health', 'Состояние системы'],
+      ['audit', 'Журнал'],
+    ],
+  ],
+  [
+    'Конфигурация',
+    [
+      ['settings', 'Настройки'],
+      ['feature-flags', 'Флаги возможностей'],
+      ['integrations', 'Интеграции'],
+      ['model-providers', 'Провайдеры моделей'],
+    ],
+  ],
+] as const;
 
-interface ISection {
-  readonly href: string;
-  readonly label: string;
-  readonly hint: string;
-}
-
-const SECTIONS: readonly ISection[] = [
-  { href: '/dashboard', label: 'Обзор', hint: 'Состояние установки' },
-  { href: '/workspaces', label: 'Пространства', hint: 'Арендаторы' },
-  { href: '/users', label: 'Пользователи и доступ', hint: 'Заявки на доступ, роли, пароли' },
-  { href: '/settings', label: 'Настройки', hint: 'Управляемые параметры' },
-  { href: '/feature-flags', label: 'Флаги возможностей', hint: 'Что показано, что скрыто' },
-  { href: '/integrations', label: 'Интеграции', hint: 'TenderHUB' },
-  { href: '/model-providers', label: 'Провайдеры моделей', hint: 'Реестр, без вызовов' },
-  { href: '/jobs', label: 'Задания и воркеры', hint: 'Очередь и отказы' },
-  { href: '/health', label: 'Состояние системы', hint: 'База, хранилище, зависимости' },
-  { href: '/audit', label: 'Журнал', hint: 'Кто и что менял' },
-];
-
-interface IConsoleShellProps {
+export const ConsoleShell = ({
+  session,
+  children,
+}: {
   session: SessionResponse;
   children: ReactNode;
-}
-
-export const ConsoleShell = ({ session, children }: IConsoleShellProps) => {
+}) => {
   const pathname = usePathname();
-  const [navOpen, setNavOpen] = useState(false);
-
-  const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  const current = SECTIONS.find((section) => isActive(section.href));
+  const drawer = useRef<HTMLDialogElement>(null);
   const actor = session.user?.display_name || session.user?.email || 'Администратор';
+  const initials = actor
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
+  const close = () => drawer.current?.close();
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const onResize = () => {
+      if (desktop.matches) close();
+    };
+    desktop.addEventListener('change', onResize);
+    return () => desktop.removeEventListener('change', onResize);
+  }, []);
+
+  const navigation = (
+    <nav aria-label="Разделы управления" className="console-nav">
+      <div className="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            fill="currentColor"
+            fillRule="evenodd"
+            d="M16 1 29 8.5v15L16 31 3 23.5v-15z M16 7 8 11.5v9l8 4.5 8-4.5v-9z"
+          />
+          <path d="M15 15h6l10 15h-6z" fill="var(--nav-mark)" />
+        </svg>
+        Quantor
+        <button
+          type="button"
+          className="nav-toggle ml-auto lg:hidden"
+          aria-label="Закрыть меню"
+          onClick={close}
+        >
+          <Glyph name="close" />
+        </button>
+      </div>
+      <div className="scroll-area min-h-0 flex-1">
+        {GROUPS.map(([group, items]) => (
+          <div key={group} className="nav-group">
+            {group && <h2>{group}</h2>}
+            {items.map(([id, label]) => (
+              <Link
+                prefetch={false}
+                key={id}
+                href={'/' + id}
+                onClick={close}
+                aria-current={pathname.split('/')[1] === id ? 'page' : undefined}
+              >
+                <Glyph name={id} />
+                {label}
+                {id === 'users' && <PendingUsersBadge />}
+              </Link>
+            ))}
+          </div>
+        ))}
+      </div>
+      <a href={env.portalUrl} className="portal-link">
+        <Glyph name="portal" />В портал
+      </a>
+    </nav>
+  );
 
   return (
-    <div className="flex h-dvh flex-col lg:flex-row">
-      <nav
-        aria-label="Разделы управления"
-        className={cx(
-          'safe-top flex-none border-border-strong bg-surface',
-          'lg:flex lg:w-[248px] lg:flex-col lg:border-r',
-          navOpen ? 'flex flex-col border-b' : 'hidden',
-        )}
+    <div className="flex h-dvh">
+      <div className="hidden lg:block">{navigation}</div>
+      <dialog
+        ref={drawer}
+        className="nav-drawer"
+        aria-label="Меню управления"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) close();
+        }}
       >
-        <div className="hidden h-[var(--h-topbar)] flex-none items-center gap-[var(--s-4)] border-b border-border px-[var(--s-5)] lg:flex">
-          <span className="grid h-[28px] w-[28px] place-items-center rounded-[var(--radius-sm)] bg-accent text-sm font-bold text-accent-contrast">
-            Q
-          </span>
-          <span className="text-sm font-semibold">Управление платформой</span>
-        </div>
-
-        <ul className="scroll-area flex min-h-0 flex-1 list-none flex-col gap-[2px] p-[var(--s-4)]">
-          {SECTIONS.map((section) => (
-            <li key={section.href}>
-              <Link
-                href={section.href}
-                onClick={() => setNavOpen(false)}
-                aria-current={isActive(section.href) ? 'page' : undefined}
-                className={cx(
-                  'press flex min-h-[40px] flex-col justify-center rounded-[var(--radius-sm)] px-[var(--s-4)] py-[var(--s-3)]',
-                  isActive(section.href)
-                    ? 'bg-surface-muted text-text'
-                    : 'text-muted hover:bg-surface-muted hover:text-text',
-                )}
-              >
-                <span className="flex items-center gap-[var(--s-3)] text-sm">
-                  {section.label}
-                  {section.href === '/users' && <PendingUsersBadge />}
-                </span>
-                <span className="text-micro text-muted">{section.hint}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-
-        <div className="flex-none border-t border-border p-[var(--s-4)]">
-          <a
-            href={env.portalUrl}
-            className="press block rounded-[var(--radius-sm)] px-[var(--s-4)] py-[var(--s-3)] text-sm text-muted hover:bg-surface-muted hover:text-text"
-          >
-            ← В портал
-          </a>
-        </div>
-      </nav>
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-[var(--h-topbar)] flex-none items-center gap-[var(--s-4)] border-b border-border-strong bg-surface px-[var(--s-5)]">
+        {navigation}
+      </dialog>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="console-bar">
           <button
             type="button"
-            onClick={() => setNavOpen((value) => !value)}
-            aria-expanded={navOpen}
+            onClick={() => drawer.current?.showModal()}
+            aria-haspopup="dialog"
             aria-label="Разделы"
-            className="press grid h-[44px] w-[44px] place-items-center rounded-[var(--radius-sm)] border border-border-control text-muted lg:hidden"
+            className="nav-toggle lg:hidden"
           >
-            ☰
+            <Glyph name="menu" size={22} />
           </button>
-
-          {/* Шапка — это обстановка, а не заголовок: название раздела принадлежит
-              самой странице. Иначе одно и то же написано на экране дважды. */}
-          <span className="min-w-0 truncate text-sm text-muted">
-            Управление платформой{current ? ` · ${current.label}` : ''}
-          </span>
-
+          <span className="hidden font-semibold sm:block">Управление платформой</span>
+          <span className="font-semibold sm:hidden">Quantor</span>
           <div className="flex-1" />
-
           <PendingRequestsLink />
-
-          <span className="hidden max-w-[220px] truncate text-xs text-muted sm:block" title={actor}>
-            {actor}
-          </span>
           <ThemeToggle />
+          <div className="hidden items-center gap-3 border-l border-border pl-4 sm:flex">
+            <span
+              className="grid size-8 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent"
+              aria-hidden="true"
+            >
+              {initials}
+            </span>
+            <span className="max-w-[220px] truncate text-sm font-medium" title={actor}>
+              {actor}
+            </span>
+          </div>
         </header>
-
-        <main className="scroll-area min-h-0 flex-1 p-[var(--s-5)] pb-[calc(var(--s-5)+var(--safe-b))] lg:p-[var(--s-6)] lg:pb-[calc(var(--s-6)+var(--safe-b))]">
-          {children}
-        </main>
+        <main className="scroll-area console-main min-h-0 flex-1">{children}</main>
       </div>
     </div>
   );

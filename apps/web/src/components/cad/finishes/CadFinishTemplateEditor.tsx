@@ -6,6 +6,7 @@ import type { CadFinishTemplateRead } from '@quantor/api-client';
 
 import { Button } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
+import { useCadDraft } from '@/components/workspace/cad/cad-drafts';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   FINISH_PRESETS,
@@ -58,13 +59,15 @@ export const CadFinishTemplateEditor: FC<ICadFinishTemplateEditorProps> = ({
 }) => {
   const create = useCreateCadFinishTemplate(projectId);
   const update = useUpdateCadFinishTemplate(projectId);
-  const [draft, setDraft] = useState<ITemplateDraft>(() =>
+  const [initial] = useState<ITemplateDraft>(() =>
     template === null ? emptyDraft() : draftFromTemplate(template),
   );
+  const [draft, setDraft] = useState(initial);
   const [touched, setTouched] = useState(false);
   const [failure, setFailure] = useState<{ code: string; text: string } | null>(null);
 
   const pending = create.isPending || update.isPending;
+  useCadDraft('шаблон отделки', JSON.stringify(draft) !== JSON.stringify(initial));
   const problems = templateProblems(draft);
   const edit = (patch: Partial<ITemplateDraft>) => {
     setDraft({ ...draft, ...patch });

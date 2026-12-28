@@ -161,7 +161,7 @@ const convertActions = (step: IPipelineStep, context: IContext): IPipelineAction
     }
     return [
       action(
-        { id: 'convert:again', kind: 'convert', intent: 'fix', label: 'Преобразовать заново' },
+        { id: 'convert:again', kind: 'convert', intent: 'fix', label: 'Посчитать заново' },
         context,
       ),
     ];
@@ -187,7 +187,7 @@ const convertActions = (step: IPipelineStep, context: IContext): IPipelineAction
           id: 'convert:again',
           kind: 'convert',
           intent: 'redo',
-          label: 'Преобразовать заново',
+          label: 'Посчитать заново',
           confirm: true,
         },
         context,
@@ -201,7 +201,7 @@ const convertActions = (step: IPipelineStep, context: IContext): IPipelineAction
           id: 'convert:start',
           kind: 'convert',
           intent: 'start',
-          label: 'Преобразовать в CAD',
+          label: 'Посчитать лист',
         },
         context,
       ),

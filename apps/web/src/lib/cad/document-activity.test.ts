@@ -70,7 +70,7 @@ describe('document-activity', () => {
     expect(map.get('doc-1')).toEqual({
       running: 2,
       queued: 1,
-      label: 'Выполняется: Конструкции, Вектор CAD · в очереди ещё 1',
+      label: 'Выполняется: Конструкции, Контуры чертежа · в очереди ещё 1',
     });
     expect(map.get('doc-2')).toEqual({
       running: 0,
@@ -96,13 +96,13 @@ describe('document-activity', () => {
 
     expect(
       mergeDocumentActivity(
-        { running: 1, queued: 0, label: 'Выполняется: Вектор CAD' },
+        { running: 1, queued: 0, label: 'Выполняется: Контуры чертежа' },
         revision({ processing_status: 'importing' }),
       ),
     ).toEqual({
       running: 2,
       queued: 0,
-      label: 'Выполняется: Вектор CAD · Импорт',
+      label: 'Выполняется: Контуры чертежа · Импорт',
     });
   });
 });

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FC } from 'react';
 
+import type { SlabTone } from '@/lib/cad/building-viewer-colors';
 import {
   createFloor3dEngine,
   type Floor3dViewKind,
@@ -28,6 +29,7 @@ import {
 import { buildFloor3dScene, readFloor3dColors, type IFloor3dPick } from '@/lib/cad/floor3d-scene';
 import { EXTRA_CATEGORIES, type CadLayerCategory } from '@/lib/cad/layer-categories';
 import { isMepLayerHidden } from '@/lib/cad/mep-layers';
+import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 
 import { CadFloor3dMeasureLabel } from './CadFloor3dMeasureLabel';
@@ -52,6 +54,8 @@ export interface ICadFloor3dRoutes {
 
 interface ICadFloor3dCanvasProps {
   readonly plan: IFloor3dPlan;
+  /** Тон плиты этажа в палитре здания. */
+  readonly slabTone?: SlabTone;
   /** Трассы механики; `null` - трасс нет. */
   readonly routes?: ICadFloor3dRoutes | null;
   /** Маска слоёв трасс, скрытых человеком (общая с 2D). */
@@ -108,6 +112,7 @@ const LAYER_SPLIT: ReadonlySet<CadLayerCategory> = new Set<CadLayerCategory>([
  */
 export const CadFloor3dCanvas: FC<ICadFloor3dCanvasProps> = ({
   plan,
+  slabTone,
   routes = null,
   hiddenRoutesMask = NO_ROUTES_MASK,
   hiddenLayerNames = NO_IDS,
@@ -143,7 +148,7 @@ export const CadFloor3dCanvas: FC<ICadFloor3dCanvasProps> = ({
     if (element === null) return undefined;
     try {
       engine.current = createFloor3dEngine(element, {
-        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        reducedMotion: prefersReducedMotion(),
         onPick: (pick, anchor) => handlers.current.onPick(pick, anchor),
         onPickMep: (pick, anchor) => handlers.current.onPickMep?.(pick, anchor),
         onMove: () => handlers.current.onMove(),
@@ -164,9 +169,13 @@ export const CadFloor3dCanvas: FC<ICadFloor3dCanvasProps> = ({
     engine.current?.setModel(
       plan.prisms.length === 0
         ? null
-        : buildFloor3dScene(plan, readFloor3dColors(), { showSlabCap, groupKeyOf, hostCategoryOf }),
+        : buildFloor3dScene(plan, readFloor3dColors(slabTone), {
+            showSlabCap,
+            groupKeyOf,
+            hostCategoryOf,
+          }),
     );
-  }, [plan, showSlabCap, theme, groupKeyOf, hostCategoryOf]);
+  }, [plan, slabTone, showSlabCap, theme, groupKeyOf, hostCategoryOf]);
 
   // Трассы механики: отдельная группа сцены, пересобирается при смене данных, плана и темы.
   const routeScene = useRef<ReturnType<typeof buildFloor3dRoutes> | null>(null);

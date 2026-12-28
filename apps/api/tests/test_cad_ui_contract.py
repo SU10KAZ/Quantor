@@ -580,7 +580,7 @@ async def test_failed_attempt_keeps_stages_and_retry_runs_a_new_attempt(
         await _run_cad_worker(db_session, flaky, settings, job_id)
         read = (await api.get(f"{base}/{job_id}")).json()
         assert read["status"] == "failed" and read["retryable"] is False
-        assert "детерминирован" in read["retry_blocked_reason"]
+        assert "Повтор не поможет" in read["retry_blocked_reason"]
         [attempt] = read["attempts"]
         assert attempt["outcome"] == "failed" and attempt["error_code"] == "CAD_ENGINE_FAILED"
         error_stage = attempt["views"][0]["stages"][-1]

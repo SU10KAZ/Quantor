@@ -156,7 +156,7 @@ export function MaskFramePopover({
             Не удалось сохранить: {error}
           </p>
         ) : rechecking ? (
-          <p className="text-xs">Сверьте рамку с текущей обводкой перед сохранением.</p>
+          <p className="text-xs">Сверьте рамку с текущими контурами перед сохранением.</p>
         ) : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" disabled={busy} onClick={onCancel}>

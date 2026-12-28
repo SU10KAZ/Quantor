@@ -46,7 +46,10 @@ export const QuantitiesTable: FC<ITableProps> = ({ version }) => {
       {groups.length === 0 && <EmptyState compact title="Изменений нет" />}
       {groups.length > 0 && (
         <div className="rounded-[var(--radius-md)] border border-border-strong bg-surface">
-          <table aria-label="Объёмы" className="w-full border-collapse text-left max-md:block">
+          <table
+            aria-label="Объёмы"
+            className="relative w-full border-collapse text-left max-md:block"
+          >
             <thead className="max-md:sr-only">
               <tr className="border-b border-border-strong bg-surface-muted text-micro font-semibold tracking-[0.06em] text-muted uppercase">
                 <th scope="col" className={`${TH} md:w-[14%]`}>

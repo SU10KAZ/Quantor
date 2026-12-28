@@ -132,9 +132,14 @@ def sheet(rotation: int, case: str = "", fragments: tuple[str, ...] = ()) -> byt
 def test_rotated_pdf(rotation: int) -> None:
     with pymupdf.open(stream=sheet(rotation), filetype="pdf") as doc:
         page = doc[0]
-        assert line_plans.locate(page, PARAMS) is None
         plan = candidate(page, PARAMS)
         assert plan is not None
+        # Движок сам отделяет план от сечения с теми же марками: сетка обязана совпасть.
+        # Его окно кончается у марок, масштаб вида туда не входит и из него не читается.
+        located = line_plans.locate(page, PARAMS)
+        assert located is not None
+        assert (located.axes, located.net, located.window) == (plan.axes, plan.net, plan.window)
+        assert local_printed(page, located.clip, PARAMS) == []
         assert set(plan.axes.x_labels.values()) == {"7.1", "7.2", "7.3", "7.4"}
         assert set(plan.axes.y_labels.values()) == {"7.А", "7.Б", "7.В", "7.Г"}
         assert tuple(pymupdf.Rect(plan.net) * page.rotation_matrix) == pytest.approx(

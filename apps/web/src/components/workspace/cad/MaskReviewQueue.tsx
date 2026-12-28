@@ -134,7 +134,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       )}
       {filters && (
         <select
-          aria-label="Группа масок"
+          aria-label="Группа контуров"
           className={field}
           value={activeFilter}
           onChange={(event) => {
@@ -169,7 +169,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
       )}
       {items.length > 1 && (
         <select
-          aria-label="Выделить одну маску"
+          aria-label="Выделить один контур"
           className={field}
           value={selected?.id ?? ''}
           onChange={(event) => choose(event.target.value)}
@@ -194,7 +194,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
             <>
               <Button
                 compact
-                aria-label="Предыдущая маска"
+                aria-label="Предыдущий контур"
                 disabled={at <= 0}
                 onClick={() => choose(items[at - 1]!.id)}
               >
@@ -205,7 +205,7 @@ export function MaskReviewQueue({ masks, focusId, onFocusMask, onRelatedMask, on
               </span>
               <Button
                 compact
-                aria-label="Следующая маска"
+                aria-label="Следующий контур"
                 disabled={at + 1 >= items.length}
                 onClick={() => choose(items[at + 1]!.id)}
               >

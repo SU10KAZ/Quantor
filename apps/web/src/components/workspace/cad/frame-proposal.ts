@@ -241,7 +241,7 @@ export function frameProposal(
   const missing = 'Нет предложения для этой рамки.';
   if (!entries) return { message: missing };
   if (entries.some((q) => q.pdf !== pdf || q.revision !== masks.revision_id))
-    return { message: 'Файл относится к другому PDF или ревизии.' };
+    return { message: 'Файл относится к другому PDF или другой его версии.' };
   if (entries.some((q) => q.publication !== publication)) return { message: stale };
   const matches = entries.filter((q) => q.page === masks.page_index && q.index === index);
   const q = matches[0];
@@ -263,7 +263,7 @@ export function frameProposal(
     JSON.stringify(original.polygons_pt[0]) !== JSON.stringify(q.original) ||
     !validChange(q, masks, frame)
   )
-    return { message: 'Проверьте рамку, исходную маску и границы изменения.' };
+    return { message: 'Проверьте рамку, исходный контур и границы изменения.' };
   return {
     original,
     risks: q.schema === 'review.hole.v1' ? q.risks : undefined,

@@ -817,7 +817,10 @@ async def estimate(
             if digest != result.get("slabs_sha256"):
                 raise ValueError("Изменился срез плит")
         except (ValueError, ObjectNotFoundError) as exc:
-            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY,
+                "Проверьте контуры КР: обновите страницу или повторите расчёт тома",
+            ) from exc
         except StorageUnavailableError as exc:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     if auto:
@@ -840,7 +843,10 @@ async def estimate(
                 if projected:
                     joints = await cad_floor_joints.automatic_prisms(session, projected)
         except (ValueError, ObjectNotFoundError) as exc:
-            raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте комплект масок") from exc
+            raise DomainError(
+                ErrorCode.CAD_RESULT_NOT_READY,
+                "Проверьте контуры КР: обновите страницу или повторите расчёт тома",
+            ) from exc
         except StorageUnavailableError as exc:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
     elif bundle and bundle.slabs:
@@ -889,7 +895,7 @@ async def estimate(
             else:
                 review_plans.append(candidate)
                 excluded[str(plan.page)] = (
-                    "Оценка по маске вне суммы: проверьте край плиты, шахты и лестничные проёмы"
+                    "Оценка по контуру вне суммы: проверьте край плиты, шахты и лестничные проёмы"
                 )
     return CadSlabEstimateRead(
         revision_id=revision.id,

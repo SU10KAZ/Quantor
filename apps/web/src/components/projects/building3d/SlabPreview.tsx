@@ -3,17 +3,30 @@
 import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, SegmentedControl, StatusBadge } from '@/components/ui';
-import { formatElevation } from '@/lib/cad/building3d-geometry';
-import { readBuildingViewerColors, siteTokens } from '@/lib/cad/building-viewer-colors';
-import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
+import { Button } from '@/components/ui';
+import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
+import { elevationText } from '@/lib/cad/floor-names';
+import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
+import { sheetName } from '@/lib/cad/sheet-building-text';
+import { floorState, sheetRefOfPage } from '@/lib/cad/sheet-places';
 import { slabCsv, slabPlan, type MaskLayer } from '@/lib/cad/slab-preview';
+import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 
-import { modelSelect, ModelViewTools } from './ModelViewTools';
+import { BuildingIfcExport } from './BuildingIfcExport';
+import { MaskPlan } from './MaskPlan';
+import { planTones } from './ModelColors';
+import { modelSelect } from './model-select';
+import { useBuildingChrome } from './shell/building-chrome';
+import { BuildingShell } from './shell/BuildingShell';
+import { FloorRail } from './shell/FloorRail';
+import { Disclosure } from './shell/Disclosure';
+import { SlabFloorCard } from './SlabFloorCard';
+import { SlabLayers, type SlabMode } from './SlabLayers';
+import { SlabWholeCard } from './SlabWholeCard';
+import { useSnapshotUpload } from './useSnapshotUpload';
 
-const fmt = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const download = (data: CadSlabPreviewRead) => {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([slabCsv(data)], { type: 'text/csv;charset=utf-8' }));
@@ -23,6 +36,7 @@ const download = (data: CadSlabPreviewRead) => {
 };
 
 interface ISlabPreviewProps {
+  projectId?: string;
   data: CadSlabPreviewRead;
   grid: string | null;
   floor: string | null;
@@ -32,85 +46,15 @@ interface ISlabPreviewProps {
   onCheck: (row: CadSlabFloorRead) => void;
 }
 
-export const MaskLayerSelect = ({
-  layer,
-  onChange,
-}: {
-  layer: MaskLayer;
-  onChange: (value: MaskLayer) => void;
-}) => (
-  <select
-    aria-label="Конструкции по маскам"
-    className={modelSelect}
-    value={layer}
-    onChange={(e) => {
-      const value = e.target.value;
-      if (value === 'both' || value === 'verticals' || value === 'slabs') onChange(value);
-    }}
-  >
-    <option value="both">Плиты и вертикали</option>
-    <option value="verticals">Только вертикали</option>
-    <option value="slabs">Только плиты</option>
-  </select>
-);
+/** Экран листа КР берёт план отсюда. */
+export { MaskPlan } from './MaskPlan';
 
-export const MaskPlan = ({ plan }: { plan: ScenePlan }) => {
-  const { width, depth } = plan.size;
-  const pad = Math.max(width, depth) * 0.05;
-  const floor = plan.floors[0];
-  const levels = floor?.hideSlab ? [] : (floor?.levels ?? []);
-  return (
-    <svg
-      className="h-full w-full text-accent"
-      role="img"
-      aria-label="План конструкций по маскам"
-      viewBox={`${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`}
-    >
-      {[...levels, ...(floor?.maskVerticals ?? [])].map((level, i) => (
-        <path
-          key={i}
-          style={
-            plan.siteModel
-              ? { color: `var(${siteTokens[level.tone ?? level.probe ?? 'monolith']})` }
-              : undefined
-          }
-          className={
-            level.probe === 'disputed'
-              ? 'text-danger'
-              : level.probe === 'addition'
-                ? 'text-success'
-                : level.probe === 'thickening'
-                  ? 'text-warning'
-                  : i < levels.length
-                    ? 'text-accent'
-                    : 'text-text'
-          }
-          fillRule="evenodd"
-          fill="currentColor"
-          fillOpacity={i < levels.length ? 0.28 : 0.85}
-          stroke="currentColor"
-          strokeWidth={1}
-          vectorEffect="non-scaling-stroke"
-          d={[level.shell, ...level.holes]
-            .map((ring) => `M${ring.map(([x, y]) => `${x} ${-y}`).join('L')}Z`)
-            .join(' ')}
-        />
-      ))}
-      {floor?.stairs?.map((step, i) => (
-        <polygon
-          key={`step-${i}`}
-          points={step.shell.map(([x, y]) => `${x},${-y}`).join(' ')}
-          fill={step.inferred ? 'var(--site-thickening)' : 'var(--site-step)'}
-          stroke="currentColor"
-          strokeWidth={1}
-          vectorEffect="non-scaling-stroke"
-        />
-      ))}
-    </svg>
-  );
-};
+const pageOf = (view: string): number => Number(view.split('.')[0]);
+const nameOf = (floor: number): string => `${floor < 0 ? `−${-floor}` : floor} этаж`;
 
+/** Модель по одному тому КР: плиты со стенами и колоннами, корпус целиком, один этаж или план. */
 export const SlabPreview = ({
+  projectId,
   data,
   grid,
   floor,
@@ -119,11 +63,14 @@ export const SlabPreview = ({
   onOpen,
   onCheck,
 }: ISlabPreviewProps) => {
+  const { places, masksUnverified } = useBuildingChrome();
+  const ifcEnabled = useModelIfcEnabled();
+  const [measuring, setMeasuring] = useState(false);
   const groups = Object.keys(data.by_grid_m3);
   const current = grid && groups.includes(grid) ? grid : (groups[0] ?? '');
   const rows = useMemo(() => data.floors.filter((row) => row.grid === current), [data, current]);
   const selected = rows.find((row) => String(row.floor) === floor);
-  const [mode, setMode] = useState<'all' | 'solo' | 'plan'>(startWithStairs ? 'solo' : 'all');
+  const [mode, setMode] = useState<SlabMode>(startWithStairs ? 'solo' : 'all');
   const [failed, setFailed] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [layer, setLayer] = useState<MaskLayer>('both');
@@ -152,7 +99,7 @@ export const SlabPreview = ({
       if (!element) return;
       try {
         viewer.current = createBuildingViewer(element, {
-          reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          reducedMotion: prefersReducedMotion(),
           onHover: (key) => viewer.current?.setStyle(selectedKey.current, key),
           onSelect: (key) => {
             if (key === null) setMode('all');
@@ -184,258 +131,187 @@ export const SlabPreview = ({
     viewer.current?.setStyle(selectedKey.current, null);
     viewer.current?.setExploded(exploded && !single);
   }, [selected, exploded, single, plan, flat]);
+  useEffect(() => {
+    viewer.current?.setMeasuring(measuring);
+  }, [measuring, flat, current]);
+  // Снимок для главной - только с исходного вида: корпус целиком, ничего не выбрано и не скрыто.
+  const untouched = !single && selected === undefined && !exploded && layer === 'both';
+  useSnapshotUpload(
+    viewer,
+    untouched ? { version: `slab:${data.inputs_sha256}:${current}` } : null,
+  );
 
-  const chooseMode = (next: typeof mode) => {
+  const chooseMode = (next: SlabMode) => {
     if (next === 'all') setIsolateStairs(false);
     if (next !== 'all' && focus) onChange(current, String(focus.floor));
     setMode(next);
   };
   const active = single ? focus : selected;
   const excluded = Object.entries(data.excluded);
+  const showWhole = () => {
+    setIsolateStairs(false);
+    setMode('all');
+    viewer.current?.fit();
+    onChange(current, null);
+  };
+  const toggleStairs = () => {
+    if (stairMode) {
+      setIsolateStairs(false);
+      setLayer('both');
+      return;
+    }
+    if (!target) return;
+    onChange(current, String(target.floor));
+    setMode(failed ? 'plan' : 'solo');
+    setIsolateStairs(true);
+  };
   return (
-    <section
-      aria-label="Базовые плиты по маскам КР"
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden"
-    >
-      <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2 text-sm">
-        <StatusBadge tone="warning">Сценарий · маски не приняты</StatusBadge>
-        <strong>Базовые плиты · {fmt.format(data.total_m3)} м³</strong>
-        <span className="text-xs text-muted">В объёме нет вертикалей, утолщений и балок</span>
-        <Button variant="ghost" className="ml-auto" onClick={() => download(data)}>
-          Скачать CSV · все корпуса
-        </Button>
-      </header>
-      <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex flex-wrap items-center gap-2 p-3">
-            <select
-              aria-label="Корпус"
-              className={`${modelSelect} max-sm:flex-1`}
-              value={current}
-              onChange={(e) => {
-                setMode('all');
-                onChange(e.target.value, null);
-              }}
-            >
-              {groups.map((g) => (
-                <option key={g} value={g}>
-                  Корпус {g}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Этаж"
-              className={`${modelSelect} max-sm:flex-1`}
-              value={active?.floor ?? ''}
-              onChange={(e) => {
-                const value = e.target.value;
-                if (!value) setMode('all');
-                onChange(current, value || null);
-              }}
-            >
-              {!failed && <option value="">Все этажи</option>}
-              {rows.map((r) => (
-                <option key={r.floor} value={r.floor}>
-                  Этаж {r.floor}
-                </option>
-              ))}
-            </select>
-            {!failed && (
-              <SegmentedControl
-                label="Вид корпуса"
-                className="bg-surface shadow-[var(--shadow-1)] max-sm:w-full max-sm:[&>button]:flex-1"
-                value={mode}
-                onChange={chooseMode}
-                options={[
-                  { value: 'all', label: 'Корпус в 3D' },
-                  { value: 'solo', label: 'Один этаж' },
-                  { value: 'plan', label: 'План' },
-                ]}
-              />
-            )}
-          </div>
-          <div className="relative h-[52dvh] min-h-64 lg:h-auto lg:min-h-0 lg:flex-1">
-            {flat ? (
-              <MaskPlan plan={plan} />
-            ) : (
-              <>
-                <div
-                  ref={host}
-                  role="img"
-                  aria-label="Конструкции корпуса в 3D"
-                  className="absolute inset-0 bottom-20 cursor-grab active:cursor-grabbing md:bottom-16"
-                />
-                <ModelViewTools
-                  exploded={exploded && !single}
-                  onExplode={single ? undefined : () => setExploded(!exploded)}
-                  onFit={() => viewer.current?.fit()}
-                />
-              </>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-3 border-t border-border bg-surface px-4 py-3 text-xs">
-            {failed && <span>WebGL недоступен. Показан план.</span>}
-            {active ? (
-              <>
-                <strong>
-                  Этаж {active.floor} · {formatElevation(active.top_mm)} м
-                </strong>
-                <span>
-                  {active.thickness_mm} мм · {active.holes} внутр. колец ·{' '}
-                  {fmt.format(active.volume_m3)} м³
-                </span>
-                <span>
-                  Вертикали: {data.verticals_m[active.view]?.length ?? 0}
-                  {active.vertical_top_mm === null && ' · только контуры'}
-                </span>
-                {active.contact_hold && <span>Высота снята. {active.contact_hold}</span>}
-                <Button variant="ghost" onClick={() => onOpen(Number(active.view.split('.')[0]))}>
-                  Сверить с PDF · {active.view}
-                </Button>
-                {active.section_page ? (
-                  <Button variant="ghost" onClick={() => onOpen(active.section_page!)}>
-                    Разрез · стр. {active.section_page}
-                  </Button>
-                ) : active.level_source === 'table' ? (
-                  <span>Отметка по таблице этажей</span>
-                ) : active.level_source === 'plan' ? (
-                  <span>Отметка по марке плана</span>
-                ) : null}
-                {!single && (
-                  <Button variant="ghost" onClick={() => onChange(current, null)}>
-                    Снять выбор
-                  </Button>
-                )}
-              </>
-            ) : (
-              <span>
-                Вращение — перетаскиванием, масштаб — колесом. Выберите плиту на модели или в
-                таблице.
-              </span>
-            )}
-          </div>
-        </div>
-        <aside className="shrink-0 border-l border-border bg-surface p-4 text-sm lg:w-[360px] lg:overflow-y-auto">
-          <label className="mb-3 flex items-center justify-between gap-2">
-            Конструкции
-            {stairMode ? (
-              <span>Только лестницы</span>
-            ) : (
-              <MaskLayerSelect layer={layer} onChange={setLayer} />
-            )}
-          </label>
-          {target && (
-            <div className="mb-3 rounded border border-border p-3 text-xs">
-              <strong>Лестницы · {stairs.length} между этажами</strong>
-              <p className="my-2">
-                Пробная форма. Подъёмы равные, жёлтым восстановлен разрыв на плане. Вырез в плите не
-                подтверждён. В объём не входят.
-              </p>
-              {stairMode && (
-                <p className="mb-2">
-                  Этажи {target.floor} → {target.floor + 1} · восстановлено линий:{' '}
-                  {flights.reduce((n, s) => n + s.inferred.length, 0)}
-                </p>
-              )}
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  if (stairMode) {
-                    setIsolateStairs(false);
-                    setLayer('both');
-                    return;
-                  }
-                  onChange(current, String(target.floor));
-                  setMode(failed ? 'plan' : 'solo');
-                  setIsolateStairs(true);
+    <BuildingShell
+      label="Модель по листам КР"
+      current={active ? nameOf(active.floor) : 'Всё здание'}
+      unverified={masksUnverified}
+      whole={active === undefined}
+      onWhole={showWhole}
+      measuring={measuring && !flat}
+      onMeasure={
+        flat
+          ? undefined
+          : () => {
+              setExploded(false);
+              setMeasuring(!measuring);
+            }
+      }
+      rail={
+        <FloorRail
+          picker={
+            groups.length > 1 && (
+              <select
+                aria-label="Корпус"
+                className={`${modelSelect} w-full`}
+                value={current}
+                onChange={(e) => {
+                  setMode('all');
+                  onChange(e.target.value, null);
                 }}
               >
-                {stairMode ? 'Показать этаж' : `Лестница ${target.floor} → ${target.floor + 1}`}
-              </Button>
+                {groups.map((g) => (
+                  <option key={g} value={g}>
+                    Корпус {g}
+                  </option>
+                ))}
+              </select>
+            )
+          }
+          groups={[
+            {
+              key: current,
+              label: null,
+              floors: [...rows].reverse().map((row) => ({
+                key: String(row.floor),
+                name: nameOf(row.floor),
+                note: elevationText(row.top_mm),
+                state: floorState(places, [sheetRefOfPage(data.revision_id, pageOf(row.view))]),
+              })),
+            },
+          ]}
+          selectedKey={active ? String(active.floor) : null}
+          onWhole={showWhole}
+          onSelect={(key) => onChange(current, key)}
+          onHover={(key) => viewer.current?.setStyle(selectedKey.current, key)}
+        />
+      }
+      stage={
+        flat ? (
+          <div className="absolute inset-0 flex flex-col pt-[60px]">
+            {failed && (
+              <p className="px-[var(--s-4)] text-center text-xs text-muted">
+                WebGL недоступен, показан план
+              </p>
+            )}
+            <div className="min-h-0 flex-1">
+              <MaskPlan plan={plan} />
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={host}
+            role="img"
+            aria-label="Конструкции корпуса в 3D"
+            className="absolute inset-0 cursor-grab overflow-hidden active:cursor-grabbing"
+          />
+        )
+      }
+      layers={
+        <SlabLayers
+          mode={mode}
+          flatOnly={failed}
+          onMode={chooseMode}
+          layer={layer}
+          onLayer={setLayer}
+          exploded={exploded && !single}
+          explodeDisabled={single || measuring}
+          onExploded={setExploded}
+          stairs={
+            target
+              ? {
+                  count: stairs.length,
+                  floor: target.floor,
+                  inferred: stairMode
+                    ? flights.reduce((n, flight) => n + flight.inferred.length, 0)
+                    : null,
+                }
+              : null
+          }
+          onStairs={toggleStairs}
+          tones={planTones(plan)}
+        />
+      }
+      download={
+        <div className="divide-y divide-border">
+          {projectId !== undefined && ifcEnabled && <BuildingIfcExport projectId={projectId} />}
+          <section className="flex flex-col items-start gap-[var(--s-2)] p-[var(--s-5)] text-xs text-muted">
+            <h3 className="text-sm font-medium text-text">Плиты в таблице</h3>
+            <p>CSV по всем корпусам и этажам</p>
+            <Button onClick={() => download(data)}>Скачать CSV</Button>
+          </section>
+        </div>
+      }
+      card={
+        <>
+          {active ? (
+            <SlabFloorCard
+              row={active}
+              name={nameOf(active.floor)}
+              state={floorState(places, [sheetRefOfPage(data.revision_id, pageOf(active.view))])}
+              verticals={data.verticals_m[active.view]?.length ?? 0}
+              onOpen={onOpen}
+              onCheck={() => onCheck(active)}
+            />
+          ) : (
+            <SlabWholeCard
+              data={data}
+              grid={current}
+              rows={rows}
+              onSelect={(next) => onChange(current, String(next))}
+              onCheck={onCheck}
+            />
+          )}
+          {excluded.length > 0 && (
+            <div className="px-[var(--s-5)] py-[var(--s-2)]">
+              <Disclosure title={`Не построено, ${excluded.length}`}>
+                <ul aria-label="Не построено" className="flex flex-col gap-[var(--s-3)] text-xs">
+                  {excluded.map(([key, reasons]) => (
+                    <li key={key} className="[overflow-wrap:anywhere]">
+                      <Button onClick={() => onOpen(pageOf(key))}>{sheetName(key)}</Button>
+                      <p className="mt-[var(--s-1)] text-muted">{reasons.join(', ')}</p>
+                    </li>
+                  ))}
+                </ul>
+              </Disclosure>
             </div>
           )}
-          <h2 className="font-semibold">
-            Корпус {current} · {fmt.format(data.by_grid_m3[current] ?? 0)} м³
-          </h2>
-          <p className="my-2 text-xs text-muted">
-            {data.filename} · {rows.length} эт. · Вертикали:{' '}
-            {rows.reduce((n, r) => n + (data.verticals_m[r.view]?.length ?? 0), 0)}
-          </p>
-          <p className="mb-3 text-xs text-muted">
-            Вертикали показаны условно до низа следующей плиты. Без неё видны только контуры.
-          </p>
-          <h3 className="mb-1 font-semibold">Контроль сборки</h3>
-          <p className="mb-3 text-xs text-muted">
-            Откройте PDF этажа, чтобы проверить наложение плит и вертикалей и сравнить соседние
-            планы.
-          </p>
-          <table className="w-full text-right text-xs tabular-nums">
-            <thead className="text-muted">
-              <tr>
-                <th className="text-left">Этаж</th>
-                <th>мм</th>
-                <th>Нетто, м²</th>
-                <th>Объём, м³</th>
-                <th>Контроль</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr
-                  key={r.floor}
-                  className={r === active ? 'bg-accent-soft text-accent' : 'border-t border-border'}
-                >
-                  <td className="text-left">
-                    <button
-                      className="w-full cursor-pointer py-2 text-left underline"
-                      aria-pressed={r === active}
-                      onClick={() => onChange(current, String(r.floor))}
-                    >
-                      {r.floor}
-                    </button>
-                  </td>
-                  <td>{r.thickness_mm}</td>
-                  <td>{fmt.format(r.area_m2)}</td>
-                  <td>{fmt.format(r.volume_m3)}</td>
-                  <td>
-                    <Button
-                      variant="ghost"
-                      className="text-accent"
-                      aria-label={`Контроль сборки · этаж ${r.floor}`}
-                      onClick={() => onCheck(r)}
-                    >
-                      На PDF
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <details className="mt-4 border-t border-border pt-3 text-xs">
-            <summary className="cursor-pointer font-medium">
-              Исключённые виды по документу ({excluded.length})
-            </summary>
-            {excluded.map(([key, reasons]) => (
-              <p key={key} className="my-2">
-                <button
-                  className="cursor-pointer text-accent underline"
-                  onClick={() => onOpen(Number(key.split('.')[0]))}
-                >
-                  {key}
-                </button>{' '}
-                · {reasons.join(', ')}
-              </p>
-            ))}
-          </details>
-          <p className="mt-4 text-xs text-muted">
-            Включены совмещённые планы с одной сеткой, проверенным масштабом, одной толщиной и
-            подтверждёнными отметками. Вырезы учтены в площади нетто.
-          </p>
-          <p className="mt-2 text-xs text-muted" title={data.inputs_sha256}>
-            Срез масок {data.snapshot_sha256.slice(0, 12)} · PDF {data.source_sha256.slice(0, 12)}
-          </p>
-        </aside>
-      </div>
-    </section>
+        </>
+      }
+    />
   );
 };

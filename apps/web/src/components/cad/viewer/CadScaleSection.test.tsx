@@ -95,8 +95,8 @@ describe('CadScaleSection', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Отклонение выше допуска');
   });
 
-  it('движок не записал проверку масштаба', () => {
+  it('данных о проверке масштаба нет', () => {
     render(<CadScaleSection scale={null} />);
-    expect(screen.getByText(/не записал проверку масштаба/)).toBeInTheDocument();
+    expect(screen.getByText(/нет данных о проверке масштаба/)).toBeInTheDocument();
   });
 });

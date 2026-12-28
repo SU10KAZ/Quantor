@@ -38,7 +38,7 @@ const engineReasons = new Map<string, [ReviewPriority, string]>([
   ['slab_edge_gap', [1, 'Просвет в крае плиты · сверьте с чертежом']],
   ['sheet_cut', [1, 'План обрезан краем листа · продолжение на соседнем']],
   ['view_skipped', [1, 'Вид не построен · причина в замечаниях листа']],
-  ['upright_unmarked', [1, 'Закраска без марки вертикали · стена или парапет']],
+  ['upright_unmarked', [1, 'Закраска без марки · стена или парапет']],
   ['key_plan', [4, 'Контур на компоновочной схеме']],
   ['no_own_label', [2, 'Балка без своей подписи · объёма нет']],
   ['labels_conflict', [2, 'Балка: подписи противоречат']],
@@ -70,7 +70,7 @@ function cause(el: Element): [ReviewPriority, string] {
   const d = el.details;
   const known = typeof d?.reason === 'string' && engineReasons.get(d.reason);
   if (known) return known;
-  if (maskLayer(el) === 'vertical_review') return [0, 'Возможная вертикаль за сеткой осей'];
+  if (maskLayer(el) === 'vertical_review') return [0, 'Возможная стена или колонна за сеткой осей'];
   if (d?.reason === 'outside_grid') return [0, 'За границей сетки'];
   if (d?.dimension_conflict === true) return [2, 'Грань совпала с размерной линией'];
   if (hasLocalGap(el)) return [2, 'Зазор у капители'];
@@ -92,9 +92,9 @@ function cause(el: Element): [ReviewPriority, string] {
   if (d?.reason === 'narrow_bridge') return [3, 'Узкая перемычка'];
   if (d?.reason === 'mixed_overlay') return [3, 'Расхождение растра и вектора'];
   if (d?.reason === 'tile_seam') return [4, 'Стык растровых фрагментов'];
-  if (d?.reason === 'vertical_contact') return [3, 'Примыкание к вертикали'];
+  if (d?.reason === 'vertical_contact') return [3, 'Примыкание к стене или колонне'];
   if (d?.outside === true) return [3, 'Вне плиты'];
-  if (d?.vertical_overlap === true) return [3, 'Пересечение с вертикалью'];
+  if (d?.vertical_overlap === true) return [3, 'Пересечение со стеной или колонной'];
   if (d?.reason === 'small_component') return [4, 'Малая часть контура'];
   if (el.element_class === 'perimeter_review') return [4, 'Проверить периметр'];
   if (typeof d?.reason === 'string') return [5, d.reason];
@@ -220,7 +220,7 @@ export function maskReviewGroups(masks: CadMonolithSheetMasksRead) {
         typeof d?.mm === 'number' && `${d.mm} мм`,
         typeof d?.top === 'number' && `верх ${d.top}`,
         d?.outside === true && 'вне плиты',
-        d?.vertical_overlap === true && 'пересечение с вертикалью',
+        d?.vertical_overlap === true && 'пересечение со стеной или колонной',
         d?.opening_review === 'location_confirmed' && 'место подтверждено',
         d?.primitive_suggestion === 'possible_opening' && 'контур и подпись проёма в PDF',
       ]

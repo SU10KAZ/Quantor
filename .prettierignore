@@ -13,6 +13,9 @@ packages/api-client/openapi.json
 # Файлы должны в точности совпадать с выводом python -m app.tender_schemas_export
 docs/tender-exchange/schemas/*.schema.json
 pnpm-lock.yaml
+# Автономный просмотрщик. Встраивает wasm и тестовый IFC.
+apps/web/public/ifc.html
+tools/ifc_viewer/
 _prompts
 # создаётся командой pnpm ai exp report — правится только генератором
 docs/ai/experiments/REPORT.md

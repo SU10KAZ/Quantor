@@ -175,7 +175,7 @@ async def _read_frame_and_axes(
             or frame.origin_pt is None
             or not frame.mm_per_pdf_point
             or sheet.walls_key is None
-            or cad_building3d.is_summary_sheet(sheet.stamp_title)
+            or sheet.is_summary
         ):
             return frame, cad_building3d.NO_AXES
         walls_raw = await cad_views.read_json(storage, sheet.walls_key)
@@ -199,7 +199,7 @@ def _object_axes(axes: cad_building3d.FloorAxes) -> list[ObjectBaseAxis]:
     ]
 
 
-async def _live_coordination_and_frames(
+async def live_coordination_and_frames(
     session: AsyncSession,
     storage: ObjectStorage,
     *,
@@ -468,7 +468,7 @@ async def build_project_context(
     release_coord = await _active_release_coordination(
         session, storage, workspace_id=project.workspace_id, project_id=project.id
     )
-    live_coord, frames_by_key = await _live_coordination_and_frames(
+    live_coord, frames_by_key = await live_coordination_and_frames(
         session,
         storage,
         workspace_id=project.workspace_id,
@@ -481,7 +481,7 @@ async def build_project_context(
         or live_coord
         or CadProjectCoordinationContext(
             source="empty",
-            note="В проекте ещё нет готовых видов CAD с конструкциями для сборки сетки.",
+            note="В проекте ещё нет посчитанных листов с конструкциями для сборки сетки.",
         )
     )
 

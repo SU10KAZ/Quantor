@@ -43,7 +43,7 @@ export const AiPromptStatsTable: FC<IAiPromptStatsTableProps> = ({ role }) => {
             <thead>
               <tr className="border-b border-border">
                 <th className={HEAD}>Версия</th>
-                <th className={HEAD}>Прогонов (успешно / ошибок)</th>
+                <th className={HEAD}>Запусков (успешно / ошибок)</th>
                 <th className={HEAD}>Стоимость (средняя / сумма)</th>
                 <th className={HEAD}>Время</th>
                 <th className={HEAD}>Вердикты</th>

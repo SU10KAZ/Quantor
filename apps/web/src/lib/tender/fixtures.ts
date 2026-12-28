@@ -51,7 +51,7 @@ export const layer = (patch: Partial<TenderViewLayerRead> = {}): TenderViewLayer
   ...patch,
 });
 
-/** Изделие справочника вида (ADR-0072). */
+/** Изделие справочника вида (ADR-0080). */
 export const product = (patch: Partial<CalcProduct> = {}): CalcProduct => ({
   key: 'tray',
   form: 'tray_ladder',

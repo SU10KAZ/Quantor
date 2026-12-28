@@ -16,10 +16,10 @@ interface ICadViewHeaderProps {
  */
 const outcomeNote = (diagnostics: CadViewDiagnosticsRead): string | null => {
   if (diagnostics.status === 'error') {
-    return 'Вид завершился ошибкой: DXF не выпущен, данные ниже - то, что успел записать движок.';
+    return 'Вид завершился ошибкой: DXF не выпущен, данные ниже - то, что успели посчитать.';
   }
   if (diagnostics.result_status === 'completed_requires_review') {
-    return 'DXF выпущен как кандидат движка. До проверки инженером в работу не идёт.';
+    return 'DXF выпущен автоматически. До проверки инженером в работу не идёт.';
   }
   if (diagnostics.result_status === 'no_cad_review_required') {
     return 'DXF не создан: масштаб не подтверждён размерной проверкой, выпущена только диагностика.';

@@ -48,13 +48,13 @@ const state = (patch: Partial<AiVorMapRead> = {}): AiVorMapRead => ({
   ...patch,
 });
 
-const mount = () => {
+const mount = (canEdit = true) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <VorFillAiMap projectId="p1" />
+      <VorFillAiMap projectId="p1" canEdit={canEdit} />
     </QueryClientProvider>,
   );
 };
@@ -150,6 +150,99 @@ describe('ИИ-сопоставление ВОР', () => {
       await screen.findByRole('button', { name: 'Предложить сопоставление (Claude)' }),
     );
     expect(client.startVorAiMap).toHaveBeenCalledTimes(1);
+  });
+
+  it('без права менять связи предложения только видны', async () => {
+    vi.mocked(client.readVorAiMap).mockReturnValue(ok(state()));
+    mount(false);
+    expect(await screen.findByText('Кладка 190 мм')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('связи ещё не прочитаны: принимать нельзя - запрос стёр бы прежние', async () => {
+    vi.mocked(client.readVorAiMap).mockReturnValue(ok(state()));
+    vi.mocked(client.listCadVorLinks).mockReturnValue(new Promise(() => undefined) as never);
+    mount();
+    const row = (await screen.findByText('Кладка 190 мм')).closest('li') as HTMLElement;
+    expect(within(row).getByRole('button', { name: 'Принять' })).toBeDisabled();
+  });
+
+  it('два «Принять» подряд для одной группы: второй ждёт связей и содержит обе строки', async () => {
+    const group = 'masonry|190|';
+    const row = (id: string, name: string): AiVorMapRead['suggestions'][number] => ({
+      item: vorItem({ id, name }),
+      objects: [{ group_key: group, kind: 'construction', title: 'Кладка', linked: false }],
+      confidence: 'high',
+      rationale: 'совпало',
+    });
+    vi.mocked(client.readVorAiMap).mockReturnValue(
+      ok(state({ suggestions: [row('i1', 'Первая'), row('i2', 'Вторая')] })),
+    );
+    let saved: readonly string[] = [];
+    vi.mocked(client.putCadVorLinks).mockImplementation((options) => {
+      saved = options.body.vor_item_ids ?? [];
+      return ok([]);
+    });
+    const reads: (() => void)[] = [];
+    vi.mocked(client.listCadVorLinks).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          reads.push(() =>
+            resolve({
+              data: saved.map((id) => ({
+                id: `l-${id}`,
+                group_key: group,
+                item: vorItem({ id }),
+                created_at: '',
+              })),
+            } as never),
+          );
+        }) as never,
+    );
+    mount();
+    const user = userEvent.setup();
+    const accept = (name: string) =>
+      within(screen.getByText(name).closest('li') as HTMLElement).getByRole('button', {
+        name: 'Принять',
+      });
+    await screen.findByText('Первая');
+    reads[0]?.();
+    await vi.waitFor(() => expect(accept('Первая')).toBeEnabled());
+    await user.click(accept('Первая'));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    // Первая связь записана, но ещё не перечитана.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(accept('Вторая')).toBeDisabled();
+    await user.click(accept('Вторая'));
+    expect(client.putCadVorLinks).toHaveBeenCalledTimes(1);
+
+    reads[1]?.();
+    await vi.waitFor(() => expect(accept('Вторая')).toBeEnabled());
+    await user.click(accept('Вторая'));
+    await vi.waitFor(() => expect(client.putCadVorLinks).toHaveBeenCalledTimes(2));
+    expect(saved).toEqual(['i1', 'i2']);
+  });
+
+  it('связи не перечитались: принимать нельзя, сказано почему, «Повторить» возвращает', async () => {
+    vi.mocked(client.readVorAiMap).mockReturnValue(ok(state()));
+    vi.mocked(client.listCadVorLinks)
+      .mockReturnValueOnce(ok([]))
+      .mockImplementationOnce(
+        () => Promise.reject({ detail: { code: 'STORAGE_UNAVAILABLE' } }) as never,
+      );
+    mount();
+    const user = userEvent.setup();
+    const row = (await screen.findByText('Кладка 190 мм')).closest('li') as HTMLElement;
+    const accept = within(row).getByRole('button', { name: 'Принять' });
+    await vi.waitFor(() => expect(accept).toBeEnabled());
+    await user.click(accept);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Связи не прочитаны, принять подсказку нельзя',
+    );
+    expect(accept).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Повторить' }));
+    await vi.waitFor(() => expect(accept).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('устаревший результат предложений не показывает', async () => {

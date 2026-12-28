@@ -13,7 +13,13 @@ const mocks = vi.hoisted(() => ({
   docs: vi.fn(),
   links: vi.fn(),
   coverage: vi.fn(),
+  importRevision: vi.fn(),
+  remove: vi.fn(),
+  projectDocs: vi.fn(),
+  projectRevisions: vi.fn(),
+  push: vi.fn(),
 }));
+const session = vi.hoisted(() => ({ canUpload: true }));
 
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),
@@ -23,7 +29,13 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
   listCadVorDocuments: mocks.docs,
   listCadVorLinks: mocks.links,
   readCadVorCoverage: mocks.coverage,
+  importCadVorFromRevision: mocks.importRevision,
+  deleteCadVorDocument: mocks.remove,
+  listProjectDocuments: mocks.projectDocs,
+  listProjectRevisions: mocks.projectRevisions,
 }));
+vi.mock('@/lib/session', () => ({ useHasPermission: () => session.canUpload }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
 
 import { ConstructionsVor } from './ConstructionsVor';
 import type { IWorkspaceCadVor } from './types';
@@ -31,14 +43,11 @@ import type { IWorkspaceCadVor } from './types';
 const vorProps = (patch: Partial<IWorkspaceCadVor> = {}): IWorkspaceCadVor => ({
   projectId: 'p1',
   document: vorDocument(),
+  documents: [vorDocument()],
   coverage: coverage(),
   loading: false,
-  importing: false,
   deleting: false,
-  sources: [],
-  sourcesLoading: false,
   error: null,
-  onImport: vi.fn(),
   onDelete: vi.fn(),
   showNotInVor: true,
   onShowNotInVorChange: vi.fn(),
@@ -49,7 +58,11 @@ const mount = (ui: ReactNode) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
 };
 
 const SUGGESTED = vorItem({
@@ -62,6 +75,7 @@ const SUGGESTED = vorItem({
 const FOUND = vorItem({ id: 'f1', name: 'Кладка перегородок из блоков', quantity: null });
 
 beforeEach(() => {
+  session.canUpload = true;
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.suggest.mockResolvedValue({
     data: [{ item: SUGGESTED, score: 5, reasons: ['thickness', 'kind'] }],
@@ -71,17 +85,35 @@ beforeEach(() => {
   mocks.docs.mockResolvedValue({ data: [] });
   mocks.links.mockResolvedValue({ data: [] });
   mocks.coverage.mockResolvedValue({ data: coverage() });
+  mocks.importRevision.mockResolvedValue({ data: vorDocument({ id: 'd2', rows_count: 7 }) });
+  mocks.remove.mockResolvedValue({ data: undefined });
+  mocks.projectDocs.mockResolvedValue({
+    data: { items: [{ id: 'doc2', display_name: 'ВОР 2.xlsx' }], total: 1 },
+  });
+  mocks.projectRevisions.mockResolvedValue({
+    data: [{ id: 'rev2', document_id: 'doc2', source_filename: 'ВОР 2.xlsx', source_sha256: 'y' }],
+  });
 });
 
 describe('блок «ВОР Заказчика»', () => {
-  it('нет ВОР и нет книг в документах: подсказка со ссылкой на проект, без загрузки файла', () => {
-    mount(<ConstructionsVor vor={vorProps({ document: null, coverage: null })} />);
-    expect(screen.getByText(/В документах проекта нет книг \.xlsx/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'проекта' })).toHaveAttribute('href', '/projects/p1');
-    expect(screen.queryByLabelText('Файл ВОР Заказчика')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Загрузить|Заменить/ })).toBeNull();
+  it('нет ВОР: пояснение и «Загрузить ВОР», удалять нечего', () => {
+    mount(<ConstructionsVor vor={vorProps({ document: null, documents: [], coverage: null })} />);
     expect(screen.getByText('ВОР — только для сверки, на расчёт не влияет.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Загрузить ВОР' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
     expect(screen.queryByTestId('vor-group')).toBeNull();
+  });
+
+  it('без права загрузки документов кнопок нет, сверка видна', () => {
+    session.canUpload = false;
+    mount(<ConstructionsVor vor={vorProps()} />);
+    expect(screen.queryByRole('button', { name: /Заменить|Удалить/ })).toBeNull();
+    expect(screen.getAllByTestId('vor-group').length).toBeGreaterThan(0);
+  });
+
+  it('документы ВОР не прочитаны: загрузки нет, она могла бы лечь рядом с прежним', () => {
+    mount(<ConstructionsVor vor={vorProps({ document: null, documents: null, coverage: null })} />);
+    expect(screen.queryByRole('button', { name: /ВОР/ })).toBeNull();
   });
 
   it('есть ВОР: имя файла, строк, дата и «Удалить» с подтверждением', () => {
@@ -131,35 +163,51 @@ describe('блок «ВОР Заказчика»', () => {
     expect(p.onShowNotInVorChange).toHaveBeenCalledWith(false);
   });
 
-  it('выбор книги из документов проекта: select, текущая книга выбрана, выбор запускает импорт', () => {
-    const sources = [
-      { documentId: 'doc1', revisionId: 'rev1', fileName: 'ВОР.xlsx', sha256: 'x' },
-      { documentId: 'doc2', revisionId: 'rev2', fileName: 'ВОР 2.xlsx', sha256: 'y' },
-    ];
-    const p = vorProps({ sources });
-    mount(<ConstructionsVor vor={p} />);
-    const select = screen.getByLabelText('ВОР из документов проекта');
-    expect(select).toHaveValue('rev1');
-    expect(screen.queryByText(/нет книг/)).toBeNull();
-    fireEvent.change(select, { target: { value: 'rev2' } });
-    expect(p.onImport).toHaveBeenCalledWith('rev2');
-  });
-
-  it('импорт идёт: select заблокирован, виден статус', () => {
-    const sources = [{ documentId: 'doc1', revisionId: 'rev1', fileName: 'ВОР.xlsx', sha256: 'z' }];
+  it('замена идёт через окно: сначала число связей, прежние удаляются все, итог и переход', async () => {
+    let readLinks: (value: unknown) => void = () => undefined;
+    mocks.links.mockReturnValue(new Promise((resolve) => (readLinks = resolve)));
     mount(
       <ConstructionsVor
-        vor={vorProps({ sources, importing: true, document: null, coverage: null })}
+        vor={vorProps({ documents: [vorDocument(), vorDocument({ id: 'd0' })] })}
       />,
     );
-    expect(screen.getByLabelText('ВОР из документов проекта')).toBeDisabled();
-    expect(screen.getByLabelText('ВОР из документов проекта')).toHaveValue('');
-    expect(screen.getByRole('status')).toHaveTextContent('разбирается');
+    fireEvent.click(screen.getByRole('button', { name: 'Заменить ВОР' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Заменить ВОР Заказчика' });
+    fireEvent.click(await within(dialog).findByRole('radio', { name: 'ВОР 2.xlsx' }));
+    const replace = within(dialog).getByRole('button', { name: 'Заменить' });
+    expect(replace).toBeDisabled();
+    readLinks({
+      data: [{ id: 'l1', group_key: 'masonry|120|', item: LINKED_ITEM, created_at: '' }],
+    });
+    expect(await within(dialog).findByText(/Связей с ним: 1/)).toBeInTheDocument();
+    expect(mocks.importRevision).not.toHaveBeenCalled();
+
+    fireEvent.click(replace);
+    expect(await within(dialog).findByText('ВОР.xlsx: прочитано строк 7')).toBeInTheDocument();
+    expect(mocks.importRevision).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { revision_id: 'rev2' } }),
+    );
+    expect(mocks.remove.mock.calls.map(([call]) => call.path.document_id)).toEqual(['d1', 'd0']);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Связь с ВОР' }));
+    expect(mocks.push).toHaveBeenCalledWith('/projects/p1/vor?view=vor');
   });
 
-  it('ошибка импорта показывается', () => {
-    mount(<ConstructionsVor vor={vorProps({ error: 'ВОР принимается книгой Excel .xlsx' })} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('книгой Excel');
+  it('первая загрузка: итог остаётся на экране, когда блок уже показывает новый ВОР', async () => {
+    const { rerender } = mount(
+      <ConstructionsVor vor={vorProps({ document: null, documents: [], coverage: null })} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить ВОР' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'ВОР 2.xlsx' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить' }));
+    expect(await screen.findByText(/прочитано строк 7/)).toBeInTheDocument();
+    rerender(<ConstructionsVor vor={vorProps()} />);
+    expect(screen.getByText(/прочитано строк 7/)).toBeInTheDocument();
+  });
+
+  it('отказ чтения или удаления показывается', () => {
+    mount(<ConstructionsVor vor={vorProps({ error: 'Хранилище недоступно' })} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Хранилище недоступно');
   });
 });
 

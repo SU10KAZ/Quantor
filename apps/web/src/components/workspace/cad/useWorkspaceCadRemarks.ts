@@ -128,6 +128,11 @@ export const useWorkspaceCadRemarks = ({
     setDraft(bbox);
     setMarking(false);
   };
+  // Место уже известно (выбранная конструкция): рамку не рисуют. Начатый черновик не затирается.
+  const startDraft = (bbox: BboxPt) => {
+    setDraft((current) => current ?? bbox);
+    setMarking(false);
+  };
   // Черновик закрывается только после ответа сервера: при отказе участок и текст остаются.
   const saveDraft = async (value: IRemarkDraft) => {
     if (!draft) return;
@@ -146,6 +151,7 @@ export const useWorkspaceCadRemarks = ({
         onMarkingChange: setMarking,
         markDisabledReason,
         draft,
+        onDraftStart: startDraft,
         onDraftSave: (value) => void saveDraft(value),
         onDraftCancel: () => setDraft(null),
         activeId: activeRemark,

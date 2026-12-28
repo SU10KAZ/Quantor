@@ -9,6 +9,8 @@ interface ICadFloor3dInfoPanelProps {
   readonly children: ReactNode;
   /** Название панели (кнопка и подпись); по умолчанию - высоты и отверстия плиты. */
   readonly label?: string;
+  /** Содержимое стоит в общей панели узкого экрана: своей кнопки и всплытия нет. */
+  readonly inline?: boolean;
 }
 
 const InfoIcon: FC = () => (
@@ -35,7 +37,11 @@ const InfoIcon: FC = () => (
  * не шире экрана. Закрытие - Esc, щелчок вне панели, повторное нажатие на (i). Содержимое остаётся
  * смонтированным при закрытии: незаконченная правка высот не теряется.
  */
-export const CadFloor3dInfoPanel: FC<ICadFloor3dInfoPanelProps> = ({ children, label = LABEL }) => {
+export const CadFloor3dInfoPanel: FC<ICadFloor3dInfoPanelProps> = ({
+  children,
+  label = LABEL,
+  inline = false,
+}) => {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -62,32 +68,46 @@ export const CadFloor3dInfoPanel: FC<ICadFloor3dInfoPanelProps> = ({ children, l
 
   return (
     <>
-      <button
-        ref={button}
-        type="button"
-        aria-label={label}
-        title={label}
-        aria-expanded={open}
-        aria-controls={panelId}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((current) => !current)}
-        className={cx(
-          'press ml-auto grid h-[var(--h-ctl-ws)] w-[30px] flex-none place-items-center rounded-[var(--radius-sm)]',
-          open ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-muted hover:text-text',
-        )}
-      >
-        <InfoIcon />
-      </button>
+      {!inline && (
+        <button
+          ref={button}
+          type="button"
+          aria-label={label}
+          title={label}
+          aria-expanded={open}
+          aria-controls={panelId}
+          aria-haspopup="dialog"
+          onClick={() => setOpen((current) => !current)}
+          className={cx(
+            'press ml-auto grid h-[var(--h-ctl-ws)] w-[30px] flex-none place-items-center rounded-[var(--radius-sm)]',
+            open
+              ? 'bg-accent-soft text-accent'
+              : 'text-muted hover:bg-surface-muted hover:text-text',
+          )}
+        >
+          <InfoIcon />
+        </button>
+      )}
       <div
         ref={panel}
         id={panelId}
-        role="dialog"
+        role={inline ? 'group' : 'dialog'}
         aria-label={label}
         data-testid="floor3d-info-panel"
-        hidden={!open}
-        className="absolute top-full right-[var(--s-4)] left-[var(--s-4)] z-30 mt-[var(--s-2)] md:left-auto md:w-[360px]"
+        hidden={!inline && !open}
+        className={
+          inline
+            ? undefined
+            : 'absolute top-full right-[var(--s-4)] left-[var(--s-4)] z-30 mt-[var(--s-2)] md:left-auto md:w-[360px]'
+        }
       >
-        <div className="scroll-area flex max-h-[70dvh] flex-col gap-[var(--s-5)] overflow-auto overscroll-contain rounded-[var(--radius-md)] border border-border-strong bg-surface-raised p-[var(--s-5)] shadow-[var(--shadow-2)]">
+        <div
+          className={cx(
+            'flex flex-col gap-[var(--s-5)]',
+            !inline &&
+              'scroll-area max-h-[70dvh] overflow-auto overscroll-contain rounded-[var(--radius-md)] border border-border-strong bg-surface-raised p-[var(--s-5)] shadow-[var(--shadow-2)]',
+          )}
+        >
           {children}
         </div>
       </div>

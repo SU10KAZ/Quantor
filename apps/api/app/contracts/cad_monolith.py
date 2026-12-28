@@ -534,7 +534,8 @@ class MonolithPlanPlate(BaseModel):
 
     mm: int | None = Field(default=None, strict=True, gt=0)
     top_mm: int | None = Field(default=None, strict=True)
-    source: Literal["region", "label"] | None = None
+    # same_fill: своей подписи нет, толщина соседнего места той же заливки за стеной.
+    source: Literal["region", "label", "same_fill"] | None = None
     label_pt: list[float] | None = None
     labels_mm: list[int] = Field(default_factory=list)
     zones: list[int] = Field(default_factory=list)
@@ -555,6 +556,8 @@ class MonolithPlanUpright(BaseModel):
     above: str | None = None
     continues: bool = False
     above_unconfirmed: bool = False
+    # Толщина плиты над вертикалью принята по соседней заливке того же пути.
+    above_same_fill: bool = False
     reason: str | None = None
     candidate_mm: int | None = Field(default=None, strict=True, gt=0)
 
@@ -576,9 +579,12 @@ class MonolithPlanView(BaseModel):
 
     roi: int | None = Field(default=None, strict=True, ge=1)
     title: str | None = None
+    # Заголовок взят из штампа листа; пусто — напечатан у самого плана.
+    title_source: Literal["stamp"] | None = None
     floors: list[int] = Field(default_factory=list)
     tops_mm: list[int] = Field(default_factory=list)
-    source: Literal["title", "label", "label_column"] | None = None
+    source: Literal["title", "label", "label_column", "table", "section"] | None = None
+    # При прочитанных отметках — не доказаны место или отметка вида: он только справка.
     reason: str | None = None
     note: str | None = None
     # Лист без корпуса или общий для корпусов сопоставлен с листами разных корпусов.
@@ -597,6 +603,8 @@ class MonolithPlanViews(BaseModel):
 
     views: list[MonolithPlanView] = Field(default_factory=list)
     without_masks: list[str] = Field(default_factory=list)
+    # Номер рамки и заголовок: маски есть, но масштабов у вида несколько.
+    unscaled: dict[str, str] = Field(default_factory=dict)
     failed: str | None = None
 
 
@@ -775,7 +783,7 @@ class CadMonolithFrame(BaseModel):
         if x0 >= x1 or y0 >= y1:
             raise ValueError("Отметьте прямоугольную область на листе")
         if self.edge_ids and not self.snapshot_id:
-            raise ValueError("Для рёбер PDF нужна публикация масок")
+            raise ValueError("Линии PDF можно выбрать, когда построены контуры тома")
         return self
 
 

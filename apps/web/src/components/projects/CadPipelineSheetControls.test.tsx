@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { pipelineSheet, pipelineView, stage } from '@/components/workspace/cad/pipeline-fixtures';
@@ -43,4 +43,12 @@ describe('CadPipelineSheetControls: слово у замечаний порог�
     expect(screen.queryByText('на проверку')).not.toBeInTheDocument();
     expect(screen.getByText(/высота этажа не определена/)).toBeInTheDocument();
   });
+});
+
+it('повтор преобразования: сказано, что приёмку вида придётся сделать заново', () => {
+  mount('done');
+  fireEvent.click(screen.getByRole('button', { name: 'Посчитать заново' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'Приёмку вида и трассы нужно будет сделать заново',
+  );
 });

@@ -120,7 +120,7 @@ it('shows the report and source links for the walls job of the selected view', a
     </QueryClientProvider>
   );
   const { rerender, unmount } = render(panel('job-14'));
-  const region = await screen.findByRole('region', { name: 'Проверка обводки Codex' });
+  const region = await screen.findByRole('region', { name: 'Проверка контуров' });
   expect(within(region).getByRole('status')).toHaveTextContent('Требуются исправления');
   expect(within(region).getByText(/Ось 3/)).toBeInTheDocument();
   expect(within(region).getAllByRole('link')).toHaveLength(4);

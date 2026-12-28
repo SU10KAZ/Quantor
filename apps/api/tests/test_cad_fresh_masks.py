@@ -793,3 +793,51 @@ def test_skipped_view_keeps_the_neighbour_and_carries_no_masks(building: str | N
     page.elements[0].details["roi"] = 2
     with pytest.raises(CadError):
         worker._check_view_scales(page, local)
+
+
+def _region_views(*bounds: list[float]) -> MonolithPagesFile:
+    """Ответ шага осей: только сетки видов, без масок и масштаба."""
+    page = _fresh(1, 1, 1).model_copy(update={"elements": [], "totals": {}, "scale": None})
+    page.sheet.mode = "axes_only"
+    view = page.diagnostics.region_candidates[0]
+    page.diagnostics.region_candidates = [
+        view.model_copy(deep=True, update={"roi": i, "bounds_norm": part})
+        for i, part in enumerate(bounds, 1)
+    ]
+    return MonolithPagesFile.model_validate(
+        {
+            "schema": "cad_monolith.pages.v1",
+            "generator_version": "cad_monolith.v0.2",
+            "pages": [page.model_dump(mode="json", by_alias=True)],
+        }
+    )
+
+
+def test_region_divided_into_columns_replaces_the_frame() -> None:
+    whole = {1: [[0.0, 0.1, 0.8, 0.7], [0.8, 0.1, 1.0, 0.7]]}
+    views = [[0.0, 0.1, 0.4, 0.7], [0.4, 0.1, 0.8, 0.7], [0.8, 0.1, 1.0, 0.7]]
+    document = _region_views(*views)
+    # Прежние рамки ответу не соответствуют: без замены сверка осей его отклоняет.
+    with pytest.raises(CadError):
+        worker._check_region_axes(document, whole)
+    divided = worker._divided_regions(document, whole)
+    assert divided == {1: views}
+    assert worker._check_region_axes(document, whole | divided) == [1]
+
+
+@pytest.mark.parametrize(
+    "views",
+    [
+        pytest.param([[0.0, 0.1, 0.8, 0.7]], id="рамка целая"),
+        pytest.param([[0.0, 0.1, 0.3, 0.7], [0.4, 0.1, 0.8, 0.7]], id="щель"),
+        pytest.param([[0.0, 0.1, 0.5, 0.7], [0.4, 0.1, 0.8, 0.7]], id="наложение"),
+        pytest.param([[0.0, 0.1, 0.4, 0.7], [0.4, 0.1, 0.7, 0.7]], id="край потерян"),
+        pytest.param([[0.0, 0.1, 0.4, 0.7], [0.4, 0.1, 0.9, 0.7]], id="выход за рамку"),
+        pytest.param([[0.0, 0.1, 0.4, 0.6], [0.4, 0.1, 0.8, 0.7]], id="другая высота"),
+        pytest.param(
+            [[0.0, 0.1, 0.4, 0.7], [0.4, 0.1, 0.8, 0.7], [0.8, 0.1, 0.9, 0.7]], id="лишний вид"
+        ),
+    ],
+)
+def test_region_columns_must_cover_the_frame_exactly(views: list[list[float]]) -> None:
+    assert worker._divided_regions(_region_views(*views), {1: [[0.0, 0.1, 0.8, 0.7]]}) == {}

@@ -23,7 +23,8 @@ from app.models import CadRoofTemplate
 
 
 def _dump_layers(layers: Sequence[CadRoofLayer]) -> list[dict[str, object]]:
-    return [layer.model_dump(mode="json") for layer in layers]
+    # Пустые поля не пишутся: состав без новых полей читает и прежняя версия портала (откат).
+    return [layer.model_dump(mode="json", exclude_none=True) for layer in layers]
 
 
 def template_read(row: CadRoofTemplate) -> CadRoofTemplateRead:

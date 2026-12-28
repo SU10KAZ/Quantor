@@ -8,8 +8,7 @@ import { useWorkspaceStore } from '@/store/workspace';
 import { ConstructionCard } from './ConstructionCard';
 import type { IWorkspaceCadConstructionCard } from './types';
 
-/** Форма параметров есть только в «Правке»: её тесты идут в этом режиме. */
-const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}, editing = true) => {
+const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}) => {
   const handlers = {
     onClose: vi.fn(),
     onSave: vi.fn(),
@@ -18,8 +17,8 @@ const mount = (patch: Partial<IWorkspaceCadConstructionCard> = {}, editing = tru
   };
   render(
     <ConstructionCard
-      editing={editing}
       construction={construction({ id: 'a' })}
+      place={null}
       doors={2}
       groupCount={3}
       saving={false}
@@ -39,6 +38,13 @@ describe('ConstructionCard: содержимое', () => {
     expect(card()).toHaveAccessibleName('Конструкция: Кладка, 120 мм');
     expect(screen.getByRole('heading', { name: 'Кладка, 120 мм' })).toBeInTheDocument();
     expect(screen.getByText('Принято')).toBeInTheDocument();
+    expect(screen.queryByText('Не проверено')).toBeNull();
+  });
+
+  it('непринятая конструкция подписана «Не проверено»', () => {
+    mount();
+    expect(screen.getByText('Не проверено')).toBeInTheDocument();
+    expect(screen.queryByText('Принято')).toBeNull();
   });
 
   it('расчёт: величины с единицами, источник высоты, двери', () => {
@@ -208,8 +214,8 @@ describe('ConstructionCard: чужой Esc и черновик', () => {
     const handlers = { onClose: vi.fn(), onSave: vi.fn(), onBulk: vi.fn(), onAccept: vi.fn() };
     const card = (suspended: boolean) => (
       <ConstructionCard
-        editing
         construction={construction({ id: 'a' })}
+        place={null}
         doors={0}
         groupCount={1}
         saving={false}
@@ -411,8 +417,8 @@ describe('ConstructionCard: закрытие крестиком', () => {
     render(
       <div>
         <ConstructionCard
-          editing
           construction={construction({ id: 'a' })}
+          place={null}
           doors={0}
           groupCount={1}
           saving={false}
@@ -451,6 +457,7 @@ describe('ConstructionCard: роль без права на правку', () =>
       <ConstructionCard
         canEdit={false}
         construction={construction({ id: 'a', accepted: true })}
+        place={null}
         doors={2}
         groupCount={3}
         saving={false}

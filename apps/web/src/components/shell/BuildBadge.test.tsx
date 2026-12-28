@@ -3,13 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BuildBadge, shortBuildVersion } from './BuildBadge';
 
-/**
- * Ярлычок версии: по нему проверяют, что вкладка работает на только что выкаченной сборке.
- */
+/** Номер сборки: по нему проверяют, что вкладка работает на только что выкаченной версии. */
 
 const SHA = '205fdfd8c0a1b2c3d4e5f60718293a4b5c6d7e8f';
 
-describe('ярлычок версии', () => {
+describe('номер сборки', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -27,18 +25,7 @@ describe('ярлычок версии', () => {
 
   it('показывает короткий sha и полный в подсказке', () => {
     vi.stubEnv('NEXT_PUBLIC_BUILD_VERSION', SHA);
-    render(<BuildBadge placement="rail" />);
-
-    const badge = screen.getByTitle(`Выкачен коммит ${SHA}`);
-    expect(badge).toHaveTextContent('205fdfdвыкачен');
-  });
-
-  it('на телефоне не перехватывает нажатия', () => {
-    vi.stubEnv('NEXT_PUBLIC_BUILD_VERSION', SHA);
-    render(<BuildBadge placement="floating" />);
-
-    const badge = screen.getByTitle(`Выкачен коммит ${SHA}`);
-    expect(badge).toHaveTextContent('205fdfd выкачен');
-    expect(badge.className).toContain('pointer-events-none');
+    render(<BuildBadge />);
+    expect(screen.getByTitle(`Выкачен коммит ${SHA}`)).toHaveTextContent('Сборка 205fdfd');
   });
 });

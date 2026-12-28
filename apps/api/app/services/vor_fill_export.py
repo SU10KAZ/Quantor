@@ -3,6 +3,9 @@
 Оригинал не меняется: книга читается из хранилища, изменения идут в копию. Справа от последней
 колонки листа добавляются «Кол-во Quantor», «Разница», «Источник Quantor»; в конец листа - блок
 «Нет в ВОР Заказчика (дополнение Quantor)» с объектами без связи. Исходные ячейки не трогаются.
+
+«Кол-во Quantor» - только с принятых листов; остаток на проверке назван в «Источнике Quantor», а
+разница ждёт приёмки. Количество неполно - разницы тоже нет: недостающее неизвестно.
 Цен нет. Формулы и стили, которые openpyxl не сохраняет (диаграммы, изображения), в копии теряются.
 """
 
@@ -18,6 +21,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app.contracts.cad_vor import CadVorSheetColumnsRead
 from app.contracts.vor_fill import VorFillItemRead, VorObjectRead, VorQuantityUnit
+from app.services.vor_fill import awaiting
 
 HEADER_QUANTITY: Final = "Кол-во Quantor"
 HEADER_DIFFERENCE: Final = "Разница"
@@ -31,6 +35,17 @@ _STATUS_NOTES: Final = {
 }
 _MAX_SOURCES: Final = 5
 _INCOMPLETE_NOTE: Final = "неполно (часть величин не определена)."
+
+
+def _number(value: float) -> str:
+    return f"{value:.4f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def _review_note(review: float | None, unit: VorQuantityUnit | None) -> str:
+    if not review or unit is None:
+        return "часть листов на проверке, количество на них не определено."
+    label = UNIT_LABELS[unit].replace("2", "²").replace("3", "³")
+    return f"ещё {_number(review)} {label} на проверке."
 
 
 def _sources_text(labels: Sequence[str]) -> str:
@@ -83,15 +98,23 @@ def fill_workbook(
             cell.font = bold
         for item in items:
             row_no = item.item.row_no
-            if item.quantor_quantity is not None:
-                sheet.cell(row=row_no, column=first, value=item.quantor_quantity)
-            if item.difference is not None:
+            quantity, waits = item.quantor_quantity, item.awaiting
+            if waits and quantity is not None:
+                # Принятого нет - ячейка пуста: 0 в форме читался бы как «работы нет».
+                quantity = item.accepted_quantity or None
+            if quantity is not None:
+                sheet.cell(row=row_no, column=first, value=quantity)
+            if item.difference is not None and not waits and not item.incomplete:
                 sheet.cell(row=row_no, column=first + 1, value=item.difference)
             note = _STATUS_NOTES.get(item.status)
             labels = list(dict.fromkeys(source.label for source in item.sources))
             text = _sources_text(labels) if labels else (note or "")
             if item.sources and note is not None:
                 text = f"{note}. {text}"
+            if item.note is not None:
+                text = f"{text}. {item.note}" if text else item.note
+            if waits and item.quantor_quantity is not None:
+                text = f"{_review_note(item.review_quantity, item.unit)} {text}".rstrip()
             if item.incomplete:
                 text = f"{_INCOMPLETE_NOTE} {text}".rstrip()
             if text:
@@ -129,8 +152,19 @@ def _write_unlinked(
         unit, value = primary
         sheet.cell(row=row, column=name_col, value=obj.title)
         sheet.cell(row=row, column=unit_col, value=UNIT_LABELS[unit])
-        sheet.cell(row=row, column=first_extra, value=value)
+        waits = awaiting(obj)
+        review = None
+        if waits and obj.split is not None:
+            accepted = {q.unit: q.value for q in obj.split.accepted}
+            review = {q.unit: q.value for q in obj.split.review}.get(unit)
+            sheet.cell(row=row, column=first_extra, value=accepted.get(unit))
+        else:
+            sheet.cell(row=row, column=first_extra, value=value)
         text = _sources_text([source.label for source in obj.sources])
+        if obj.note is not None:
+            text = f"{text}. {obj.note}"
+        if waits:
+            text = f"{_review_note(review, unit)} {text}"
         if obj.incomplete:
             text = f"{_INCOMPLETE_NOTE} {text}"
         sheet.cell(row=row, column=first_extra + 2, value=text)

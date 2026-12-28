@@ -121,7 +121,8 @@ def ensure_hints_supported(generator_version: str) -> None:
     parsed = parse_walls_version(generator_version)
     if parsed is None or parsed < HINTS_MIN_VERSION:
         raise DomainError(
-            ErrorCode.CAD_ENGINE_UNAVAILABLE, "Движок не поддерживает перестроение по замечаниям"
+            ErrorCode.CAD_ENGINE_UNAVAILABLE,
+            "Построить контуры по замечаниям пока нельзя: дождитесь обновления портала",
         )
 
 

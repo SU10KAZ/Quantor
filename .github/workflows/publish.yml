@@ -5,12 +5,19 @@
 # четыре гигабайта заняты самим стеком.
 #
 # Теги образа — полный git-sha (его выкатывает update.sh, откат — предыдущий sha) и latest.
+# Образ, у которого не изменилось ничего из исходных файлов, не собирается: теги коммита вешаются на
+# готовый (deploy/image-key.sh), и update.sh не перезапускает его контейнер.
 # Публичные адреса вшиваются в web и admin при сборке: образ собран под конкретный домен.
 
 name: publish
 
 on:
   workflow_dispatch:
+    inputs:
+      rebuild_all:
+        description: Собрать все образы заново (обновить базовые python и node)
+        type: boolean
+        default: false
 
 env:
   REGISTRY: ghcr.io
@@ -19,6 +26,8 @@ env:
   MINIO_SOURCE: cgr.dev/chainguard/minio@sha256:71674988a1c7ddd5724928633199152b11e4ddefd6c6ce2d60772ff4a8f22ca9
   MINIO_RELEASE: RELEASE.2026-09-22T19-25-18Z
   PUBLIC_ORIGIN: ${{ vars.QUANTOR_PUBLIC_ORIGIN || 'https://quantor.meridianai.ru' }}
+  OWNER: ${{ github.repository_owner }}
+  REBUILD_ALL: ${{ inputs.rebuild_all }}
   ADMIN_ORIGIN: ${{ vars.QUANTOR_ADMIN_ORIGIN || 'https://admin.quantor.meridianai.ru' }}
 
 jobs:
@@ -48,7 +57,48 @@ jobs:
             docker buildx imagetools create --tag "$target" "$MINIO_SOURCE"
           fi
 
-  build:
+  build-api:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: reuse
+        name: Готовый образ с тем же содержимым
+        run: bash deploy/reuse-image.sh quantor-api
+
+      - id: meta
+        if: steps.reuse.outputs.reused != 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/quantor-api
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long,prefix=
+            type=raw,value=in-${{ steps.reuse.outputs.key }}
+
+      - uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          context: .
+          file: deploy/Dockerfile.api
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=quantor-api
+          cache-to: type=gha,mode=max,scope=quantor-api
+
+  build-next:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -58,16 +108,7 @@ jobs:
       # Один упавший образ не отменяет остальные: чинить проще, видя все результаты.
       fail-fast: false
       matrix:
-        include:
-          - name: quantor-api
-            dockerfile: deploy/Dockerfile.api
-            app: ''
-          - name: quantor-web
-            dockerfile: deploy/Dockerfile.next
-            app: web
-          - name: quantor-admin
-            dockerfile: deploy/Dockerfile.next
-            app: admin
+        app: [web, admin]
 
     steps:
       - uses: actions/checkout@v4
@@ -80,18 +121,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - id: reuse
+        name: Готовый образ с тем же содержимым
+        run: bash deploy/reuse-image.sh quantor-${{ matrix.app }}
+
       - id: meta
+        if: steps.reuse.outputs.reused != 'true'
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.name }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/quantor-${{ matrix.app }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long,prefix=
+            type=raw,value=in-${{ steps.reuse.outputs.key }}
 
       - uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: deploy/Dockerfile.next
           push: true
           build-args: |
             APP=${{ matrix.app }}
@@ -101,16 +149,16 @@ jobs:
             NEXT_PUBLIC_BUILD_VERSION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          cache-from: type=gha,scope=quantor-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=quantor-${{ matrix.app }}
 
   # CAD-исполнитель PDF -> DXF (ADR-0036): строится поверх образа quantor-api того же коммита,
-  # поэтому ждёт сборки всех образов. Архив движка берётся из приватного репозитория по
+  # поэтому ждёт только её. Архив движка берётся из приватного репозитория по
   # закреплённому в tools/cad_engine/pins.json коммиту (там же закреплены генераторы cad_mep и
   # cad_walls из каталога generators/ того же коммита); доступ — deploy-key только на чтение
   # (секрет CAD_ENGINE_DEPLOY_KEY), в слои образа ключ не попадает.
   build-cad-worker:
-    needs: build
+    needs: build-api
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -119,8 +167,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: reuse
+        name: Готовый образ с тем же содержимым
+        run: bash deploy/reuse-image.sh quantor-cad-worker
+
       - id: pins
         name: Закрепление движка из pins.json
+        if: steps.reuse.outputs.reused != 'true'
         run: |
           pins=tools/cad_engine/pins.json
           for key in repo repo_ref archive_path archive_sha256; do
@@ -130,6 +191,7 @@ jobs:
           done
 
       - name: Движок CAD по закреплённому коммиту
+        if: steps.reuse.outputs.reused != 'true'
         uses: actions/checkout@v4
         with:
           repository: ${{ steps.pins.outputs.repo }}
@@ -143,12 +205,19 @@ jobs:
           persist-credentials: false
 
       - name: Архив движка в контекст сборки (сверка SHA256)
+        if: steps.reuse.outputs.reused != 'true'
         run: |
           mkdir -p deploy/cad-engine
           cp ".cad-engine-src/${{ steps.pins.outputs.archive_path }}" deploy/cad-engine/engine.zip
           echo "${{ steps.pins.outputs.archive_sha256 }}  deploy/cad-engine/engine.zip" | sha256sum -c -
 
+      # По этому списку портал решает, какие поля профиля оформления отдать движку (ADR-0049).
+      - name: Поля профиля оформления в pins.json соответствуют архиву
+        if: steps.reuse.outputs.reused != 'true'
+        run: python3 tools/cad_engine/pin_engine.py --check-archive deploy/cad-engine/engine.zip
+
       - name: Генераторы CAD в контекст сборки (без tests/, сверка sha256 параметров с pins.json)
+        if: steps.reuse.outputs.reused != 'true'
         run: |
           pins=tools/cad_engine/pins.json
           rm -rf deploy/cad-engine/generators
@@ -165,23 +234,18 @@ jobs:
             [ "$actual" = "$expected" ] || { echo "::error::Параметры $name в движке ($actual) не совпали с pins.json ($expected)"; exit 1; }
           done
 
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - id: meta
+        if: steps.reuse.outputs.reused != 'true'
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/quantor-cad-worker
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long,prefix=
+            type=raw,value=in-${{ steps.reuse.outputs.key }}
 
       - uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
         with:
           context: .
           file: deploy/Dockerfile.cad-worker

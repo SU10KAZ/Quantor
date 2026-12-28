@@ -18,6 +18,7 @@ corrector ready_for_human_review или круги исчерпаны -> verifie
 конструкций (`false_wall_bboxes`), повтор той же находки (IoU >= 0.5) перестроения не ставит и
 не отключает гейт застоя. Если исполнимого шага нет, на правщике ставится `stop_reason`:
 `repeated_findings` (всё уже применялось) или `no_executor` (остались находки без исполнителя).
+Отказ постановки преобразования по замечаниям - `reconvert_refused` с кодом в `stop_error_code`.
 
 Круг считается по виду цепочки преобразований листа (ревизия, страница, вид), а не по одному
 заданию конструкций. Цепочка начинается с последнего преобразования без подсказок (корень):
@@ -1282,9 +1283,23 @@ async def _after_corrector(
 
     if hints is not None and reconvert_params is not None:
         if has_new_reconvert:
-            job = await cad_convert_hints.enqueue_reconvert(
-                session, convert, reconvert_params, settings
-            )
+            try:
+                job = await cad_convert_hints.enqueue_reconvert(
+                    session, convert, reconvert_params, settings
+                )
+            except DomainError as error:
+                # Без перехвата откатились бы и маркеры хода: петля встала бы без причины.
+                log.warning(
+                    "ai_loop_reconvert_refused", job_id=str(convert.id), code=error.code.value
+                )
+                _with_marker(
+                    review, stop_reason="reconvert_refused", stop_error_code=error.code.value
+                )
+                v_walls, v_convert = await _resolve_best_for_verifier(
+                    session, walls, convert, best_walls_id
+                )
+                await _start_verifier(session, v_walls, v_convert, pilot, settings)
+                return
             _with_marker(
                 job,
                 reason="remarks",

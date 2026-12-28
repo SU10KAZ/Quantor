@@ -23,6 +23,7 @@ describe('форматирование заполнения ВОР', () => {
     expect(quantityText(null, 'm3')).toBe('—');
     expect(quantityText(2, 'pcs')).toBe('2 шт');
     expect(differenceText({ difference: null, difference_percent: null })).toBe('—');
-    expect(differenceText({ difference: -2, difference_percent: -22.2 })).toBe('-2 (-22,2 %)');
+    expect(differenceText({ difference: -2, difference_percent: -22.2 })).toBe('−2 (−22,2 %)');
+    expect(differenceText({ difference: 4, difference_percent: 40 })).toBe('+4 (+40 %)');
   });
 });

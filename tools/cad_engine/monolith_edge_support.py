@@ -166,13 +166,19 @@ def _sources(
     return found
 
 
-def _outside(shape: Polygon, ink: Ink) -> float:
-    """Площадь областей за краем, замкнутых толстыми линиями: контур не наружный."""
+def _outside(shape: Polygon, ink: Ink, taken: BaseGeometry | None) -> float:
+    """Площадь областей за краем, замкнутых толстыми линиями: контур не наружный.
+
+    Место `taken` уже занято другими плитами: там за краем ничего не потеряно.
+    """
     core, field = shape.buffer(-2 * _TOL_MM), shape.buffer(_REACH_MM)
     lines = [g for g in ink.thick if field.intersects(g) and not core.contains(g)]
     ring = shape.exterior.buffer(_CLOSE_MM, quad_segs=1)
     band = MultiLineString(lines).buffer(_CLOSE_MM, quad_segs=1).union(ring)
     cells = [Polygon(r) for g in getattr(band, "geoms", [band]) for r in g.interiors]
+    if taken is not None:
+        rests = [c.difference(taken) for c in cells]
+        cells = [p for g in rests for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon)]
     cells = [c.buffer(_CLOSE_MM) for c in cells if c.area >= _MIN_OUTSIDE_MM2]
     cells = [c for c in cells if c.intersection(shape).area < 0.05 * c.area]
     if not cells:
@@ -224,8 +230,15 @@ def check(
     sheets: Sequence[Sheet],
     ink: Ink | None,
     skip: Collection[int] = (),
+    foreign: Sequence[BaseGeometry] = (),
+    taken: BaseGeometry | None = None,
 ) -> Check:
-    """Проверить внешний контур `shape` листа `own`. Без линий листа контур не подтвердить."""
+    """Проверить внешний контур `shape` листа `own`.
+
+    Без линий листа и чужой границы контур не подтвердить. `foreign` — граница принятой плиты
+    соседнего тома той же отметки: участок на ней доказан по решению владельца. `taken` — место
+    остальных плит вокруг.
+    """
     edge = _edge(shape)
     count = len(edge.points)
     supported, other = [False] * count, [False] * count
@@ -240,6 +253,9 @@ def check(
     thick = edge.near(ink.thick) if ink else [False] * count
     medium = edge.near(ink.medium) if ink else [False] * count
     proven = [a or (b and c) for a, b, c in zip(thick, medium, other, strict=True)]
+    beyond = edge.near(foreign)
+    proven = [a or b for a, b in zip(proven, beyond, strict=True)]
+    supported = [a or b for a, b in zip(supported, beyond, strict=True)]
     share, gap = edge.measure(proven)
     walls = union_all(own.walls) if own.walls else None
     inside = (
@@ -250,13 +266,14 @@ def check(
     failed: list[str] = []
     outside: float | None = None
     shadow: float | None = None
-    if ink is None or not ink.thick:
+    drawn = ink is not None and bool(ink.thick)
+    if not drawn and not foreign:
         failed.append("no_ink")
     elif share < _MIN_SHARE or gap > _MAX_GAP_MM:
         failed.append("edge_not_proven")
-    else:
+    elif ink is not None and ink.thick:
         # Дорогие проверки нужны только контуру, который начерчен целиком.
-        outside, shadow = _outside(shape, ink), _shadow(shape, ink)
+        outside, shadow = _outside(shape, ink, taken), _shadow(shape, ink)
         if outside:
             failed.append("not_outermost")
         if shadow > _MAX_SHADOW:

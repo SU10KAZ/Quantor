@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { CadSidePanel, type ICadSideTab } from './CadSidePanel';
 
@@ -72,5 +72,18 @@ describe('CadSidePanel', () => {
   it('раздела, которого нет в списке, не открывает: берётся первый', () => {
     render(<CadSidePanel label="Панель вида" tabs={TABS.slice(4)} active="layers" />);
     expect(screen.getByRole('tabpanel')).toHaveTextContent('панель задания');
+  });
+
+  it('вкладка за краем полосы подъезжает целиком', () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'tablist'
+          ? new DOMRect(0, 0, 300, 44)
+          : new DOMRect(this.textContent === 'Задание' ? 260 : 0, 0, 100, 44);
+      });
+    render(<CadSidePanel label="Панель вида" tabs={TABS} active="job" />);
+    expect(screen.getByRole('tablist').scrollLeft).toBe(60);
+    rect.mockRestore();
   });
 });

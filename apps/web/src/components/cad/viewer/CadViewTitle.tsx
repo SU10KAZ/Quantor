@@ -23,7 +23,7 @@ export const CadViewTitle: FC<ICadViewTitleProps> = ({ diagnostics, approved = f
       </h3>
       {approved ? (
         <StatusBadge tone="success" dot={false}>
-          Вид одобрен
+          Вид принят
         </StatusBadge>
       ) : info ? (
         <StatusBadge tone={info.tone} dot={false}>

@@ -129,7 +129,7 @@ export const PipelineStepper: FC<IPipelineStepperProps> = ({ steps, size = 'md' 
 
   return (
     <div className="@container w-full">
-      <ol className="m-0 grid list-none grid-cols-6 gap-0 p-0" aria-label="Шаги конвейера">
+      <ol className="m-0 grid list-none grid-cols-6 gap-0 p-0" aria-label="Шаги расчёта">
         {track.map((step, index) => {
           const previous = index > 0 ? track[index - 1] : null;
           const filled = previous !== null && previous !== undefined && isFinished(previous.state);

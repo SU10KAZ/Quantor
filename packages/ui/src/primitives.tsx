@@ -117,6 +117,8 @@ interface IStatusBadgeProps {
   children: ReactNode;
   /** Точка перед текстом. Убирается там, где бейдж и так один в строке. */
   dot?: boolean;
+  /** Работа идёт прямо сейчас: вместо точки - кольцо хода. */
+  busy?: boolean;
   /**
    * Разрешает перенос строки.
    *
@@ -130,6 +132,7 @@ interface IStatusBadgeProps {
 export const StatusBadge = ({
   tone = 'neutral',
   dot = true,
+  busy = false,
   wrap = false,
   children,
 }: IStatusBadgeProps) => (
@@ -143,7 +146,11 @@ export const StatusBadge = ({
       BADGE_TONES[tone],
     )}
   >
-    {dot && <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />}
+    {busy ? (
+      <span aria-hidden="true" className="spinner" />
+    ) : (
+      dot && <span aria-hidden="true" className="h-[6px] w-[6px] rounded-full bg-current" />
+    )}
     {children}
   </span>
 );

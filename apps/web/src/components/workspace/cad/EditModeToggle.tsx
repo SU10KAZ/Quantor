@@ -2,7 +2,9 @@
 
 import { useId, type FC } from 'react';
 
-import { Button, Dialog, DialogActions } from '@/components/ui';
+import { Button, Dialog, DialogActions, cx } from '@/components/ui';
+
+import { IconPencil } from '../sheet-frame/icons';
 
 export interface IEditModeToggleProps {
   readonly editing: boolean;
@@ -17,13 +19,17 @@ export interface IEditModeToggleProps {
   readonly onDiscard: () => void;
 }
 
+interface IEditModeToggleOwnProps extends IEditModeToggleProps {
+  /** Вид кнопки в полосе, где она стоит; нет - обычная кнопка. */
+  readonly className?: string;
+}
+
 /**
- * Переключатель «Правка» / «Готово» над чертежом. Кнопка одна и та же, поэтому фокус с клавиатуры
- * остаётся на ней. Пока на листе что-то чертят, она закрыта, а причина - строкой под рядом: она
- * ложится поверх верхнего края чертежа, поэтому ни кнопка, ни лист с места не сдвигаются.
- * Строка `absolute` - место ей даёт `relative` у строки над чертежом.
+ * Переключатель «Исправить» / «Готово» в полосе под чертежом. Кнопка одна и та же, поэтому фокус с
+ * клавиатуры остаётся на ней. Пока на листе что-то чертят, она закрыта, а причина - строкой над
+ * полосой: `absolute`, поэтому ни кнопка, ни лист с места не сдвигаются (`relative` - у полосы).
  */
-export const EditModeToggle: FC<IEditModeToggleProps> = ({
+export const EditModeToggle: FC<IEditModeToggleOwnProps> = ({
   editing,
   block,
   asking,
@@ -31,25 +37,27 @@ export const EditModeToggle: FC<IEditModeToggleProps> = ({
   onToggle,
   onStay,
   onDiscard,
+  className,
 }) => {
   const hint = useId();
   return (
     <div className="flex min-w-0 items-center">
       <Button
-        variant={editing ? 'primary' : 'default'}
+        variant={editing ? 'primary' : className ? 'ghost' : 'default'}
         aria-pressed={editing}
         aria-describedby={block !== null ? hint : undefined}
         disabled={block !== null}
-        className="max-md:h-[44px]"
+        icon={editing ? undefined : <IconPencil />}
+        className={cx('max-lg:h-[44px]', !editing && className)}
         onClick={onToggle}
       >
-        {editing ? 'Готово' : 'Правка'}
+        {editing ? 'Готово' : 'Исправить'}
       </Button>
       {block !== null && (
         <span
           id={hint}
           role="note"
-          className="pointer-events-none absolute inset-x-0 top-full z-20 border-b border-border bg-surface px-[var(--s-5)] py-[var(--s-2)] text-xs text-muted"
+          className="pointer-events-none absolute bottom-[calc(100%+var(--s-2))] left-0 z-20 w-max max-w-[min(420px,80vw)] rounded-[var(--radius-sm)] border border-border bg-surface-raised px-[var(--s-4)] py-[var(--s-2)] text-xs text-muted shadow-[var(--shadow-1)]"
         >
           {block}
         </span>

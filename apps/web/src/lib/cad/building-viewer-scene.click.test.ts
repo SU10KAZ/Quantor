@@ -144,4 +144,49 @@ describe('просмотрщик объекта: щелчок по этажу', 
     expect(onOpenDetail).toHaveBeenCalledExactlyOnceWith(FLOOR_KEY);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it('скрытый этаж щелчком не выбирается; вернули - выбирается снова', () => {
+    const plan = buildViewerPlan([FLOOR]);
+    if (plan === null) throw new Error('план не построен');
+    viewer.setPlan({ ...plan, hidden: new Map([[FLOOR_KEY, 'all']]) }, readBuildingViewerColors());
+    click();
+    expect(onSelect).not.toHaveBeenCalled();
+    now += 2000;
+    viewer.setPlan(plan, readBuildingViewerColors());
+    click();
+    expect(onSelect).toHaveBeenLastCalledWith(FLOOR_KEY);
+  });
+
+  it('камера остаётся на месте, пока ключ кадра прежний, и вписывает план при новом', () => {
+    const plan = buildViewerPlan([FLOOR]);
+    if (plan === null) throw new Error('план не построен');
+    const colors = readBuildingViewerColors();
+    viewer.setPlan({ ...plan, cameraKey: 'один' }, colors);
+    viewer.setPlan({ ...plan, cameraKey: 'один', center: [500, 500] }, colors);
+    click();
+    expect(onSelect).toHaveBeenLastCalledWith(FLOOR_KEY);
+    onSelect.mockReset();
+    now += 2000;
+    viewer.setPlan({ ...plan, cameraKey: 'два', center: [500, 500] }, colors);
+    click();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('замер: щелчки ставят точки, а не выбирают этаж; выключили - подписи нет', () => {
+    const chip = host.querySelector<HTMLElement>('[role="status"]');
+    viewer.setMeasuring(true);
+    click();
+    expect(chip).not.toBeVisible();
+    // Мимо здания точки нет: замер ждёт вторую.
+    click(2, 2);
+    expect(chip).not.toBeVisible();
+    click(440, 300);
+    expect(chip).toBeVisible();
+    expect(chip).toHaveTextContent(/^\d[\d\s]* мм/);
+    expect(onSelect).not.toHaveBeenCalled();
+    viewer.setMeasuring(false);
+    expect(chip).not.toBeVisible();
+    click();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(FLOOR_KEY);
+  });
 });

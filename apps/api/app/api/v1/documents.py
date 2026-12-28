@@ -132,7 +132,7 @@ async def read_revision(
         session, workspace_id=workspace.tenant, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
     sheet_count = await documents_service.count_sheets(session, revision_id=revision.id)
     return DocumentRevisionRead.of(revision, sheet_count)
@@ -151,7 +151,7 @@ async def list_revision_artifacts(
         session, workspace_id=workspace.tenant, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
     rows = await documents_service.list_artifacts(session, revision_id=revision.id)
     return [RecognitionArtifactRead.model_validate(row) for row in rows]
@@ -174,7 +174,7 @@ async def list_revision_sheets(
         session, workspace_id=workspace.tenant, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
     rows = await documents_service.list_sheets(
         session, revision_id=revision.id, limit=limit, offset=offset
@@ -216,7 +216,7 @@ async def read_revision_content_url(
         session, workspace_id=workspace.tenant, revision_id=revision_id
     )
     if revision is None:
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
     settings = get_settings()
     try:

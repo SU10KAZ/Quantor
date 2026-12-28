@@ -559,9 +559,9 @@ def test_grid_plan_estimate_and_excel_export() -> None:
         review_plans=review,
     )
     book = load_workbook(BytesIO(workbook([("veer.pdf", est)])))
-    assert "Плиты" in book.sheetnames and "Маски вне суммы" in book.sheetnames
+    assert "Плиты" in book.sheetnames and "Контуры вне суммы" in book.sheetnames
     assert book["Плиты"].max_row == 5
-    assert book["Маски вне суммы"].max_row == 2
+    assert book["Контуры вне суммы"].max_row == 2
 
     dup_pages = [
         grid_page(1, grid="1", floors=[3], tops_mm={"3": 9450}),

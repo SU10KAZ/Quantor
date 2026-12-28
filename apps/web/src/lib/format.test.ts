@@ -98,8 +98,8 @@ describe('состояние проекта', () => {
     expect(projectStatus(job('running'))?.label).toBe('Импорт');
   });
 
-  it('успешное задание делает проект готовым', () => {
-    expect(projectStatus(job('succeeded'))).toEqual({ label: 'Готов', tone: 'success' });
+  it('успешный импорт плашки не даёт: загруженный проект ещё не готов', () => {
+    expect(projectStatus(job('succeeded'))).toBeNull();
   });
 
   it('провал виден как ошибка', () => {
@@ -123,7 +123,10 @@ describe('состояния ревизии и типы документов', (
     );
     expect(documentRecognitionStatus('other', 'unprocessed')?.hint).toMatch(/ВОР Заказчика/);
     expect(documentRecognitionStatus('revit', 'processor_unavailable')?.label).toBe('На хранении');
-    expect(documentRecognitionStatus('pdf', 'ready')).toMatchObject({ label: 'Готов', hint: null });
+    expect(documentRecognitionStatus('pdf', 'ready')).toMatchObject({
+      label: 'Загружен',
+      hint: null,
+    });
     expect(documentRecognitionStatus('pdf', 'failed')?.tone).toBe('danger');
   });
 

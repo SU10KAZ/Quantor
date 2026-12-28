@@ -116,10 +116,10 @@ it('отдельный этаж сохраняет высоту из сборк�
   const solo = slabPlan(data, [row], 'stairs');
   const flight = solo.floors[0]!;
   const meshes = buildFloor(flight, 0)!.meshes;
-  expect([...meshes.keys()]).toEqual(['step', 'assumed']);
+  expect([...meshes.keys()]).toEqual(['step', 'stairGap']);
   expect(flight.stairs?.[10]?.top).toBeCloseTo(flight.slabTop + 1.475);
   expect(flight.stairs?.at(-1)?.top).toBeCloseTo(flight.wallTop + 0.2);
-  expect(meshes.get('assumed')?.geometry.getAttribute('position').count).toBe(24);
+  expect(meshes.get('stairGap')?.geometry.getAttribute('position').count).toBe(24);
   expect(solo.size.width).toBeCloseTo(2.2);
   expect(slabPlan(data, [{ ...row, contact_hold: 'Нет опоры' }]).floors[0]?.stairs).toHaveLength(0);
   expect(slabPlan(data, [{ ...row, floor: 4 }]).floors[0]?.stairs).toHaveLength(0);

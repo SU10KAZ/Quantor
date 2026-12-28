@@ -9,6 +9,7 @@ import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { buildAllGroupsPlan } from '@/lib/cad/building-viewer-layout';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
 import type { ShellMode } from '@/lib/cad/floor3d-product-materials';
+import { prefersReducedMotion } from '@/lib/motion';
 import type {
   IBuildingCalcCache,
   IBuildingCalcItem,
@@ -17,6 +18,7 @@ import type {
 import { useTheme } from '@/lib/theme';
 
 import { useCalcGroups } from './useCalcGroups';
+import { useSnapshotUpload } from './useSnapshotUpload';
 
 interface IBuildingViewerCanvasProps {
   readonly floors: readonly CadBuilding3dFloorRead[];
@@ -28,6 +30,8 @@ interface IBuildingViewerCanvasProps {
   readonly exploded: boolean;
   /** «Рентген»: стены скрыты, чтобы были видны линии расчётов. */
   readonly wallsHidden: boolean;
+  /** Замер по двум точкам вместо выбора этажа. */
+  readonly measuring: boolean;
   /** Команда «Вписать»: счётчик, чтобы повторное нажатие не терялось. */
   readonly fitSeq: number;
   /** Геометрия расчётов TENDER по этажам (слой «Расчёты», ADR-0051); нет - слоя нет. */
@@ -42,6 +46,8 @@ interface IBuildingViewerCanvasProps {
   readonly onClipsOverflow?: (overflow: boolean) => void;
   /** Щелчок по объекту расчёта; `null` - выбор объекта снят. */
   readonly onCalcSelect?: (next: IBuildingCalcSelection | null) => void;
+  /** Ключ данных для снимка на главную; `null` - сейчас снимать нельзя. */
+  readonly snapshotVersion: string | null;
   readonly onHover: (key: string | null) => void;
   /** Щелчок по этажу - выбрать его; `null` - выбор снят (повторный щелчок по нему или щелчок в пустоту). */
   readonly onSelect: (key: string | null) => void;
@@ -50,8 +56,7 @@ interface IBuildingViewerCanvasProps {
   readonly onError: (message: string) => void;
 }
 
-const reducedMotion = (): boolean =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = (): boolean => prefersReducedMotion();
 
 /**
  * Холст просмотрщика объекта: владеет renderer'ом и освобождает его при размонтировании. Модель
@@ -65,6 +70,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   hoverKey,
   exploded,
   wallsHidden,
+  measuring,
   fitSeq,
   calcItems,
   calcShells = 'ghost',
@@ -72,6 +78,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   calcContentsEverywhere = false,
   onClipsOverflow,
   onCalcSelect,
+  snapshotVersion,
   onHover,
   onSelect,
   onOpenDetail,
@@ -164,8 +171,14 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   }, [wallsHidden]);
 
   useEffect(() => {
+    view.current?.setMeasuring(measuring);
+  }, [measuring]);
+
+  useEffect(() => {
     if (fitSeq > 0) view.current?.fit();
   }, [fitSeq]);
+
+  useSnapshotUpload(view, snapshotVersion === null ? null : { version: snapshotVersion });
 
   const tipFloor = tip ? (byKey.get(tip.key) ?? null) : null;
 

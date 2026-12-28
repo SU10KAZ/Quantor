@@ -87,7 +87,7 @@ const ready = {
   ],
 };
 const state = (status: string) => ({ status, entries: [], holds: [] });
-const launch = 'Запустить обводку замечаний листа';
+const launch = 'Построить контуры по замечаниям';
 function delayedResponse() {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((done) => {
@@ -203,7 +203,7 @@ it('не переносит запоздавший POST на другую вер
   );
   select(0);
   fireEvent.click(await screen.findByText(launch));
-  await screen.findByText(/Запускаем повторную/);
+  await screen.findByText(/Запускаем построение контуров/);
   select();
   select(0, 'next');
   await screen.findByText(launch);
@@ -224,7 +224,7 @@ it('поздний idle после повторного открытия не з
   });
   select(0);
   fireEvent.click(await screen.findByText(launch));
-  await screen.findByText(/Запускаем повторную/);
+  await screen.findByText(/Запускаем построение контуров/);
   select();
   select(0);
   await waitFor(() => expect(reads).toBe(2));
@@ -274,7 +274,7 @@ it('учитывает лист, на котором все рамки удер�
 });
 
 it.each([
-  [state('unavailable'), /недоступна/],
+  [state('unavailable'), /для этого листа нельзя/],
   [state('failed'), /Не удалось построить/],
   [{ ...ready, entries: [{ ...entry, accepted: true }] }, /Не удалось подтвердить/],
   [

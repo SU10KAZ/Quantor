@@ -212,6 +212,11 @@ if args.plan_regions:
     inputs = json.loads(pathlib.Path(args.plan_regions).read_bytes())
     assert inputs["schema"] == "cad_monolith.plan_regions.v1"
     assert sorted(inputs["pages"]) == sorted(args.pages)
+    if mode in ("divided", "divided_gap"):
+        # Движок делит общую рамку двух планов; со щелью между колонками ответ не принимается.
+        inputs["pages"] = {n: [part for l,t,r,b in views for part in (
+            [l,t,(l+r)/2,b], [(l+r)/2+(0.01 if mode == "divided_gap" else 0),t,r,b])]
+            for n,views in inputs["pages"].items()}
     for page in pages:
         page["sheet"]["mode"] = "axes_only"
         page["status"] = "scale_unconfirmed"
@@ -461,6 +466,55 @@ def test_verified_output_validates_contract_and_rejects_bad_files(tmp_path: Path
     target.write_text(json.dumps(dup_pages), encoding="utf-8")
     with pytest.raises(CadError):
         _verified_output(out_dir, None, "cad_monolith.v0.2")
+
+
+def test_indented_output_is_stored_compact_when_only_the_indent_exceeds_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Том КР2 на 259 листов: 48 МБ с отступами, 24 МБ без них - отказа быть не должно."""
+    document: dict[str, Any] = {
+        "schema": "cad_monolith.pages.v1",
+        "generator_version": "cad_monolith.v0.2",
+        "pages": [
+            {
+                "page": 1,
+                "status": "ok",
+                "sheet": {"kind": "vertical", "mode": "vector_hatch", "title": "План"},
+                "elements": [],
+                "totals": {},
+                "diagnostics": {"page_size_pt": [100.25, 200.0], "rotation": 0},
+            }
+        ],
+    }
+    target = tmp_path / "monolith_pages.json"
+    indented = json.dumps(document, ensure_ascii=False, indent=8).encode()
+    compact = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+    # В пределе файл не трогаем: его байты - доказательство генератора.
+    target.write_bytes(indented)
+    _verified_output(tmp_path, [1], "cad_monolith.v0.2")
+    assert target.read_bytes() == indented
+
+    monkeypatch.setattr(cad_service, "MAX_JSON_ARTIFACT_BYTES", len(compact))
+    files, parsed = _verified_output(tmp_path, [1], "cad_monolith.v0.2")
+    assert target.read_bytes() == compact
+    assert files == [
+        {
+            "name": target.name,
+            "sha256": hashlib.sha256(compact).hexdigest(),
+            "size": len(compact),
+        }
+    ]
+    assert parsed.pages[0].diagnostics.page_size_pt == [100.25, 200.0]
+
+    # Не умещается и без отступов, либо сырой файл сверх своего предела - прежний отказ.
+    monkeypatch.setattr(cad_service, "MAX_JSON_ARTIFACT_BYTES", len(compact) - 1)
+    target.write_bytes(indented)
+    with pytest.raises(CadError, match="больше допустимого размера"):
+        _verified_output(tmp_path, [1], "cad_monolith.v0.2")
+    monkeypatch.setattr(monolith_handler, "_RAW_PAGES_MAX_BYTES", len(indented) - 1)
+    with pytest.raises(CadError, match="больше допустимого размера"):
+        _verified_output(tmp_path, [1], "cad_monolith.v0.2")
 
 
 # ------------------------------------------------------------------ полный цикл
@@ -1080,6 +1134,9 @@ def path(flag):
     return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
 assert '--axes' not in sys.argv and str(path('--line-pages')) == '1'
 assert path('--line-scales').name == 'axis_scales'
+masks = [b for a, b in zip(sys.argv, sys.argv[1:]) if a == '--neighbour-masks']
+seen = [hashlib.sha256(pathlib.Path(m).read_bytes()).hexdigest() for m in masks]
+pathlib.Path(__file__).with_name('neighbours.json').write_text(json.dumps(seen))
 data = json.loads(path('--masks').read_bytes())
 data['pages'][0] = page
 data['source'] = {'pdf_sha256': hashlib.sha256(path('--pdf').read_bytes()).hexdigest()}
@@ -1136,6 +1193,7 @@ path('--out').write_text(json.dumps(data))
         base = _base_url(project, revision)
         with monkeypatch.context() as legacy:
             legacy.setattr(monolith_handler, "_line_pages", lambda *_: {})
+            legacy.setattr(cad_pins, "generators_root", lambda _: None)
             queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks"})
             old = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert old.status is JobStatus.SUCCEEDED, old.error_message
@@ -1215,7 +1273,7 @@ path('--out').write_text(json.dumps(data))
         queued = await api.post(f"{base}/jobs", json=refresh)
         await _queued_before_replacement(db_session, queued.json()["job_id"], [1])
         failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
-        assert failed.status is JobStatus.FAILED and "маски или привязка" in (
+        assert failed.status is JobStatus.FAILED and "контуры или привязка" in (
             failed.error_message or ""
         )
         assert (await api.get(f"{base}/sheets/1/masks")).json() == masks
@@ -1263,6 +1321,13 @@ path('--out').write_text(json.dumps(data))
         )
         other = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert other.status is JobStatus.SUCCEEDED, other.error_message
+        # Второй том получил опубликованные маски первого; первому соседей ещё не было.
+        assert result["neighbour_masks"] == []
+        first_sha = result["monolith_pages_sha256"]
+        assert json.loads((tmp_path / "neighbours.json").read_bytes()) == [first_sha]
+        assert cad_service.result_of(other)["neighbour_masks"] == [
+            {"revision_id": revision, "job_id": str(job.id), "sha256": first_sha}
+        ]
         response = (await api.get(url)).json()
         assert not response["assembly_holds"]
         (assembly,) = response["assemblies"]
@@ -1281,7 +1346,7 @@ path('--out').write_text(json.dumps(data))
         fake_storage.objects[key] += b" "
         incomplete = (await api.get(url)).json()
         assert not incomplete["assemblies"]
-        assert "комплект масок" in incomplete["assembly_holds"]["8"]
+        assert "контуры одного из томов" in incomplete["assembly_holds"]["8"]
         assert incomplete["preview"]["revision_id"] == revision
         assert len(incomplete["sources"]) == 2
 
@@ -1335,6 +1400,7 @@ import hashlib, json, pathlib, sys
 def path(flag):
     return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
 assert sys.flags.isolated
+assert "--accept-supported-edges" in sys.argv
 data = json.loads(path("--masks").read_bytes())
 data["source"] = {"pdf_sha256": hashlib.sha256(path("--pdf").read_bytes()).hexdigest()}
 params = json.loads(path("--params").read_bytes())
@@ -1528,7 +1594,7 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         await _queued_before_replacement(db_session, queued.json()["job_id"])
         changed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert changed.status is JobStatus.FAILED
-        assert "маски или привязка" in (changed.error_message or "")
+        assert "контуры или привязка" in (changed.error_message or "")
         assert (await api.get(url)).json()["sources"] == [source]
         assert (await api.post(f"{base}/jobs", json={"force": True})).status_code == 409
 
@@ -1555,6 +1621,57 @@ path("--out").write_text(json.dumps(data),encoding="utf-8")
         assert all(row["has_mask_3d"] for row in new_source["sheets"])
         assert "Проверить узел" in new_source["sheets"][0]["qa_notes"]
         assert (await api.post(f"{base}/jobs", json=refresh)).status_code == 409
+
+
+@pytest.mark.parametrize("mode", ["divided", "divided_gap"])
+async def test_frame_with_two_plans_is_published_as_two_views(
+    mode: str,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = monolith_settings(monolith_tools, tmp_path)
+    _write_pins(
+        tmp_path,
+        monolith_tools / "params" / "v1.json",
+        supports_axes_only=True,
+        supports_plan_regions=True,
+    )
+    _set_mode(monolith_tools, mode)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id = await _upload(api, BROKEN_PDF)
+        base = _base_url(project_id, revision_id)
+        sheet = Sheet(revision_id=uuid.UUID(revision_id), page_index=0)
+        db_session.add(sheet)
+        await db_session.flush()
+        db_session.add(
+            Region(
+                sheet_id=sheet.id,
+                external_block_id="plan",
+                ordinal=1,
+                block_type="image",
+                shape_type=RegionShape.RECTANGLE,
+                coords_norm=[0.0, 0.0, 0.8, 0.8],
+                raw_content_md="Планы фундамента и стен",
+                legacy_metadata={"type": "план"},
+            )
+        )
+        await db_session.commit()
+        queued = await api.post(f"{base}/jobs", json={"stage_mode": "axes_only"})
+        assert queued.status_code == 202, queued.text
+        job = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+        if mode == "divided_gap":
+            assert job.status is JobStatus.FAILED
+            assert "осей не соответствует видам" in (job.error_message or "")
+            return
+        assert job.status is JobStatus.SUCCEEDED, job.error_message
+        result = cad_service.result_of(job)
+        assert result["region_views"] == 2 and result["region_supported_pages"] == [1]
+        masks = (await api.get(f"{base}/sheets/1/masks")).json()
+        assert masks["plan_regions_norm"] == [[0.0, 0.0, 0.4, 0.8], [0.4, 0.0, 0.8, 0.8]]
+        assert [grid["roi"] for grid in masks["region_grids"]] == [1, 2]
 
 
 @pytest.mark.parametrize("native_regions", [False, True])
@@ -1758,6 +1875,169 @@ async def test_four_stage_pipeline_axes_calibrate_apply_and_region_filter(
                 else:
                     assert overlay["region_grids"][0]["warnings"]
                 assert latest["pipeline_stages"]["reconciliation_frozen"] is True
+
+
+@pytest.mark.parametrize("mode", ["levels", "mixed", "broken", "wrong_pages", "wrong_masks"])
+async def test_auto_masks_reads_levels_without_regions(
+    mode: str,
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Том одним PDF, без распознанных областей: маски прежние, отметки и высоты дописаны."""
+    settings = monolith_settings(monolith_tools, tmp_path).model_copy(
+        update={"cad_generators_root": str(monolith_tools.parent)}
+    )
+    confirmed = (
+        STUB.replace('"confirmed" if 1 in scales_seen else "unconfirmed"', '"confirmed"')
+        .replace('scales_seen[1]["mm_per_pdf_point_fitted"] if 1 in scales_seen else None', "100.0")
+        .replace('scales_seen[1]["source"] if 1 in scales_seen else None', '"axis_grid"')
+        .replace(
+            'scales_seen[1]["status"] if 1 in scales_seen else None', '"dimension_checks_passed"'
+        )
+        # Пустая маска счёт вида останавливает, пометка на проверку — нет.
+        .replace('"class": "column"', '"class": "review"')
+        # Проход по областям масштаба листа не выдаёт.
+        .replace('page["totals"] = [], {}', 'page["totals"], page["scale"] = [], {}, None')
+    )
+    (monolith_tools / "run_monolith.py").write_text(confirmed, encoding="utf-8")
+    script = tmp_path / "views.py"
+    script.write_text(
+        f"mode = {mode!r}\n"
+        + """
+import hashlib, json, pathlib, sys
+def path(flag):
+    return pathlib.Path(sys.argv[sys.argv.index(flag)+1])
+if mode == "broken":
+    print("Traceback: MemoryError", file=sys.stderr)
+    sys.exit(1)
+# Без областей сценарий не вправе менять маски: край плиты принимает только прежний путь.
+for flag in ("--axes", "--accept-supported-edges"):
+    assert (flag in sys.argv) == (mode == "mixed"), flag
+assert "--line-pages" not in sys.argv and "--neighbour-masks" not in sys.argv
+assert json.loads(path("--exclusions").read_bytes()) == ({"1": []} if mode == "mixed" else {})
+data = json.loads(path("--masks").read_bytes())
+data["source"] = {"pdf_sha256": hashlib.sha256(path("--pdf").read_bytes()).hexdigest()}
+params = json.loads(path("--params").read_bytes())
+canonical = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",",":"))
+data["params"] = {"sha256": hashlib.sha256(canonical.encode()).hexdigest()}
+if mode == "mixed":
+    local, = json.loads(path("--axes").read_bytes())["pages"]
+    assert local["page"] == 1
+    data["pages"][0]["diagnostics"]["view_fallback"] = "scale_conflict"
+for page in data["pages"]:
+    walls = [e["id"] for e in page["elements"] if e["class"] == "wall" and e["polygons_pt"]]
+    page["diagnostics"]["plan_views"] = {"views": [{
+        "title": "Схема расположения стен", "floors": [1], "tops_mm": [3300], "source": "title",
+        "uprights": {w: [{"height_mm": 3000, "above": "2"}] for w in walls},
+    }]}
+if mode == "wrong_pages":
+    data["pages"].pop()
+if mode == "wrong_masks":
+    data["pages"][0]["elements"][0]["polygons_pt"][0][0][0][0] += 1
+if pathlib.Path(__file__).with_name("step_down").exists():
+    print("x" * 500 + "MemoryError", file=sys.stderr)
+    sys.exit(1)
+if pathlib.Path(__file__).with_name("nothing_read").exists():
+    # Мягкий отказ движка: код выхода нулевой, лист с контурами не прочитан, второй пуст.
+    for page in data["pages"]:
+        failed = {"failed": "ValueError"} if page["page"] == 1 else {}
+        page["diagnostics"]["plan_views"] = {"views": [], **failed}
+path("--out").write_text(json.dumps(data),encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(monolith_handler, "_VIEW_MASKS_SCRIPT", script)
+    _write_pins(
+        tmp_path,
+        monolith_tools / "params" / "v1.json",
+        supports_axes_only=True,
+        supports_plan_regions=True,
+    )
+    _set_mode(monolith_tools, "extended")
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, revision_id = await _upload(api, BROKEN_PDF)
+        base = _base_url(project_id, revision_id)
+        if mode == "mixed":
+            sheets = [Sheet(revision_id=uuid.UUID(revision_id), page_index=n) for n in (0, 1)]
+            db_session.add_all(sheets)
+            await db_session.flush()
+            db_session.add(
+                Region(
+                    sheet_id=sheets[0].id,
+                    external_block_id="plan",
+                    ordinal=1,
+                    block_type="image",
+                    shape_type=RegionShape.RECTANGLE,
+                    coords_norm=[0.0, 0.0, 0.8, 0.8],
+                    raw_content_md="План стен",
+                    legacy_metadata={"type": "план"},
+                )
+            )
+            await db_session.commit()
+
+        published: list[str] = []
+
+        async def run(previous: str | None = None) -> Job:
+            again = {"previous_job_id": previous} if previous else {}
+            queued = await api.post(f"{base}/jobs", json={"stage_mode": "auto_masks", **again})
+            assert queued.status_code == 202, queued.text
+            return await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
+
+        async def build() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+            job = await run()
+            assert job.status is JobStatus.SUCCEEDED, job.error_message
+            result = cad_service.result_of(job)
+            key = next(a for a in result["artifacts"] if a["name"] == "monolith_pages.json")["key"]
+            estimate = await api.get(f"{base}/slab-estimate", params={"job_id": str(job.id)})
+            assert estimate.status_code == 200, estimate.text
+            pages = json.loads(fake_storage.objects[key])["pages"]
+            published.append(str(job.id))
+            return result, {p["page"]: p for p in pages}, estimate.json()["sheet_volumes"]
+
+        result, pages, volumes = await build()
+        counted = mode in ("levels", "mixed")
+        # Повторный разбор без отметок не заменяет публикацию с объёмом.
+        for fault in ("step_down", "nothing_read") if counted else ():
+            (tmp_path / fault).touch()
+            failed = await run(published[0])
+            (tmp_path / fault).unlink()
+            assert failed.status is JobStatus.FAILED
+            assert not failed.payload["cad_result"].get("artifacts")
+            if fault == "nothing_read":
+                assert "на листах, где раньше были: 1." in (failed.error_message or "")
+            shown = await cad_monolith.published_masks(db_session, failed)
+            assert shown and str(shown.id) == published[0]
+            kept = await api.get(f"{base}/slab-estimate", params={"job_id": published[0]})
+            assert kept.status_code == 200, kept.text
+            assert kept.json()["sheet_volumes"] == volumes
+        if not counted:
+            # Объёма не было, терять нечего: контуры обновляются и при новом сбое.
+            again = await run(published[0])
+            assert again.status is JobStatus.SUCCEEDED, again.error_message
+    assert sorted(pages) == result["processed_pages"] == [1, 2]
+    assert [p["id"] for p in pages[1]["elements"]] == ["p1_w1", "p1_empty"]
+    assert pages[1]["scale"]["mm_per_pt"] == 100
+    assert set(pages[1]["axes"]["x_pt"]) == {"1", "2"}
+    assert "view_masks" in result["timings_ms"]
+    assert result.get("region_axis_pages") == ([1] if mode == "mixed" else None)
+    views = {n: p["diagnostics"]["plan_views"] for n, p in pages.items()}
+    if mode in ("levels", "mixed"):
+        # Стена 9 x 2 м высотой 3 м.
+        assert volumes["hold"] is None
+        assert volumes["volumes_m3"] == {"upright": pytest.approx(54)}, volumes["not_counted"]
+        assert all(v["views"][0]["tops_mm"] == [3300] for v in views.values())
+        assert result["neighbour_masks"] == []
+        assert "levels_failed" not in result
+    else:
+        # Маски опубликованы, причина отсутствия объёма видна у каждого листа.
+        assert views == {n: {"views": [], "failed": "CAD_ENGINE_FAILED"} for n in (1, 2)}
+        assert result["levels_failed"] == "CAD_ENGINE_FAILED"
+        assert volumes["total_m3"] is None and "шаг разбора прервался" in volumes["hold"]
+        assert {g["page"] for g in volumes["not_counted"]} == {1, 2}
 
 
 async def test_auto_masks_keeps_protected_mask_when_scale_is_rejected(

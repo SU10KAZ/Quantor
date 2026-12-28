@@ -86,7 +86,7 @@ describe('шаги: калибровка и преобразование', () =>
     // Преобразование не заблокировано калибровкой.
     expect(rowOf(rows, 'convert').actions[0]).toMatchObject({
       kind: 'convert',
-      label: 'Преобразовать в CAD',
+      label: 'Посчитать лист',
     });
   });
 
@@ -101,12 +101,12 @@ describe('шаги: калибровка и преобразование', () =>
     expect(rowOf(rowsOf(sheet()), 'calibration').actions).toEqual([]);
   });
 
-  it('преобразование не запускалось: «Преобразовать в CAD»', () => {
+  it('расчёт не запускался: «Посчитать лист»', () => {
     const rows = rowsOf(sheet({ convert: null, views: [] }));
     expect(rowOf(rows, 'convert').actions[0]).toMatchObject({
       kind: 'convert',
       intent: 'start',
-      label: 'Преобразовать в CAD',
+      label: 'Посчитать лист',
       pageIndex: 0,
       confirm: false,
     });
@@ -150,23 +150,23 @@ describe('шаги: калибровка и преобразование', () =>
       expect(next?.action.label).toBe('Откалибровать вручную');
     });
 
-    it('после калибровки: «Преобразовать заново» без подтверждения, не повтор', () => {
+    it('после калибровки: «Посчитать заново» без подтверждения, не повтор', () => {
       const rows = rowsOf(sheet({ calibrated: true, convert: unconfirmed, views: [] }));
       expect(rowOf(rows, 'convert').actions).toHaveLength(1);
       expect(rowOf(rows, 'convert').actions[0]).toMatchObject({
         kind: 'convert',
         intent: 'fix',
-        label: 'Преобразовать заново',
+        label: 'Посчитать заново',
         confirm: false,
       });
     });
   });
 
-  it('преобразование готово: «Преобразовать заново» с подтверждением', () => {
+  it('расчёт готов: «Посчитать заново» с подтверждением', () => {
     expect(rowOf(rowsOf(sheet()), 'convert').actions[0]).toMatchObject({
       kind: 'convert',
       intent: 'redo',
-      label: 'Преобразовать заново',
+      label: 'Посчитать заново',
       confirm: true,
     });
   });

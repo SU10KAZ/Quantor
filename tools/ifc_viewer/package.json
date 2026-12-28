@@ -1,0 +1,18 @@
+{
+  "name": "quantorifc",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --check viewer.js && node --check read.js && npm run build",
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.169.0",
+    "web-ifc": "^0.0.81"
+  }
+}

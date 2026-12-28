@@ -65,7 +65,9 @@ def generator_argv(
     python = (settings.cad_model_python or settings.cad_engine_python).strip()
     runner = model_import_service.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
-        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор модели из IFC не настроен")
+        raise CadError(
+            ErrorCode.CAD_ENGINE_UNAVAILABLE, "построение модели из IFC на сервере не настроено"
+        )
     argv = [python, "-I", str(runner)]
     for source in sources:
         argv += ["--ifc", str(source)]
@@ -96,7 +98,7 @@ def checked_package(out: Path) -> tuple[bytes, qmp.Manifest]:
     """Пакет в `out/` проходит ту же проверку, что пакеты по HTTP; ошибка - отказ задания."""
     manifest_path = out / "manifest.json"
     if not manifest_path.is_file():
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "генератор не записал manifest.json")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "построение модели не вернуло manifest.json")
     data = manifest_path.read_bytes()
     report, manifest = qmp.validate_package(data, qmp.DirectoryReader(out))
     if not report.ok or manifest is None:
@@ -163,7 +165,7 @@ async def execute_model_ifc_import(
             job.payload,
             attempt,
             "download",
-            f"IFC проекта: чтение из хранилища и сверка SHA256, файлов {len(inputs)}",
+            f"IFC проекта: чтение из хранилища и проверка, файлов {len(inputs)}",
             cad_progress.now(),
         )
         await session.commit()
@@ -175,7 +177,7 @@ async def execute_model_ifc_import(
                 else None
             )
             if revision is None or revision.source_sha256 != item.get("sha256"):
-                raise CadError(ErrorCode.CAD_INPUT_INVALID, "ревизия IFC удалена или изменилась")
+                raise CadError(ErrorCode.CAD_INPUT_INVALID, "файл IFC удалён или изменился")
             target = attempt_dir / "in" / _local_name(index, revision.source_filename)
             await _download(storage, revision, target)
             sources.append(target)
@@ -187,13 +189,15 @@ async def execute_model_ifc_import(
             or params.generator_version != job.payload.get("generator_version")
             or cad_service.params_sha256(json.loads(raw_params)) != params.sha256
         ):
-            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
+            raise CadError(
+                ErrorCode.CAD_PARAMS_INVALID, "правила расчёта обновились: запустите расчёт заново"
+            )
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
 
         out = attempt_dir / "out"
         job.payload = cad_progress.phase_event(
-            job.payload, attempt, "worker", "Генератор модели из IFC", cad_progress.now()
+            job.payload, attempt, "worker", "Построение модели из IFC", cad_progress.now()
         )
         await session.commit()
         outcome = await _run_while_owned(

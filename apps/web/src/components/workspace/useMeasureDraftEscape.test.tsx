@@ -33,6 +33,7 @@ const setup = (enabled = true) => {
         <input aria-label="поле" />
         <ConstructionCard
           construction={construction({ id: 'a' })}
+          place={null}
           doors={0}
           groupCount={1}
           saving={false}

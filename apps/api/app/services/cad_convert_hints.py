@@ -175,7 +175,7 @@ async def enqueue_reconvert(
         DocumentRevision, uuid.UUID(str(convert_job.payload.get("revision_id")))
     )
     if project is None or revision is None:
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Проект или ревизия задания не найдены")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Проект или файл задания не найдены")
     style = convert_job.payload.get("style_profile")
     return await cad_service.enqueue_convert(
         session,

@@ -178,7 +178,9 @@ describe('просмотрщик объекта: окна', () => {
     show(typical().reverse());
     expect(triangulate).toHaveBeenCalledTimes(1);
     expect(slab('1')).toBe(second);
-    expect(second.material.color.getHex()).toBe(0xff0000);
+    // Выбор только оттеняет материал: доля акцента мала, цвет плиты остаётся главным.
+    expect(second.material.color.b).toBeGreaterThan(second.material.color.r);
+    expect(second.material.color.r).toBeGreaterThan(0);
     expect(first.material.color.getHex()).toBe(0x0000ff);
     expect(second.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(7.5);
     const ray = new THREE.Raycaster(new THREE.Vector3(2, 100, -2), new THREE.Vector3(0, -1, 0));

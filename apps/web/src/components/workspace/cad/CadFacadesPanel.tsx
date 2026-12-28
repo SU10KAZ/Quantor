@@ -127,7 +127,7 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
       )}
 
       {hasResult && data.views.length === 0 && (
-        <p className="text-xs text-muted">Виды фасадов в ревизии не найдены.</p>
+        <p className="text-xs text-muted">Виды фасадов в файле не найдены.</p>
       )}
       {hasResult && data.views.length > 0 && groups.length === 0 && (
         <p className="text-xs text-muted">С таким статусом видов нет.</p>

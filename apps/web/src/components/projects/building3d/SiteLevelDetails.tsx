@@ -1,14 +1,21 @@
 import type { CadSiteLevelRead, CadSiteProbeRead } from '@quantor/api-client';
 
+import { elevationText } from '@/lib/cad/floor-names';
+import type { SheetState } from '@/lib/cad/sheet-state';
+
 import { Button } from '@/components/ui';
 import { IconPdf } from '@/components/ui/icons';
 import { formatElevation } from '@/lib/cad/building3d-geometry';
 import { siteLevelName } from '@/lib/cad/mask-site';
 
-import { modelSelect } from './ModelViewTools';
+import { modelSelect } from './model-select';
+import { FloorCard } from './shell/FloorCard';
 
 interface ISiteLevelDetailsProps {
   active: CadSiteLevelRead;
+  /** Часть здания или название сборки. */
+  place: string;
+  state: SheetState | null;
   draft?: boolean;
   slab?: CadSiteProbeRead;
   vertical?: CadSiteProbeRead;
@@ -18,14 +25,16 @@ interface ISiteLevelDetailsProps {
   failed: boolean;
   top: number | null;
   onTop: (value: number | null) => void;
-  onIsolate: () => void;
+  /** Показать только этот уровень или вернуть остальные. */
+  onIsolate: (isolated: boolean) => void;
   onPair: () => void;
-  onClear: () => void;
   onOpen: (page: number) => void;
 }
 
 export const SiteLevelDetails = ({
   active,
+  place,
+  state,
   draft,
   slab,
   vertical,
@@ -37,7 +46,6 @@ export const SiteLevelDetails = ({
   onTop,
   onIsolate,
   onPair,
-  onClear,
   onOpen,
 }: ISiteLevelDetailsProps) => {
   const checks = [...new Set([slab, vertical])];
@@ -50,24 +58,25 @@ export const SiteLevelDetails = ({
   const pdfLink =
     'flex min-h-[var(--h-ctl)] cursor-pointer items-center gap-1 text-accent hover:underline';
   return (
-    <section
-      aria-label="Выбранный уровень"
-      className="space-y-2 border-b border-border p-3 text-sm"
+    <FloorCard
+      title={siteLevelName(active, !!slab?.patches?.length)}
+      place={place}
+      state={state}
+      elevation={elevationText(top ?? active.top_mm)}
+      onOpenPlan={() => onOpen(Number(active.slab_view.split('.')[0]))}
+      secondary={
+        !failed && (
+          <Button
+            variant="ghost"
+            className="w-full justify-center"
+            onClick={() => onIsolate(!isolated)}
+          >
+            {isolated ? 'Вернуть остальные этажи' : 'Только этот этаж'}
+          </Button>
+        )
+      }
     >
-      <div className="flex items-start justify-between gap-2 font-semibold">
-        <h3>{siteLevelName(active, !!slab?.patches?.length)}</h3>
-        <span className="shrink-0 tabular-nums">{formatElevation(top ?? active.top_mm)} м</span>
-      </div>
-      {!failed && !isolated && (
-        <div className="flex flex-wrap gap-1">
-          <Button variant="primary" onClick={onIsolate}>
-            Только этот уровень
-          </Button>
-          <Button variant="ghost" onClick={onClear}>
-            Снять выбор
-          </Button>
-        </div>
-      )}
+      <p className="text-sm text-muted">Проба вне подсчёта: объёмов у этой модели нет</p>
       {peer && (
         <Button className="w-full" aria-pressed={together} onClick={onPair}>
           {together
@@ -97,27 +106,20 @@ export const SiteLevelDetails = ({
           </select>
         </label>
       )}
-      <div className="flex flex-wrap gap-x-4">
-        <button
-          type="button"
-          className={pdfLink}
-          onClick={() => onOpen(Number(active.slab_view.split('.')[0]))}
-        >
-          <IconPdf /> Плита · {active.slab_view}
-        </button>
+      <div className="flex flex-wrap gap-x-4 empty:hidden">
         {active.vertical_view && active.vertical_view !== active.slab_view && (
           <button
             type="button"
             className={pdfLink}
             onClick={() => onOpen(Number(active.vertical_view?.split('.')[0]))}
           >
-            <IconPdf /> Вертикали · {active.vertical_view}
+            <IconPdf /> Стены и колонны · {active.vertical_view}
           </button>
         )}
       </div>
       {draft && (
         <p className="text-xs text-muted">
-          Откройте лист по ссылке выше, чтобы оставить замечание к контуру.
+          Чтобы оставить замечание к контуру, откройте план этажа.
         </p>
       )}
       {active.note && (draft || (!slab?.patches?.length && !vertical?.spans_mm?.some(Boolean))) && (
@@ -128,7 +130,7 @@ export const SiteLevelDetails = ({
       )}
       {!!(candidates.length || elevations.length || notes.length || pages.length) && (
         <details className="space-y-2 text-xs">
-          <summary className="cursor-pointer py-2 text-sm font-medium">
+          <summary className="max-lg:py-[13px] cursor-pointer py-2 text-sm font-medium">
             Проверка и источники
           </summary>
           {!!candidates.length && (
@@ -161,6 +163,6 @@ export const SiteLevelDetails = ({
           </div>
         </details>
       )}
-    </section>
+    </FloorCard>
   );
 };

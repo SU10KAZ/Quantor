@@ -22,12 +22,12 @@ import { FloorTrial } from './FloorTrial';
 type Kind = CadFloorCheckLayer['kind'];
 const styles: Record<Kind, { label: string; stroke: string; fill: string }> = {
   slab: { label: 'Плита с вырезами', stroke: '#047857', fill: '#10b98126' },
-  vertical: { label: 'Вертикали', stroke: '#0369a1', fill: '#0ea5e975' },
+  vertical: { label: 'Стены и колонны', stroke: '#0369a1', fill: '#0ea5e975' },
   slab_delta: { label: 'Различия плит', stroke: '#b45309', fill: '#f59e0b80' },
-  only_here: { label: 'Вертикали только здесь', stroke: '#4338ca', fill: '#6366f1a0' },
-  only_there: { label: 'Вертикали только у соседа', stroke: '#a21caf', fill: '#d946efa0' },
+  only_here: { label: 'Стены и колонны только здесь', stroke: '#4338ca', fill: '#6366f1a0' },
+  only_there: { label: 'Стены и колонны только у соседа', stroke: '#a21caf', fill: '#d946efa0' },
   outside: { label: 'За плитой и в вырезах', stroke: '#b91c1c', fill: '#ef4444bb' },
-  duplicate: { label: 'Повтор контура вертикали', stroke: '#831843', fill: '#f43f5e75' },
+  duplicate: { label: 'Повтор контура стены или колонны', stroke: '#831843', fill: '#f43f5e75' },
 };
 
 const polygon = (part: CadFloorCheckLayer['polygons_norm'][number]): INormalizedPolygon => {
@@ -88,8 +88,8 @@ function FloorMetrics({ data }: { data: CadFloorCheckRead }) {
       </p>
       <p>
         {data.outside_count === null
-          ? 'Нет сечения вертикалей'
-          : `Исходные выходы за плиту: ${data.outside_count} из ${data.vertical_count} вертикалей`}
+          ? 'Нет сечения стен и колонн'
+          : `Стены и колонны с выходом за плиту: ${data.outside_count} из ${data.vertical_count}`}
       </p>
       {data.comparison === 'no_neighbor' ? (
         <p>Смежного этажа в сборке нет. Пропуски не сравниваются.</p>
@@ -100,9 +100,9 @@ function FloorMetrics({ data }: { data: CadFloorCheckRead }) {
           <h4 className="font-semibold">
             Сравнение с этажом {neighbor?.floor} · вид {neighbor?.view}
           </h4>
-          <p>Исходное пересечение / объединение (IoU)</p>
+          <p>Совпадение контуров до правки (пересечение / объединение)</p>
           <p>
-            Плиты: {percent(data.slab_iou)} · вертикали: {percent(data.vertical_iou)}
+            Плиты: {percent(data.slab_iou)} · стены и колонны: {percent(data.vertical_iou)}
           </p>
           {neighbor && (
             <p>
@@ -284,7 +284,7 @@ export function useFloorCheck({
           ))}
         </div>
         {result.isError || wrongPage ? (
-          <p role="alert">Не удалось проверить план. Вернитесь к сборке и обновите срез масок.</p>
+          <p role="alert">Не удалось проверить план. Вернитесь к сборке и обновите контуры.</p>
         ) : !data ? (
           <p role="status">Сравниваем сечения…</p>
         ) : (
@@ -520,7 +520,7 @@ export function useFloorCheck({
             )}
             <p className="text-muted">
               Сравниваются следы конструкций в общих осях. Различия могут быть проектным решением.
-              Проверьте их на исходном PDF. Высота вертикалей условна.
+              Проверьте их на исходном PDF. Высота стен и колонн условна.
             </p>
             <p className="text-muted">Срез {data.inputs_sha256.slice(0, 12)}</p>
           </>

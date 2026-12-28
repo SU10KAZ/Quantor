@@ -26,6 +26,8 @@ import {
 
 import { unwrap } from '@/lib/queries';
 
+import { cadSummaryKey } from './queue-queries';
+
 /**
  * Полистовые статусы конструктива КР (монолит), предпросмотр масок и обновление статуса
  * проверки по листу ревизии.
@@ -137,7 +139,7 @@ export const useCadMonolithSheets = (
         }),
       );
       if (result.revision_id !== revisionId) {
-        throw new Error('Ответ не относится к выбранной ревизии');
+        throw new Error('Ответ относится к другой версии файла');
       }
       const previous = client.getQueryData<CadMonolithRevisionRead>(queryKey);
       if (result.published_job_id && previous?.published_job_id !== result.published_job_id) {
@@ -171,7 +173,7 @@ export const useCadMonolithSheetMasks = (
         }),
       );
       if (result.revision_id !== revisionId || result.page_index !== pageIndex) {
-        throw new Error('Маски не относятся к выбранному листу');
+        throw new Error('Контуры не относятся к выбранному листу');
       }
       return result;
     },
@@ -203,6 +205,7 @@ export const useUpdateCadMonolithSheet = (
         queryClient.invalidateQueries({
           queryKey: cadMonolithSheetMasksKey(projectId, revisionId, variables.pageIndex),
         }),
+        queryClient.invalidateQueries({ queryKey: cadSummaryKey(projectId) }),
       ]);
     },
   });

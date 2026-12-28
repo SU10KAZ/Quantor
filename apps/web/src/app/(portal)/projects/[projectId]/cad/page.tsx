@@ -3,14 +3,15 @@
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use, useEffect } from 'react';
 
+import { TopBar } from '@/components/shell/TopBar';
 import { EmptyState, SkeletonRows } from '@/components/ui';
 import { cadAccess } from '@/lib/cad/access';
 import { parseSelection } from '@/lib/cad/selection';
 import { cadRedirectHref } from '@/lib/cad/workspace-url';
-import { useFeatures, useMeta, useSheets } from '@/lib/queries';
+import { useFeatures, useMeta, useProject, useSheets } from '@/lib/queries';
 
 /**
- * Старый адрес страницы PDF → CAD. Весь интерфейс CAD живёт во вкладке «CAD» рабочей области
+ * Старый адрес страницы PDF → CAD. Весь интерфейс CAD живёт в режиме «Контуры» рабочей области
  * (флаг `cad.export`, ADR-0036), поэтому маршрут только переводит адрес:
  * `?revision&job&page=<индекс>&view` -> `/workspace?revision&page=<позиция листа>&tab=cad&job&view`.
  */
@@ -42,26 +43,33 @@ const CadPage = ({ params }: IPageProps) => {
   const { projectId } = use(params);
   const meta = useMeta();
   const access = cadAccess(meta.isSuccess, useFeatures());
+  const project = { id: projectId, name: useProject(projectId).data?.name };
 
   if (access === 'hidden') {
     return (
-      <main className={SHELL}>
-        <EmptyState title="Страница не найдена" />
-      </main>
+      <>
+        <TopBar project={project} ownHeading />
+        <main className={SHELL}>
+          <EmptyState title="Страница не найдена" />
+        </main>
+      </>
     );
   }
 
   return (
-    <main className={SHELL}>
-      {access === 'pending' ? (
-        <SkeletonRows rows={6} />
-      ) : (
-        // useSearchParams требует границы приостановки (иначе маршрут не предрендерить).
-        <Suspense fallback={<SkeletonRows rows={6} />}>
-          <Redirect projectId={projectId} />
-        </Suspense>
-      )}
-    </main>
+    <>
+      <TopBar project={project} section="sheets" />
+      <main className={SHELL}>
+        {access === 'pending' ? (
+          <SkeletonRows rows={6} />
+        ) : (
+          // useSearchParams требует границы приостановки (иначе маршрут не предрендерить).
+          <Suspense fallback={<SkeletonRows rows={6} />}>
+            <Redirect projectId={projectId} />
+          </Suspense>
+        )}
+      </main>
+    </>
   );
 };
 

@@ -5,11 +5,11 @@ import type {
   CadBuilding3dGroupRead,
   CadSitePinRead,
 } from '@quantor/api-client';
-import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FC, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
+import { IconChevronLeft } from '@/components/ui/icons';
 import { CadFloor3dLazy } from '@/components/workspace/cad/floor3d/CadFloor3dLazy';
-import { Splitter } from '@/components/workspace/Splitter';
 import {
   filterFloorsByGroup,
   floorKey,
@@ -18,8 +18,13 @@ import {
   splitFloors,
 } from '@/lib/cad/building3d-geometry';
 import { useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
+import { withoutKinds, type BuildingKind } from '@/lib/cad/building-kinds';
+import { sheetFloorTone } from '@/lib/cad/building-viewer-colors';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
+import { shortFloorName } from '@/lib/cad/floor-names';
+import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
+import { floorState, placeOf } from '@/lib/cad/sheet-places';
 import { useCanEditSitePins } from '@/lib/cad/site-pin-queries';
 import {
   calcRefOf,
@@ -27,23 +32,29 @@ import {
   type IBuildingCalcSelection,
 } from '@/lib/tender/building-calc-layer';
 import { tenderInfo } from '@/lib/tender/info';
-import { isElectrical } from '@/lib/tender/mep-groups';
+import { isElectrical, loadingPercent } from '@/lib/tender/mep-groups';
 
 import { BuildingCalcCard } from './BuildingCalcCard';
-import { BuildingCalcPanel } from './BuildingCalcPanel';
+import { ClipsOverflowNote } from './BuildingCalcPanel';
 import { BuildingFloorList } from './BuildingFloorList';
 import { BuildingFloorPanel } from './BuildingFloorPanel';
-import { BuildingGroupPlacement } from './BuildingGroupPlacement';
+import { BuildingGroupSelect } from './BuildingGroupSelect';
+import { BuildingIfcExport } from './BuildingIfcExport';
+import { BuildingLayers } from './BuildingLayers';
 import { BuildingMepPanel } from './BuildingMepPanel';
+import { BuildingSetup, groupsToSetUp } from './BuildingSetup';
 import { BuildingSitePinDialog } from './BuildingSitePinDialog';
 import { BuildingSitePinResult } from './BuildingSitePinResult';
 import { BuildingViewerCanvas } from './BuildingViewerCanvas';
 import { BuildingViewerNotes } from './BuildingViewerNotes';
-import { BuildingViewerToolbar } from './BuildingViewerToolbar';
+import { FloorDxfDownload } from './FloorDxfDownload';
+import { floorTones } from './ModelColors';
+import { useBuildingChrome } from './shell/building-chrome';
+import { BuildingShell } from './shell/BuildingShell';
+import { WholeCard } from './shell/WholeCard';
 import { useBuildingCalc } from './useBuildingCalc';
 import { useFloorViewParams } from './useFloorViewParams';
 import { usePortions } from './usePortions';
-import { useResizableWidth } from './useResizableWidth';
 
 export interface IBuildingViewerSelection {
   /** Выбранное здание (`group_key`) или `all` - «Весь объект»; `null` - по умолчанию. */
@@ -53,10 +64,6 @@ export interface IBuildingViewerSelection {
   /** Детальный 3D этажа на этой же странице. */
   readonly detail: boolean;
 }
-
-/** Правая панель: ширину меняют разделителем, хранится в `localStorage`. */
-const SIDE_WIDTH = { min: 240, max: 640, initial: 320 } as const;
-const SIDE_WIDTH_KEY = 'quantor.building3d.sideWidth';
 
 export interface IBuildingViewerProps {
   readonly projectId: string;
@@ -69,12 +76,6 @@ export interface IBuildingViewerProps {
   readonly mep?: boolean;
 }
 
-// Холст: на телефоне ~60dvh под панелью инструментов, от lg - вся свободная площадь.
-const STAGE =
-  'relative h-[60dvh] min-h-[320px] min-w-0 flex-none overflow-hidden lg:h-auto lg:min-h-0 lg:flex-1';
-const SIDE =
-  'min-w-0 flex-none divide-y divide-border border-t border-border bg-surface lg:min-h-0 lg:w-[var(--bv-side)] lg:overflow-y-auto lg:border-t-0 lg:[overscroll-behavior:contain]';
-
 const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert = false }) => (
   <p
     role={alert ? 'alert' : 'status'}
@@ -85,14 +86,13 @@ const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert
 );
 
 /**
- * Просмотрщик объекта: здание из настоящих стен всех этажей (вращение, наклон, зум), клик по этажу -
- * параметры этажа справа или под холстом, двойной клик или «Этаж подробно» - детальный 3D этажа на этой
- * же странице (только чтение). Корпус и секция выбираются переключателем; «Разнести этажи» раздвигает
- * этажи по вертикали. «Весь объект» показывает корпуса на своих местах; не поставленные на объект стоят
- * отдельным блоком, полупрозрачные, с причиной в списке. Повторный клик по выбранному этажу, клик в
- * пустоту или Esc снимают выбор. Конструкции выбираются только в детальном 3D этажа. Правая панель
- * тянется разделителем, внизу неё - замечания сборки и служебные листы. Щелчок по изделию расчёта
- * открывает его карточку (ADR-0072).
+/**
+ * Здание по листам АР: настоящие стены всех этажей. Щелчок по этажу открывает его карточку, двойной или
+ * «Этаж подробно в 3D» - подробный вид на этой же странице (только чтение). «Весь объект» показывает
+ * корпуса на своих местах; не поставленные на объект стоят отдельным блоком, полупрозрачные, причина и
+ * ручная привязка - в «Настроить модель». Повторный щелчок по выбранному этажу, щелчок в пустоту или Esc
+ * снимают выбор. Конструкции выбираются только в подробном виде этажа. Щелчок по изделию расчёта
+ * открывает его карточку (ADR-0080).
  */
 export const BuildingViewer: FC<IBuildingViewerProps> = ({
   projectId,
@@ -102,16 +102,18 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   mep = false,
 }) => {
   const query = useCadBuilding3dWalls(projectId);
+  const { places } = useBuildingChrome();
   const [hoverKey, setHoverKey] = useState<string | null>(null);
   const [exploded, setExploded] = useState(false);
   const [wallsHidden, setWallsHidden] = useState(mep);
+  const [measuring, setMeasuring] = useState(false);
+  const [off, setOff] = useState<ReadonlySet<BuildingKind>>(new Set());
   const [fitSeq, setFitSeq] = useState(0);
   const [canvasError, setCanvasError] = useState<string | null>(null);
-  const [sideWidth, setSideWidth] = useResizableWidth(SIDE_WIDTH_KEY, SIDE_WIDTH);
   const [pinGroup, setPinGroup] = useState<CadBuilding3dGroupRead | null>(null);
   const [createdPin, setCreatedPin] = useState<CadSitePinRead | null>(null);
   const canEditPins = useCanEditSitePins();
-  const container = useRef<HTMLDivElement>(null);
+  const ifcEnabled = useModelIfcEnabled();
 
   const groups = useMemo(() => query.data?.groups ?? [], [query.data]);
   const allFloors = query.data?.floors;
@@ -132,6 +134,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     () => floors.find((item) => floorKey(item) === selection.floor) ?? null,
     [floors, selection.floor],
   );
+  const drawn = useMemo(() => withoutKinds(floors, off), [floors, off]);
+  const tones = useMemo(() => floorTones(drawn), [drawn]);
   const hasKnown = useMemo(() => splitFloors(floors).known.length > 0, [floors]);
   const calc = useBuildingCalc(projectId, floors, mep ? isElectrical : undefined);
   const calcItems = usePortions(
@@ -168,8 +172,14 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
         : sheetCountOf(floors.filter((item) => item.group_key === selected.group_key)),
     [floors, selected],
   );
-  const currentGroup = groups.find((group) => group.key === groupKey) ?? null;
-  const hasLost = groups.some((group) => group.placement === 'none');
+  const shownGroups = isAll ? groups : groups.filter((group) => group.key === groupKey);
+  const hasLost = isAll && groups.some((group) => group.placement === 'none');
+  // Состояние листа неизвестно - значит, принятым его не называем.
+  const unverified = floors.some((floor) => placeOf(places, floor)?.state !== 'done');
+  const canvasReady = hasKnown && canvasError === null;
+  // Снимок для главной - только когда здание пришло целиком и в нём ничего не скрыто; «ВИС» - не он.
+  const complete = !mep && !wallsHidden && query.isSuccess && !query.isFetching && off.size === 0;
+  const snapshotVersion = complete ? `ar:${query.dataUpdatedAt}` : null;
 
   // `null` - выбор снят (повторный щелчок по этажу, щелчок в пустоту).
   const select = (key: string | null): void =>
@@ -178,8 +188,17 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     setHoverKey(null);
     onSelectionChange({ ...selection, floor: key, detail: true });
   };
+  const showWhole = (): void => {
+    setFitSeq((value) => value + 1);
+    if (selection.floor !== null) onSelectionChange({ ...selection, floor: null, detail: false });
+  };
+  const toggleMeasure = (): void => {
+    setHoverKey(null);
+    if (!measuring) setExploded(false);
+    setMeasuring(!measuring);
+  };
 
-  // Esc снимает сначала объект расчёта, потом этаж. Детальный вид Esc обрабатывает сам. Фокус на
+  // Esc снимает сначала объект расчёта, потом этаж. Подробный вид Esc обрабатывает сам. Фокус на
   // переключателе здания Esc не мешает: открытый список закрывается браузером и до страницы нажатие не
   // доходит.
   useEffect(() => {
@@ -195,102 +214,9 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [detail, selection, onSelectionChange, calcPick]);
 
-  const sideStyle: Record<string, string> = { '--bv-side': `${sideWidth}px` };
-
-  let stage: ReactNode;
-  if (detail && selected !== null) {
-    stage =
-      view.params === null ? (
-        <Message>
-          {view.pending ? 'Загружаем лист этажа…' : 'У листа этажа нет готового результата CAD.'}
-        </Message>
-      ) : (
-        <CadFloor3dLazy key={floorKey(selected)} params={view.params} readOnly />
-      );
-  } else if (canvasError !== null) {
-    stage = <Message alert>{canvasError}</Message>;
-  } else if (!hasKnown) {
-    stage = <Message>Ни у одного этажа не определена отметка: в 3D нечего строить.</Message>;
-  } else {
-    stage = (
-      <>
-        <BuildingViewerCanvas
-          floors={floors}
-          allGroups={isAll ? groups : null}
-          selectedKey={selection.floor}
-          hoverKey={hoverKey}
-          exploded={exploded}
-          wallsHidden={wallsHidden}
-          fitSeq={fitSeq}
-          calcItems={calcItems}
-          calcShells={inside ? 'ghost' : 'solid'}
-          calcSelection={calcPick}
-          calcContentsEverywhere={mep}
-          onClipsOverflow={setClipsOverflow}
-          onCalcSelect={pickCalc}
-          onHover={setHoverKey}
-          onSelect={select}
-          onOpenDetail={openDetail}
-          onError={setCanvasError}
-        />
-        {calc.available &&
-          (mep ? (
-            <BuildingMepPanel
-              rows={calc.rows}
-              onToggle={calc.onToggle}
-              clipsOverflow={clipsOverflow}
-              wallsShown={!wallsHidden}
-              onWalls={(shown) => setWallsHidden(!shown)}
-            />
-          ) : (
-            <BuildingCalcPanel
-              rows={calc.rows}
-              onToggle={calc.onToggle}
-              clipsOverflow={clipsOverflow}
-            />
-          ))}
-        {mep && calc.loaded && !calc.available && (
-          <p
-            role="status"
-            className="absolute top-[var(--s-3)] right-[var(--s-3)] max-w-[calc(100%-24px)] rounded-[var(--radius-sm)] border border-border bg-surface/95 px-[var(--s-3)] py-[var(--s-2)] text-sm text-muted"
-          >
-            Расчётов сетей на этажах нет
-          </p>
-        )}
-        {isAll && hasLost && (
-          <p className="pointer-events-none absolute top-[var(--s-3)] left-[var(--s-3)] max-w-[calc(100%-24px)] rounded-[var(--radius-sm)] border border-border bg-surface/90 px-[var(--s-3)] py-[var(--s-1)] text-xs text-muted">
-            Полупрозрачные корпуса не поставлены на объект: их место условное
-          </p>
-        )}
-        {calcInfo !== null && calcPick !== null && (
-          <BuildingCalcCard
-            key={`${calcPick.floorKey}:${calcPick.calcId}:${calcPick.id}`}
-            info={calcInfo}
-            onClose={() => setCalcPick(null)}
-          />
-        )}
-        {selected !== null && calcInfo === null && (
-          <div className="pointer-events-none absolute right-[var(--s-3)] bottom-[var(--s-3)] left-[var(--s-3)] flex items-center justify-between gap-[var(--s-3)] rounded-[var(--radius-sm)] border border-border bg-surface/90 px-[var(--s-3)] py-[var(--s-2)] text-sm lg:hidden">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{selected.label}</span>
-            <Button
-              variant="primary"
-              className="pointer-events-auto min-h-[44px] flex-none"
-              disabled={view.params === null}
-              onClick={() => openDetail(floorKey(selected))}
-            >
-              Подробно
-            </Button>
-          </div>
-        )}
-      </>
-    );
-  }
-
-  let body: ReactNode;
-  if (query.isPending) {
-    body = <Message>Загружаем здание…</Message>;
-  } else if (query.isError) {
-    body = (
+  if (query.isPending) return <Message>Загружаем здание…</Message>;
+  if (query.isError) {
+    return (
       <div className="flex flex-col items-start gap-[var(--s-3)] p-[var(--s-5)]">
         <p role="alert" className="text-sm text-danger [overflow-wrap:anywhere]">
           {cadErrorText(query.error)}
@@ -300,97 +226,231 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
         </Button>
       </div>
     );
+  }
+
+  let stage: ReactNode;
+  if (detail && selected !== null) {
+    stage =
+      view.params === null ? (
+        <Message>
+          {view.pending ? 'Загружаем лист этажа…' : 'У листа этажа нет готового расчёта.'}
+        </Message>
+      ) : (
+        <CadFloor3dLazy
+          key={floorKey(selected)}
+          params={view.params}
+          slabTone={sheetFloorTone(selected)}
+          readOnly
+        />
+      );
+  } else if (canvasError !== null) {
+    stage = <Message alert>{canvasError}</Message>;
   } else if (floors.length === 0) {
-    body = <Message>Нет листов с конструкциями</Message>;
+    stage = <Message>Нет листов с конструкциями</Message>;
+  } else if (!hasKnown) {
+    stage = <Message>Ни у одного этажа не определена отметка: в 3D нечего строить.</Message>;
   } else {
-    body = (
-      <div
-        ref={container}
-        // Ширина правой панели меняется пользователем - динамическое значение.
-        style={sideStyle}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto [overscroll-behavior:contain] lg:flex-row lg:overflow-hidden"
-      >
-        <div className={STAGE}>{stage}</div>
-        {/* Ручки на телефоне нет: панель под холстом на всю ширину. */}
-        <div className="hidden lg:flex">
-          <Splitter
-            side="right"
-            label="Ширина правой панели"
-            width={sideWidth}
-            min={SIDE_WIDTH.min}
-            max={SIDE_WIDTH.max}
-            previewTarget={container}
-            previewVariable="--bv-side"
-            onResize={setSideWidth}
+    // Фрагмент постоянный: карточка объекта не должна пересоздавать холст.
+    stage = (
+      <>
+        <BuildingViewerCanvas
+          floors={drawn}
+          allGroups={isAll ? groups : null}
+          selectedKey={selection.floor}
+          hoverKey={hoverKey}
+          exploded={exploded}
+          wallsHidden={wallsHidden}
+          measuring={measuring}
+          fitSeq={fitSeq}
+          calcItems={calcItems}
+          calcShells={inside ? 'ghost' : 'solid'}
+          calcSelection={calcPick}
+          calcContentsEverywhere={mep}
+          onClipsOverflow={setClipsOverflow}
+          onCalcSelect={pickCalc}
+          snapshotVersion={snapshotVersion}
+          onHover={setHoverKey}
+          onSelect={select}
+          onOpenDetail={openDetail}
+          onError={setCanvasError}
+        />
+        {calcInfo !== null && calcPick !== null && (
+          <BuildingCalcCard
+            key={`${calcPick.floorKey}:${calcPick.calcId}:${calcPick.id}`}
+            info={calcInfo}
+            onClose={() => setCalcPick(null)}
           />
-        </div>
-        <aside aria-label="Этаж и список этажей" className={SIDE}>
-          <BuildingFloorPanel
-            floor={selected}
-            groupSheetCount={groupSheetCount}
-            view={view}
-            detail={detail}
-            onOpenDetail={() => selected !== null && openDetail(floorKey(selected))}
-            onOpenSheet={onOpenSheet}
-            calcItems={floorItems}
-            calcPending={selection.floor !== null && calc.pendingFloors.has(selection.floor)}
-            onSelectCalc={setCalcPick}
-          />
-          {createdPin !== null && (
-            <BuildingSitePinResult pin={createdPin} onDismiss={() => setCreatedPin(null)} />
-          )}
-          {!isAll && currentGroup !== null && (
-            <BuildingGroupPlacement
-              projectId={projectId}
-              group={currentGroup}
-              canEdit={canEditPins}
-              onPin={setPinGroup}
-            />
-          )}
-          <BuildingFloorList
-            projectId={projectId}
-            canEditPins={canEditPins}
-            onPin={setPinGroup}
-            floors={floors}
-            groups={isAll ? groups : undefined}
-            selectedKey={selection.floor}
-            onSelect={select}
-            onHover={setHoverKey}
-          />
-          <BuildingViewerNotes
-            warnings={query.data?.warnings ?? []}
-            serviceSheets={query.data?.service_sheets ?? []}
-          />
-        </aside>
-      </div>
+        )}
+      </>
     );
   }
 
+  const mepLoading = mep && !detail ? loadingPercent(calc.rows) : null;
+  const selectedName =
+    selected === null ? 'Всё здание' : shortFloorName(selected.label, selected.group_label);
   return (
-    <section
-      aria-label="Просмотрщик объекта"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-surface"
-    >
-      <BuildingViewerToolbar
-        groups={groups}
-        groupValue={isAll ? ALL_GROUPS_KEY : (groupKey ?? '')}
-        detail={detail}
-        exploded={exploded}
-        wallsHidden={wallsHidden}
-        disabled={!hasKnown || canvasError !== null}
-        onGroupChange={(key) => {
-          setHoverKey(null);
-          onSelectionChange({ group: key, floor: null, detail: false });
-        }}
-        onToggleExploded={() => setExploded((value) => !value)}
-        // На вкладке «ВИС» стены включает галочка «Архитектура» в панели.
-        onToggleWalls={mep ? undefined : () => setWallsHidden((value) => !value)}
-        inside={inside}
-        onToggleInside={calc.available ? () => setInside((value) => !value) : undefined}
-        onFit={() => setFitSeq((value) => value + 1)}
-        onBack={() => onSelectionChange({ ...selection, detail: false })}
+    <>
+      <BuildingShell
+        label="Здание по листам АР"
+        current={selectedName}
+        unverified={unverified}
+        whole={selected === null}
+        onWhole={showWhole}
+        measuring={measuring && canvasReady}
+        onMeasure={canvasReady ? toggleMeasure : undefined}
+        layersLabel={mep ? 'Сети' : undefined}
+        notes={(openSetup) => (
+          <>
+            {hasLost && (
+              <button
+                type="button"
+                className="pointer-events-auto rounded-[var(--radius-sm)] border border-border bg-surface px-[var(--s-3)] py-[var(--s-1)] text-left text-xs text-muted hover:text-text"
+                onClick={openSetup}
+              >
+                Полупрозрачные корпуса не поставлены на объект: их место условное
+              </button>
+            )}
+            {clipsOverflow && canvasReady && <ClipsOverflowNote />}
+            {mepLoading !== null && (
+              <p
+                role="status"
+                className="tabular rounded-[var(--radius-sm)] border border-border bg-surface px-[var(--s-3)] py-[var(--s-1)] text-xs text-muted"
+              >
+                {`Сети: загрузка ${mepLoading} %`}
+              </p>
+            )}
+            {mep && calc.loaded && !calc.available && (
+              <p
+                role="status"
+                className="rounded-[var(--radius-sm)] border border-border bg-surface px-[var(--s-3)] py-[var(--s-1)] text-xs text-muted"
+              >
+                Расчётов сетей на этажах нет
+              </p>
+            )}
+          </>
+        )}
+        strip={
+          detail ? (
+            <div className="flex flex-none items-center gap-[var(--s-3)] border-b border-border bg-surface px-[var(--s-3)] py-[var(--s-1)] max-md:justify-end">
+              <Button
+                variant="ghost"
+                icon={<IconChevronLeft />}
+                onClick={() => onSelectionChange({ ...selection, detail: false })}
+              >
+                К зданию
+              </Button>
+              <span className="min-w-0 truncate text-sm text-muted max-md:hidden">
+                {selectedName}
+              </span>
+            </div>
+          ) : undefined
+        }
+        rail={
+          <BuildingFloorList
+            floors={floors}
+            groups={isAll ? groups : undefined}
+            selectedKey={selection.floor}
+            onWhole={showWhole}
+            onSelect={select}
+            onHover={setHoverKey}
+            picker={
+              <BuildingGroupSelect
+                groups={groups}
+                value={isAll ? ALL_GROUPS_KEY : (groupKey ?? '')}
+                onChange={(key) => {
+                  setHoverKey(null);
+                  onSelectionChange({ group: key, floor: null, detail: false });
+                }}
+              />
+            }
+          />
+        }
+        stage={stage}
+        layers={
+          canvasReady && (
+            <BuildingLayers
+              off={off}
+              onOff={setOff}
+              exploded={exploded}
+              explodeDisabled={measuring}
+              onExploded={setExploded}
+              calc={calc}
+              mepPanel={
+                mep ? (
+                  <BuildingMepPanel
+                    rows={calc.rows}
+                    onToggle={calc.onToggle}
+                    wallsShown={!wallsHidden}
+                    onWalls={(shown) => setWallsHidden(!shown)}
+                  />
+                ) : undefined
+              }
+              wallsHidden={wallsHidden}
+              onWallsHidden={setWallsHidden}
+              inside={inside}
+              onInside={setInside}
+              tones={tones}
+            />
+          )
+        }
+        download={
+          floors.length > 0 && (
+            <div className="divide-y divide-border">
+              {ifcEnabled && <BuildingIfcExport projectId={projectId} />}
+              {selected !== null && view.params !== null ? (
+                <FloorDxfDownload
+                  key={floorKey(selected)}
+                  params={view.params}
+                  floorName={selectedName}
+                />
+              ) : (
+                <p className="p-[var(--s-5)] text-xs text-muted">
+                  Чтобы скачать этаж в DXF, выберите его на модели или в списке
+                </p>
+              )}
+            </div>
+          )
+        }
+        setup={
+          (createdPin !== null || groupsToSetUp(shownGroups).length > 0) && (
+            <>
+              {createdPin !== null && (
+                <BuildingSitePinResult pin={createdPin} onDismiss={() => setCreatedPin(null)} />
+              )}
+              <BuildingSetup
+                projectId={projectId}
+                groups={shownGroups}
+                canEdit={canEditPins}
+                onPin={setPinGroup}
+              />
+            </>
+          )
+        }
+        card={
+          <>
+            {selected === null ? (
+              <WholeCard />
+            ) : (
+              <BuildingFloorPanel
+                floor={selected}
+                state={floorState(places, [selected])}
+                groupSheetCount={groupSheetCount}
+                view={view}
+                detail={detail}
+                onOpenDetail={() => openDetail(floorKey(selected))}
+                onOpenSheet={onOpenSheet}
+                calcItems={floorItems}
+                calcPending={selection.floor !== null && calc.pendingFloors.has(selection.floor)}
+                onSelectCalc={setCalcPick}
+              />
+            )}
+            <BuildingViewerNotes
+              warnings={query.data.warnings ?? []}
+              serviceSheets={query.data.service_sheets ?? []}
+            />
+          </>
+        }
       />
-      {body}
       {pinGroup !== null && (
         <BuildingSitePinDialog
           projectId={projectId}
@@ -401,6 +461,6 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           onCreated={setCreatedPin}
         />
       )}
-    </section>
+    </>
   );
 };

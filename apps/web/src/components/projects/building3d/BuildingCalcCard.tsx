@@ -11,8 +11,8 @@ interface IBuildingCalcCardProps {
 }
 
 /**
- * Карточка объекта расчёта в 3D здания: слева внизу (на телефоне - снизу), прокрутка внутри. Ширина
- * и высота не дают ей накрыть панель «Расчёты» в правом верхнем углу. Esc обрабатывает просмотрщик:
+ * Карточка объекта расчёта в 3D здания: слева внизу (на телефоне - снизу), прокрутка внутри. Высота
+ * не даёт ей уйти под пометки и «Ещё» над моделью; плавающая панель «Конструкции» остаётся под ней. Esc обрабатывает просмотрщик:
  * сначала снимается объект, потом этаж. Ставить с `key` по объекту: фокус уходит на «Закрыть», при
  * закрытии возвращается туда, откуда карточку открыли.
  */
@@ -39,7 +39,7 @@ export const BuildingCalcCard: FC<IBuildingCalcCardProps> = ({ info, onClose }) 
       role="dialog"
       aria-label={`Объект расчёта: ${info.title}`}
       data-testid="building-calc-card"
-      className="scroll-area absolute right-[var(--s-3)] bottom-[var(--s-3)] left-[var(--s-3)] z-20 flex max-h-[calc(40%-24px)] flex-col gap-[var(--s-4)] overflow-y-auto overscroll-contain rounded-[var(--radius-md)] border border-border-strong bg-surface-raised p-[var(--s-4)] shadow-[var(--shadow-2)] sm:right-auto sm:max-h-[calc(100%-24px)] sm:w-[min(320px,calc(50%-18px))]"
+      className="scroll-area absolute right-[var(--s-3)] bottom-[var(--s-3)] left-[var(--s-3)] z-30 flex max-h-[calc(40%-24px)] flex-col gap-[var(--s-4)] overflow-y-auto overscroll-contain rounded-[var(--radius-md)] border border-border-strong bg-surface-raised p-[var(--s-4)] shadow-[var(--shadow-2)] sm:right-auto sm:max-h-[calc(100%-72px)] sm:w-[min(320px,calc(50%-18px))]"
     >
       <div className="flex items-start justify-between gap-[var(--s-3)]">
         <h3 className="m-0 min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{info.title}</h3>

@@ -97,7 +97,7 @@ export const zoneContours = (shapes: readonly ISnapShape[], zones: readonly CadZ
     result.push({
       points,
       closed: shape.closed || repeated,
-      label: shape.source ?? 'CAD',
+      label: shape.source ?? 'Контур чертежа',
       zone: null,
     });
   }

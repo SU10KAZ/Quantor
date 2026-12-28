@@ -80,6 +80,11 @@ echo "→ движок CAD ${ENGINE_REF:0:7} (сверка sha256)"
 mkdir -p "$WT/deploy/cad-engine/generators"
 cp "$EWT/$ARCHIVE_PATH" "$WT/deploy/cad-engine/engine.zip"
 echo "$ARCHIVE_SHA  $WT/deploy/cad-engine/engine.zip" | sha256sum -c --quiet -
+# Список полей профиля оформления в pins.json - по архиву (ADR-0049). У выпуска старше этой сверки режима
+# --check-archive нет, как и необязательных полей в его портале: сверять нечего.
+if grep -q -e --check-archive "$WT/tools/cad_engine/pin_engine.py"; then
+  python3 "$WT/tools/cad_engine/pin_engine.py" --check-archive "$WT/deploy/cad-engine/engine.zip"
+fi
 for name in cad_mep cad_walls cad_eom cad_facades cad_monolith cad_model; do
   [ -d "$EWT/generators/$name" ] || { echo "В движке нет generators/$name"; exit 1; }
   cp -r "$EWT/generators/$name" "$WT/deploy/cad-engine/generators/$name"
@@ -179,8 +184,9 @@ ssh -o LogLevel=ERROR "$SSH_HOST" "set -e; cd $REMOTE_DIR; \
 
 # Новый update.sh сам подключает compose.pilot.ui.yml; шаг оставлен для серверной копии update.sh
 # старше этой правки (она поднимала сервисы только из docker-compose.yml и сбрасывала пилоты ADR-0055).
+# С новым update.sh шаг пропускается: он перезапустил бы сервисы, оставленные работать без изменений.
 if [ "${QUANTOR_PILOT_OVERLAY:-1}" = 1 ]; then
-  remote "cd $REMOTE_DIR; if [ -f compose.pilot.ui.yml ]; then \
+  remote "cd $REMOTE_DIR; if [ -f compose.pilot.ui.yml ] && ! grep -q compose.pilot.ui.yml update.sh; then \
     ./compose.sh -f docker-compose.yml -f compose.pilot.ui.yml up -d --no-deps cad-worker api worker >/dev/null \
     && echo '→ пилотные настройки cad-worker, api и worker возвращены'; fi"
 fi

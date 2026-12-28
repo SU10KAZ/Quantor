@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Callable
 from io import BytesIO
@@ -15,6 +16,7 @@ from typing import Any, cast
 import pytest
 from httpx import AsyncClient
 from openpyxl import Workbook, load_workbook
+from openpyxl.styles import PatternFill
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,9 +33,16 @@ from app.contracts.cad_vor import CadVorItemRead, CadVorLinkRead, CadVorSheetCol
 from app.contracts.cad_zones import CadZoneKind
 from app.contracts.vor_fill import VorObjectRead
 from app.models import Document
-from app.services import cad_building3d_assembly, cad_vor, vor_fill, vor_fill_export
+from app.services import (
+    cad_building3d_assembly,
+    cad_vor,
+    project_volumes,
+    vor_fill,
+    vor_fill_export,
+)
 from app.services import cad_constructions as calc
 from app.services.cad_building3d_overviews import CODE_REDUCED
+from app.services.cad_sheet_state import SheetState
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_apartment_finishing import WITH, WITHOUT, ctx, one_door
 from tests.test_cad_apartment_partitions import BATH_ZONES, LEFT_12, RIGHT_MOP, sheet
@@ -302,6 +311,79 @@ def test_floors_of_a_list_are_not_a_range(
 
     floors = _sheet_floors(title, *passport)
     assert (floors.count, floors.note, floors.conflict is not None) == (count, note, conflict)
+    # Этажи - те же, на которые умножается лист.
+    expected = title or range(passport[0] or 0, (passport[1] or 0) + 1)
+    assert floors.levels == tuple((n, f"{n} этаж") for n in expected)
+
+
+@pytest.mark.parametrize(
+    ("passport", "kind", "count", "levels"),
+    [
+        ((None, None), None, 1, ()),
+        ((None, None), "roof", 1, ((None, "кровля"),)),
+        ((3, None), "roof", 1, ((3, "3 этаж"),)),
+        # Диапазон перевёрнут; диапазон через ноль умножает и на нулевой этаж - номера не названы.
+        ((5, 2), None, 1, ()),
+        ((-1, 2), None, 4, ()),
+    ],
+)
+def test_levels_are_named_only_when_they_are_the_multiplied_floors(
+    passport: tuple[int | None, int | None],
+    kind: str | None,
+    count: int,
+    levels: tuple[vor_fill.Level, ...],
+) -> None:
+    floors = cad_vor_collect._sheet_floors([], *passport, kind)
+    assert (floors.count, floors.levels) == (count, levels)
+
+
+def _with_levels(page: int, *floors: int) -> vor_fill.SheetSource:
+    return vor_fill.SheetSource(
+        f"План · лист {page + 1}",
+        JOB,
+        page,
+        1,
+        None,
+        len(floors) or 1,
+        revision_id=REVISION,
+        levels=tuple((floor, f"{floor} этаж") for floor in floors),
+    )
+
+
+def test_floor_shares_add_up_to_the_sheet_exactly() -> None:
+    typical, single, unknown = _with_levels(0, 5, 7, 8), _with_levels(1, 9), _with_levels(2)
+    sheets = [
+        # 1,23456 x 3 = 3,7037: поровну до 4 знаков не делится.
+        vor_fill.SheetObjects(typical, [group(volume=1.23456, length=0.0)], [opening()], 2100),
+        vor_fill.SheetObjects(single, [group(volume=2.5)], [], 2100),
+        vor_fill.SheetObjects(unknown, [group(volume=1.0)], [], 2100),
+    ]
+    objects = objects_by_key(vor_fill.build_objects(sheets, []))
+    parts = project_volumes.contributions(sheets, [], [])
+    for obj in objects.values():
+        for source in obj.sources:
+            part = parts[(source.revision_id, source.page_index, source.view)][obj.group_key]
+            totals: dict[str, float] = {}
+            for floor in source.floors:
+                for q in floor.quantities:
+                    totals[q.unit] = totals.get(q.unit, 0.0) + q.value
+            if source.floors:
+                assert {unit: round(value, 4) for unit, value in totals.items()} == {
+                    q.unit: q.value for q in part.quantities if q.value
+                }
+    wall = objects["masonry|200|"].sources
+    assert [(f.floor, f.label) for f in wall[0].floors] == [
+        (5, "5 этаж"),
+        (7, "7 этаж"),
+        (8, "8 этаж"),
+    ]
+    volumes = [q.value for f in wall[0].floors for q in f.quantities if q.unit == "m3"]
+    assert volumes == [1.2345, 1.2346, 1.2346]
+    # Величины нет (длина 0) - её нет и на этаже; этаж не определён - раскладки нет.
+    assert {q.unit for f in wall[0].floors for q in f.quantities} == {"m3", "m2"}
+    assert wall[2].floors == []
+    door = objects["door||900x2100"].sources[0]
+    assert [q.value for f in door.floors for q in f.quantities] == [1.0, 1.0, 1.0]
 
 
 def test_missing_constructions_mark_objects_and_name_the_sheet() -> None:
@@ -528,6 +610,66 @@ def test_compare_tolerance_is_two_percent() -> None:
     assert near.status == "match" and far.status == "differs"
 
 
+def _split_objects(
+    sheets: list[vor_fill.SheetObjects], *states: SheetState
+) -> dict[str, VorObjectRead]:
+    """Объекты листов, чьё состояние - по порядку страниц."""
+    objects = vor_fill.build_objects(sheets, [])
+    parts = project_volumes.contributions(sheets, [], [])
+    known = {(REVISION, page): state for page, state in enumerate(states)}
+    return objects_by_key(project_volumes.with_object_split(objects, parts, known))
+
+
+def test_position_is_split_by_acceptance_and_floors_are_in_its_unit() -> None:
+    first, second = _with_levels(0, 1), _with_levels(1, 2, 3)
+    sheets = [
+        vor_fill.SheetObjects(
+            first, [group(volume=10.0), group("monolith_wall", volume=4.0)], [opening()], 2100
+        ),
+        vor_fill.SheetObjects(second, [group(volume=3.0)], [], 2100),
+    ]
+    both, door = item("Стены", "м3", 25.0, 1), item("Двери", "шт", 1.0, 2)
+    wrong = item("Стены, т", "т", 1.0, 3)
+    links = [
+        link("masonry|200|", both),
+        link("monolith_wall|200|", both),
+        link("door||900x2100", door),
+        link("masonry|200|", wrong),
+    ]
+    rows = vor_fill.compare(links, _split_objects(sheets, "done", "review"))
+    stenas, doors, tons = rows
+    assert (stenas.quantor_quantity, stenas.difference) == (20.0, -5.0)
+    assert (stenas.accepted_quantity, stenas.review_quantity, stenas.awaiting) == (14.0, 6.0, True)
+    # Кладка и монолит одного листа сложены: этажи дают вклад листа в позицию.
+    assert [
+        (s.state, [(f.floor, [(q.unit, q.value) for q in f.quantities]) for f in s.floors])
+        for s in stenas.sources
+    ] == [("done", [(1, [("m3", 14.0)])]), ("review", [(2, [("m3", 3.0)]), (3, [("m3", 3.0)])])]
+    assert (doors.accepted_quantity, doors.review_quantity, doors.awaiting) == (1.0, 0.0, False)
+    # Единицы разные - частей нет, но непринятый лист виден.
+    assert (tons.accepted_quantity, tons.review_quantity, tons.awaiting) == (None, None, True)
+    assert all(source.floors == [] for source in tons.sources)
+
+    nothing = vor_fill.compare(links[:1], _split_objects(sheets, "review", "failed"))[0]
+    assert (nothing.accepted_quantity, nothing.review_quantity) == (0.0, 16.0)
+
+
+def test_unknown_quantity_on_unaccepted_sheet_keeps_the_position_waiting() -> None:
+    no_height = vor_fill.Missing(groups=(("masonry", 200.0, None),), height_count=1)
+    sheets = [
+        vor_fill.SheetObjects(_with_levels(0, 1), [group(volume=10.0)], [], None),
+        vor_fill.SheetObjects(_with_levels(1, 2), [], [], None, no_height),
+    ]
+    links = [link("masonry|200|", item("Кладка", "м3", 10.0))]
+    row = vor_fill.compare(links, _split_objects(sheets, "done", "review"))[0]
+    assert row.awaiting and row.incomplete
+    # На проверке не 0, а неизвестно; этаж назван, величины на нём нет.
+    assert (row.accepted_quantity, row.review_quantity) == (10.0, None)
+    assert [(f.floor, f.quantities) for f in row.sources[1].floors] == [(2, [])]
+    accepted = vor_fill.compare(links, _split_objects(sheets, "done", "done"))[0]
+    assert accepted.incomplete and not accepted.awaiting
+
+
 # ------------------------------------------------------------------ выгрузка
 
 # Структура формы пилота: заголовок и шапка в середине листа, данные ниже, колонки цен справа.
@@ -610,6 +752,77 @@ def test_export_adds_columns_right_and_block_at_the_end_without_changing_source(
     assert after.cell(row=last, column=5).value is None
     assert after.cell(row=last, column=6).value is None
     assert load_workbook(BytesIO(source))["Расчет стоимости"].max_row == 19
+
+
+def test_export_writes_accepted_part_and_names_the_rest() -> None:
+    sheets = [
+        vor_fill.SheetObjects(
+            _with_levels(0, 1), [group(volume=10.0), group("monolith_wall", volume=4.0)], [], None
+        ),
+        vor_fill.SheetObjects(
+            _with_levels(1, 2),
+            [group(volume=534.2), group("monolith_wall", volume=1.5), group("floor_slab")],
+            [opening()],
+            2100,
+        ),
+    ]
+    objects = _split_objects(sheets, "done", "review")
+    rows = vor_fill.compare(
+        [
+            link("masonry|200|", item("Кладка стен", "м3", 600.0, 17)),
+            link("door||900x2100", item("Двери", "шт", 3.0, 18)),
+        ],
+        objects,
+    )
+    unlinked = [objects["monolith_wall|200|"], objects["floor_slab|200|"]]
+    book = load_workbook(BytesIO(form_book()))
+    form = book["Расчет стоимости"]
+    form.merge_cells("A1:D1")
+    form.freeze_panes = "A15"
+    form.column_dimensions["B"].width = 42.0
+    form["B17"].fill = PatternFill("solid", fgColor="FFFF00")
+    form["D17"].number_format = "0.000"
+    book.create_sheet("Смета")["B2"] = "=SUM('Расчет стоимости'!D17:D19)"
+    source = _dump(book)
+    result = load_workbook(
+        BytesIO(vor_fill_export.fill_workbook(source, _form_layout(), rows, unlinked))
+    )
+    after = result["Расчет стоимости"]
+    assert after["H17"].value == 10.0 and after["I17"].value is None
+    assert str(after["J17"].value).startswith("ещё 534,2 м³ на проверке. ")
+    # Принятого нет - пусто, а не 0.
+    assert after["H18"].value is None and after["I18"].value is None
+    assert str(after["J18"].value).startswith("ещё 1 шт на проверке. ")
+    last = after.max_row
+    assert [after.cell(row=last - 1, column=c).value for c in (2, 8)] == [
+        "Монолитная стена, 200 мм",
+        4.0,
+    ]
+    assert str(after.cell(row=last - 1, column=10).value).startswith("ещё 1,5 м³ на проверке. ")
+    assert after.cell(row=last, column=8).value is None
+    # Форма Заказчика цела: значения, формулы, оформление и остальные листы.
+    before = load_workbook(BytesIO(source))
+    assert result.sheetnames == before.sheetnames
+    for name in before.sheetnames:
+        for line in before[name].iter_rows():
+            for cell in line:
+                same = result[name][cell.coordinate]
+                assert (same.value, same.number_format) == (cell.value, cell.number_format)
+                assert (same.fill.fgColor.rgb, same.font.b) == (cell.fill.fgColor.rgb, cell.font.b)
+    assert [str(r) for r in after.merged_cells.ranges] == ["A1:D1"]
+    assert after.freeze_panes == "A15" and after.column_dimensions["B"].width == 42.0
+
+
+def test_export_has_no_difference_for_incomplete_quantity() -> None:
+    no_height = vor_fill.Missing(groups=(("masonry", 200.0, None),), height_count=1)
+    sheets = [vor_fill.SheetObjects(_with_levels(0, 1), [group(volume=9.0)], [], None, no_height)]
+    links = [link("masonry|200|", item("Кладка стен", "м3", 10.0, 17))]
+    rows = vor_fill.compare(links, _split_objects(sheets, "done"))
+    after = load_workbook(
+        BytesIO(vor_fill_export.fill_workbook(form_book(), _form_layout(), rows, []))
+    )["Расчет стоимости"]
+    assert (after["H17"].value, after["I17"].value) == (9.0, None)
+    assert str(after["J17"].value).startswith("неполно")
 
 
 def test_export_marks_unit_mismatch_and_no_quantor_without_numbers() -> None:
@@ -713,6 +926,9 @@ def test_repeated_typical_sheet_keeps_floors_that_cannot_be_checked() -> None:
     many = cad_vor_collect._Floors(16, "типовой лист: этажи 2-17, ×16")
     left = cad_vor_collect._without_repeated_floor(walls, many)
     assert left.count == 15 and "сложено ×15" in (left.note or "")
+    # Какой этаж посчитан на другом листе, неизвестно: этажи остатка не называются.
+    named = dataclasses.replace(many, levels=tuple((n, f"{n} этаж") for n in range(2, 18)))
+    assert cad_vor_collect._without_repeated_floor(walls, named).levels == ()
     assert (
         cad_vor_collect._without_repeated_floor(walls, cad_vor_collect._Floors(1, None)).count == 0
     )

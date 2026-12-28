@@ -1,12 +1,11 @@
 'use client';
 
 import type { VorObjectSourceRead } from '@quantor/api-client';
-import Link from 'next/link';
 import { useState, type FC } from 'react';
 
-import { sheetPosition } from '@/lib/cad/workspace-url';
-import { useSheets } from '@/lib/queries';
-import { sheetHref, sheetKey } from '@/lib/vor-fill/sheet-links';
+import { sheetKey } from '@/lib/vor-fill/sheet-links';
+
+import { SheetLink } from './SheetLink';
 
 /** Листы-источники ссылками на рабочую область; больше пяти - остальные по «ещё N». */
 
@@ -14,28 +13,6 @@ const SHOWN = 5;
 
 const TAP =
   'inline-flex min-h-[44px] items-center [-webkit-tap-highlight-color:transparent] [touch-action:manipulation] md:min-h-[24px]';
-
-interface ISheetLinkProps {
-  readonly projectId: string;
-  readonly source: VorObjectSourceRead;
-  readonly groupKey: string | null;
-}
-
-// Позиция - по списку листов ревизии (запрос общий на ревизию), без него - индекс страницы + 1.
-const SheetLink: FC<ISheetLinkProps> = ({ projectId, source, groupKey }) => {
-  const sheets = useSheets(source.revision_id);
-  const position =
-    sheetPosition(sheets.data?.items ?? [], source.page_index) ?? source.page_index + 1;
-  return (
-    <Link
-      href={sheetHref(projectId, source, position, groupKey)}
-      title={source.note ?? undefined}
-      className={`${TAP} text-accent underline-offset-4 [overflow-wrap:anywhere] hover:underline`}
-    >
-      {source.label}
-    </Link>
-  );
-};
 
 interface ISheetLinksProps {
   readonly projectId: string;

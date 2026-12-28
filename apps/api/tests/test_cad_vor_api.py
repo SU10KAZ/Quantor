@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.domain import Role
 from app.main import create_app
 from app.models import CadVorDocument, CadVorItem, CadVorLink, Workspace
 from app.services import cad_vor as vor_service
@@ -323,6 +324,125 @@ async def test_import_from_revision_rejects_non_xlsx_and_bad_books(
     assert not [key for key in fake_storage.objects if key.startswith("cad-vor/")]
 
 
+async def test_replacing_the_book_carries_links_of_equal_positions(
+    build_api: Callable[..., AsyncClient], db_session: AsyncSession
+) -> None:
+    """Файл с диска -> документ проекта -> ВОР; связи переходят по номеру, имени и единице."""
+
+    def book(*rows: list[object]) -> bytes:
+        return workbook_bytes({"ВОР": [HEADER, *rows]})
+
+    walls, doors, glass = [1, "Кладка", "м3", 10], [2, "Двери", "шт", 5], [3, "Окна", "шт", 7]
+    async with build_api(make_context(), settings=vor_settings()) as api:
+        project_id = await _project(api)
+        base = f"/api/v1/projects/{project_id}/cad/vor"
+
+        async def replace(data: bytes) -> dict[str, Any]:
+            revision_id = await _document_revision(api, project_id, "ВОР.xlsx", data)
+            response = await api.post(f"{base}/from-revision", json={"revision_id": revision_id})
+            assert response.status_code == 201, response.text
+            read: dict[str, Any] = response.json()
+            return read
+
+        first = await replace(
+            book(
+                walls,
+                doors,
+                glass,
+                ["Корпус 1"],
+                [4, "Плита", "м3", 1],
+                ["Корпус 2"],
+                [4, "Плита", "м3", 2],
+            )
+        )
+        assert first["links_carry"] is None
+        items = (await api.get(f"{base}/{first['id']}/items")).json()["items"]
+        second_slab = next(i for i in items if i["section"] == "Корпус 2")
+        wanted = {
+            "masonry|200|": [_by_name(items, "Кладка")["id"], _by_name(items, "Окна")["id"]],
+            "door||900x2100": [_by_name(items, "Двери")["id"]],
+            "floor_slab|200|": [second_slab["id"]],
+        }
+        for key, ids in wanted.items():
+            put = await api.put(
+                f"{base}/links/{key.replace('|', '%7C')}", json={"vor_item_ids": ids}
+            )
+            assert put.status_code == 200, put.text
+
+        # Количество и порядок строк другие, у дверей другая единица, окон нет.
+        second = await replace(
+            book(
+                ["Корпус 2"],
+                [4, "Плита", "м3", 20],
+                ["Корпус 1"],
+                [4, "Плита", "м3", 10],
+                [2, "Двери", "м2", 5],
+                [1, "Кладка", "м3", 11],
+            )
+        )
+        carry = second["links_carry"]
+        assert carry["from_document_id"] == first["id"] and carry["carried"] == 2
+        assert {
+            (row["group_key"], row["item"]["name"], row["reason"]) for row in carry["lost"]
+        } == {
+            ("masonry|200|", "Окна", "not_found"),
+            ("door||900x2100", "Двери", "not_found"),
+        }
+        # Удаление прежнего документа уносит только его связи.
+        assert (await api.delete(f"{base}/{first['id']}")).status_code == 204
+        links = (await api.get(f"{base}/links")).json()
+        assert {(x["group_key"], x["item"]["name"], x["item"]["quantity"]) for x in links} == {
+            ("masonry|200|", "Кладка", 11.0),
+            ("floor_slab|200|", "Плита", 20.0),
+        }
+        assert (await api.get(base)).json()[0]["links_carry"] is None
+
+        # Разделов нет, строк «Плита» две и они сдвинулись: выбирать наугад нельзя.
+        third = await replace(book([4, "Плита", "м3", 1], [4, "Плита", "м3", 2], walls))
+        assert third["links_carry"]["carried"] == 1
+        assert [row["reason"] for row in third["links_carry"]["lost"]] == ["ambiguous"]
+
+        # Та же книга ещё раз: ревизия прежняя, связи на месте, в том числе у одинаковых строк.
+        items = (await api.get(f"{base}/{third['id']}/items")).json()["items"]
+        slab = items[1]
+        assert slab["name"] == "Плита"
+        await api.put(f"{base}/links/floor_slab%7C200%7C", json={"vor_item_ids": [slab["id"]]})
+        same = await replace(book([4, "Плита", "м3", 1], [4, "Плита", "м3", 2], walls))
+        assert same["links_carry"]["lost"] == [] and same["links_carry"]["carried"] == 2
+        carried = (await api.get(f"{base}/links")).json()
+        assert slab["row_no"] in {
+            x["item"]["row_no"]
+            for x in carried
+            if x["group_key"] == "floor_slab|200|" and x["item"]["document_id"] == same["id"]
+        }
+
+        # Связи одного проекта в другой не попадают.
+        other = await _upload(api, await _project(api), data=book(walls))
+        assert other.json()["links_carry"] is None
+
+
+async def test_viewer_cannot_replace_the_book(
+    build_api: Callable[..., AsyncClient], db_session: AsyncSession
+) -> None:
+    async with build_api(make_context(), settings=vor_settings()) as api:
+        project_id = await _project(api)
+        revision_id = await _document_revision(
+            api, project_id, "ВОР.xlsx", workbook_bytes({"ВОР": ROWS})
+        )
+    viewer = make_context(platform_admin=False, role=Role.VIEWER)
+    async with build_api(viewer, settings=vor_settings()) as api:
+        base = f"/api/v1/projects/{project_id}"
+        file = {"file": ("ВОР.xlsx", workbook_bytes({"ВОР": ROWS}), XLSX)}
+        for response in (
+            await api.post(f"{base}/uploads", files=file),
+            await api.post(f"{base}/cad/vor", files=file),
+            await api.post(f"{base}/cad/vor/from-revision", json={"revision_id": revision_id}),
+            await api.post(f"{base}/vor/fill/export"),
+        ):
+            assert response.status_code == 403, response.text
+        assert (await api.get(f"{base}/vor/fill")).status_code == 200
+
+
 # ------------------------------------------------------------------ подсказки и связи
 
 
@@ -501,11 +621,12 @@ async def test_coverage_marks_unlinked_groups_and_missing_thicknesses(
         again = (await api.get(coverage_url)).json()
         assert again["not_in_vor_keys"] == ["dddddddddddd"]
 
-        # Новый документ - текущий: список толщин берётся по нему, связи остаются.
+        # Новый документ - текущий: и толщины, и связи берутся по нему. Кладки в нём нет, связям с
+        # прежним ВОР переноситься не на что, поэтому группы снова «не в ВОР», как и в «Объёмах».
         await _upload(api, project_id, [HEADER, [1, "Окна", "шт", 1]], "ВОР2.xlsx")
         latest = (await api.get(coverage_url)).json()
         assert latest["vor_thicknesses"] == [] and latest["thickness_not_in_vor"] == []
-        assert latest["not_in_vor_keys"] == ["dddddddddddd"]
+        assert latest["not_in_vor_keys"] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb", "dddddddddddd"]
 
         for document_row in (await api.get(base)).json():
             await api.delete(f"{base}/{document_row['id']}")

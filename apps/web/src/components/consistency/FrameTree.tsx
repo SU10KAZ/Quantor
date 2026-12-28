@@ -90,7 +90,7 @@ export const FrameTree: FC<ITreeProps> = ({ projectId, nodes }) => {
     <section aria-labelledby="frame-tree" className="flex flex-col gap-[var(--s-4)]">
       <div className="flex flex-wrap items-center gap-[var(--s-4)]">
         <h2 id="frame-tree" className="text-base font-semibold">
-          Каркас
+          Состав здания
         </h2>
         <Button
           className="ml-auto max-sm:ml-0"
@@ -144,7 +144,7 @@ export const FrameTree: FC<ITreeProps> = ({ projectId, nodes }) => {
       {groups.length === 0 && (
         <EmptyState
           compact
-          title="Каркаса пока нет"
+          title="Этажей и корпусов пока нет"
           description="Подтвердите паспорта листов-планов и нажмите «Собрать из паспортов»."
         />
       )}

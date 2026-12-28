@@ -2,7 +2,6 @@
 
 import {
   deleteCadVorDocument,
-  importCadVorFromRevision,
   listCadVorDocuments,
   listCadVorItems,
   listCadVorLinks,
@@ -221,41 +220,6 @@ export const useCadVorSources = (projectId: string | null, enabled: boolean): IV
     loading: documents.isPending || revisions.isPending,
     error: documents.isError ? documents.error : null,
   };
-};
-
-export interface IImportVorFromRevision {
-  readonly revisionId: string;
-  /** Прежние документы ВОР, которые заменяются: удаляются после успешного импорта (со связями). */
-  readonly replaceIds?: readonly string[];
-}
-
-/** Импорт ВОР из ревизии документа проекта: сервер читает файл сам, берёт копию и разбирает. */
-export const useImportCadVorFromRevision = (
-  projectId: string | null,
-): UseMutationResult<CadVorDocumentRead, unknown, IImportVorFromRevision> => {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ revisionId, replaceIds = [] }) => {
-      if (projectId === null) throw new Error('Проект не выбран');
-      const created = unwrap(
-        await importCadVorFromRevision({
-          throwOnError: true,
-          path: { project_id: projectId },
-          body: { revision_id: revisionId },
-        }),
-      );
-      for (const id of replaceIds) {
-        await deleteCadVorDocument({
-          throwOnError: true,
-          path: { project_id: projectId, document_id: id },
-        });
-      }
-      return created;
-    },
-    onSettled: () => {
-      if (projectId !== null) void client.invalidateQueries({ queryKey: vorKeys.all(projectId) });
-    },
-  });
 };
 
 export const useDeleteCadVor = (

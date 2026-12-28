@@ -39,7 +39,7 @@ const RESULTS = [
 ] as const;
 
 const FIELD =
-  'h-[var(--h-ctl)] rounded-[var(--radius-sm)] border border-border bg-surface-muted px-[var(--s-4)] text-sm';
+  'min-w-0 w-full h-[var(--h-ctl)] rounded-[var(--radius-sm)] border border-border bg-surface-muted px-[var(--s-4)] text-sm';
 
 interface IAuditFiltersProps {
   value: AuditQuery;
@@ -55,8 +55,8 @@ export const AuditFilters = ({ value, onChange }: IAuditFiltersProps) => {
     Boolean(value.action) || Boolean(value.result) || Boolean(value.since) || Boolean(value.until);
 
   return (
-    <div className="flex flex-wrap items-end gap-[var(--s-4)]">
-      <label className="flex flex-col gap-[var(--s-2)]">
+    <div className="grid grid-cols-1 items-end gap-3 bg-surface p-4 sm:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
+      <label className="flex min-w-0 flex-col gap-[var(--s-2)]">
         <span className="text-micro text-muted">Действие</span>
         <select
           className={FIELD}
@@ -71,7 +71,7 @@ export const AuditFilters = ({ value, onChange }: IAuditFiltersProps) => {
         </select>
       </label>
 
-      <label className="flex flex-col gap-[var(--s-2)]">
+      <label className="flex min-w-0 flex-col gap-[var(--s-2)]">
         <span className="text-micro text-muted">Итог</span>
         <select
           className={FIELD}
@@ -88,8 +88,8 @@ export const AuditFilters = ({ value, onChange }: IAuditFiltersProps) => {
         </select>
       </label>
 
-      <label className="flex flex-col gap-[var(--s-2)]">
-        <span className="text-micro text-muted">Не раньше</span>
+      <label className="flex min-w-0 flex-col gap-[var(--s-2)]">
+        <span className="text-micro text-muted">С даты (UTC)</span>
         <input
           type="date"
           className={FIELD}
@@ -100,8 +100,8 @@ export const AuditFilters = ({ value, onChange }: IAuditFiltersProps) => {
         />
       </label>
 
-      <label className="flex flex-col gap-[var(--s-2)]">
-        <span className="text-micro text-muted">Не позже</span>
+      <label className="flex min-w-0 flex-col gap-[var(--s-2)]">
+        <span className="text-micro text-muted">По дату (UTC)</span>
         <input
           type="date"
           className={FIELD}

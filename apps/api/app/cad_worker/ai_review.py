@@ -349,13 +349,15 @@ async def _prepare(
         or str(walls.payload.get("parent_job_id")) != payload["cad_job_id"]
         or walls.payload.get("parent_attempt") != payload["cad_attempt"]
     ):
-        raise CadError(ErrorCode.CAD_INPUT_INVALID, "Попытка обводки недоступна")
+        raise CadError(
+            ErrorCode.CAD_INPUT_INVALID, "Расчёт конструкций листа недоступен или заменён новым"
+        )
     frame = _view_frame_of(walls.payload)
     if frame is None:
         raise CadError(ErrorCode.CAD_INPUT_INVALID, "Для проверки нужен подтверждённый кадр")
     result = cad.result_of(walls)
     if (result.get("page_index"), result.get("view")) != (payload["page_index"], payload["view"]):
-        raise CadError(ErrorCode.CAD_INPUT_INVALID, "Вид обводки не совпал с заданием")
+        raise CadError(ErrorCode.CAD_INPUT_INVALID, "Контуры относятся к другому виду листа")
     folder = cad.view_folder(payload["page_index"], payload["view"])
     await _download(storage, revision, root / "input.pdf")
     await _download_artifact(

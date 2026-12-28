@@ -8,21 +8,27 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cache, cached_property, partial
 from itertools import pairwise
 from typing import Any, Final
 
 import pymupdf
+from cad_monolith.opening_marks import Stroke
 from cad_monolith.plan_evidence import Line
+from monolith_passed_plans import Drawing, Plan, unproved
 from monolith_plan_levels import PLATES, plan_views, title_levels
 from monolith_sheet_places import (
     DISPUTED,
     Affine,
+    _norm,
     centre_line,
+    doubtful_tilts,
     page_views,
     seat,
+    second_axes,
+    tilt_of,
     volume_grid,
 )
 from shapely import union_all
@@ -35,8 +41,12 @@ type Record = dict[str, Any]
 type Zone = tuple[BaseGeometry, int | None, int | None]
 # Части здания из заголовка: («корпус», 2). Пусто — заголовок их не называет.
 type Parts = frozenset[tuple[str, int]]
+type Read[T] = Callable[[pymupdf.Page], Sequence[T]]
+# Чертёж листа по его номеру; None — листа под рукой нет.
+type Draw = Callable[[int], Drawing | None]
 
-UPRIGHTS: Final = frozenset({"vertical", "wall", "column", "pillar"})
+# Стены у проёмов движок относит к отдельному классу, это те же вертикали.
+UPRIGHTS: Final = frozenset({"vertical", "wall", "column", "pillar", "core_candidate"})
 _ZONES: Final = frozenset({"zone", "unresolved_zone"})
 # Отметки одного уровня сходятся до 50 мм; ближе полуметра следующего перекрытия не бывает.
 _SAME_MM: Final = 50
@@ -54,7 +64,30 @@ _PART: Final = re.compile(
     re.IGNORECASE,
 )
 _BUILDINGS: Final = ("корпус", "пристро")
+# Заголовок плана самой плиты: до слова «плита» — только её определения.
+_PLATE: Final = re.compile(
+    r"\b(?:план|схема\s+расположения)\s+"
+    r"(?:(?:[а-я]+(?:ой|ых|их)|(?:верх|ниж)ней|конструкций)\s+)*пл[иа]т",
+    re.IGNORECASE,
+)
+# Арматура, закладные, узел или разрез той же плиты новой плиты не показывают.
+_DETAIL: Final = re.compile(
+    r"\bарм(?:ир|ат)|\bзакладн|^\W*(?:узел|узлы|разрез|сечени)", re.IGNORECASE
+)
+# План только плит о вертикалях молчит: на всех 30 таких планах КР2 346 и 352 движок не принял ни
+# одной, а проходящие мимо плиты начерчены то сечением, то тонким контуром — тем же, что и
+# кончившиеся ниже. Общая схема несущих конструкций, в том числе покрытия, вертикали показывает.
+_SLABS: Final = re.compile(r"горизонтальн|\bпл[иа]т|\bфундамент|\b(?:по|пере)крыти", re.IGNORECASE)
+_NAMED: Final = re.compile(
+    r"вертикальн|\bстен|\bколонн|\bпилон"
+    r"|\b(?:расположения|план)\s+несущих\s+конструкц",
+    re.IGNORECASE,
+)
 UNREAD_PACK: Final = "pack_levels_unread"
+DISPUTED_LEVEL: Final = "ambiguous_levels"
+TILT_UNPROVED: Final = "tilt_unproved"
+UNSEATED: Final = "sheet_unseated"
+NOT_DRAWN: Final = "upright_not_drawn"
 # Чтение листа и геометрия масок отказывают по-разному; маски от этого не зависят.
 _FAULTS: Final = (
     ArithmeticError,
@@ -80,11 +113,29 @@ class Plate:
     zones: tuple[Zone, ...]
     confirmed: bool
     candidate_mm: int | None
+    # Отметка спорна: толщина известна, а под какой высотой плита стоит — нет.
+    disputed: bool = False
+    # Своей подписи нет, толщина принята по соседней заливке того же пути.
+    same_fill: bool = False
+    # Подписаны только участки: толщина есть лишь у них, у остальной плиты — нет.
+    zones_only: bool = False
+
+    def assumed(self, area: BaseGeometry) -> bool:
+        """Толщина над вертикалью — предположение: участок со своей толщиной от него свободен."""
+        return self.same_fill and not any(covers(shape, area) for shape, _, _ in self.zones)
+
+    def unlevelled(self, area: BaseGeometry) -> bool:
+        """Вертикаль стоит на участке без доказанной отметки, а толщины своей у плиты нет."""
+        return self.zones_only and any(top is None and covers(z, area) for z, _, top in self.zones)
 
     def at(self, area: BaseGeometry) -> tuple[int | None, int]:
         """Толщина над вертикалью и сдвиг верха участка от основной отметки, мм."""
         for shape, mm, top in self.zones:
-            if covers(shape, area):
+            if self.zones_only:
+                # Толщина остатка не названа: участок отвечает лишь за то, что целиком под ним.
+                if top is not None and self.level is not None and _shared(area, shape) is area:
+                    return mm, top - self.level
+            elif covers(shape, area):
                 return (
                     mm,
                     0 if top is None or self.label_mm is None else top - self.label_mm,
@@ -98,9 +149,13 @@ class Node:
     roi: int | None
     view: Record
     shapes: dict[str, tuple[str, BaseGeometry]]
+    plan: Plan
     plates: list[Plate] = field(default_factory=list)
     # Собственные отметки участков: на листе бывает место с другой отметкой.
     zone_tops: dict[str, int] = field(default_factory=dict)
+    # Показывает ли план вертикали вообще: от плана плит их не ждут.
+    shows: bool = True
+    disputed: bool = False
 
     @property
     def tops(self) -> list[int]:
@@ -128,6 +183,14 @@ class Node:
 
     def uprights(self) -> dict[str, BaseGeometry]:
         return {key: g for key, (cls, g) in self.shapes.items() if cls in UPRIGHTS}
+
+    @property
+    def built(self) -> bool:
+        return any(p.confirmed for p in self.plates)
+
+
+# Планы, которые показывают вертикали, между низом и верхом, по отметкам снизу вверх.
+type Passed = tuple[tuple[int, tuple[Node, ...]], ...]
 
 
 @dataclass(frozen=True)
@@ -205,6 +268,21 @@ def _outlines(element: Mapping[str, Any], place: Affine) -> list[Polygon]:
     return [Polygon(g.exterior) for g in shapes if isinstance(g, Polygon) and not g.is_empty]
 
 
+def _storey_zones(zones: Sequence[Zone], tops: Sequence[int], level: int) -> tuple[Zone, ...]:
+    """Отметка участка плиты без своей толщины — от этажа вида; дальше от этажа отметки нет.
+
+    У пачки подпись называет один этаж, на остальных участок стоит так же: уступ не отличить от
+    чужого этажа. У одного этажа уступ виден, но ближе полуметра: дальше — другое перекрытие.
+    То же условие — в счёте объёма: `cad_sheet_volumes._on_storey`.
+    """
+    limit = _SAME_MM if len(tops) > 1 else _STOREY_MM - 1
+    found: list[Zone] = []
+    for shape, mm, top in zones:
+        near = [top - z for z in tops if top is not None and abs(top - z) <= limit]
+        found.append((shape, mm, level + near[0] if near else None))
+    return tuple(found)
+
+
 def _plates(node: Node, elements: Sequence[Mapping[str, Any]], place: Affine) -> list[Plate]:
     zones: list[Zone] = []
     for e in elements:
@@ -241,12 +319,99 @@ def _plates(node: Node, elements: Sequence[Mapping[str, Any]], place: Affine) ->
                 own,
                 confirmed,
                 row.get("candidate_mm"),
+                same_fill=row.get("source") == "same_fill",
+                zones_only=row.get("reason") == "zone_labels",
             )
-            result += [replace(plate, level=level) for level in levels]
+            for level in levels:
+                if plate.zones_only and level is not None:
+                    plate = replace(plate, zones=_storey_zones(own, node.tops, level))
+                result.append(replace(plate, level=level))
     return result
 
 
-def _groups(pages: Sequence[Mapping[str, Any]]) -> list[Group]:
+def _withhold(view: Record, reason: str, plates: Iterable[Record]) -> None:
+    """Место или отметка вида не доказаны: толщины плит — только справка.
+
+    Балки и капители своей толщины плиты не имеют: их держит причина вида при прочитанных
+    отметках. Прежняя причина вида или плиты точнее новой и остаётся.
+    """
+    view["reason"] = view.get("reason") or reason
+    for row in plates:
+        if row.get("mm") is not None:
+            row |= {"mm": None, "candidate_mm": row["mm"], "reason": reason}
+
+
+def _views_of(page: Mapping[str, Any]) -> list[Record]:
+    return list((page["diagnostics"].get("plan_views") or {}).get("views", []))
+
+
+def _levels(view: Record) -> set[int]:
+    """Отметки посчитанных плит вида; без отметок вида его плиты в объём не идут."""
+    own = {row.get("top_mm") for row in view["plates"].values()} - {None}
+    return {*view["tops_mm"], *own} if view["tops_mm"] else set()
+
+
+def _may_repeat(view: Record, others: Iterable[Record]) -> bool:
+    """Есть ли в томе вид того же корпуса, где может стоять та же плита.
+
+    Отметка из заголовка расходится с подписью и на сотни миллиметров, но не на этаж.
+    """
+    return any(
+        abs(a - b) < _STOREY_MM
+        for other in others
+        if other is not view and not apart(part(view["title"]), part(other["title"]))
+        for a in _levels(view)
+        for b in _levels(other)
+    )
+
+
+def _unplaced(
+    page: Mapping[str, Any],
+    roi: int | None,
+    elements: Sequence[Mapping[str, Any]],
+    reason: str,
+    others: Sequence[Record] | None = None,
+) -> list[Loose]:
+    """Вид без места в сетке: высот у его вертикалей нет, а повторов его плит не найти.
+
+    С видами тома `others` плиты остаются в счёте, если ближе этажа к ним других плит нет.
+    """
+    found: list[Loose] = []
+    for view in _views_of(page):
+        if view["roi"] == roi:
+            view["uprights"] = {
+                str(e["id"]): [{"reason": reason}] for e in elements if e["class"] in UPRIGHTS
+            }
+            if others is None or _may_repeat(view, others):
+                _withhold(view, reason, view["plates"].values())
+            levels = view["tops_mm"] or view.get("title_mm") or [None]
+            place = int(page["page"]), part(view["title"])
+            found += [Loose(place[0], z, place[1], reason) for z in levels]
+    return found
+
+
+def _is_section(element: Mapping[str, Any]) -> bool:
+    """Спорное сечение вертикали: начерчено на плане, но с сеткой осей или маркой не связано."""
+    details = element["details"]
+    origin = details.get("origin")
+    unlinked = origin is None and details.get("reason") == "outside_grid"
+    return element["class"] == "review" and (origin == "vertical" or unlinked)
+
+
+def _shows_uprights(title: str | None, elements: Iterable[Mapping[str, Any]]) -> bool:
+    """Ждут ли от плана вертикалей: на нём есть их сечения или заголовок не только о плитах."""
+    return (
+        any(e["class"] in UPRIGHTS or _is_section(e) for e in elements)
+        or not _SLABS.search(title or "")
+        or bool(_NAMED.search(title or ""))
+    )
+
+
+def _labels(axes: Mapping[str, Any]) -> frozenset[str]:
+    return frozenset(_norm(str(a)) for row in ("x_pt", "y_pt") for a in axes.get(row) or {})
+
+
+def _groups(pages: Sequence[Mapping[str, Any]], draw: Draw) -> list[Group]:
     """Виды тома по группам с общими осями; схемы без масок и привязки — к листам своей группы."""
     rest = [
         (page, roi, axes, k, list(elements))
@@ -255,39 +420,61 @@ def _groups(pages: Sequence[Mapping[str, Any]]) -> list[Group]:
     ]
     groups: list[Group] = []
     loose: list[Loose] = []
+    for page, roi, axes, _, elements in rest:
+        if tilt_of(axes) is None:
+            loose += _unplaced(page, roi, elements, TILT_UNPROVED)
+    rest = [row for row in rest if tilt_of(row[2]) is not None]
     while rest:
         grid = volume_grid([(axes, k) for _, _, axes, k, _ in rest])
         placed = [(row, seat(row[2], grid, row[3])) for row in rest]
+        seated = [(row, place) for row, place in placed if place is not None]
+        doubts = doubtful_tilts([(r[2], second_axes(r[0], r[1]), place) for r, place in seated])
         nodes: list[Node] = []
-        for (page, roi, _, _, elements), place in placed:
-            views = (page["diagnostics"].get("plan_views") or {}).get("views", [])
-            view = next((v for v in views if v["roi"] == roi), None)
-            if place is None or view is None:
+        for number, ((page, roi, axes, _, elements), place) in enumerate(seated):
+            if number in doubts:
+                loose += _unplaced(page, roi, elements, TILT_UNPROVED)
+                continue
+            view = next((v for v in _views_of(page) if v["roi"] == roi), None)
+            if view is None:
                 continue
             shapes = {
                 str(e["id"]): (str(e["class"]), _shape(e, place))
                 for e in elements
                 if e["class"] != "review"
             }
-            node = Node(int(page["page"]), roi, view, shapes)
+            plan = Plan(
+                place,
+                grid,
+                _labels(axes),
+                frozenset().union(*(_labels(v[1]) for v in page_views(page, framed=True))),
+                tuple(_shape(e, place) for e in elements),
+                tuple(g for cls, g in shapes.values() if cls in UPRIGHTS),
+                tuple(_shape(e, place) for e in elements if _is_section(e)),
+                partial(draw, int(page["page"])),
+            )
+            node = Node(int(page["page"]), roi, view, shapes, plan)
             node.plates = _plates(node, elements, place)
+            node.shows = _shows_uprights(view["title"], elements)
             nodes.append(node)
         left = [row for row, place in placed if place is None]
         if len(left) == len(rest):
             # Ни одного листа не посадить: у оставшихся меньше двух осей в направлении.
-            loose += [
-                Loose(int(row[0]["page"]), view["tops_mm"][0], part(view["title"]))
-                for row in rest
-                for view in (row[0]["diagnostics"].get("plan_views") or {}).get("views", [])
-                if view["roi"] == row[1] and view["tops_mm"]
-            ]
+            views = [view for page in pages for view in _views_of(page)]
+            for page, roi, _, _, elements in rest:
+                loose += _unplaced(page, roi, elements, UNSEATED, views)
             break
         rest = left
         if nodes:
             groups.append(Group(nodes, []))
     for page in pages:
-        for title in (page["diagnostics"].get("plan_views") or {}).get("without_masks", []):
-            loose += [Loose(int(page["page"]), z, part(title)) for z in title_levels(title)[0]]
+        seen = page["diagnostics"].get("plan_views") or {}
+        rows = [(title, "sheet_without_masks") for title in seen.get("without_masks", [])]
+        rows += [(title, "sheet_unscaled") for title in seen.get("unscaled", {}).values()]
+        for title, reason in rows:
+            # Плита без отметки в заголовке: её место даёт порядок листов.
+            plate = _PLATE.search(title) and not _DETAIL.search(title)
+            levels = title_levels(title)[0] or ([None] if plate or not title else [])
+            loose += [Loose(int(page["page"]), z, part(title), reason) for z in levels]
     known = {n.page for g in groups for n in g.nodes}
     for page in pages:
         if (page["diagnostics"].get("plan_views") or {}).get("failed"):
@@ -301,12 +488,24 @@ def _groups(pages: Sequence[Mapping[str, Any]]) -> list[Group]:
             x
             for x in loose
             if x.page in own
-            or (x.page not in known and (x.part in parts or any(x.part & p for p in parts)))
+            or (
+                x.page not in known
+                and (
+                    x.part in parts
+                    or any(x.part & p for p in parts)
+                    # Ни корпуса, ни отметки: чья это плита, по заголовку не видно.
+                    or (x.level is None and not x.part)
+                )
+            )
         ]
         for n in group.nodes:
             if n.view.get("reason") == UNREAD_PACK:
                 levels = n.view["title_mm"] or [None]
                 group.loose += [Loose(n.page, z, n.part, UNREAD_PACK) for z in levels]
+            elif not n.tops:
+                # Отметка плана не прочитана: высоту мимо него не берём, есть на нём плита или нет.
+                levels = n.view.get("title_mm") or [None]
+                group.loose += [Loose(n.page, z, n.part, "sheet_unread") for z in levels]
     return groups
 
 
@@ -336,13 +535,15 @@ def _piece(shape: BaseGeometry, rest: BaseGeometry, whole: BaseGeometry) -> Base
 
 def _above(
     group: Group, start: int, area: BaseGeometry
-) -> list[tuple[BaseGeometry, int | None, Record]]:
-    """Части вертикали с листа отметки start: отметка верха каждой и основание."""
+) -> list[tuple[BaseGeometry, int | None, Record, Passed]]:
+    """Части вертикали с листа отметки start: отметка верха каждой, основание и пройденные планы."""
     plates = [(p.level, p) for p in group.plates() if p.level is not None]
-    drawn = [(z, n) for n in group.nodes if n.uprights() for z in n.tops]
+    # План плит о вертикали молчит, пока его плита построена: иначе она могла быть над ней.
+    drawn = [(z, n) for n in group.nodes if n.shows or not n.built for z in n.tops]
     floor = start + _STOREY_MM
     levels = sorted({z for z, _ in (*plates, *drawn) if z > floor})
-    found: list[tuple[BaseGeometry, int | None, Record]] = []
+    found: list[tuple[BaseGeometry, int | None, Record, Passed]] = []
+    passed: Passed = ()
     rest = area
     for level in levels:
         if level <= floor:
@@ -358,17 +559,22 @@ def _above(
             if not plate.confirmed:
                 proof["above_unconfirmed"] = True
             top = (plate.level or 0) + shift
+            if plate.disputed:
+                mm = None
+            if mm is not None and plate.assumed(piece):
+                proof["above_same_fill"] = True
             if mm is None:
                 guess = {"candidate": top - plate.candidate_mm} if plate.candidate_mm else {}
-                proof = {"reason": "above_thickness_unknown", **proof, **guess}
-            found.append((piece, None if mm is None else top - mm, proof))
+                why = DISPUTED_LEVEL if plate.disputed else "above_thickness_unknown"
+                proof = {"reason": why, **proof, **guess}
+            found.append((piece, None if mm is None else top - mm, proof, passed))
             if piece is rest:
                 return found
             rest = rest.difference(piece)
         upper = [n for z, n in drawn if level <= z <= floor]
         if upper and not any(p.confirmed for p in same):
-            why = {"reason": "above_plate_missing", "above": upper[0].name}
-            return [*found, (rest, None, why)]
+            proof = {"reason": "above_plate_missing", "above": upper[0].name}
+            return [*found, (rest, None, proof, passed)]
         for node in upper:
             # Плиты здесь нет, но вертикаль начерчена и выше: дальше её считает тот лист.
             # Плита того же листа повыше накроет вертикаль сама.
@@ -377,27 +583,72 @@ def _above(
             piece = _piece(place, rest, area)
             if piece is None:
                 continue
-            found.append((piece, level, {"above": node.name, "continues": True}))
+            found.append((piece, level, {"above": node.name, "continues": True}, passed))
             if piece is rest:
                 return found
             rest = rest.difference(piece)
-    return [*found, (rest, None, {"reason": "no_plate_above"})]
+        if shown := tuple(n for n in upper if n.shows):
+            passed = (*passed, (level, shown))
+    return [*found, (rest, None, {"reason": "no_plate_above"}, passed)]
 
 
 def _base(group: Group, node: Node, area: BaseGeometry) -> int | None:
-    """Верх плиты под вертикалью; вне плиты — отметка вида, если она одна."""
+    """Верх плиты под вертикалью; вне плиты — отметка вида, если она одна.
+
+    Участок без доказанной отметки отметкой вида не подменяется: низ вертикали неизвестен.
+    """
     titled = node.tops[:1] or list(node.view.get("title_mm") or [])
     if not titled:
         return None
     low, high = min(titled) - _SAME_MM, max(titled) + _SAME_MM
-    found = {
-        p.sheet == node.name: p.level + p.at(area)[1]
+    under = {
+        p.sheet == node.name: p
         for p in group.plates()
         if p.confirmed and p.level is not None and low <= p.level <= high and covers(p.shape, area)
     }
-    if found:
-        return found.get(True, found.get(False))
+    plate = under.get(True, under.get(False))
+    if plate is not None and plate.level is not None:
+        return None if plate.unlevelled(area) else plate.level + plate.at(area)[1]
     return titled[0] if len(titled) == 1 else None
+
+
+def _doubted(group: Group, node: Node) -> bool:
+    """Отметку дал только заголовок, а рядом с ней здесь же стоит подписанная плита другого листа.
+
+    Двух перекрытий ближе этажа друг к другу не бывает: чьи это вертикали и откуда их считать,
+    по листу не видно, а этажом ниже они уже посчитаны, как и плита. Спорен весь вид, а не
+    вертикали под подписанной плитой: рядом с ней бывают места без подписи.
+    """
+    key = node.view.get("main")
+    main = node.view["plates"].get(key) or {}
+    if node.view.get("source") != "title" or len(node.tops) != 1 or main.get("top_mm") is not None:
+        return False
+    # На листе без плиты место вида — его вертикали.
+    place = node.shapes[key][1] if key in node.shapes else union_all([*node.uprights().values()])
+    near = union_all(
+        [
+            p.shape
+            for p in group.plates()
+            if p.sheet != node.name
+            and p.label_mm is not None
+            and p.level is not None
+            and _SAME_MM < abs(p.level - node.tops[0]) < _STOREY_MM
+        ]
+    )
+    return bool(near.intersection(place).area >= _COVER * min(near.area, place.area) > 0)
+
+
+def _dispute(node: Node) -> None:
+    """Вид со спорной отметкой: плиты без своей подписи отметки — справка, как и вертикали."""
+    node.disputed = True
+    rows = node.view["plates"].values()
+    _withhold(node.view, DISPUTED_LEVEL, [r for r in rows if r.get("top_mm") is None])
+    node.plates = [
+        p
+        if p.label_mm is not None
+        else replace(p, mm=None, candidate_mm=p.mm or p.candidate_mm, disputed=True)
+        for p in node.plates
+    ]
 
 
 def _upright(
@@ -435,11 +686,12 @@ def _climb(
     if node.view.get("reason") == UNREAD_PACK:
         # Сколько этажей и плит в пачке, неизвестно: до следующего листа стена идёт не одна.
         return whole({"reason": UNREAD_PACK})
-    low = _base(group, node, area)
+    low = None if node.disputed else _base(group, node, area)
     if low is None:
-        return whole({"reason": node.view.get("reason") or "ambiguous_levels"})
+        return whole({"reason": node.view.get("reason") or DISPUTED_LEVEL})
     climb = inner = 0
     guessed = False
+    assumed: Record = {}
     last = len(node.tops) - 1
     if last > 0:
         # Внутри пачки над вертикалью каждый раз та же плита этого листа.
@@ -454,18 +706,40 @@ def _climb(
         climb = node.tops[-1] - node.tops[0]
         steps = enumerate(pairwise(node.tops))
         inner = sum(b - a - mm for i, (a, b) in steps if i not in gone)
+        if own and inner and own.assumed(area):
+            assumed = {"above_same_fill": True}
     why = {"reason": "above_thickness_unknown", "above": node.name}
+    if node.view.get("tops_disputed"):
+        # Подписи плиты спорят: отметка заголовка — справка, у пачки не хватит и её.
+        why, guessed = {"reason": "ambiguous_levels"}, True
+        if len(node.view["floors"]) > 1:
+            return whole(why)
     if last > 0 and last in gone:
-        row: Record = {"above": node.name}
+        row: Record = {"above": node.name, **assumed}
         return whole({**why, "candidate_mm": inner} if guessed else {"height_mm": inner, **row})
     # Приямок ниже своей плиты: сама плита следующим перекрытием не считается.
     start = max([low + climb, *(node.tops or node.view.get("title_mm") or [])])
     found: list[tuple[float, Record]] = []
-    for piece, top, proof in _above(group, start, area):
+    for piece, top, proof, passed in _above(group, start, area):
         row = _height(group, node, start, low + climb, inner, top, proof)
         if guessed and "height_mm" in row:
             row = {**why, "candidate_mm": row["height_mm"]}
-        found.append((piece.area, row))
+        elif "height_mm" in row:
+            row |= assumed
+        gap = None
+        if "height_mm" in row and top is not None and passed:
+            closing = next(n for n in group.nodes if n.name == row["above"])
+            storeys = [(z, {n.name: n.plan for n in nodes}) for z, nodes in passed]
+            above = closing.name, closing.plan, top
+            empty, name = unproved(piece, area, storeys, node.plan, above)
+            gap = None if empty.is_empty else _piece(empty, piece, area)
+        if gap is None:
+            found.append((piece.area, row))
+            continue
+        if gap is not piece:
+            found.append((piece.difference(gap).area, row))
+        refusal = {"reason": NOT_DRAWN, "above": name, "candidate_mm": row["height_mm"]}
+        found.append((gap.area, refusal))
     return found
 
 
@@ -525,6 +799,16 @@ def _repeated_plates(
         for layer in _layers(n, key)
         for level, shape in layer
     ]
+    # Участок плиты без своей толщины посчитан сам — если доказаны место и отметка вида.
+    old += [
+        (n.name, top, shape)
+        for n in before
+        if n.tops and not n.view.get("reason")
+        for p in n.plates
+        if p.zones_only and p.confirmed
+        for shape, mm, top in p.zones
+        if mm and top is not None
+    ]
     found: dict[str, list[Record]] = {}
     places: dict[int, list[tuple[str, BaseGeometry]]] = {}
     for key, (cls, _) in node.shapes.items():
@@ -578,7 +862,8 @@ def _repeats(node: Node, before: Sequence[Node]) -> dict[str, dict[int, BaseGeom
             same = [
                 (n.name, g.intersection(shape))
                 for n in before
-                if any(abs(z - top) <= _SAME_MM for z in n.tops)
+                # Лист со спорной отметкой своих вертикалей и балок не считает.
+                if not n.disputed and any(abs(z - top) <= _SAME_MM for z in n.tops)
                 for c, g in n.shapes.values()
                 if c in kin and g.intersects(shape)
             ]
@@ -602,10 +887,16 @@ def _part_note(node: Node, group: Group) -> str | None:
     return "parts_shared" if any(p < node.part for p in others) else None
 
 
-def add_heights(pages: Sequence[Mapping[str, Any]]) -> None:
-    """Дописать видам `uprights` и `repeats`. Маски листов не меняются."""
-    for group in _groups(pages):
+def add_heights(pages: Sequence[Mapping[str, Any]], draw: Draw = lambda _: None) -> None:
+    """Дописать видам `uprights` и `repeats`. Маски листов не меняются.
+
+    Без чертежа `draw` остаются два довода за высоту через этаж: плита того же этажа и спорное
+    сечение. Контур и фрагмент не доказать, поэтому готовые маски пересчитывают вместе с PDF.
+    """
+    for group in _groups(pages, draw):
         order = sorted(group.nodes, key=lambda n: (n.page, n.roi or 0))
+        for node in [n for n in order if _doubted(group.seen_by(n), n)]:
+            _dispute(node)
         for i, node in enumerate(order):
             seen = group.seen_by(node)
             if note := _part_note(node, seen):
@@ -625,7 +916,8 @@ def _fail(record: Record, error: Exception) -> None:
 def add_plan_views(
     pdf: pymupdf.Document,
     pages: Sequence[Record],
-    read: Callable[[pymupdf.Page], Sequence[Line]],
+    read: Read[Line],
+    strokes: Read[Stroke],
 ) -> None:
     """Сведения для счёта объёма — отдельно от масок; их отказ масок тома не отменяет.
 
@@ -637,8 +929,17 @@ def add_plan_views(
             record["diagnostics"]["plan_views"] = plan_views(page, read(page), record)
         except _FAULTS as error:
             _fail(record, error)
+
+    @cache
+    def draw(number: int) -> Drawing | None:
+        try:
+            page = pdf[number - 1]
+            return Drawing(strokes(page), [line.text for line in read(page)])
+        except _FAULTS:
+            return None
+
     try:
-        add_heights(pages)
+        add_heights(pages, draw)
     except _FAULTS as error:
         # Без общей сетки не найти повторов: посчитанное дважды хуже непосчитанного.
         for record in pages:

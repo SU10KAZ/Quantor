@@ -1,0 +1,71 @@
+:root{color-scheme:light dark;--panel:light-dark(#fff,#191f2a);--bg:light-dark(#eff3fa,#101620);--ink:light-dark(#172038,#f3f6fe);--dim:light-dark(#5b6980,#a5b1c6);--edge:light-dark(#dce3ed,#313b4b);--accent:#385fee;--hover:light-dark(#edf2ff,#2a3851);--shadow:0 4px 16px #0f244812;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--panel);color:var(--ink);overflow:hidden}
+header,footer,.brand,.pair,.group,button,#tools,#message{display:flex;align-items:center;gap:8px}
+header{padding:10px 15px;border-bottom:1px solid var(--edge)}
+.brand{font-size:17px;letter-spacing:-.65px;white-space:nowrap}
+.brand strong{font-weight:680}
+.brand span{color:var(--dim);font-weight:470}
+.brand svg{height:26px}
+#name{color:var(--dim);margin-left:9px;padding:3px 12px;border-left:1px solid var(--edge);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+button,select{background:var(--panel);border:1px solid var(--edge);color:inherit;border-radius:8px;cursor:pointer;font:520 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:32px;padding:5px 11px;white-space:nowrap;justify-content:center}
+button:hover,select:hover,button.active{background:var(--hover)}
+button.primary{color:white;background:var(--accent);border-color:transparent}
+button.primary:hover{background:#2b50d7}
+#theme,#fit,#close{padding:5px;width:32px}
+button svg{width:16px;height:16px;display:block}
+main{flex:1;min-height:0;position:relative;isolation:isolate;background:radial-gradient(circle,color-mix(in srgb,var(--dim) 14%,transparent) .75px,transparent 1px) 50% 50% / 22px 22px, var(--bg)}
+#canvas,#target,#empty{position:absolute;inset:0}
+canvas{display:block;touch-action:none;width:100%;height:100%;cursor:grab}
+canvas:active{cursor:grabbing}
+#empty,#target{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:20px}
+.logo{width:148px;max-height:30%;color:var(--dim)}
+h1{font-size:23px;margin:17px 0 6px;letter-spacing:-.8px;font-weight:650}
+p{color:var(--dim);line-height:1.55;margin:0}
+.pair{margin:21px 0 14px;flex-wrap:wrap;justify-content:center}
+.pair button{padding:8px 14px;min-height:36px;font-size:13px}
+small{font-size:11px;color:var(--dim)}
+#tools{position:absolute;top:14px;left:15px;right:15px;justify-content:space-between;pointer-events:none;flex-wrap:wrap}
+#level,.group,#info,#message{background:var(--panel);border:1px solid var(--edge);border-radius:10px;box-shadow:var(--shadow);pointer-events:auto}
+#level{padding:0 10px;height:37px;max-width:min(36vw,260px)}
+.group{padding:3px;gap:2px}
+.group button,#close{min-height:29px;border:0}
+#info{position:absolute;left:15px;bottom:15px;padding:14px;width:min(310px,calc(100% - 30px));overflow-wrap:anywhere;user-select:text}
+#info strong{display:block;margin-right:28px}
+#close{float:right;margin:-6px}
+#type{font-size:12px;margin:5px 0}
+#guid{font-family:monospace}
+#message{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;padding:8px 9px 8px 15px;width:max-content;max-width:95%;font-size:12px;gap:14px}
+#target{border:2px dashed var(--accent);margin:14px;border-radius:16px;background:var(--hover);font-size:20px;opacity:.96;pointer-events:none}
+footer{padding:8px 15px;justify-content:space-between;color:var(--dim);border-top:1px solid var(--edge);font-size:11px;flex-wrap:wrap}
+@media(max-width:700px){#hint,.brand strong{display:none}header{padding:8px}#name{margin-left:0;padding:0 6px}#tools{left:8px;right:8px}button{padding-inline:7px}#level{max-width:33vw}.group button{padding-inline:6px}footer{padding:8px}}
+@media(pointer:coarse){button,select,.group button,#level{min-height:42px}#theme,#close,#fit{width:40px}}
+/* Панель модели на телефоне. Место слева занимает полное название отметки. */
+@media(max-width:500px){
+ #tools{gap:4px;flex-wrap:nowrap;top:8px}
+ #level{flex:1;min-width:0;max-width:210px;padding:0 4px}
+ .group{margin-left:auto;flex:none}
+ #iso i,#iso svg{display:none}
+ .group button{min-width:44px}
+}
+@media(max-width:315px){
+ #tools{left:4px;right:4px}
+ #level{font-size:11px;padding:0 1px}
+ .group button{padding-inline:3px}
+}
+@media(pointer:coarse){
+ #hint{display:none}
+ button,select,.group button,#level,.pair button,#close{min-height:44px}
+ #theme,#close,#fit{width:44px}
+}
+@media(max-height:430px) and (orientation:landscape){
+ #hint,.logo,#empty small{display:none}
+ header{padding:3px 8px}
+ #tools{top:6px;left:8px;right:8px}
+ #empty{padding:6px}
+ h1{font-size:17px;margin:0 0 3px}
+ .pair{margin:8px 0 0}
+ footer{position:absolute;bottom:0;left:0;padding:4px 8px;border:0;border-top-right-radius:7px;pointer-events:none}
+ #info{bottom:4px;max-height:calc(100% - 8px);overflow:auto;z-index:1}
+}

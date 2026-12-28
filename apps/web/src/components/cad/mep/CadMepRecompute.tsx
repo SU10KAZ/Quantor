@@ -155,8 +155,8 @@ export const CadMepRecompute: FC<ICadMepRecomputeProps> = ({
           />
           {unchanged && valid && (
             <p className="text-xs text-muted" role="note">
-              Те же значения, что в текущей попытке: пересчёт пройдёт, только если обновился
-              генератор трасс.
+              Те же значения, что в текущей попытке: пересчёт пройдёт, только если обновились
+              правила расчёта трасс.
             </p>
           )}
           <div className="flex min-w-0 flex-wrap gap-[var(--s-3)]">

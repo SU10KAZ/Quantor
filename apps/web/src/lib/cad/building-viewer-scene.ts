@@ -4,14 +4,18 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { createElementHighlight, elementAtHits } from './building-viewer-element';
 import { isEffectivelyVisible, mepPickOf } from './floor3d-mep-pick';
 import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
-import type { IFloorEntry, Part } from './building-viewer-floor';
+import { visibleMeshes, type IFloorEntry, type Part } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
 import {
+  HOVER_TINT,
   readBuildingViewerColors,
+  SELECTED_TINT,
   type IBuildingViewerColors,
   type SlabTone,
 } from './building-viewer-colors';
 import { createGroupLabels } from './building-viewer-labels';
+import { createViewerRuler } from './building-viewer-ruler';
+import { captureScene, snapshotCamera } from './building-viewer-snapshot';
 import { attachCameraNav } from './camera-nav';
 
 /**
@@ -29,7 +33,7 @@ import { attachCameraNav } from './camera-nav';
  * вместо этажа. Щелчок мимо расчётов снимает выбор объекта, и только потом действует на этаж.
  */
 
-/** Выбор объектов расчётов щелчком (ADR-0072). */
+/** Выбор объектов расчётов щелчком (ADR-0080). */
 export interface IBuildingCalcPicking {
   readonly targets: () => readonly THREE.Object3D[];
   readonly hasSelection: () => boolean;
@@ -63,6 +67,8 @@ export interface IBuildingViewer {
   setExploded: (exploded: boolean) => void;
   /** «Рентген»: стен нет, плиты едва видны, расчёты видны насквозь; камера не двигается. */
   setWallsHidden: (hidden: boolean) => void;
+  /** Замер: щелчок ставит точку вместо выбора этажа; выключение убирает замер. */
+  setMeasuring: (measuring: boolean) => void;
   /** Подсветить элемент по id без пересборки модели; нет в модели или `null` - без подсветки. */
   setElement: (id: string | null) => void;
   /**
@@ -76,6 +82,11 @@ export interface IBuildingViewer {
   setPivotObject: (box: THREE.Box3 | null) => void;
   /** Здание целиком в кадре, направление взгляда сохраняется. */
   fit: () => void;
+  /**
+   * Картинка модели в стандартном ракурсе на прозрачном фоне: без выделения, замера, расчётов и
+   * разнесения. Вид на экране не меняется. `null` - снимать нечего.
+   */
+  snapshot: () => Promise<Blob | null>;
   dispose: () => void;
 }
 
@@ -124,6 +135,7 @@ const NON_SLAB_PARTS: Readonly<Record<Exclude<Part, SlabTone>, true>> = {
   edited: true,
   addition: true,
   disputed: true,
+  stairGap: true,
 };
 
 /** Разнесение этажей: коэффициент, цель камеры и расстояние плывут от прежних значений к новым. */
@@ -166,6 +178,8 @@ export const createBuildingViewer = (
   let plan: ScenePlan | null = null;
   let entries: IFloorEntry[] = [];
   let pickTargets: THREE.Object3D[] = [];
+  /** Части этажей, не выключенные в слоях: «рентген» прячет стены только из них. */
+  let shown: ReadonlySet<THREE.Object3D> = new Set();
   let colors: IBuildingViewerColors = readBuildingViewerColors();
   let selectedKey: string | null = null;
   let hoverKey: string | null = null;
@@ -183,6 +197,8 @@ export const createBuildingViewer = (
   let disposed = false;
   let frame = 0;
   const labels = createGroupLabels(host);
+  const ruler = createViewerRuler(host, dom, scene, camera);
+  let measuring = false;
   const scratch = new THREE.Color();
   const accentColor = new THREE.Color();
 
@@ -212,6 +228,7 @@ export const createBuildingViewer = (
       const entry = entries.find((item) => item.key === key);
       return entry === undefined ? 0 : entry.offset * factor;
     });
+    ruler.update(host.clientWidth, host.clientHeight);
     if (moving || anim !== null) requestRender();
   };
   function requestRender(): void {
@@ -358,6 +375,7 @@ export const createBuildingViewer = (
 
   const applyStyle = (): void => {
     accentColor.set(colors.accent);
+    ruler.setColor(colors.accent);
     const dimOthers = selectedKey !== null;
     for (const entry of entries) {
       const selected = entry.key === selectedKey;
@@ -372,17 +390,17 @@ export const createBuildingViewer = (
               : part === 'sill'
                 ? colors.masonry
                 : colors[part === 'glassCandidate' ? 'glass' : part];
-        scratch.set(base ?? colors.accent);
+        scratch.set(base);
         if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe =
-          (!plan?.siteModel && (part === 'step' || part === 'assumed')) ||
+          part === 'stairGap' ||
           part === 'addition' ||
           part === 'disputed' ||
           part === 'thickening' ||
           part === 'estimate' ||
           part === 'edited';
-        if (selected && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.28 : 1);
-        else if (hovered && !probe) scratch.lerp(accentColor, plan?.siteModel ? 0.18 : 0.55);
+        if (selected && !probe) scratch.lerp(accentColor, SELECTED_TINT);
+        else if (hovered && !probe) scratch.lerp(accentColor, HOVER_TINT);
         mesh.material.color.copy(scratch);
         let opacity =
           part === 'glass'
@@ -394,12 +412,12 @@ export const createBuildingViewer = (
         else if (part === 'estimate') opacity = dimmed ? 0.2 : selected || hovered ? 0.85 : 0.58;
         else if (part === 'volume')
           opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
-        else if (dimmed) opacity = Math.min(opacity, 0.3);
+        else if (dimmed) opacity = Math.min(opacity, hovered ? 0.6 : 0.3);
         // Здание не поставлено на объект: его место условное, поэтому оно полупрозрачное.
         if (entry.ghost && !selected && part !== 'volume')
           opacity = Math.min(opacity, hovered ? 0.6 : GHOST_OPACITY);
         const slab = !(part in NON_SLAB_PARTS);
-        mesh.visible = !wallsHidden || slab;
+        mesh.visible = shown.has(mesh) && (!wallsHidden || slab);
         if (wallsHidden && slab)
           opacity = selected
             ? XRAY_SLAB_SELECTED_OPACITY
@@ -527,7 +545,7 @@ export const createBuildingViewer = (
         down.moved = true;
       return;
     }
-    if (event.pointerType === 'touch' || event.buttons !== 0) return;
+    if (event.pointerType === 'touch' || event.buttons !== 0 || measuring) return;
     hoverPoint = { x: event.clientX, y: event.clientY };
     if (hoverFrame === 0) hoverFrame = requestAnimationFrame(flushHover);
   };
@@ -535,6 +553,13 @@ export const createBuildingViewer = (
     const start = down;
     down = null;
     if (start === null || start.moved) return;
+    if (measuring) {
+      // Замер и по сетям: иначе точка молча легла бы на плиту за лотком.
+      const hit = calcHitAt(event.clientX, event.clientY) ?? rayHit(event.clientX, event.clientY);
+      ruler.tap(hit, event.clientX, event.clientY);
+      requestRender();
+      return;
+    }
     if (options.onSelectElement) {
       const hits = rayHits(event.clientX, event.clientY);
       const element = elementAtHits(hits);
@@ -596,7 +621,8 @@ export const createBuildingViewer = (
       if (disposed) return;
       highlight.clear();
       entries = reconcile(nextPlan);
-      pickTargets = entries.flatMap((entry) => [...entry.meshes.values()]);
+      pickTargets = entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden));
+      shown = new Set(pickTargets);
       colors = nextColors;
       plan = nextPlan;
       // В площадке КР проверяют также нижние грани плит и приямки.
@@ -609,10 +635,9 @@ export const createBuildingViewer = (
         requestRender();
         return;
       }
-      const next = JSON.stringify([
-        nextPlan.floors.map((spec) => spec.key).sort(),
-        nextPlan.startDirection,
-      ]);
+      const next =
+        nextPlan.cameraKey ??
+        JSON.stringify([nextPlan.floors.map((spec) => spec.key).sort(), nextPlan.startDirection]);
       if (next !== signature) factor = exploded ? 1 : 0;
       groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
       attachCalc();
@@ -622,6 +647,7 @@ export const createBuildingViewer = (
       // Камера вписывается только при смене набора этажей: обновление данных вид не сбрасывает.
       if (next !== signature) {
         signature = next;
+        ruler.clear();
         fit(
           nextPlan.startDirection ? new THREE.Vector3(...nextPlan.startDirection) : START_DIRECTION,
         );
@@ -645,6 +671,12 @@ export const createBuildingViewer = (
       selectedKey = nextSelected;
       hoverKey = nextHover;
       applyStyle();
+    },
+    setMeasuring: (next) => {
+      if (disposed || next === measuring) return;
+      measuring = next;
+      if (!next) ruler.clear();
+      requestRender();
     },
     setCalcGroups: (next) => {
       if (wallsHidden) restoreCalc(contentsOf(next));
@@ -705,12 +737,50 @@ export const createBuildingViewer = (
       applyStyle();
     },
     fit: () => fit(null),
+    snapshot: () => {
+      // Потерянный WebGL отдал бы пустой кадр, и он заменил бы на главной настоящий.
+      if (disposed || plan === null || anim !== null || renderer.getContext().isContextLost())
+        return Promise.resolve(null);
+      const before = { selectedKey, hoverKey, factor, wallsHidden };
+      // Всё, что лежит поверх модели: замер, метка вращения, расчёты.
+      const extras = [
+        ...scene.children.filter((child) => child !== root && !(child instanceof THREE.Light)),
+        ...(calcGroups?.values() ?? []),
+      ].filter((child) => child.visible);
+      try {
+        for (const item of extras) item.visible = false;
+        highlight.clear();
+        selectedKey = null;
+        hoverKey = null;
+        factor = 0;
+        wallsHidden = false;
+        applyOffsets();
+        applyStyle();
+        const box = new THREE.Box3();
+        for (const entry of entries)
+          for (const mesh of entry.meshes.values()) if (mesh.visible) box.expandByObject(mesh);
+        if (box.isEmpty()) return Promise.resolve(null);
+        const direction = plan.startDirection
+          ? new THREE.Vector3(...plan.startDirection)
+          : START_DIRECTION;
+        return captureScene(renderer, scene, snapshotCamera(box, direction, FOV_DEG));
+      } finally {
+        ({ selectedKey, hoverKey, factor, wallsHidden } = before);
+        for (const item of extras) item.visible = true;
+        applyOffsets();
+        drawElement();
+        applyStyle();
+        // Смена размера очистила холст: кадр экрана возвращается в этой же задаче.
+        renderer.render(scene, camera);
+      }
+    },
     dispose: () => {
       disposed = true;
       if (frame !== 0) cancelAnimationFrame(frame);
       if (hoverFrame !== 0) cancelAnimationFrame(hoverFrame);
       observer.disconnect();
       labels.dispose();
+      ruler.dispose();
       dom.removeEventListener('pointerdown', onDown);
       dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('pointerup', onUp);
@@ -721,6 +791,7 @@ export const createBuildingViewer = (
       highlight.clear();
       entries = reconcile(null);
       pickTargets = [];
+      shown = new Set();
       plan = null;
       restoreCalc();
       calcGroups = null;

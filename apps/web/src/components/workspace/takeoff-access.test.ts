@@ -11,7 +11,7 @@ describe('доступ к ручному обмеру', () => {
     const access = takeoffAccess({ [TAKEOFF_FEATURE]: false });
 
     expect(access.enabled).toBe(false);
-    expect(access.hint).toMatch(/пилот/);
+    expect(access.hint).toMatch(/администратор/);
   });
 
   it('пока флагов нет, обмер закрыт, а не открыт', () => {

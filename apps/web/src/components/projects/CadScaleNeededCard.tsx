@@ -24,7 +24,7 @@ const FIRST_COUNT = 10;
 const REASONS: Record<CadScaleNeededItem['reason'], string> = {
   auto_scale_unconfirmed: 'Автомасштаб не подтверждён',
   scale_missing: 'Нет масштаба для зон и трасс',
-  rerun_needed: 'Откалиброван — запустите преобразование',
+  rerun_needed: 'Откалиброван — посчитайте лист',
 };
 
 export const cadScaleNeededKey = (projectId: string) => ['cad', projectId, 'scale-needed'] as const;
@@ -43,7 +43,7 @@ export const useCadScaleNeeded = (
   });
 
 /** Позиция листа в рабочей области — с 1 (считает сервер); индекс страницы PDF — с 0. */
-const hrefOf = (projectId: string, item: CadScaleNeededItem): string => {
+export const scaleSheetHref = (projectId: string, item: CadScaleNeededItem): string => {
   const view = item.view === null ? null : Number(item.view);
   return workspaceCadHref(projectId, {
     revision: item.revision_id,
@@ -118,7 +118,7 @@ export const CadScaleNeededCard: FC<ICadScaleNeededCardProps> = ({
               <p className="m-0 text-muted">{REASONS[item.reason]}</p>
             </div>
             <Link
-              href={hrefOf(projectId, item)}
+              href={scaleSheetHref(projectId, item)}
               className="flex min-h-[44px] items-center text-xs text-accent hover:underline focus-visible:underline"
             >
               Откалибровать

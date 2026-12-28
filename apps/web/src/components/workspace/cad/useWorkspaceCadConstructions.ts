@@ -44,12 +44,12 @@ import {
   cameraForBbox,
   countRebuildRemarks,
   countReconvertRemarks,
+  type BboxPt,
   type IRemarkBinding,
 } from '@/lib/cad/remarks';
 import { useStoredBoolean } from '@/lib/cad/useStoredBoolean';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 import { extractCode } from '@/lib/errors';
-import { useWorkspaceStore } from '@/store/workspace';
 import { useTheme } from '@/lib/theme';
 import type { Camera, Viewport } from '@/lib/viewer/camera';
 import type { NormalizedBounds } from '@/lib/viewer/spatial-index';
@@ -131,6 +131,20 @@ const notReadyText = (status: string | null): string =>
     : status === null
       ? 'Конструкции этого листа ещё не считались.'
       : 'Расчёт конструкций не удался. Посчитайте ещё раз.';
+
+/** Рамка конструкции в pt листа: в тех же единицах, что и участок замечания. */
+const placeOf = (
+  bounds: NormalizedBounds | undefined,
+  page: { width: number; height: number } | null,
+): BboxPt | null =>
+  bounds && page
+    ? [
+        bounds.minX * page.width,
+        bounds.minY * page.height,
+        bounds.maxX * page.width,
+        bounds.maxY * page.height,
+      ]
+    : null;
 
 /**
  * Конструкции листа: данные сервера, слой на холсте, выбор по клику и свод.
@@ -268,13 +282,12 @@ export const useWorkspaceCadConstructions = ({
     action();
     return true;
   };
-  /** Выбрать одну конструкцию или снять выбор; карточка скрытой панели была бы не видна. */
+  /** Выбрать одну конструкцию или снять выбор; панель закрыта - выбранное показывает карточка листа. */
   const select = (id: string | null) => {
     setCardError(null);
     setGroupKey(null);
     setChosenId(id);
     setSelected(id === null ? NO_IDS : new Set([id]));
-    if (id !== null) useWorkspaceStore.getState().openRight();
   };
   const choose = (id: string | null, after?: () => void) => {
     guardSelection(id, () => {
@@ -321,6 +334,7 @@ export const useWorkspaceCadConstructions = ({
     active && construction !== null && data !== null
       ? {
           construction,
+          place: placeOf(shapes.find((shape) => shape.id === construction.id)?.bounds, pageSize),
           doors: doorsOf(data.openings, construction).length,
           groupCount: sameGroupIds(data.constructions, construction).length,
           saving: saveProps.isPending || bulkProps.isPending,

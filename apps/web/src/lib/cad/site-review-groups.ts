@@ -34,7 +34,7 @@ export function siteReviewGroups(
       const height = row.vertical_top_mm === null ? null : row.vertical_top_mm - row.top_mm;
       const detail = [
         `плита ${row.thickness_mm === null ? '?' : row.thickness_mm} мм`,
-        row.vertical_view && `вертикали ${height ?? '?'} мм`,
+        row.vertical_view && `стены и колонны ${height ?? '?'} мм`,
         proof && `разрез: ${proof.pages.join(', ') || 'лист не указан'}`,
         proof?.clear_mm.length && `в свету: ${proof.clear_mm.join(', ')} мм`,
         state?.manual && 'введено вручную',
@@ -51,7 +51,7 @@ export function siteReviewGroups(
         footprint: unknown,
         id = '',
       ) => ({
-        item: { row, id, detail },
+        item: { row, id, detail, type },
         priority,
         cause,
         // Геометрия уже привязана к общей системе сборки. Без привязки — только одиночные узлы.
@@ -95,7 +95,7 @@ export function siteReviewGroups(
         ) {
           issues.push(finding(2, 'Сверить высоту с разрезом', 'vertical', walls));
         } else if (height === null && Object.keys(state?.parts_mm ?? {}).length < walls.length) {
-          issues.push(finding(2, 'Не задана высота вертикалей', 'vertical', walls));
+          issues.push(finding(2, 'Не задана высота стен и колонн', 'vertical', walls));
         }
       }
       if (trial && row.vertical_view) {

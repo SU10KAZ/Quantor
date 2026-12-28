@@ -30,6 +30,7 @@ from app.cad_worker.handler import (
     CadError,
     EngineCommand,
     _download,
+    _ensure_style_supported,
     _fail,
     _run_while_owned,
     _still_owned,
@@ -123,7 +124,7 @@ def _verified_output(out: Path) -> tuple[str, dict[str, Any] | None, dict[str, A
             "style_profile.json",
         }
     ):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом runner")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     result = _read_json_object(out / "result.json", "result.json")
     status = result.get("status")
     if (
@@ -174,7 +175,7 @@ def _payload_inputs(job: Job) -> _Inputs:
         document_id = uuid.UUID(str(payload.get("document_id")))
         revision_id = uuid.UUID(str(payload.get("revision_id")))
     except ValueError as error:
-        raise CadError(ErrorCode.CAD_PARAMS_INVALID, "в задании нет тома или ревизии") from error
+        raise CadError(ErrorCode.CAD_PARAMS_INVALID, "в задании не указан том или файл") from error
     page_index = payload.get("page_index")
     base_version = payload.get("base_version")
     if type(page_index) is not int or page_index < 0:
@@ -213,7 +214,9 @@ async def execute_cad_style_preview(
         or job.workspace_id is None
         or job.project_id is None
     ):
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
     workspace_id = job.workspace_id
 
     owner, attempt = job.worker_id, job.attempt
@@ -233,7 +236,7 @@ async def execute_cad_style_preview(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF ревизии: чтение из хранилища и сверка SHA256",
+            "Исходный PDF: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -270,6 +273,7 @@ async def execute_cad_style_preview(
             )
             if base is None:
                 raise CadError(ErrorCode.CAD_PARAMS_INVALID, "базовая версия профиля не найдена")
+            _ensure_style_supported(base.style, settings)
             base_file = attempt_dir / "in" / "base_profile.json"
             base_file.write_text(json.dumps(base.style, ensure_ascii=False), encoding="utf-8")
             args += ["--base-profile", str(base_file)]

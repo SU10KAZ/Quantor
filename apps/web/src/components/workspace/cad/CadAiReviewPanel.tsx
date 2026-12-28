@@ -71,11 +71,11 @@ export const CadAiReviewPanel = ({ wallsJobId }: { readonly wallsJobId: string }
   const exhausted = used >= maxIterations;
   const result = review?.result;
   return (
-    <section aria-label="ИИ-проверка вида" className="min-w-0 rounded-md border border-border p-3">
-      <h3 className="text-sm font-semibold text-text">ИИ-проверка вида</h3>
+    <section aria-label="Проверка ИИ" className="min-w-0 rounded-md border border-border p-3">
+      <h3 className="text-sm font-semibold text-text">Проверка ИИ</h3>
       <p className="mt-1 text-xs text-muted">
-        Круг {Math.min(used, maxIterations)} из {maxIterations}. Находки становятся замечаниями CAD,
-        свойства конструкций не меняются.
+        Круг {Math.min(used, maxIterations)} из {maxIterations}. Находки становятся замечаниями на
+        листе, свойства конструкций не меняются.
       </p>
       {available && !isActive(review) && (
         <div className="mt-2 flex flex-wrap gap-2">

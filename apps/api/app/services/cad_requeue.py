@@ -26,7 +26,7 @@ REQUEUED_FROM: Final = "requeued_from"
 # Ключ в исходном задании: идентификатор задания-замены.
 SUPERSEDED_BY: Final = "superseded_by"
 RESULT_SUPERSEDED: Final = "superseded"
-_MESSAGE: Final = "Задание заменено новым: сменилась версия генератора или его параметры"
+_MESSAGE: Final = "Задание заменено новым: обновились правила расчёта или его параметры"
 
 
 def can_requeue(job: Job) -> bool:

@@ -75,7 +75,7 @@ def _argv(
 ) -> list[str]:
     python, runner = settings.cad_engine_python.strip(), cad_facades.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
-        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор фасадов не настроен")
+        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "расчёт фасадов на сервере не настроен")
     return [
         python,
         "-I",
@@ -115,10 +115,10 @@ def _verified_output(
     """В out/ строго один файл; схема, sha256 PDF и страницы совпадают с заданием."""
     present = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     if present != {cad_facades.FACADES_JSON}:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом CLI")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     path = out / cad_facades.FACADES_JSON
     if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "CLI выдал файл вне контракта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     if path.stat().st_size > cad_service.MAX_JSON_ARTIFACT_BYTES:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json больше допустимого размера")
     raw = _read_json_file(path)
@@ -129,7 +129,7 @@ def _verified_output(
     except ValidationError as error:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json вне контракта") from error
     if document.generator_version != generator_version:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json выдан другой версией генератора")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json получен другой версией расчёта")
     if document.source.pdf_sha256 != revision.source_sha256:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json относится к другому PDF")
     if pages is not None and any(item.page_index not in pages for item in document.views):
@@ -147,7 +147,9 @@ async def execute_cad_facades(
         else None
     )
     if revision is None or job.workspace_id is None or job.project_id is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
     workspace_id, project_id = job.workspace_id, job.project_id
 
     owner, attempt = job.worker_id, job.attempt
@@ -167,7 +169,7 @@ async def execute_cad_facades(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF ревизии: чтение из хранилища и сверка SHA256",
+            "Исходный PDF: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -184,18 +186,20 @@ async def execute_cad_facades(
             params_valid = cad_service.params_sha256(json.loads(raw_params)) == params.sha256
         except OSError as error:
             raise CadError(
-                ErrorCode.CAD_ENGINE_UNAVAILABLE, "параметры генератора фасадов не читаются"
+                ErrorCode.CAD_ENGINE_UNAVAILABLE, "параметры расчёта фасадов не читаются"
             ) from error
         except ValueError as error:
             raise CadError(
-                ErrorCode.CAD_PARAMS_INVALID, "параметры генератора фасадов не разобраны"
+                ErrorCode.CAD_PARAMS_INVALID, "параметры расчёта фасадов не разобраны"
             ) from error
         if (
             not params_valid
             or params.sha256 != job.payload.get("params_sha256")
             or params.generator_version != job.payload.get("generator_version")
         ):
-            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
+            raise CadError(
+                ErrorCode.CAD_PARAMS_INVALID, "правила расчёта обновились: запустите расчёт заново"
+            )
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
 

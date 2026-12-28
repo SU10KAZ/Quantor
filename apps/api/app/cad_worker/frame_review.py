@@ -26,7 +26,7 @@ async def execute_frame_review(
     await session.commit()
     try:
         if not settings.cad_engine_python:
-            raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "Нет интерпретатора CAD")
+            raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "Расчёт листов на сервере не настроен")
         project = await session.get(Project, job.project_id) if job.project_id else None
         if project is None or project.workspace_id != job.workspace_id:
             raise ValueError("Нет проекта")
@@ -34,12 +34,14 @@ async def execute_frame_review(
             session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
         )
         if not flags["cad.export"]:
-            raise CadError(ErrorCode.FEATURE_DISABLED, "CAD отключён для пространства")
+            raise CadError(
+                ErrorCode.FEATURE_DISABLED, "Расчёт листов выключен для этого пространства"
+            )
         revision = await cad.revision_in_project(
             session, project=project, revision_id=UUID(job.payload["revision_id"])
         )
         if not revision:
-            raise ValueError("Нет ревизии")
+            raise ValueError("Файл не найден")
         item = await cad_frame_review.source(session, project, revision, job.payload["page_index"])
         if not item or not item.matches(job):
             raise ValueError("Изменился лист")
@@ -73,9 +75,14 @@ async def execute_frame_review(
             if outcome is None:
                 return job
             if outcome[0] == 124:
-                raise CadError(ErrorCode.JOB_TIMEOUT, "Превышено время повторной обводки")
+                raise CadError(
+                    ErrorCode.JOB_TIMEOUT,
+                    "Повторное построение контуров не уложилось в отведённое время",
+                )
             if outcome[0]:
-                raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Не удалось обвести замечания")
+                raise CadError(
+                    ErrorCode.CAD_ENGINE_FAILED, "Не удалось построить контуры по замечаниям"
+                )
             with (root / "review.json").open("rb") as stream:
                 raw = stream.read(MAX_REPORT_BYTES + 1)
             if len(raw) > MAX_REPORT_BYTES:

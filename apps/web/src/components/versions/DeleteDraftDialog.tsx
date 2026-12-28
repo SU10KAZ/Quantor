@@ -55,8 +55,8 @@ export const DeleteDraftDialog = ({
     >
       <div className="flex flex-col gap-[var(--s-4)]">
         <p className="text-sm">
-          Подпись, связь с HUBTender и правки состава восстановить будет нельзя. Документы и ревизии
-          проекта останутся.
+          Подпись, связь с HUBTender и правки состава восстановить будет нельзя. Документы проекта и
+          все их файлы останутся.
         </p>
         {remove.error && (
           <p role="alert" className="text-sm text-danger">

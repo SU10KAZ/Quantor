@@ -90,7 +90,9 @@ def _generator_argv(
 ) -> list[str]:
     python, runner = settings.cad_engine_python.strip(), cad_mep_service.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
-        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор трасс механики не настроен")
+        raise CadError(
+            ErrorCode.CAD_ENGINE_UNAVAILABLE, "расчёт трасс механики на сервере не настроен"
+        )
     manual: list[str] = []
     for flag, key in (
         ("--floor-elevation-mm", "floor_elevation_mm"),
@@ -332,11 +334,11 @@ def _verified_route_outputs(
     routes3d = f"{folder}/{cad_mep_service.ROUTES3D_JSON}"
     extra = present - required - {"report.json", "manifest.json", routes3d}
     if extra or not required <= present:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом генератора")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     for name in sorted(present):
         path = out / name
         if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "генератор выдал файл вне контракта")
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     with (out / folder / cad_mep_service.ROUTES_DXF).open("rb") as handle:
         if _DXF_R2018 not in handle.read(_DXF_HEAD_BYTES):
             raise CadError(ErrorCode.CAD_ENGINE_FAILED, "DXF трасс не формата R2018")
@@ -446,7 +448,9 @@ async def execute_cad_mep_route(
         else None
     )
     if revision is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
 
     owner, attempt = job.worker_id, job.attempt
     await jobs_service.start(session, job=job, stage="cad_mep_route")
@@ -466,7 +470,7 @@ async def execute_cad_mep_route(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF и файлы вида родителя: чтение из хранилища и сверка SHA256",
+            "Исходный PDF и контуры вида: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -491,7 +495,9 @@ async def execute_cad_mep_route(
             or params.generator_version != job.payload.get("generator_version")
             or cad_service.params_sha256(json.loads(raw_params)) != params.sha256
         ):
-            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
+            raise CadError(
+                ErrorCode.CAD_PARAMS_INVALID, "правила расчёта обновились: запустите расчёт заново"
+            )
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
         risers_file = _write_risers(job, attempt_dir / "in" / "risers.json")

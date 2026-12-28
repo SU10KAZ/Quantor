@@ -326,7 +326,7 @@ export const parseRemarksFile = (
   const file = parsed.data;
 
   const mismatches: string[] = [];
-  if (file.revision_id !== binding.revisionId) mismatches.push('ревизия');
+  if (file.revision_id !== binding.revisionId) mismatches.push('версия файла');
   if (file.job_id !== binding.jobId) mismatches.push('задание');
   if (file.attempt !== binding.attempt) mismatches.push('попытка');
   if (file.page_index !== binding.pageIndex || file.legacy_pdf_page !== binding.legacyPdfPage) {

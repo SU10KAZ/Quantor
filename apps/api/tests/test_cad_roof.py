@@ -152,6 +152,7 @@ def decision(
         decision=kind,
         area_mm2=seen["area_mm2"],
         source=seen.get("source", "facets"),
+        area_kind=seen.get("kind", "roof"),
         template_id=template_id,
     )
 
@@ -260,15 +261,43 @@ def test_write_contracts() -> None:
         CadRoofDecisionWrite(decision="excluded", template_id=uuid.uuid4(), walls_sha256="a")
     with pytest.raises(ValidationError):
         CadRoofDecisionWrite.model_validate({"decision": "accepted"})
+    for refused in (
+        {"decision": "excluded", "low_thickness_mm": 70},
+        {"decision": "accepted", "low_thickness_mm": 0},
+        {"decision": "accepted", "low_thickness_mm": 1000.1},
+    ):
+        with pytest.raises(ValidationError):
+            CadRoofDecisionWrite.model_validate(refused | {"walls_sha256": "a"})
     for bad in (
         {"name": "x", "layers": []},
         {"name": "x", "layers": [{"work": " "}]},
         {"name": "x", "layers": [{"work": "a", "coats": 0}]},
         {"name": "x", "layers": [{"work": "a", "thickness_mm": 0}]},
         {"name": "x", "layers": [{"work": "a", "лишнее": 1}]},
+        {"name": "x", "layers": [{"work": "a", "by_slope": True, "coats": 2}]},
+        {"name": "x", "layers": [{"work": "a", "by_slope": True, "upstand_mm": 300}]},
+        {"name": "x", "layers": [{"work": "a", "thickness_max_mm": 200}]},
+        {
+            "name": "x",
+            "layers": [{"work": "a", "by_slope": True, "thickness_mm": 50, "thickness_max_mm": 49}],
+        },
+        {"name": "x", "layers": [{"work": "a", "by_slope": True}, {"work": "b", "by_slope": True}]},
+        {"name": "x", "layers": [{"work": "a", "upstand_mm": 0}]},
+        {"name": "x", "layers": [{"work": "a", "upstand_mm": 1500.1}]},
     ):
         with pytest.raises(ValidationError):
             CadRoofTemplateWrite.model_validate(bad)
+        with pytest.raises(ValidationError):
+            CadRoofTemplatePatch.model_validate(bad)
+    CadRoofTemplateWrite.model_validate(
+        {
+            "name": "x",
+            "layers": [
+                {"work": "a", "by_slope": True, "thickness_mm": 50, "thickness_max_mm": 50},
+                {"work": "b", "upstand_mm": 1500, "coats": 2},
+            ],
+        }
+    )
     for field in ("name", "layers"):
         with pytest.raises(ValidationError):
             CadRoofTemplatePatch.model_validate({field: None})
@@ -321,7 +350,7 @@ def test_sums_split_by_decision_and_lines_are_not_accepted_by_themselves() -> No
         "no_template": ["r1"],
         "lines_unreviewed": ["r2"],
         "roof_exit_sheet": [],
-        "parapets_not_included": [],
+        "parapets_not_included": ["r1", "r2"],  # исключённый участок в объёмы не входит
     }
 
 
@@ -596,7 +625,8 @@ async def test_lost_decisions_are_removed_only_when_roof_is_computed(
         assert len(stored) == 3
 
         # Кровля не посчитана: все решения выглядят потерянными, удалять их нельзя.
-        for roof in (None, block(status="missing"), block(status="not_roof")):
+        ramp_only = block(R1 | {"kind": "ramp"}, status="missing")
+        for roof in (None, block(status="missing"), ramp_only, block(status="not_roof")):
             _set_engine(walls_tools, roof)
             await _rerun(api, db_session, fake_storage, settings, project_id, job_id)
             refused = await _delete(api, url, "lost-decisions")
@@ -1191,3 +1221,583 @@ def test_the_same_area_accepted_on_two_sheets_is_reported(
     assert text_found == ([expected] if repeated else [])
     # Два одинаковых участка одного листа повтором плана не считаются.
     assert not any("дважды" in w for w in vor_fill.roof_warnings(roofs[:1]))
+
+
+# ------------------------------------------------------------------ Э3: уклон, завод, рампы
+
+SLOPE = {"work": "Разуклонка", "thickness_mm": 50, "by_slope": True}
+CONFLICT_MARKS = "подписанный уклон не сходится с отметками, объём посчитан по отметкам"
+CONFLICT_LABELS = "подписи уклона противоречат друг другу"
+CONFLICT_ANY = "подписанный уклон не сходится с поверхностью кровли"
+CARPET = {"work": "Ковёр", "thickness_mm": 5, "coats": 2, "upstand_mm": 300}
+RISE = {
+    "status": "ok",
+    "reason": None,
+    "volume_mm3": 8_000_000_000,
+    "mean_mm": 80.0,
+    "max_mm": 160,
+    "residual_mm": 3,
+    "drains": 2,
+}
+# 100 м² в плане, граница 40 м.
+BIG = area("b1", rect(1000, -11000, 11000, -1000), 100.0, perimeter_mm=40000)
+# Рампа 40 м² в плане, 41 м² по наклонной поверхности, граница 28 м и отверстие 2 м.
+RAMP = area(
+    "p1",
+    rect(12000, -11000, 16000, -1000),
+    40.0,
+    kind="ramp",
+    slope_area_mm2=41_000_000,
+    perimeter_mm=28000,
+    holes_perimeter_mm=2000,
+    slopes_permille=[150],
+)
+IN_BIG = (2000.0, -2000.0)
+IN_RAMP = (13000.0, -2000.0)
+
+
+def layers_of(item: dict[str, Any], *layers: dict[str, Any]) -> CadRoofSheetRead:
+    """Ведомость одного принятого участка с этим составом."""
+    state = template("А", layers)
+    point = IN_RAMP if item.get("kind") == "ramp" else IN_BIG
+    return sheet_of(block(item), [_accepted(item, state, point)], [state])
+
+
+def test_slope_layer_is_the_least_thickness_plus_the_rise() -> None:
+    sheet = layers_of(BIG | {"rise": RISE}, SLOPE)
+    (row,) = sheet.areas
+    (layer,) = row.layers
+    # 100 м² x 0,05 м + 8 м³
+    assert (layer.area_m2, layer.volume_m3) == (100.0, pytest.approx(13.0))
+    assert layer.volume_reason is None and layer.upstand_area_m2 is None
+    assert row.rise is not None
+    assert (row.rise.volume_m3, row.rise.mean_mm, row.rise.max_mm) == (8.0, 80.0, 160)
+    (obj,) = vor_fill.build_objects([], [], [roof_objects(sheet)])
+    assert {q.unit: q.value for q in obj.quantities} == {"m2": 100.0, "m3": 13.0}
+    assert not obj.incomplete and obj.note is None
+
+
+@pytest.mark.parametrize(
+    ("rise", "layer", "reason"),
+    [
+        (RISE | {"status": "partial", "volume_mm3": None}, SLOPE, "rise_missing"),
+        ({"status": "missing", "reason": "undetermined"}, SLOPE, "rise_missing"),
+        (RISE | {"volume_mm3": None}, SLOPE, "rise_missing"),
+        ("мусор", SLOPE, "rise_missing"),  # битый подъём не роняет площадь участка
+        (None, SLOPE, "rise_not_computed"),
+        (RISE, SLOPE | {"thickness_mm": None}, "no_thickness"),
+        # Состав, сохранённый до запрета, читается; объём не определён.
+        (RISE, SLOPE | {"coats": 2}, "slope_coats"),
+        (RISE, {"work": "Плёнка"}, "no_thickness"),
+    ],
+)
+def test_undefined_volume_has_a_reason_and_is_not_zero(
+    rise: object, layer: dict[str, Any], reason: str
+) -> None:
+    sheet = layers_of(BIG | {"rise": rise}, layer)
+    (part,) = sheet.areas[0].layers
+    assert part.volume_m3 is None and part.volume_reason == reason
+    assert sheet.accepted_m2 == 100.0
+    (obj,) = vor_fill.build_objects([], [], [roof_objects(sheet)])
+    assert [q.unit for q in obj.quantities] == ["m2"]
+    assert obj.incomplete is bool(layer.get("by_slope"))
+
+
+@pytest.mark.parametrize("reason", ["residual,step", "новая причина", None])
+def test_assumed_rise_is_counted_and_named(reason: str | None) -> None:
+    assumed = BIG | {"rise": RISE | {"status": "partial", "reason": reason}}
+    sheet = layers_of(assumed, SLOPE, {"work": "Плёнка"})
+    (row,) = sheet.areas
+    assert row.rise is not None and row.rise.reason == reason
+    assert (row.layers[0].volume_m3, row.layers[0].volume_reason) == (pytest.approx(13.0), None)
+    assert codes(sheet)["rise_assumed"] == ["b1"]
+
+    sure = layers_of(BIG | {"rise": RISE}, SLOPE)
+    assert "rise_assumed" not in codes(sure)
+    objects = {
+        o.title: o
+        for o in vor_fill.build_objects(
+            [], [], [roof_objects(sheet), roof_objects(sheet), roof_objects(sure)]
+        )
+    }
+    slope = objects["Кровля: Разуклонка, 50 мм, по уклону"]
+    assert {q.unit: q.value for q in slope.quantities} == {"m2": 300.0, "m3": 39.0}
+    assert not slope.incomplete
+    # Два листа по участку с допущением; лист с надёжным подъёмом не считается.
+    assert slope.note == "подъём с допущением: 2 участка"
+    assert objects["Кровля: Плёнка"].note is None
+    assert slope.group_key == vor_fill.roof_key("Разуклонка", None, 50, True)
+
+
+def test_assumed_rise_warning_skips_excluded_areas_and_undefined_numbers() -> None:
+    assumed = BIG | {"rise": RISE | {"status": "partial", "reason": "step"}}
+    assert codes(sheet_of(block(assumed)))["rise_assumed"] == ["b1"]
+    excluded = sheet_of(block(assumed), [decision(IN_BIG, "excluded", of=BIG)])
+    assert "rise_assumed" not in codes(excluded)
+    for rise in (RISE | {"status": "partial", "volume_mm3": None}, {"status": "missing"}):
+        assert "rise_assumed" not in codes(sheet_of(block(BIG | {"rise": rise})))
+    # Состав без слоя по уклону: подъём в объём не входит, пояснения нет.
+    (obj,) = vor_fill.build_objects([], [], [roof_objects(layers_of(assumed, {"work": "Плёнка"}))])
+    assert obj.note is None
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (1, "1 участок"),
+        (3, "3 участка"),
+        (5, "5 участков"),
+        (11, "11 участков"),
+        (12, "12 участков"),
+        (21, "21 участок"),
+    ],
+)
+def test_areas_count_in_words(count: int, expected: str) -> None:
+    assert vor_fill._areas_count(count) == expected
+
+
+def _v135_area(number: int, x0: float, rise: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    """Участок со всеми ключами записи движка v1.35: 10 x 10 м."""
+    return {
+        "id": f"r{number}",
+        "area_mm2": 100_000_000,
+        "perimeter_mm": 40000,
+        "holes_perimeter_mm": 0,
+        "shell": rect(x0, -11000, x0 + 10000, -1000),
+        "holes": [],
+        "low_mm": 3000,
+        "high_mm": 3160,
+        "other_marks_mm": [],
+        "evidence": "slope_label",
+        "slopes_permille": [15, 20],
+        "facets": 4,
+        "source": "facets",
+        "kind": "roof",
+        "rise": {
+            "status": "ok",
+            "reason": None,
+            "volume_mm3": 8_000_000_000,
+            "mean_mm": 80.0,
+            "max_mm": 160,
+            "residual_mm": 4,
+            "drains": 1,
+            "label_conflicts": 0,
+            "basis": "marks",
+        }
+        | rise,
+        "slope_area_mm2": 100_000_000,
+        **extra,
+    }
+
+
+NO_NUMBERS = {"volume_mm3": None, "mean_mm": None, "max_mm": None, "residual_mm": None}
+
+
+def test_roof_block_in_the_form_of_the_engine_v135() -> None:
+    """Раздел 47.2 контракта движка: надёжный, с допущением, не определённый подъём и рампа."""
+    ramp_rise = {"status": "missing", "reason": "ramp", "drains": 0, "basis": None} | NO_NUMBERS
+    raw: dict[str, Any] = {
+        "status": "partial",
+        "message": "подписей уклона вне найденных участков: 1 из 9 — часть кровли, возможно, нет",
+        "source": "facets",
+        "areas": [
+            _v135_area(1, 0, {}),
+            _v135_area(
+                2,
+                10500,
+                {
+                    "status": "partial",
+                    "reason": "residual,assumed_levels",
+                    "residual_mm": 45,
+                    "label_conflicts": 2,
+                    "basis": "mixed",
+                },
+            ),
+            _v135_area(
+                3,
+                21000,
+                {"status": "missing", "reason": "undetermined", "basis": "labels"} | NO_NUMBERS,
+            ),
+            _v135_area(
+                4,
+                31500,
+                ramp_rise,
+                kind="ramp",
+                slopes_permille=[150],
+                slope_area_mm2=101_118_742,
+            ),
+        ],
+        "rejected": [{"area_mm2": 900_000, "reason": "ramp", "shell": rect(0, 0, 900, 1000)}],
+        "slopes_total": 9,
+        "slopes_unplaced": 1,
+        "slopes_outside_view": 0,
+        "area_mm2": 300_000_000,
+        "ramps_area_mm2": 100_000_000,
+    }
+    roof = WallsDocument.model_validate(_document(roof=raw)).roof
+    assert roof is not None and (roof.status, roof.message) == ("partial", raw["message"])
+    # Ничего из блока не теряется молча.
+    assert roof.model_dump(mode="json", exclude={"areas": True}) == {
+        key: value for key, value in raw.items() if key != "areas"
+    }
+    for area_read, source in zip(roof.areas, raw["areas"], strict=True):
+        assert area_read.model_dump(mode="json") == source
+
+    state = template("А", [SLOPE])
+    points = [(x + 5000.0, -5000.0) for x in (0, 10500, 21000, 31500)]
+    rows = [_accepted(a, state, p) for a, p in zip(raw["areas"], points, strict=True)]
+    sheet = sheet_of(raw, rows, [state])
+    assert [(a.layers[0].volume_m3, a.layers[0].volume_reason) for a in sheet.areas] == [
+        (pytest.approx(13.0), None),
+        (pytest.approx(13.0), None),
+        (None, "rise_missing"),
+        (None, "ramp"),
+    ]
+    assert codes(sheet) == {
+        "roof_partial": [],
+        "parapets_not_included": ["r1", "r2", "r3", "r4"],
+        "rise_assumed": ["r2"],
+        "slope_labels_conflict": ["r2"],
+    }
+    assert sheet.accepted_m2 == 300.0
+    assert sheet.ramps is not None and sheet.ramps.accepted_m2 == pytest.approx(101.118742)
+    objects = {o.title: o for o in vor_fill.build_objects([], [], [roof_objects(sheet)])}
+    slope = objects["Кровля: Разуклонка, 50 мм, по уклону"]
+    assert {q.unit: q.value for q in slope.quantities} == {"m2": 300.0, "m3": 26.0}
+    assert slope.incomplete and slope.note == "подъём с допущением: 1 участок"
+
+
+def test_sheet_of_ramps_only_is_computed() -> None:
+    """Лист из одних рамп движок отдаёт как `ok` с нулевой площадью кровли."""
+    state = template("А", [{"work": "Стяжка"}])
+    raw = block(RAMP, area_mm2=0, ramps_area_mm2=40_000_000)
+    sheet = sheet_of(raw, [_accepted(RAMP, state, IN_RAMP)], [state])
+    assert (sheet.accepted_m2, sheet.unreviewed_m2) == (0.0, 0.0)
+    assert set(codes(sheet)) == {"parapets_not_included"}
+    objects = roof_objects(sheet)
+    assert not vor_fill.roof_incomplete([objects])
+    (row,) = vor_fill.build_objects([], [], [objects])
+    assert (row.title, row.incomplete) == ("Рампа: Стяжка", False)
+    assert "не посчитана" not in " ".join(vor_fill.roof_warnings([objects]))
+
+
+def test_ramps_stay_when_the_roof_of_the_sheet_is_missing() -> None:
+    """Кровля на листе есть, но не посчитана: рампы считаются, строки неполны."""
+    state = template("А", [{"work": "Стяжка"}])
+    raw = block(RAMP, status="missing", area_mm2=0, ramps_area_mm2=40_000_000)
+    sheet = sheet_of(raw, [_accepted(RAMP, state, IN_RAMP)], [state])
+    assert sheet.accepted_m2 is None and sheet.ramps is not None
+    assert (sheet.ramps.accepted_m2, sheet.lost_decisions) == (41.0, 0)
+    assert "roof_not_computed" in codes(sheet)
+    assert vor_fill.roof_incomplete([roof_objects(sheet)])
+    assert sheet_of(block(R1, status="missing")).areas == []
+
+
+@pytest.mark.parametrize(("limit", "over"), [(209, True), (210, False), (None, False)])
+def test_thickness_over_the_limit_is_a_warning_and_the_volume_is_kept(
+    limit: int | None, over: bool
+) -> None:
+    # Наибольшая толщина: 50 + 160 = 210 мм.
+    sheet = layers_of(BIG | {"rise": RISE}, SLOPE | {"thickness_max_mm": limit})
+    assert codes(sheet).get("slope_over_limit") == (["b1"] if over else None)
+    assert sheet.areas[0].layers[0].volume_m3 == pytest.approx(13.0)
+    text_found = [w for w in vor_fill.roof_warnings([roof_objects(sheet)]) if "предела" in w]
+    assert len(text_found) == int(over)
+
+
+def test_upstand_goes_to_the_same_row_and_is_named() -> None:
+    sheet = layers_of(BIG, CARPET, {"work": "Плёнка"})
+    carpet, film = sheet.areas[0].layers
+    # План: 100 x 2 = 200 м², 1 м³. Завод: 40 м x 0,3 м x 2 = 24 м², x 0,005 = 0,12 м³.
+    assert (carpet.area_m2, carpet.volume_m3) == (200.0, pytest.approx(1.0))
+    assert carpet.upstand_area_m2 == pytest.approx(24.0)
+    assert carpet.upstand_volume_m3 == pytest.approx(0.12)
+    assert film.upstand_area_m2 is None and film.upstand_volume_m3 is None
+    assert "parapets_not_included" not in codes(sheet)
+
+    objects = {o.title: o for o in vor_fill.build_objects([], [], [roof_objects(sheet)] * 2)}
+    row = objects["Кровля: Ковёр, 5 мм"]
+    assert {q.unit: q.value for q in row.quantities} == {"m2": 448.0, "m3": 2.24}
+    assert row.note == "в т. ч. завод 300 мм — из состава, по всей границе участка: 48,00 м²"
+    assert objects["Кровля: Плёнка"].note is None
+    # Высота завода ключ не меняет: связь со строкой ВОР остаётся.
+    assert row.group_key == vor_fill.roof_key("Ковёр", None, 5)
+    warnings = " ".join(vor_fill.roof_warnings([roof_objects(sheet)]))
+    assert "по всей границе участка" in warnings and "не задан" not in warnings
+
+
+def test_upstand_without_thickness_has_area_only() -> None:
+    (part,) = layers_of(BIG, {"work": "Плёнка", "upstand_mm": 150}).areas[0].layers
+    assert part.upstand_area_m2 == pytest.approx(6.0)  # 40 м x 0,15 м
+    assert part.upstand_volume_m3 is None and part.volume_m3 is None
+
+
+def test_ramp_is_counted_by_the_slope_and_apart_from_the_roof() -> None:
+    state = template("А", [{"work": "Стяжка", "thickness_mm": 100}, CARPET])
+    sheet = sheet_of(
+        block(BIG, RAMP, ramps_area_mm2=40_000_000),
+        [_accepted(BIG, state, IN_BIG), _accepted(RAMP, state, IN_RAMP)],
+        [state],
+    )
+    assert (sheet.accepted_m2, sheet.unreviewed_m2) == (100.0, 0.0)
+    assert sheet.ramps is not None and sheet.ramps.accepted_m2 == 41.0
+    ramp = sheet.areas[1]
+    assert (ramp.kind, ramp.area_m2, ramp.slope_area_m2) == ("ramp", 40.0, 41.0)
+    assert ramp.layers[0].volume_m3 == pytest.approx(4.1)
+    # (28 + 2) м x 0,3 м x 2 слоя
+    assert ramp.layers[1].upstand_area_m2 == pytest.approx(18.0)
+    objects = {
+        o.title: {q.unit: q.value for q in o.quantities}
+        for o in vor_fill.build_objects([], [], [roof_objects(sheet)])
+    }
+    assert objects == {
+        "Кровля: Стяжка, 100 мм": {"m2": 100.0, "m3": 10.0},
+        "Кровля: Ковёр, 5 мм": {"m2": 224.0, "m3": 1.12},
+        "Рампа: Стяжка, 100 мм": {"m2": 41.0, "m3": 4.1},
+        "Рампа: Ковёр, 5 мм": {"m2": 100.0, "m3": 0.5},
+    }
+
+
+def test_sheet_with_a_ramp_only_is_not_empty() -> None:
+    unreviewed = sheet_of(block(RAMP))
+    assert unreviewed.accepted_m2 == 0.0 and unreviewed.unreviewed_m2 == 0.0
+    assert unreviewed.ramps is not None and unreviewed.ramps.unreviewed_m2 == 41.0
+    assert vor_fill.roof_incomplete([roof_objects(unreviewed)])
+    assert "Рампы не проверены и в объёмы не входят: 41,00 м²." in vor_fill.roof_warnings(
+        [roof_objects(unreviewed)]
+    )
+    accepted = layers_of(RAMP, {"work": "Стяжка"})
+    assert roof_objects(accepted).accepted_m2 == 41.0
+    assert not vor_fill.roof_incomplete([roof_objects(accepted)])
+    bare = sheet_of(block(RAMP), [decision(IN_RAMP, of=RAMP)])
+    assert codes(bare)["no_template"] == ["p1"]
+    assert vor_fill.roof_incomplete([roof_objects(bare)])
+
+
+@pytest.mark.parametrize(
+    ("extra", "basis", "conflict"),
+    [
+        ({}, None, None),
+        ({"basis": "labels", "label_conflicts": 0}, "labels", None),
+        ({"basis": "marks", "label_conflicts": 2}, "marks", CONFLICT_MARKS),
+        ({"basis": "mixed", "label_conflicts": 1}, "mixed", CONFLICT_MARKS),
+        ({"basis": "labels", "label_conflicts": 1}, "labels", CONFLICT_LABELS),
+        ({"label_conflicts": 1}, None, CONFLICT_ANY),
+    ],
+)
+def test_basis_and_label_conflicts_keep_the_volume(
+    extra: dict[str, Any], basis: str | None, conflict: str | None
+) -> None:
+    sheet = layers_of(BIG | {"rise": RISE | extra}, SLOPE)
+    (row,) = sheet.areas
+    assert row.rise is not None and row.rise.basis == basis
+    assert codes(sheet).get("slope_labels_conflict") == (["b1"] if conflict else None)
+    assert row.layers[0].volume_m3 == pytest.approx(13.0)
+    found = [w for w in vor_fill.roof_warnings([roof_objects(sheet)]) if "подпис" in w]
+    assert found == ([f"Кровля: {conflict}. Листы: Кровля · лист 1."] if conflict else [])
+    excluded = sheet_of(block(BIG | {"rise": RISE | extra}), [decision(IN_BIG, "excluded", of=BIG)])
+    assert "slope_labels_conflict" not in codes(excluded)
+
+
+def test_conflict_text_of_a_sheet_with_different_bases_is_neutral() -> None:
+    def disputed(item: dict[str, Any], basis: str) -> dict[str, Any]:
+        return item | {"rise": RISE | {"basis": basis, "label_conflicts": 1}}
+
+    mixed = sheet_of(block(disputed(R1, "marks"), disputed(R3, "labels")))
+    marks = sheet_of(block(disputed(R1, "marks"), disputed(R3, "mixed")))
+    found = [
+        w
+        for w in vor_fill.roof_warnings([roof_objects(s) for s in (mixed, marks, marks)])
+        if "подпис" in w
+    ]
+    label = "Кровля · лист 1"
+    assert found == [
+        f"Кровля: {CONFLICT_ANY}. Листы: {label}.",
+        f"Кровля: {CONFLICT_MARKS}. Листы: {label}; {label}.",
+    ]
+
+
+def test_two_slope_layers_of_a_stored_template_are_not_counted_twice() -> None:
+    limited = SLOPE | {"thickness_max_mm": 60}
+    sheet = _low(BIG | {"rise": RISE}, 70, limited, SLOPE | {"work": "Керамзит"})
+    (row,) = sheet.areas
+    assert [(p.volume_m3, p.volume_reason) for p in row.layers] == [(None, "slope_layers")] * 2
+    assert [(p.thickness_mm, p.thickness_by_area) for p in row.layers] == [(50, False)] * 2
+    assert "slope_over_limit" not in codes(sheet)
+    objects = vor_fill.build_objects([], [], [roof_objects(sheet)])
+    assert [[q.unit for q in o.quantities] for o in objects] == [["m2"], ["m2"]]
+    assert all(o.incomplete and o.note is None for o in objects)
+
+
+def test_roof_that_became_a_ramp_needs_a_new_decision() -> None:
+    state = template("А", [SLOPE])
+    ramp = BIG | {"kind": "ramp"}
+    became_ramp = sheet_of(block(ramp), [_accepted(BIG, state, IN_BIG)], [state])
+    became_roof = sheet_of(block(BIG), [_accepted(ramp, state, IN_BIG)], [state])
+    for sheet in (became_ramp, became_roof):
+        (row,) = sheet.areas
+        assert (row.decision, row.outdated_m2) == (None, 100.0)
+        assert row.previous_template_id == state.id
+        assert codes(sheet)["decision_outdated"] == ["b1"]
+    assert became_ramp.ramps is not None and became_ramp.ramps.unreviewed_m2 == 100.0
+
+
+def test_slope_layer_on_a_ramp_is_not_defined() -> None:
+    sheet = layers_of(RAMP | {"rise": {"status": "missing", "reason": "ramp"}}, SLOPE)
+    (part,) = sheet.areas[0].layers
+    assert (part.area_m2, part.volume_m3, part.volume_reason) == (41.0, None, "ramp")
+
+
+def _low(sheet_area: dict[str, Any], low: float, *layers: dict[str, Any]) -> CadRoofSheetRead:
+    state = template("А", layers)
+    row = _accepted(sheet_area, state, IN_BIG)
+    row.low_thickness_mm = low
+    return sheet_of(block(sheet_area), [row], [state])
+
+
+def test_thickness_of_the_area_replaces_the_least_one_of_the_slope_layer() -> None:
+    limited = SLOPE | {"thickness_max_mm": 220}
+    flat = {"work": "Стяжка", "thickness_mm": 40}
+    item = BIG | {"rise": RISE}
+    usual = layers_of(item, limited, flat)
+    sheet = _low(item, 70, limited, flat)
+    (area_read,) = sheet.areas
+    slope, even = area_read.layers
+    # 100 м² x 0,07 м + 8 м³
+    assert slope.volume_m3 == pytest.approx(15.0)
+    assert (slope.thickness_mm, slope.template_thickness_mm) == (70, 50)
+    assert slope.thickness_by_area and not even.thickness_by_area
+    assert even.volume_m3 == pytest.approx(4.0)  # ровный слой не меняется
+    # Предел 220 мм: 50 + 160 проходит, 70 + 160 - нет.
+    assert "slope_over_limit" not in codes(usual) and codes(sheet)["slope_over_limit"] == ["b1"]
+
+    objects = vor_fill.build_objects([], [], [roof_objects(usual), roof_objects(sheet)])
+    row = next(o for o in objects if "Разуклонка" in o.title)
+    # Строка та же, что без толщины по участку: 13 + 15 м³.
+    assert row.group_key == vor_fill.roof_key("Разуклонка", None, 50, True)
+    assert {q.unit: q.value for q in row.quantities} == {"m2": 200.0, "m3": 28.0}
+    assert row.note == "на 100,00 м² наименьшая толщина 70 мм задана по участку"
+
+
+def test_thickness_of_the_area_without_a_slope_layer_changes_nothing() -> None:
+    sheet = _low(BIG, 70, {"work": "Стяжка", "thickness_mm": 40})
+    assert sheet.areas[0].low_thickness_mm == 70
+    assert sheet.areas[0].layers[0].volume_m3 == pytest.approx(4.0)
+    (obj,) = vor_fill.build_objects([], [], [roof_objects(sheet)])
+    assert obj.note is None
+
+
+def test_outdated_decision_offers_its_thickness() -> None:
+    row = decision(IN_BIG, of=BIG | {"area_mm2": 90_000_000})
+    row.low_thickness_mm = 70
+    (item,) = sheet_of(block(BIG), [row]).areas
+    assert item.decision is None and item.low_thickness_mm is None
+    assert item.previous_low_thickness_mm == 70
+
+
+def test_ramp_decision_is_checked_by_the_plan_area() -> None:
+    row = decision(IN_RAMP, of=RAMP)
+    steeper = RAMP | {"slope_area_mm2": 45_000_000}
+    assert sheet_of(block(steeper), [row]).areas[0].decision == "accepted"
+
+
+def test_old_file_without_the_new_fields_counts_as_before() -> None:
+    sheet = layers_of(BIG, {"work": "Утепление", "thickness_mm": 100, "coats": 2}, SLOPE)
+    (row,) = sheet.areas
+    assert (row.kind, row.slope_area_m2, row.rise, sheet.ramps) == ("roof", 100.0, None, None)
+    assert [p.volume_m3 for p in row.layers] == [pytest.approx(20.0), None]
+    assert codes(sheet) == {"parapets_not_included": ["b1"]}
+
+
+def test_vor_keys_of_the_former_layers_are_unchanged() -> None:
+    """Ключи посчитаны кодом этапа Э2: по ним уже сохранены связи со строками ВОР."""
+    key = vor_fill.roof_key
+    assert key("Утепление", "XPS", 100) == "roof|a7c09ccb1b"
+    assert key("Пароизоляция", "плёнка", None) == "roof|623134aba0"
+    assert key("Разуклонка", "керамзит", 50, True) == "roof|5aaf63123a"
+    ramps = {key("Утепление", "XPS", 100, slope, True) for slope in (False, True)}
+    assert len(ramps) == 2 and "roof|a7c09ccb1b" not in ramps
+    assert all(vor_fill.is_fill_key(item) for item in ramps)
+
+
+async def test_new_layer_fields_over_the_api_and_in_the_export(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    walls_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = walls_settings(walls_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _rev, job_id = await _roof_sheet(
+            api, db_session, fake_storage, walls_tools, settings, block(BIG | {"rise": RISE})
+        )
+        templates = _templates_url(project_id)
+        refused = await api.post(templates, json={"name": "А", "layers": [SLOPE | {"coats": 2}]})
+        assert refused.status_code == 422
+        assert "число слоёв должно быть 1" in refused.text
+        twice = await api.post(templates, json={"name": "А", "layers": [SLOPE, SLOPE]})
+        assert twice.status_code == 422 and "только один слой по уклону" in twice.text
+        state = (
+            await api.post(
+                templates,
+                json={"name": "А", "layers": [SLOPE | {"thickness_max_mm": 200}, CARPET]},
+            )
+        ).json()
+        assert [layer["upstand_mm"] for layer in state["layers"]] == [None, 300.0]
+        twice = await api.patch(f"{templates}/{state['id']}", json={"layers": [SLOPE, SLOPE]})
+        assert twice.status_code == 422 and "только один слой по уклону" in twice.text
+
+        # Состав, сохранённый до запрета, не роняет чтение.
+        row = await db_session.get(CadRoofTemplate, uuid.UUID(state["id"]))
+        assert row is not None
+        db_session.add(
+            CadRoofTemplate(project_id=row.project_id, name="Старый", layers=[SLOPE | {"coats": 2}])
+        )
+        await db_session.commit()
+        assert [t["name"] for t in (await api.get(templates)).json()] == ["А", "Старый"]
+
+        url = _url(project_id, job_id, "roof")
+        body = {"decision": "accepted", "template_id": state["id"]}
+        thicker = (await _put(api, url, "b1", body | {"low_thickness_mm": 70})).json()
+        assert thicker["areas"][0]["low_thickness_mm"] == 70.0
+        assert thicker["areas"][0]["layers"][0]["volume_m3"] == 15.0
+        assert (await db_session.scalars(select(CadRoofDecision.area_kind))).all() == ["roof"]
+        # Поля нет в запросе - толщина остаётся, `null` её снимает.
+        kept = (await _put(api, url, "b1", body)).json()
+        assert kept["areas"][0]["low_thickness_mm"] == 70.0
+        saved = (await _put(api, url, "b1", body | {"low_thickness_mm": None})).json()
+        assert saved["areas"][0]["low_thickness_mm"] is None
+        assert [w["code"] for w in saved["warnings"]] == ["slope_over_limit"]
+        assert [p["volume_m3"] for p in saved["areas"][0]["layers"]] == [13.0, 1.0]
+
+        rows: list[list[object]] = [
+            ["Ведомость"],
+            ["№ п/п", "Наименование работ", "Ед. изм.", "Кол-во"],
+            [1, "Гидроизоляция кровли", "м2", 224],
+        ]
+        document = (await _upload(api, project_id, data=workbook_bytes({"Расчет": rows}))).json()
+        items = (
+            await api.get(f"/api/v1/projects/{project_id}/cad/vor/{document['id']}/items")
+        ).json()["items"]
+        base = f"/api/v1/projects/{project_id}/vor/fill"
+        objects = {o["title"]: o for o in (await api.get(base)).json()["objects"]}
+        key = objects["Кровля: Ковёр, 5 мм"]["group_key"]
+
+        async def exported() -> list[str]:
+            made = (await api.post(f"{base}/export")).json()
+            file = await api.get(made["download_url"])
+            sheet = load_workbook(BytesIO(file.content))["Расчет"]
+            return [str(r[6].value) for r in sheet.iter_rows() if r[6].value is not None]
+
+        note = "в т. ч. завод 300 мм — из состава, по всей границе участка: 24,00 м²"
+        # Без связи - в блоке «нет в ВОР», со связью - в строке Заказчика.
+        assert sum(note in text for text in await exported()) == 1
+        linked = await api.put(
+            f"/api/v1/projects/{project_id}/cad/vor/links/{key}",
+            json={"vor_item_ids": [items[0]["id"]]},
+        )
+        assert linked.status_code == 200, linked.text
+        (item,) = (await api.get(base)).json()["items"]
+        assert (item["status"], item["quantor_quantity"], item["note"]) == ("match", 224.0, note)
+        assert sum(note in text for text in await exported()) == 1

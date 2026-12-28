@@ -43,7 +43,7 @@ export const CadMepRouteList: FC<ICadMepRouteListProps> = ({ routeJobs, selected
               )}
               {route.approval_revoked && (
                 <StatusBadge tone="warning" dot={false}>
-                  Одобрение вида отозвано
+                  Приёмка вида отозвана
                 </StatusBadge>
               )}
               {route.error_code && (

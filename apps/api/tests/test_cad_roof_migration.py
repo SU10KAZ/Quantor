@@ -1,4 +1,4 @@
-"""Миграция 0065 (кровля): откат убирает таблицы, подъём возвращает их."""
+"""Миграции кровли 0065 и 0067: откат убирает таблицы и колонки, подъём возвращает их."""
 
 from __future__ import annotations
 
@@ -31,3 +31,38 @@ async def test_downgrade_and_upgrade_of_the_roof_migration(migrated_engine: Asyn
 
     await _alembic("upgrade", "0065_cad_roof")
     assert await _tables(migrated_engine) == both
+
+
+async def _added(engine: AsyncEngine) -> list[str]:
+    """Толщина по участку, вид участка и их проверки."""
+    async with engine.connect() as connection:
+        names = await connection.scalars(
+            text(
+                "select concat_ws(' ', column_name, is_nullable, column_default)"
+                " from information_schema.columns where table_name = 'cad_roof_decisions'"
+                " and column_name in ('low_thickness_mm', 'area_kind')"
+                " union all select conname::text from pg_constraint"
+                " where conname like 'ck_cad_roof_decisions_low_thickness%'"
+                " or conname like 'ck_cad_roof_decisions_area_kind%'"
+            )
+        )
+        return sorted(names)
+
+
+async def test_downgrade_and_upgrade_of_the_decision_columns(migrated_engine: AsyncEngine) -> None:
+    # Прежние строки получают вид `roof` умолчанием колонки, толщина у них пустая.
+    added = [
+        "area_kind NO 'roof'::character varying",
+        "ck_cad_roof_decisions_area_kind_known",
+        "ck_cad_roof_decisions_low_thickness_accepted",
+        "ck_cad_roof_decisions_low_thickness_range",
+        "low_thickness_mm YES",
+    ]
+    assert await _added(migrated_engine) == added
+
+    await _alembic("downgrade", "0066_cad_remark_threads")
+    assert await _added(migrated_engine) == []
+    assert "cad_roof_decisions" in await _tables(migrated_engine)
+
+    await _alembic("upgrade", "0067_cad_roof_low_thickness")
+    assert await _added(migrated_engine) == added

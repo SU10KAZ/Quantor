@@ -65,6 +65,7 @@ RESULT_READY = "walls_ready"
 _RENDER_CLI = Path(__file__).with_name("view_render_cli.py")
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _RENDER_TIMEOUT_SECONDS = 60.0
+ROOMS_OUTPUT_TAIL = 2000
 
 
 class _Input:
@@ -279,10 +280,10 @@ def _verified_output(
     name = f"{source.folder}/{cad_walls_service.WALLS_JSON}"
     present = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     if present != {name}:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом скрипта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     path = out / name
     if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "скрипт выдал файл вне контракта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     if path.stat().st_size > cad_service.MAX_JSON_ARTIFACT_BYTES:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "walls.json больше допустимого размера")
     raw = _read_json_file(path)
@@ -304,6 +305,20 @@ def _verified_output(
     if len(set(ids)) != len(ids):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "в walls.json повторяются id конструкций")
     return [{"name": name, "sha256": _sha256(path), "size": path.stat().st_size}], document
+
+
+def _log_rooms_failure(job: Job, document: WallsDocument, output: bytes) -> None:
+    """Сбой блока помещений движок прячет в `rooms` и завершается с 0: трассировка есть только
+    в его выводе, поэтому хвост вывода уходит в журнал (и никуда больше)."""
+    rooms = document.rooms
+    if rooms is None or rooms.status != "missing" or "сбой" not in rooms.message:
+        return
+    log.warning(
+        "cad_rooms_failed",
+        job_id=str(job.id),
+        message=rooms.message,
+        output_tail=output.decode(errors="replace")[-ROOMS_OUTPUT_TAIL:],
+    )
 
 
 def _render_argv(
@@ -425,7 +440,9 @@ async def execute_cad_walls(
         else None
     )
     if revision is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
 
     owner, attempt = job.worker_id, job.attempt
     await jobs_service.start(session, job=job, stage="cad_walls")
@@ -444,7 +461,7 @@ async def execute_cad_walls(
             job.payload,
             attempt,
             "download",
-            "DXF вида и исходный PDF: чтение из хранилища и сверка SHA256",
+            "DXF вида и исходный PDF: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -549,6 +566,7 @@ async def execute_cad_walls(
             raise _generator_failure(code, output)
         dxf_sha256 = _sha256(dxf)
         files, document = _verified_output(out, source, job, params, dxf_sha256)
+        _log_rooms_failure(job, document, output)
         if znaki_corner_door.applies(
             str(job.project_id), revision.source_sha256, dxf_sha256, source.page_index, source.view
         ):

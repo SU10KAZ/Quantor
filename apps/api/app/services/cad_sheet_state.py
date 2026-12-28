@@ -1,7 +1,9 @@
-"""Состояние листа CAD: единственное определение «лист готов».
+"""Состояние листа: единственное определение «лист готов».
 
-Считается по общему виду конвейера (`cad_pipeline`), который отдаёт его полем `state`; сводка
-проекта (`cad_summary`) и веб-клиент правило не повторяют. Первое подходящее:
+`merged_state` - итог листа по CAD и маскам КР вместе, правило - в её описании.
+
+Состояние CAD (`state_of`) считается по общему виду конвейера (`cad_pipeline`), который отдаёт его
+полем `state`; сводка проекта (`cad_summary`) и веб-клиент правило не повторяют. Первое подходящее:
 
 1. `running` - задание convert, конструкций, зон или трасс в очереди или идёт, в том числе более
    новое задание-обновление (`update`);
@@ -102,3 +104,29 @@ def state_of(
 
 def sheet_state(sheet: CadPipelineSheetRead) -> SheetState:
     return state_of(convert=sheet.convert, update=sheet.update, views=sheet.views)
+
+
+def merged_state(
+    *, cad: SheetState | None, mask_status: str | None, has_masks: bool, volume_running: bool
+) -> SheetState:
+    """Одно состояние листа по CAD и маскам КР. Первое подходящее:
+
+    1. есть маски, `approved` - `done`: «принят» решает только человек;
+    2. есть маски, любой другой статус, в том числе `ready`, - `review`;
+    3. масок нет, работа CAD есть - состояние CAD;
+    4. масок нет, строка КР `failed` - `failed`;
+    5. масок нет, строка КР есть, задание тома КР в очереди или идёт - `running`;
+    6. остальное - `idle`.
+
+    `cad` пуст, если листа нет в конвейере CAD; `mask_status` пуст, если нет строки КР.
+    """
+    if has_masks:
+        # `ready` - движок построил маски без замечаний, но человек их ещё не принял.
+        return "done" if mask_status == "approved" else "review"
+    if cad is not None and cad != "idle":
+        return cad
+    if mask_status == "failed":
+        return "failed"
+    if mask_status is not None and volume_running:
+        return "running"
+    return "idle"

@@ -62,13 +62,10 @@ export const CadOutlineReviewPanel = ({ wallsJobId }: { readonly wallsJobId: str
   if (!available && !review) return null;
   const result = review?.result;
   return (
-    <section
-      aria-label="Проверка обводки Codex"
-      className="min-w-0 rounded-md border border-border p-3"
-    >
-      <h3 className="text-sm font-semibold text-text">Проверка обводки Codex</h3>
+    <section aria-label="Проверка контуров" className="min-w-0 rounded-md border border-border p-3">
+      <h3 className="text-sm font-semibold text-text">Проверка контуров</h3>
       <p className="mt-1 text-xs text-muted">
-        Ручной этап после движка: проверка по SSH, 5–8 минут
+        Запускается вручную после расчёта, занимает 5–8 минут
       </p>
       {available && !isActive(review) && (
         <button

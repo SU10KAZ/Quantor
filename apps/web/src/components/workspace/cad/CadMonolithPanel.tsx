@@ -3,7 +3,7 @@
 import { useMemo, type FC } from 'react';
 
 import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
-import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
+import { Button, StatusBadge } from '@/components/ui';
 import { reviewSteps } from '@/lib/cad/manual-mask-review';
 import { maskLayer, MONOLITH_LAYERS } from '@/lib/cad/monolith-painter';
 
@@ -12,23 +12,6 @@ import { MaskAcceptance } from './MaskAcceptance';
 import { MaskDepthReview } from './MaskDepthReview';
 import { MaskReviewQueue } from './MaskReviewQueue';
 import type { IWorkspaceCadMonolith } from './types';
-
-const statusBadgeOf = (status: string): { readonly label: string; readonly tone: BadgeTone } => {
-  switch (status) {
-    case 'ready':
-      return { label: 'Маска готова', tone: 'accent' };
-    case 'needs_review':
-      return { label: 'На проверке', tone: 'warning' };
-    case 'approved':
-      return { label: 'Принято', tone: 'success' };
-    case 'failed':
-      return { label: 'Ошибка', tone: 'danger' };
-    case 'pending':
-      return { label: 'В очереди', tone: 'neutral' };
-    default:
-      return { label: status, tone: 'neutral' };
-  }
-};
 
 /** Есть ли что показывать в блоке слоёв листа. */
 export const hasMonolithLayers = (sheet: IWorkspaceCadMonolith['sheet']): boolean =>
@@ -74,7 +57,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith & { canEdit?: boolean }
   const shownLayers = MONOLITH_LAYERS.filter(({ key }) => layerCounts[key] > 0);
   return (
     <section
-      aria-label="Слои маски КР"
+      aria-label="Слои контуров"
       className="flex flex-col gap-[var(--s-3)] border-b border-border pb-[var(--s-4)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-[var(--s-2)]">
@@ -86,7 +69,7 @@ export const CadMonolithLayers: FC<IWorkspaceCadMonolith & { canEdit?: boolean }
             onChange={(event) => onVisibleChange(event.target.checked)}
             className="accent-accent"
           />
-          <span>Маска КР</span>
+          <span>Контуры</span>
         </label>
         <div className="flex flex-wrap items-center gap-[var(--s-1)]">
           {sheet.scale_confirmed && (
@@ -179,7 +162,6 @@ export const CadMonolithPanel: FC<
     onRefineWithAi,
     onRecomputeSheet,
   } = props;
-  const badge = statusBadgeOf(sheet.mask_status);
   const step = review?.step == null ? undefined : reviewSteps[review.step];
   const queueMasks = useMemo(
     () =>
@@ -203,17 +185,12 @@ export const CadMonolithPanel: FC<
   const activeJobLabel = latestJob?.status === 'queued' ? 'В очереди…' : 'Идёт обработка листа…';
 
   return (
-    <section
-      aria-label="Проверка маски КР"
-      className="flex min-w-0 flex-col gap-[var(--s-5)] text-xs"
-    >
+    <section aria-label="Проверка листа" className="flex min-w-0 flex-col gap-[var(--s-5)] text-xs">
       <header className="flex flex-col gap-[var(--s-2)]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <strong className="text-sm [overflow-wrap:anywhere]">
-            {sheetLabel ? `Лист ${sheetLabel} · ` : ''}Маска КР
-          </strong>
-          <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-        </div>
+        {/* Состояние листа написано над чертежом: здесь оно было бы вторым. */}
+        <strong className="text-sm [overflow-wrap:anywhere]">
+          {sheetLabel ? `Лист ${sheetLabel}` : 'Контуры листа'}
+        </strong>
         {sheet.title && <p className="text-muted [overflow-wrap:anywhere]">{sheet.title}</p>}
         <SheetMasksOrigin launch={launch} sheet={sheet} masks={masks} canEdit={canEdit} />
       </header>
@@ -241,7 +218,7 @@ export const CadMonolithPanel: FC<
 
       {sheet.has_masks && !visible && review?.step == null && (
         <Button compact className="self-start" onClick={() => onVisibleChange(true)}>
-          Показать маску КР
+          Показать контуры
         </Button>
       )}
       {snapshot &&
@@ -269,7 +246,7 @@ export const CadMonolithPanel: FC<
           disabled={review?.drawing || !!review?.draft}
           className="grid min-w-0 gap-[var(--s-3)] disabled:opacity-60"
         >
-          <strong>Проверка контуров</strong>
+          <strong>Проверка листа КР</strong>
           <MaskReviewQueue
             key={`${sheet.id}:${latestJob.job_id}:${review?.step}`}
             masks={queueMasks}
@@ -297,7 +274,7 @@ export const CadMonolithPanel: FC<
                         className="w-7 border-t-2 border-dashed"
                         style={{ borderColor: ORIGINAL_STROKE }}
                       />
-                      Исходная маска · пунктир
+                      Исходный контур · пунктир
                     </span>
                     <span className="flex items-center gap-2">
                       <span
@@ -312,7 +289,7 @@ export const CadMonolithPanel: FC<
                     Примерка не сохранена. Привязка доступна по рёбрам PDF.
                     {review?.drawing || review?.draft
                       ? ' Сначала завершите или отмените замечание.'
-                      : ' Для приёмки вернитесь к исходной маске.'}
+                      : ' Для приёмки вернитесь к исходному контуру.'}
                   </p>
                   <Button compact onClick={() => onSourcePreview(false)}>
                     Вернуть исходный контур
@@ -325,36 +302,27 @@ export const CadMonolithPanel: FC<
       )}
       {masksLoading && (
         <p className="m-0 text-micro text-muted" role="status">
-          Загрузка маски…
+          Загрузка контуров…
         </p>
       )}
 
       {masksError && (
         <p className="m-0 text-micro text-danger" role="alert">
-          Не удалось загрузить маску: {masksError}
+          Не удалось загрузить контуры: {masksError}
         </p>
       )}
 
-      {canEdit && !review && sheet.has_masks && sheet.mask_status !== 'pending' && (
-        <div className="flex flex-col gap-[var(--s-3)] border-t border-border pt-[var(--s-4)]">
-          <div className="flex flex-wrap gap-[var(--s-3)]">
-            {sheet.mask_status !== 'approved' && sheet.mask_status !== 'failed' && (
-              <Button
-                variant="primary"
-                disabled={updating || sourcePreview}
-                onClick={() => onSetStatus('approved')}
-              >
-                {snapshot ? 'Принять весь лист' : 'Принять маску'}
-              </Button>
-            )}
-            {sheet.mask_status !== 'needs_review' && (
-              <Button disabled={updating} onClick={() => onSetStatus('needs_review')}>
-                {sheet.mask_status === 'approved' ? 'Вернуть на проверку' : 'На проверку'}
-              </Button>
-            )}
+      {/* Принимают лист над чертежом; здесь - только возврат в работу. */}
+      {canEdit &&
+        !review &&
+        sheet.has_masks &&
+        (sheet.mask_status === 'approved' || sheet.mask_status === 'failed') && (
+          <div className="border-t border-border pt-[var(--s-4)]">
+            <Button disabled={updating} onClick={() => onSetStatus('needs_review')}>
+              Вернуть на проверку
+            </Button>
           </div>
-        </div>
-      )}
+        )}
 
       {canEdit && !snapshot && (onRefineWithAi || onRecomputeSheet) && (
         <div className="flex flex-wrap items-center gap-[var(--s-2)]">

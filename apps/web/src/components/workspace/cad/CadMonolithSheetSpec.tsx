@@ -7,13 +7,13 @@ import type {
 } from '@quantor/api-client';
 import type { FC } from 'react';
 
-import { monolithKindLabel, monolithModeLabel } from '@/components/projects/CadMonolithSection';
 import {
   classifyMonolithLayer,
   MONOLITH_LAYERS,
   type MonolithLayerKey,
   viewGrids,
 } from '@/lib/cad/monolith-painter';
+import { monolithKindLabel, monolithModeLabel } from '@/lib/cad/monolith-summary';
 import { formatNumber, NO_VALUE } from '@/lib/cad/view-format';
 
 export interface ICadMonolithSheetSpecProps {
@@ -49,8 +49,8 @@ const CLASS_LABELS: Readonly<Record<string, string>> = {
   column: 'Колонны',
   pillar: 'Пилоны',
   beam: 'Балки',
-  vertical: 'Вертикали без классификации',
-  vertical_review: 'Вертикали на проверку',
+  vertical: 'Стены и колонны без типа',
+  vertical_review: 'Стены и колонны на проверку',
   stair_review: 'Лестницы на проверку',
   core_candidate: 'Стены у проёмов',
   perimeter_review: 'Сложный периметр',
@@ -83,23 +83,12 @@ const compareClasses = (a: string, b: string): number => {
   return a.localeCompare(b, 'ru');
 };
 
-const statusHeadingOf = (status: string): string => {
-  switch (status) {
-    case 'approved':
-      return 'Принят (монолит КР)';
-    case 'needs_review':
-      return 'На проверке (монолит КР)';
-    default:
-      return 'Лист размечен (монолит КР)';
-  }
-};
-
 const formatElevation = (elevation: number): string => {
   const sign = elevation >= 0 ? '+' : '';
   return `отм. ${sign}${elevation.toFixed(3)}`;
 };
 
-interface ISpecRow {
+export interface ISpecRow {
   readonly key: string;
   readonly label: string;
   readonly swatch: string;
@@ -107,7 +96,7 @@ interface ISpecRow {
   readonly areaM2: number | null;
 }
 
-const buildSpecRows = (
+export const buildSpecRows = (
   sheet: CadMonolithSheetRead,
   masks: CadMonolithSheetMasksRead | null | undefined,
 ): readonly ISpecRow[] => {
@@ -259,7 +248,7 @@ const groupElements = (
 };
 
 /**
- * Инженерная спецификация обводок монолита КР на вкладке «Просмотр»:
+ * Инженерная спецификация контуров монолита КР на вкладке «Просмотр»:
  * шапка с метаданными листа, сводная таблица по классам элементов,
  * оси по видам и раскрываемая поэлементная расшифровка.
  */
@@ -290,12 +279,8 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
   const sheetAxes = masks?.region_grids?.length && !grids.length ? masks.axes : null;
 
   return (
-    <section
-      aria-label="Спецификация обводок монолита КР"
-      className="flex min-w-0 flex-col gap-[var(--s-3)]"
-    >
+    <section aria-label="Спецификация листа" className="flex min-w-0 flex-col gap-[var(--s-3)]">
       <div className="flex flex-col gap-[var(--s-1)]">
-        <p className="m-0 text-sm font-medium text-text">{statusHeadingOf(sheet.mask_status)}</p>
         {sheet.title && (
           <p className="m-0 text-xs text-text [overflow-wrap:anywhere]">{sheet.title}</p>
         )}
@@ -304,7 +289,7 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
 
       {rows.length > 0 && (
         <div className="scroll-area overflow-x-auto overflow-y-hidden overscroll-x-contain overscroll-y-auto">
-          <table aria-label="Спецификация обводок" className="w-full border-collapse text-xs">
+          <table aria-label="Спецификация контуров" className="w-full border-collapse text-xs">
             <thead>
               <tr>
                 <th className={TH}>Элемент</th>
@@ -334,7 +319,7 @@ export const CadMonolithSheetSpec: FC<ICadMonolithSheetSpecProps> = ({
                 </tr>
               ))}
               <tr className="border-t border-border-strong font-medium">
-                <td className={TD}>Всего обводок</td>
+                <td className={TD}>Всего контуров</td>
                 <td className={NUM}>{totalCount > 0 ? formatNumber(totalCount, 0) : NO_VALUE}</td>
                 <td className={NUM}>
                   {singleArea !== null ? formatNumber(singleArea, 2) : NO_VALUE}

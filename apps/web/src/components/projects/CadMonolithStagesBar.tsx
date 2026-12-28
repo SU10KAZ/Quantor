@@ -53,7 +53,7 @@ const formatRatio = (done: number, total: number): string =>
   total > 0 ? `${done} / ${total}` : `${done}`;
 
 /**
- * 4-этапная панель управления конвейером маскирования монолита КР (ADR-0058):
+ * Этапы тома КР в блоке «Построение контуров» (ADR-0058):
  * 1) Масштаб и оси (координатная база)
  * 2) Шаблон монолита (ИИ) и прогон
  * 3) ИИ-проверка и доработка монолита
@@ -94,22 +94,22 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
   const automatic = data.latest_job?.stage_mode === 'auto_masks';
   if (data.latest_job?.stage_mode === 'mask_snapshot' || automatic) {
     return (
-      <section className={cx('grid gap-2 rounded border border-border p-3 text-xs', className)}>
-        <strong>Монолит КР · {totalSheets} листов</strong>
+      <section aria-label="Этапы тома" className={cx('grid gap-2 text-xs', className)}>
         <p>
-          Оси: {axesPages} · Единый масштаб: {scaledPages} · Маски: {maskedPages} · 3D:{' '}
-          {sortedSheets.filter((s) => s.has_mask_3d).length} · Принято: {approvedPages}
+          Листов в томе: {totalSheets} · Оси: {axesPages} · Единый масштаб: {scaledPages} · Контуры:{' '}
+          {maskedPages} · 3D: {sortedSheets.filter((s) => s.has_mask_3d).length} · Принято:{' '}
+          {approvedPages}
         </p>
         <p>
           {automatic
-            ? `Без масок: ${totalSheets - maskedPages}. Проверьте замечания и сопоставьте конструкции с PDF. Для поэтажной сборки нужны отметки и толщины.`
+            ? `Без контуров: ${totalSheets - maskedPages}. Проверьте замечания и сопоставьте конструкции с PDF. Для поэтажной сборки нужны отметки и толщины.`
             : 'Проверьте контуры на PDF. После исправлений весь том публикуется заново. Предварительные объёмы не входят в сверку.'}
         </p>
         <Link
-          className="text-accent underline"
+          className="inline-flex items-center text-accent underline max-lg:min-h-[44px]"
           href={`/projects/${projectId}/building3d?source=masks&list=1&revision=${revisionId}`}
         >
-          Приёмка КР · сверить листы с PDF и 3D
+          Сверить листы с PDF и 3D
         </Link>
       </section>
     );
@@ -139,18 +139,9 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
     data.latest_job?.status === 'queued' ? 'Задание в очереди…' : 'Выполняется этап…';
 
   return (
-    <section
-      aria-label="Этапность маскирования монолита КР"
-      className={cx(
-        'flex flex-col gap-[var(--s-3)] rounded-[var(--radius-sm)] border border-border bg-surface-muted/20 p-[var(--s-3)]',
-        className,
-      )}
-    >
+    <section aria-label="Этапы тома" className={cx('flex flex-col gap-[var(--s-3)]', className)}>
       <div className="flex flex-wrap items-center justify-between gap-[var(--s-2)]">
         <div className="flex flex-wrap items-center gap-[var(--s-2)]">
-          <span className="text-xs font-semibold text-text">
-            Этапность маскирования монолита КР
-          </span>
           {recognitionPlanPages > 0 && (
             <StatusBadge tone="neutral" dot={false}>
               ROI планов: {recognitionPlanPages}
@@ -204,7 +195,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
           <div className="flex flex-col gap-[var(--s-1)]">
             <div className="flex items-start justify-between gap-[var(--s-2)]">
               <span className="text-xs font-semibold text-text">
-                2. Шаблон монолита (ИИ) и прогон
+                2. Шаблон монолита (ИИ) и расчёт
               </span>
               {stage2Badge && (
                 <StatusBadge tone={stage2Badge.tone} dot={false}>
@@ -216,7 +207,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
               {activeProfile
                 ? `${activeProfile.source === 'ai_calibrated' ? 'Шаблон ИИ' : 'Черновик зонда'} · правок: ${activeProfile.overridden_keys?.length ?? 0}`
                 : 'Шаблон не собран'}{' '}
-              · Маски: {formatRatio(maskedPages, totalSheets)}
+              · Контуры: {formatRatio(maskedPages, totalSheets)}
             </p>
           </div>
           <div className="pt-0.5">
@@ -250,9 +241,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
               {formatRatio(approvedPages, totalSheets)}
             </p>
             {targetReviewSheet === null && (
-              <p className="m-0 text-micro text-muted">
-                Нет листов со статусом «На проверке» или «Маска готова».
-              </p>
+              <p className="m-0 text-micro text-muted">Непроверенных листов нет.</p>
             )}
           </div>
           <div className="pt-0.5">
@@ -288,8 +277,8 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
             </div>
             <p className="m-0 text-micro text-muted">
               {reconciliationFrozen
-                ? 'К сверке разделов не приступаем до доведения и приёмки масок монолита'
-                : 'Сверка разделов доступна после приёмки масок монолита'}
+                ? 'К сверке разделов не приступаем до доведения и приёмки листов'
+                : 'Сверка разделов доступна после приёмки листов'}
             </p>
           </div>
         </div>
@@ -297,7 +286,7 @@ export const CadMonolithStagesBar: FC<ICadMonolithStagesBarProps> = ({
 
       {createJobMutation.isError && (
         <p role="alert" className="m-0 text-xs text-danger [overflow-wrap:anywhere]">
-          Не удалось запустить этап монолита КР:{' '}
+          Не удалось запустить этап:{' '}
           {errorMessage(
             extractCode(createJobMutation.error),
             extractMessage(createJobMutation.error),

@@ -50,11 +50,9 @@ describe('CadRecognitionSummary', () => {
       }),
     });
     renderSummary();
-    expect(
-      await screen.findByText('Конвейер CAD: готово 4 из 8 листов · 50 %'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Принято 4 из 8 листов · 50 %')).toBeInTheDocument();
     const labels = screen.getAllByRole('listitem').map((item) => item.textContent);
-    expect(labels).toEqual(['Готово 4', 'Идёт 2', 'Не обработаны 2']);
+    expect(labels).toEqual(['Приняты 4', 'Считаются 2', 'Не посчитаны 2']);
     expect(mocks.summary).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p-1' } }),
     );
@@ -68,13 +66,13 @@ describe('CadRecognitionSummary', () => {
     const bar = await screen.findByRole('img');
     expect(bar).toHaveAttribute(
       'aria-label',
-      'готово 2, идёт 0, ошибки 1, не обработаны 1 из 4 листов',
+      'приняты 2, ошибка 1, считаются 0, не посчитаны 1 из 4 листов',
     );
     const widths = Array.from(bar.children).map((segment) => (segment as HTMLElement).style.width);
     expect(widths).toEqual(['50%', '25%']);
   });
 
-  it('листы на проверку: отдельный сегмент, в «готово» не входят', async () => {
+  it('листы на проверку: отдельный сегмент, в «приняты» не входят', async () => {
     mocks.summary.mockResolvedValue({
       data: summaryOf({ sheets_total: 4, sheets_done: 1, sheets_review: 2, sheets_idle: 1 }),
     });
@@ -82,16 +80,16 @@ describe('CadRecognitionSummary', () => {
     const bar = await screen.findByRole('img');
     expect(bar).toHaveAttribute(
       'aria-label',
-      'готово 1, на проверку 2, идёт 0, ошибки 0, не обработаны 1 из 4 листов',
+      'приняты 1, проверить 2, ошибка 0, считаются 0, не посчитаны 1 из 4 листов',
     );
-    expect(screen.getByText(/Конвейер CAD: готово 1 из 4 листов/)).toBeInTheDocument();
+    expect(screen.getByText(/Принято 1 из 4 листов/)).toBeInTheDocument();
   });
 
-  it('нулевой проект: «Листов для CAD нет»', async () => {
+  it('нулевой проект: «Листов для расчёта нет»', async () => {
     mocks.summary.mockResolvedValue({ data: summaryOf({}) });
     renderSummary();
     const block = await screen.findByTestId('cad-recognition-summary');
-    expect(within(block).getByText('Листов для CAD нет')).toBeInTheDocument();
+    expect(within(block).getByText('Листов для расчёта нет')).toBeInTheDocument();
     expect(screen.queryByRole('img')).toBeNull();
   });
 
@@ -99,8 +97,8 @@ describe('CadRecognitionSummary', () => {
     mocks.summary.mockRejectedValueOnce(new Error('сеть'));
     mocks.summary.mockResolvedValue({ data: summaryOf({ sheets_total: 1, sheets_idle: 1 }) });
     renderSummary();
-    expect(await screen.findByText('Не удалось получить сводку распознавания')).toBeInTheDocument();
+    expect(await screen.findByText('Не удалось получить сводку по листам')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('Конвейер CAD: готово 0 из 1 листа · 0 %')).toBeInTheDocument();
+    expect(await screen.findByText('Принято 0 из 1 листа · 0 %')).toBeInTheDocument();
   });
 });

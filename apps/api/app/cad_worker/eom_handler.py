@@ -76,7 +76,7 @@ def generator_argv(
 ) -> list[str]:
     python, runner = settings.cad_engine_python.strip(), cad_eom_service.runner_path(settings)
     if not python or runner is None or not (Path(python).is_file() and runner.is_file()):
-        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "генератор ЭОМ и СС не настроен")
+        raise CadError(ErrorCode.CAD_ENGINE_UNAVAILABLE, "расчёт ЭОМ и СС на сервере не настроен")
     manual: list[str] = []
     for flag, key in (
         ("--floor-elevation-mm", "floor_elevation_mm"),
@@ -169,11 +169,11 @@ def verified_outputs(
     optional = {preview_name} & present
     extra = present - required - optional - {"report.json", "manifest.json"}
     if extra or not required <= present:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом генератора")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     for name in sorted(present):
         path = out / name
         if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "генератор выдал файл вне контракта")
+            raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     with (out / folder / cad_eom_service.ROUTES_DXF).open("rb") as handle:
         if _DXF_R2018 not in handle.read(_DXF_HEAD_BYTES):
             raise CadError(ErrorCode.CAD_ENGINE_FAILED, "DXF ЭОМ и СС не формата R2018")
@@ -244,7 +244,9 @@ async def execute_cad_eom_route(
         else None
     )
     if revision is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
 
     owner, attempt = job.worker_id, job.attempt
     await jobs_service.start(session, job=job, stage="cad_eom_route")
@@ -264,7 +266,7 @@ async def execute_cad_eom_route(
             job.payload,
             attempt,
             "download",
-            "Исходный PDF и файлы вида родителя: чтение из хранилища и сверка SHA256",
+            "Исходный PDF и контуры вида: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()
@@ -289,13 +291,15 @@ async def execute_cad_eom_route(
             or params.generator_version != job.payload.get("generator_version")
             or cad_service.params_sha256(json.loads(raw_params)) != params.sha256
         ):
-            raise CadError(ErrorCode.CAD_PARAMS_INVALID, "параметры или версия генератора изменены")
+            raise CadError(
+                ErrorCode.CAD_PARAMS_INVALID, "правила расчёта обновились: запустите расчёт заново"
+            )
         params_file = attempt_dir / "in" / "params.json"
         params_file.write_bytes(raw_params)
 
         out = attempt_dir / "out"
         job.payload = cad_progress.phase_event(
-            job.payload, attempt, "worker", "Генератор ЭОМ и СС этажа", cad_progress.now()
+            job.payload, attempt, "worker", "Расчёт ЭОМ и СС этажа", cad_progress.now()
         )
         await session.commit()
         outcome = await _run_while_owned(

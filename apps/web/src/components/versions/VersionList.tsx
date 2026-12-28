@@ -43,7 +43,7 @@ export const VersionList = ({
       <EmptyState
         compact
         title="Версий пока нет"
-        description="Версия — замороженный комплект ревизий документов проекта. Создайте черновик, поправьте состав и заморозьте."
+        description="Версия — замороженный комплект файлов проекта. Создайте черновик, поправьте состав и заморозьте."
       />
     ) : (
       <ul className="list-none overflow-hidden rounded-[var(--radius-md)] border border-border-strong bg-surface">

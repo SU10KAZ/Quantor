@@ -579,7 +579,7 @@ async def test_auto_volume_stays_when_new_masks_are_incomplete(
         failed = await _run_worker(db_session, fake_storage, settings, queued.json()["job_id"])
         assert failed.status is JobStatus.FAILED
         if failure == "closed":
-            assert "Нет новых масок на страницах 2." in (failed.error_message or "")
+            assert "Нет новых контуров на страницах 2." in (failed.error_message or "")
         assert await _shown(api, project_id, base, job) == before
 
 
@@ -609,7 +609,7 @@ async def test_empty_sheet_outside_the_new_selection_leaves_unless_a_person_mark
         shown_marks = {
             "note": ["Это не план"],
             "frame": ["Рамка №1: Узел"],
-            "status": ["Статус «Маска готова»"],
+            "status": ["Статус «Контуры готовы»"],
             # Пометки прежних публикаций не записаны отдельно: решает человек.
             "legacy": [note for note in engine if not is_recomputed_note(note)],
         }.get(mark or "", [])

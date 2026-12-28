@@ -939,6 +939,15 @@ def collect(attempt: Path, out: Path, inventory: dict[str, Any], exit_code: int,
 
 def _engine_failed(log_text: str) -> dict[str, Any]:
     error: dict[str, Any] = {"code": "engine_failed", "message": "движок не выдал пригодных результатов"}
+    if "architecture_transfer.EmptyCadGeometry:" in log_text:
+        return {
+            "code": "engine_failed",
+            "message": (
+                "На этапе экспорта DXF не найдено распознанных конструкций. "
+                "Проверьте границы вида и тип плана. Для кровли нужен разбор контура и уклонов."
+            ),
+            "known_limitation": "empty_cad_geometry",
+        }
     if FILL_ONLY_SIGNATURE in log_text:
         # Известное ограничение: калиброванный лист без чёрных штрихов в области — PDFContext.
         error["known_limitation"] = "pdfcontext_empty_black_stroke_index"

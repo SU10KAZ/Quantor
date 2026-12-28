@@ -39,6 +39,9 @@ class ModelSheetOverlayRead(BaseModel):
     # Подписи осей, общие с моделью, но стоящие на листе не там, где в модели
     # (отброшены при подгонке).
     axes_rejected: list[str] = []
+    # Привязка проверена осями, подтверждёнными линией на листе (как `alignment_axes_confirmed`
+    # этажа «Здания»); сетка модели - эталон.
+    axes_confirmed: bool | None = None
 
 
 class ModelSheetOverlayList(BaseModel):

@@ -35,8 +35,8 @@ const formatSheetsTitle = (
   failed: number,
 ): string => {
   const parts = [`${prefix}: ${done} из ${total}`];
-  if (review > 0) parts.push(`на проверку: ${review}`);
-  if (failed > 0) parts.push(`ошибки: ${failed}`);
+  if (review > 0) parts.push(`проверить: ${review}`);
+  if (failed > 0) parts.push(`ошибка: ${failed}`);
   return parts.join(', ');
 };
 
@@ -63,7 +63,7 @@ export const documentWorkProgress = (
     tone,
     label: `${summary.sheets_done}/${summary.sheets_total}`,
     title: formatSheetsTitle(
-      'Листов готово',
+      'Принято листов',
       summary.sheets_done,
       summary.sheets_total,
       review,
@@ -118,7 +118,7 @@ export const sectionWorkProgress = (
   }
 
   const sheetsPart = formatSheetsTitle(
-    'листов',
+    'принято листов',
     sheetsDone,
     sheetsTotal,
     sheetsReview,
@@ -130,6 +130,6 @@ export const sectionWorkProgress = (
     total,
     tone,
     label: `${doneDocs}/${total}`,
-    title: `Готово альбомов: ${doneDocs} из ${total} · ${sheetsPart}`,
+    title: `Принято альбомов: ${doneDocs} из ${total} · ${sheetsPart}`,
   };
 };

@@ -323,7 +323,7 @@ export const CadLayersPanel: FC<ICadLayersPanelProps> = ({
       {!cadShown && (
         <p className="text-xs text-muted" role="note">
           {previewAvailable
-            ? 'Геометрия CAD пока не наложена на лист: слои появятся, когда DXF можно показать.'
+            ? 'Контуры пока не наложены на лист: слои появятся, когда DXF можно показать.'
             : 'Слоёв DXF нет: предпросмотр геометрии не получен.'}
         </p>
       )}

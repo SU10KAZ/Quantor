@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
     import pymupdf
+    from cad_monolith.elements import El
     from cad_monolith.params import Params
     from shapely.geometry import Polygon
 
@@ -27,6 +28,10 @@ if TYPE_CHECKING:
 
 SCHEMA: Final = "quantor.monolith_edge_review.v1"
 _EDGE_REASONS: Final = frozenset({"slab_unconfirmed", "slab_edge_gap"})
+# Что движок добавляет к готовым контурам линейного плана и что пишет об этом в диагностику.
+_PARTS: Final = frozenset({"zone", "unresolved_zone", "beam"})
+_FAILED: Final = "zone_beams_failed"
+_PARTS_LOG: Final = ("thickness", "plates", "beams", _FAILED)
 
 type Record = dict[str, Any]
 
@@ -63,14 +68,33 @@ def read_ink(page: pymupdf.Page, params: Params, record: Record, sheet: Sheet, p
     return Ink(tuple(thick), tuple(medium))
 
 
+def _solid(element: Record) -> El:
+    from cad_monolith.elements import El
+    from shapely import union_all
+    from shapely.geometry import Polygon
+
+    rings = [Polygon(r[0], r[1:]).buffer(0) for r in element["polygons_pt"]]
+    return El(element["id"], element["class"], union_all(rings), {})
+
+
 def accept(
-    page: pymupdf.Page, params: Params, record: Record, shape: Polygon, ground: Record
+    page: pymupdf.Page,
+    params: Params,
+    record: Record,
+    shapes: Sequence[Polygon],
+    ground: Record,
+    rest: Record | None = None,
+    pen: float | None = None,
 ) -> str | None:
     """Построить плиту по подтверждённому краю тем же способом, что и движок, с вырезами.
 
+    Контуров несколько, когда плита соседнего тома делит спорную на части. `rest` — спорный край
+    тех частей, которые не подтверждены. `pen` — перо штриховки листа: по нему движок читает
+    толщину, участки и балки уже готовой плиты.
+
     Возвращает причину отказа; лист при этом не меняется.
     """
-    from cad_monolith import line_plans, page_cache
+    from cad_monolith import line_plans, page_cache, zone_beams
     from cad_monolith.context import Ctx
     from shapely import union_all
     from shapely.geometry import Polygon
@@ -79,6 +103,9 @@ def accept(
 
     if sum(e["details"].get("reason") == DISPUTED for e in record["elements"]) > 1:
         return "several_edges"
+    # У листа с несколькими видами общего масштаба нет: строить плиту здесь не по чему.
+    if not record.get("scale"):
+        return "view_sheet"
     k = float(record["scale"]["mm_per_pt"])
     win = tuple(record["diagnostics"]["window_pt"])
     ctx = Ctx(page, params, page_cache.drawings(page), win, k, None)
@@ -90,10 +117,16 @@ def accept(
             for r in e["polygons_pt"]
         ]
     )
-    built = line_plans._plate(ctx, shape, walls, k, 1)
-    if not any(el.cls == "slab" for el in built):
-        return "slab_holes_conflict"
+    built: list[El] = []
+    for number, shape in enumerate(shapes, 1):
+        plate = line_plans._plate(ctx, shape, walls, k, number)
+        if not any(el.cls == "slab" for el in plate):
+            return "slab_holes_conflict"
+        built += plate
+    whole = union_all(shapes)
     kept = [e for e in record["elements"] if e["details"].get("reason") not in _EDGE_REASONS]
+    if rest is not None:
+        kept.append(rest)
     names = {e["id"] for e in kept}
     if any(el.id in names for el in built):
         return "ambiguous_element"
@@ -101,12 +134,22 @@ def accept(
     for element in kept:
         if element["class"] == "vertical":
             solid = union_all([Polygon(r[0], r[1:]).buffer(0) for r in element["polygons_pt"]])
-            if solid.difference(shape).area > 0.05 * solid.area:
+            if solid.difference(whole).area > 0.05 * solid.area:
                 outside.append(element)
     for el in built:
         if el.cls == "slab":
             el.details.update(perimeter=SUPPORTED, edge_support=ground)
-    elements = [*kept, *(el.out(None, None) for el in built)]
+    built_rows = [el.out(None, None) for el in built]
+    log: Record = {}
+    if pen is not None and not line_plans.roof_floor_conflict(page_cache.text(page)):
+        # До приёма плиты на листе не было, и движок искал её толщину в пустом контуре.
+        base = [e for e in [*kept, *built_rows] if e["class"] not in _PARTS]
+        parts = zone_beams.extract(ctx, [_solid(e) for e in base], pen, k)
+        log = {name: ctx.log[name] for name in _PARTS_LOG if name in ctx.log}
+        if _FAILED not in log:
+            kept = [e for e in kept if e["class"] not in _PARTS]
+            built_rows += [el.out(None, None) for el in parts]
+    elements = [*kept, *built_rows]
     totals: dict[str, dict[str, float]] = {}
     for element in elements:
         row = totals.setdefault(element["class"], {"n": 0, "area_pt2": 0.0})
@@ -117,7 +160,7 @@ def accept(
         element["details"]["outside"] = True
     record["elements"] = elements
     record["totals"] = dict(sorted(totals.items()))
-    record["diagnostics"]["line_warning"] = "supported_perimeter"
+    record["diagnostics"].update(log, line_warning="supported_perimeter")
     return None
 
 
@@ -189,7 +232,9 @@ def review(
         for number, shape, row, details in ready:
             ground = {"source": row["source"], **details}
             try:
-                problem = accept(pdf[number - 1], params, pages[number], shape, ground)
+                record = pages[number]
+                pen = hatch_pen(record, pages)
+                problem = accept(pdf[number - 1], params, record, [shape], ground, pen=pen)
             except broken:
                 problem = "review_error"
             row["accepted"] = problem is None
@@ -211,6 +256,13 @@ def main() -> None:
     )
     parser.add_argument("--site", type=Path, help="Сетка и отметки листов по томам")
     parser.add_argument("--accept-supported-edges", action="store_true")
+    parser.add_argument(
+        "--neighbour-masks",
+        type=Path,
+        action="append",
+        default=[],
+        help="monolith_pages.json соседнего тома",
+    )
     parser.add_argument("--masks-out", type=Path, help="Каталог для масок с принятыми краями")
     args = parser.parse_args()
     sys.path[:0] = [
@@ -244,6 +296,18 @@ def main() -> None:
                 sheets=sheets,
                 volume=name,
             )
+            if args.neighbour_masks:
+                from monolith_edge_neighbours import confirm, read_neighbours
+
+                rows += confirm(
+                    pdf,
+                    params,
+                    pages,
+                    read_neighbours(args.neighbour_masks),
+                    accepted=args.accept_supported_edges,
+                    pdf_sha256=documents[name].get("source", {}).get("pdf_sha256"),
+                    volume=name,
+                )
         if args.masks_out:
             args.masks_out.mkdir(parents=True, exist_ok=True)
             text = json.dumps(documents[name], ensure_ascii=False, allow_nan=False)

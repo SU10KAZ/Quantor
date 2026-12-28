@@ -44,7 +44,7 @@ async def _revision_scope(
         await cad_service.revision_in_project(session, project=project, revision_id=revision_id)
         is None
     ):
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
 
 @router.get(

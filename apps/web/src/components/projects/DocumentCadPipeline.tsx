@@ -3,43 +3,25 @@
 import type { CadMonolithSheetRead, CadPipelineSheetRead } from '@quantor/api-client';
 import { useCallback, useMemo, useState, type FC } from 'react';
 
-import { MonolithLaunch } from '@/components/cad/MonolithLaunch';
 import { Button, Dialog, DialogActions, EmptyState, ErrorState, Skeleton } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
-import { useCadMonolithSheets } from '@/lib/cad/monolith-queries';
+import { isMonolithJobActive, useCadMonolithSheets } from '@/lib/cad/monolith-queries';
 import { useMonolithVolumes } from '@/lib/cad/monolith-volumes';
 import { sheetRows } from '@/lib/cad/pipeline-actions';
-import { isSheetStale, sheetSummary, type PipelineTone } from '@/lib/cad/pipeline';
+import { isSheetStale } from '@/lib/cad/pipeline';
 import { isPipelineSelectable, isStaleRecomputable } from '@/lib/cad/pipeline-batch';
 import { useCadPipeline } from '@/lib/cad/pipeline-queries';
 import { matchesSheetQuery } from '@/lib/cad/pipeline-search';
+import { mergedSheetState, type SheetState } from '@/lib/cad/sheet-state';
 import { sheetPosition } from '@/lib/cad/workspace-url';
+import type { SectionId } from '@/lib/documentSections';
 import { useSheets } from '@/lib/queries';
 
-import {
-  CadBulkLaunchBar,
-  type CadSheetFilter,
-  type IBulkLaunchFailureView,
-} from './CadBulkLaunchBar';
-import { CadMonolithStagesBar } from './CadMonolithStagesBar';
+import type { IBulkLaunchFailureView } from './CadBulkLaunchBar';
 import { CadPipelineSheetRow } from './CadPipelineSheetRow';
+import { CadSheetsOverview, type CadSheetFilter } from './CadSheetsOverview';
+import { cadLaunchWay, DocumentCadLaunch, type CadLaunchWay } from './DocumentCadLaunch';
 import { useBulkPipelineRun } from './useBulkPipelineRun';
-
-const monolithSummaryTone = (status: string): PipelineTone => {
-  switch (status) {
-    case 'approved':
-    case 'ready':
-      return 'success';
-    case 'needs_review':
-      return 'warning';
-    case 'failed':
-      return 'danger';
-    case 'pending':
-      return 'accent';
-    default:
-      return 'neutral';
-  }
-};
 
 const isProcessed = (
   sheet: CadPipelineSheetRead,
@@ -58,18 +40,20 @@ const syntheticPipelineSheet = (monolith: CadMonolithSheetRead): CadPipelineShee
   update: null,
   stale: [],
   floor_title: null,
-  // Состояние такого листа берётся по статусу маски монолита, а не по этапам CAD.
+  // Этапов CAD у такого листа нет: состояние решает строка КР (`mergedSheetState`).
   state: 'idle',
 });
 
 /**
  * Конвейер CAD по листам одной ревизии (планы и листы с работой, по порядку страниц);
- * опрашивается, пока что-то идёт. Над списком - массовый запуск конвейера по шагам, которые не отработаны.
+ * опрашивается, пока что-то идёт. Над списком - построение CAD, способ - по разделу документа.
  */
 export const DocumentCadPipeline: FC<{
   readonly projectId: string;
   readonly revisionId: string;
-}> = ({ projectId, revisionId }) => {
+  /** Раздел документа: способ построения и пометка у листов; `null` - не определился. */
+  readonly section?: SectionId | null;
+}> = ({ projectId, revisionId, section = null }) => {
   const pipeline = useCadPipeline(projectId, revisionId, true);
   const monolithQuery = useCadMonolithSheets(projectId, revisionId, true);
   const volumes = useMonolithVolumes(projectId);
@@ -80,6 +64,7 @@ export const DocumentCadPipeline: FC<{
   const [staleOnly, setStaleOnly] = useState(false);
   const [filter, setFilter] = useState<CadSheetFilter>('all');
   const [confirmingStale, setConfirmingStale] = useState(false);
+  const [chosenWay, setChosenWay] = useState<CadLaunchWay | null>(null);
 
   const monolithByPageIndex = useMemo(() => {
     const map = new Map<number, CadMonolithSheetRead>();
@@ -132,42 +117,34 @@ export const DocumentCadPipeline: FC<{
     [ordered, monolithByPageIndex, projectId, revisionId, positionOf],
   );
   const launchableSet = useMemo(() => new Set(launchable), [launchable]);
-  const summaryTones = useMemo(
+  const volumeRunning = isMonolithJobActive(monolithQuery.data?.latest_job?.status);
+  const states = useMemo(
     () =>
       new Map(
-        ordered.map((sheet) => {
-          const monolith = monolithByPageIndex.get(sheet.page_index);
-          const tone = monolith
-            ? monolithSummaryTone(monolith.mask_status)
-            : sheetSummary(sheet).tone;
-          return [sheet.page_index, tone] as const;
-        }),
+        ordered.map((sheet) => [
+          sheet.page_index,
+          mergedSheetState(
+            sheet.state,
+            monolithByPageIndex.get(sheet.page_index) ?? null,
+            volumeRunning,
+          ),
+        ]),
       ),
-    [ordered, monolithByPageIndex],
+    [ordered, monolithByPageIndex, volumeRunning],
   );
-  const doneCount = useMemo(
-    () => ordered.filter((sheet) => summaryTones.get(sheet.page_index) === 'success').length,
-    [ordered, summaryTones],
-  );
-  const failedCount = useMemo(
-    () => ordered.filter((sheet) => summaryTones.get(sheet.page_index) === 'danger').length,
-    [ordered, summaryTones],
-  );
-  const runningCount = useMemo(
-    () => ordered.filter((sheet) => summaryTones.get(sheet.page_index) === 'accent').length,
-    [ordered, summaryTones],
-  );
+  const countOf = (state: SheetState): number =>
+    ordered.filter((sheet) => states.get(sheet.page_index) === state).length;
   const visible = useMemo(
     () =>
       ordered.filter((sheet) => {
         if (!matchesSheetQuery(sheet, query)) return false;
         if (staleOnly && !isSheetStale(sheet)) return false;
         if (filter === 'launchable') return launchableSet.has(sheet.page_index);
-        if (filter === 'done') return summaryTones.get(sheet.page_index) === 'success';
-        if (filter === 'failed') return summaryTones.get(sheet.page_index) === 'danger';
+        if (filter === 'done') return states.get(sheet.page_index) === 'done';
+        if (filter === 'failed') return states.get(sheet.page_index) === 'failed';
         return true;
       }),
-    [ordered, query, staleOnly, filter, launchableSet, summaryTones],
+    [ordered, query, staleOnly, filter, launchableSet, states],
   );
   // Устаревшие по версии листы из показанных, которые можно пересчитать сейчас.
   const staleRecomputable = useMemo(
@@ -193,47 +170,17 @@ export const DocumentCadPipeline: FC<{
   if (pipeline.isError) {
     return (
       <ErrorState
-        title="Не удалось получить состояние CAD"
+        title="Не удалось получить состояние листов"
         onRetry={() => void pipeline.refetch()}
       />
     );
   }
 
-  // У тома КР запуск масок — первое действие; у остальных документов — после массового CAD.
   const isKr =
     (monolithQuery.data?.total_sheets ?? 0) > 0 ||
     Boolean(monolithQuery.data?.latest_job) ||
     !!volumes.data?.some((item) => item.revision_id === revisionId && item.suggested);
-  const monolithControls = (
-    <MonolithLaunch
-      projectId={projectId}
-      revisionId={revisionId}
-      title="Маски КР"
-      className="rounded-[var(--radius-sm)] border border-border bg-surface-muted/25 px-[var(--s-3)] py-[var(--s-2)]"
-    />
-  );
-  const monolithStagesBar =
-    !monolithQuery.isError && monolithQuery.data ? (
-      <CadMonolithStagesBar
-        projectId={projectId}
-        revisionId={revisionId}
-        data={monolithQuery.data}
-      />
-    ) : null;
-
-  if (ordered.length === 0) {
-    return (
-      <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
-        {monolithControls}
-        {monolithStagesBar}
-        <EmptyState
-          compact
-          title="Листов для CAD нет"
-          description="В документе не найдено листов со словом „План“ в названии и листов с работой CAD"
-        />
-      </div>
-    );
-  }
+  const way = cadLaunchWay(section, isKr) ?? chosenWay;
 
   const plans = ordered.filter((sheet) => sheet.is_plan);
   const labelOf = (pageIndex: number): string => {
@@ -270,47 +217,75 @@ export const DocumentCadPipeline: FC<{
     setSelected(new Set());
   };
 
+  const staleCount = ordered.filter(isSheetStale).length;
+  const launchBlock = (
+    <DocumentCadLaunch
+      projectId={projectId}
+      revisionId={revisionId}
+      way={way}
+      pending={monolithQuery.isPending || volumes.isPending}
+      onChoose={setChosenWay}
+      volume={monolithQuery.isError ? null : (monolithQuery.data ?? null)}
+      sheets={{
+        launchableCount: launchable.length,
+        selectedCount: effective.length,
+        running: bulk.running,
+        total: bulk.total,
+        finished: bulk.finished,
+        failures,
+        staleCount,
+        staleRecomputableCount: staleRecomputable.length,
+        staleOnly,
+        onStaleOnlyChange: setStaleOnly,
+        onRecomputeStale: () => setConfirmingStale(true),
+        onToggleAll: toggleAll,
+        onLaunch: launch,
+        onStop: bulk.stop,
+      }}
+    />
+  );
+
+  if (ordered.length === 0) {
+    return (
+      <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
+        {launchBlock}
+        <EmptyState
+          compact
+          title="Листов для расчёта нет"
+          description="В документе не найдено листов со словом „План“ в названии и уже посчитанных листов"
+        />
+      </div>
+    );
+  }
+
   const emptyFilterText = (): string => {
     if (query.trim() !== '') return `Листов по запросу «${query.trim()}» нет`;
-    if (staleOnly) return 'Устаревших листов нет';
+    if (staleOnly) return 'Старых расчётов нет';
     if (filter === 'launchable') return 'Листов, требующих запуска, нет';
-    if (filter === 'done') return 'Готовых листов пока нет';
+    if (filter === 'done') return 'Принятых листов пока нет';
     if (filter === 'failed') return 'Листов с ошибками нет';
     return 'Листов нет';
   };
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
-      {isKr && monolithControls}
-      <CadBulkLaunchBar
+      {launchBlock}
+      <CadSheetsOverview
         plansCount={plans.length}
         withoutCadCount={
           plans.filter((sheet) => !isProcessed(sheet, monolithByPageIndex.get(sheet.page_index)))
             .length
         }
         launchableCount={launchable.length}
-        selectedCount={effective.length}
+        staleCount={staleCount}
         running={bulk.running}
-        total={bulk.total}
-        finished={bulk.finished}
-        failures={failures}
-        staleCount={ordered.filter(isSheetStale).length}
-        staleRecomputableCount={staleRecomputable.length}
-        staleOnly={staleOnly}
-        onStaleOnlyChange={setStaleOnly}
-        onRecomputeStale={() => setConfirmingStale(true)}
-        onToggleAll={toggleAll}
-        onLaunch={launch}
-        onStop={bulk.stop}
         totalSheetsCount={ordered.length}
-        doneCount={doneCount}
-        failedCount={failedCount}
-        runningCount={runningCount}
+        doneCount={countOf('done')}
+        failedCount={countOf('failed')}
+        runningCount={countOf('running')}
         filter={filter}
         onFilterChange={setFilter}
       />
-      {!isKr && monolithControls}
-      {monolithStagesBar}
       <ClearableInput
         type="search"
         label="Поиск по листам"
@@ -318,10 +293,10 @@ export const DocumentCadPipeline: FC<{
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onClear={() => setQuery('')}
-        wrapperClassName="w-full"
+        wrapperClassName="w-full max-lg:[&_input]:h-[44px]"
       />
       {visible.length === 0 && <p className="text-xs text-muted">{emptyFilterText()}</p>}
-      <ul className="m-0 list-none p-0" aria-label="Листы CAD">
+      <ul className="m-0 list-none p-0" aria-label="Листы документа">
         {visible.map((sheet) => (
           <CadPipelineSheetRow
             key={sheet.page_index}
@@ -329,9 +304,12 @@ export const DocumentCadPipeline: FC<{
             revisionId={revisionId}
             sheet={sheet}
             monolith={monolithByPageIndex.get(sheet.page_index) ?? null}
+            volumeRunning={volumeRunning}
+            section={section}
             position={positionOf(sheet.page_index)}
             selected={selected.has(sheet.page_index) && launchableSet.has(sheet.page_index)}
-            selectable={launchableSet.has(sheet.page_index) && !bulk.running}
+            // Пока способ не выбран, выбранные листы запустить нечем.
+            selectable={way !== null && launchableSet.has(sheet.page_index) && !bulk.running}
             onSelectedChange={(checked) => toggleOne(sheet.page_index, checked)}
           />
         ))}
@@ -339,7 +317,7 @@ export const DocumentCadPipeline: FC<{
       <Dialog
         open={confirmingStale}
         onClose={() => setConfirmingStale(false)}
-        title="Пересчитать устаревшие листы?"
+        title="Пересчитать старые расчёты?"
         footer={
           <DialogActions>
             <Button onClick={() => setConfirmingStale(false)}>Отмена</Button>
@@ -350,10 +328,10 @@ export const DocumentCadPipeline: FC<{
         }
       >
         <p className="text-sm">
-          Этапы, выполненные прежней версией, будут пересчитаны текущей. Устаревшее преобразование
-          запускается заново: конструкции пересчитаются сами, зоны листа сохранятся, а одобрение
-          вида и трассы потребуется сделать заново. Устаревшие конструкции пересчитываются по
-          готовому DXF, авто-зоны размечаются заново. Трассы не пересчитываются.
+          Этапы, посчитанные по прежним правилам, будут пересчитаны. Если это контуры чертежа, лист
+          считается заново: конструкции пересчитаются сами, зоны листа сохранятся, а приёмку вида и
+          трассы потребуется сделать заново. Если это только конструкции, они пересчитываются по
+          готовому DXF, автоматические зоны размечаются заново. Трассы не пересчитываются.
         </p>
       </Dialog>
     </div>

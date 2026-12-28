@@ -25,7 +25,7 @@ interface ICadMepApprovalProps {
   canEdit?: boolean;
 }
 
-/** Шаг 1: «Одобрить вид». Одобрение - решение человека, без него трассы не строятся. */
+/** Шаг 1: «Принять вид». Приёмка вида - решение человека, без него трассы не строятся. */
 export const CadMepApproval: FC<ICadMepApprovalProps> = ({
   parent,
   approval,
@@ -43,15 +43,17 @@ export const CadMepApproval: FC<ICadMepApprovalProps> = ({
     const accepted = routeJobs.some((route) => route.accepted && route.approval_id === approval.id);
     return (
       <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-[var(--s-3)]">
-        <CadMepDecision title="Вид одобрен" decision={approval}>
+        <CadMepDecision title="Вид принят" decision={approval}>
           {canEdit && (
             <CadMepRevoke
               params={parent}
               decision={approval}
-              label="Отозвать одобрение"
-              consequence="Трассы по этому виду больше нельзя будет строить и принимать, пока вид не одобрен заново. Запись об одобрении сохранится."
+              label="Отозвать приёмку вида"
+              consequence="Трассы по этому виду больше нельзя будет строить и принимать, пока вид не принят заново. Запись о приёмке вида сохранится."
               blockedReason={
-                accepted ? 'По этому одобрению приняты трассы: сначала отзовите принятие.' : null
+                accepted
+                  ? 'По этой приёмке вида приняты трассы: сначала отзовите принятие трасс.'
+                  : null
               }
             />
           )}
@@ -78,10 +80,10 @@ export const CadMepApproval: FC<ICadMepApprovalProps> = ({
           }}
           className="max-md:h-[44px] max-md:w-full"
         >
-          Одобрить вид
+          Принять вид
         </Button>
       ) : (
-        <p className="text-xs text-muted">Вид не одобрен.</p>
+        <p className="text-xs text-muted">Вид не принят.</p>
       )}
       {canEdit && block && (
         <p className="text-xs text-muted" role="note">

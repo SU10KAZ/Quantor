@@ -1536,7 +1536,7 @@ def test_object_base_slab_parts_only_when_there_are_several() -> None:
         assert "parts" not in ObjectBaseSlab(shell=main, parts=empty).model_dump()
 
 
-# --------------------------------------------------------------------------- изделия (ADR-0072)
+# --------------------------------------------------------------------------- изделия (ADR-0080)
 
 
 def _product(key: str, form: str = "tray_ladder", **patch: Any) -> dict[str, Any]:

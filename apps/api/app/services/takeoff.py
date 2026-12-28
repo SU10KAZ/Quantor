@@ -524,7 +524,7 @@ async def count_for_item(
     if revision_id is None and sheet_id is None:
         raise DomainError(
             ErrorCode.VALIDATION_FAILED,
-            "Итог по строке требует явной области: ревизия или лист",
+            "Для итога по строке выберите файл или лист",
         )
 
     query = (

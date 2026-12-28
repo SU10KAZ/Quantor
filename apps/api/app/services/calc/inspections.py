@@ -351,7 +351,7 @@ async def run_inspection(
     infos = await project_revisions(session, project.id)
     info = next((i for i in infos if i.revision.id == payload.document_revision_id), None)
     if info is None:
-        raise DomainError(ErrorCode.NOT_FOUND, "Ревизия документа не найдена")
+        raise DomainError(ErrorCode.NOT_FOUND, "Версия файла не найдена")
     # Одна линия документа собирается одним запросом: иначе два сбора отзывали бы друг друга.
     await registry.lock_name(session, project.id, f"calc:inspect:{info.lineage}")
     if info.text_regions == 0:

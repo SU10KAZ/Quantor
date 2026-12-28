@@ -1,0 +1,279 @@
+import type { CadMaskIfcReport } from '@quantor/api-client';
+import { useState, type FC } from 'react';
+
+import { IfcPreview } from '@/components/projects/IfcPreview';
+import { Button } from '@/components/ui';
+import { cadErrorText } from '@/lib/cad/errors';
+import {
+  isMaskIfcActive,
+  useCreateMaskIfc,
+  useDownloadMaskIfc,
+  useMaskIfc,
+} from '@/lib/cad/mask-ifc-queries';
+import type { ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
+import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
+import { formatWhen } from '@/lib/format';
+
+import { modelSelect } from './model-select';
+
+const FRAME_NAMES: Readonly<Record<SheetFrame, string>> = {
+  building: 'Сетка здания',
+  volume: 'Свои оси тома',
+};
+const FRAMES: readonly SheetFrame[] = ['building', 'volume'];
+
+const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
+  const elements = Object.values(report.elements).reduce((sum, count) => sum + count, 0);
+  const skipped = report.skipped ?? [];
+  return (
+    <>
+      <p className="font-medium text-warning">Предварительно, не принято</p>
+      <p>
+        Видов в файле: {report.views_exported} из {report.views_total}, элементов: {elements}
+      </p>
+      {(report.notes ?? []).map((note, index) => (
+        <p key={index} className="[overflow-wrap:anywhere]">
+          {note}
+        </p>
+      ))}
+      {skipped.length > 0 && (
+        <details>
+          <summary className="cursor-pointer py-3.5 text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+            Не вошло: {skipped.length}
+          </summary>
+          <ul aria-label="Не вошло в IFC" className="grid gap-[var(--s-2)]">
+            {skipped.map((item, index) => (
+              <li key={index} className="[overflow-wrap:anywhere]">
+                {item.floor}: {item.reason}
+                {(item.count ?? 1) > 1 ? ` (${item.count})` : ''}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+};
+
+interface IVolumeExportProps {
+  readonly projectId: string;
+  readonly source: ISheetSource;
+  readonly frame: SheetFrame;
+  /** Выпуск сетки здания, на котором том стоит сейчас. */
+  readonly gridReleaseId: string | null;
+}
+
+/** Выгрузка тома в одной системе координат: состояние задания, кнопки и отчёт о готовом файле. */
+const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridReleaseId }) => {
+  const query = useMaskIfc(projectId, source.revisionId, frame);
+  const create = useCreateMaskIfc(projectId, source.revisionId, frame);
+  const download = useDownloadMaskIfc(projectId);
+  const data = query.data ?? null;
+  const active = create.isPending || isMaskIfcActive(data);
+  // Последний готовый файл: отказ повторной выгрузки его не прячет.
+  const file = data?.file ?? null;
+  // И для своих осей: в них остаётся то, что не село на сетку, а null значит, что сетки не было.
+  const gridChanged = file !== null && (file.report.grid_release_id ?? null) !== gridReleaseId;
+  const jobId = data?.job_id ?? null;
+  const [before, setBefore] = useState<string | null>(null);
+  // Ответ мог потеряться, а задание на сервере появиться: тогда ошибка постановки уже неверна.
+  const createError = jobId === before ? create.error : null;
+  const error = createError ?? download.error ?? query.error;
+
+  let failure: string | null = null;
+  if (error !== null) failure = cadErrorText(error);
+  else if (data?.status === 'failed') failure = data.error_message ?? 'Выгрузка не удалась';
+  else if (data?.status === 'cancelled') failure = 'Выгрузка отменена';
+
+  return (
+    <>
+      <div className="flex flex-wrap gap-[var(--s-2)]">
+        <Button
+          className="min-h-[44px]"
+          disabled={active || query.isPending}
+          onClick={() => {
+            download.reset();
+            setBefore(jobId);
+            create.mutate();
+          }}
+        >
+          {active ? 'Готовим файл…' : file === null ? 'Подготовить IFC' : 'Подготовить заново'}
+        </Button>
+        {file !== null && (
+          <IfcPreview model={{ projectId, jobId: file.job_id, preliminary: true }} />
+        )}
+        {file !== null && (
+          <Button
+            variant="primary"
+            className="min-h-[44px]"
+            disabled={download.isPending}
+            onClick={() => {
+              create.reset();
+              download.mutate(file);
+            }}
+          >
+            {download.isPending ? 'Скачиваем…' : 'Скачать IFC'}
+          </Button>
+        )}
+      </div>
+      <p role="status" className="sr-only">
+        {active && 'Готовим файл'}
+        {!active && data?.status === 'succeeded' && 'Файл готов'}
+      </p>
+      {failure !== null && (
+        <p role="alert" className="text-danger [overflow-wrap:anywhere]">
+          {failure}
+        </p>
+      )}
+      {file !== null && (
+        <>
+          <p className="[overflow-wrap:anywhere]">
+            Файл от {formatWhen(file.created_at)}, том {file.report.filename}
+          </p>
+          {file.report.masks_job_id !== source.jobId && (
+            <p className="text-warning">
+              Контуры обновились после выгрузки, подготовьте файл заново
+            </p>
+          )}
+          {gridChanged && (
+            <p className="text-warning">
+              Сетка здания у файла и у модели на экране разная: обновите модель и подготовьте файл
+              заново
+            </p>
+          )}
+          <Report report={file.report} />
+        </>
+      )}
+    </>
+  );
+};
+
+interface IVolumeFramesProps {
+  readonly projectId: string;
+  readonly state: ISheetVolumeState;
+  /** Том открыт отдельно: на экране его виды в своих осях. */
+  readonly alone: boolean;
+  readonly picked: SheetFrame | null;
+  readonly onPick: (frame: SheetFrame | null) => void;
+}
+
+/** Системы координат, в которых у тома есть тела. Пока модели нет, они неизвестны и ставить нечего. */
+const VolumeFrames: FC<IVolumeFramesProps> = ({ projectId, state, alone, picked, onPick }) => {
+  const { source, volume, loading } = state;
+  const frames = FRAMES.filter((item) => volume?.storeys.some((storey) => storey.frame === item));
+  const wanted = picked ?? (alone ? 'volume' : 'building');
+  const frame = frames.find((item) => item === wanted) ?? frames[0];
+
+  if (volume === null || frame === undefined) {
+    let reason = 'Модель тома не построена. Причина — в панели «Конструкции», раздел «Тома».';
+    if (volume !== null) reason = 'В модели тома нет ни одной плиты и вертикали, выгружать нечего.';
+    else if (loading) reason = 'Собираем модель тома, выгрузка станет доступна после неё.';
+    return (
+      <>
+        <div>
+          <Button className="min-h-[44px]" disabled>
+            Подготовить IFC
+          </Button>
+        </div>
+        <p role="status">{reason}</p>
+      </>
+    );
+  }
+  return (
+    <>
+      {frames.length > 1 ? (
+        <label className="grid gap-[var(--s-2)] text-sm text-text">
+          <span className="font-medium">Система координат</span>
+          <select
+            className={`${modelSelect} w-full max-lg:min-h-[44px]`}
+            value={frame}
+            onChange={(event) => onPick(FRAMES.find((item) => item === event.target.value) ?? null)}
+          >
+            {frames.map((item) => (
+              <option key={item} value={item}>
+                {FRAME_NAMES[item]}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p>Система координат: {FRAME_NAMES[frame]}</p>
+      )}
+      <VolumeExport
+        key={frame}
+        projectId={projectId}
+        source={source}
+        frame={frame}
+        gridReleaseId={volume.gridReleaseId}
+      />
+    </>
+  );
+};
+
+/** Выбор человека: null — как открыто на экране. */
+export interface IIfcChoice {
+  readonly volume: string | null;
+  readonly frame: SheetFrame | null;
+}
+
+export const NO_IFC_CHOICE: IIfcChoice = { volume: null, frame: null };
+
+interface ISheetBuildingIfcProps {
+  readonly projectId: string;
+  readonly volumes: readonly ISheetVolumeState[];
+  /** Том, открытый отдельно: он выбран по умолчанию. */
+  readonly solo: string | null;
+  /** Хранит экран: вкладка размонтируется, а выбор должен дождаться возвращения. */
+  readonly choice: IIfcChoice;
+  readonly onChoice: (choice: IIfcChoice) => void;
+}
+
+/** Черновик по контурам КР в IFC: по файлу на том и систему координат. Рисуется, когда выгрузка включена. */
+export const SheetBuildingIfc: FC<ISheetBuildingIfcProps> = ({
+  projectId,
+  volumes,
+  solo,
+  choice,
+  onChoice,
+}) => {
+  const state =
+    volumes.find(({ source }) => source.revisionId === choice.volume) ??
+    volumes.find(({ source }) => source.revisionId === solo) ??
+    volumes[0];
+  const revisionId = state?.source.revisionId;
+  return (
+    <section
+      aria-label="Черновик в IFC"
+      className="grid gap-[var(--s-2)] p-[var(--s-4)] text-xs text-muted"
+    >
+      <h3 className="text-sm font-medium text-text">Черновик по листам КР в IFC</h3>
+      <p>Построен по контурам, человеком не принят. Файл — на один том.</p>
+      {volumes.length > 1 && (
+        <label className="grid gap-[var(--s-2)] text-sm text-text">
+          <span className="font-medium">Том</span>
+          <select
+            className={`${modelSelect} w-full max-lg:min-h-[44px]`}
+            value={revisionId}
+            onChange={(event) => onChoice({ volume: event.target.value, frame: null })}
+          >
+            {volumes.map(({ source }) => (
+              <option key={source.revisionId} value={source.revisionId}>
+                {source.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {state && (
+        <VolumeFrames
+          key={revisionId}
+          projectId={projectId}
+          state={state}
+          alone={revisionId === solo}
+          picked={choice.frame}
+          onPick={(frame) => onChoice({ volume: state.source.revisionId, frame })}
+        />
+      )}
+    </section>
+  );
+};

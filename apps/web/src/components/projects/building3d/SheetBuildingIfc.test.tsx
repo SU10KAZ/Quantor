@@ -1,0 +1,363 @@
+import type { CadMaskIfcRead, CadMaskIfcReport } from '@quantor/api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState, type ComponentProps, type FC } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { maskIfcFileName } from '@/lib/cad/mask-ifc-queries';
+import type { ISheetSource, ISheetVolume, SheetFrame } from '@/lib/cad/sheet-building';
+import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
+
+import { SheetBuilding } from './SheetBuilding';
+import { NO_IFC_CHOICE, SheetBuildingIfc } from './SheetBuildingIfc';
+
+const api = vi.hoisted(() => ({
+  readCadMaskIfc: vi.fn(),
+  createCadMaskIfc: vi.fn(),
+  downloadCadMaskIfc: vi.fn(),
+  readCadSheetBuilding: vi.fn(),
+}));
+const flags = vi.hoisted(() => ({ value: {} as Record<string, boolean> }));
+
+vi.mock('@quantor/api-client', async (original) => ({
+  ...(await original<object>()),
+  ...api,
+}));
+vi.mock('@/lib/queries', async (original) => ({
+  ...(await original<object>()),
+  useFeatures: () => flags.value,
+}));
+// WebGL в jsdom нет.
+vi.mock('@/lib/cad/building-viewer-scene', () => ({
+  createBuildingViewer: () => ({
+    setPlan: vi.fn(),
+    setColors: vi.fn(),
+    setStyle: vi.fn(),
+    setMeasuring: vi.fn(),
+    fit: vi.fn(),
+    dispose: vi.fn(),
+  }),
+}));
+
+const source = (id: string): ISheetSource => ({
+  revisionId: id,
+  jobId: `masks-${id}`,
+  filename: `Том ${id}.pdf`,
+  name: `Том ${id}`,
+});
+
+const READY: CadMaskIfcRead = {
+  job_id: 'job-1',
+  status: 'succeeded',
+  created_at: '2026-12-26T12:00:00Z',
+  error_message: null,
+  file: {
+    job_id: 'job-1',
+    created_at: '2026-12-26T12:00:00Z',
+    report: {
+      preliminary: true,
+      revision_id: 'a',
+      masks_job_id: 'masks-a',
+      filename: 'Том a.pdf',
+      generator_version: 'v',
+      frame: 'building',
+      grid_release_id: 'release-1',
+      views_total: 9,
+      views_exported: 7,
+      storeys: 3,
+      elements: { floor_slab: 2, monolith_wall: 4 },
+      skipped: [{ building: '', floor: 'Вид 9.2', reason: 'На виде нет сетки осей', count: 1 }],
+      unmapped_kinds: [],
+      notes: ['Сетки осей в файле нет.'],
+      slabs_m3: 1,
+      verticals_m3: 2,
+      size: 10,
+      sha256: 'x',
+    },
+  },
+};
+
+const wrap = (node: React.ReactElement) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+};
+
+const RELEASE = 'release-1';
+
+/** Том с одним этажом на каждую названную систему координат. */
+const volume = (id: string, frames: readonly SheetFrame[]): ISheetVolume => ({
+  revisionId: id,
+  note: '',
+  gridReleaseId: RELEASE,
+  viewsTotal: frames.length,
+  viewsSeated: frames.length,
+  slabsM3: 0,
+  verticalsM3: 0,
+  split: null,
+  gapM3: 0,
+  storeys: frames.map((frame, index) => ({
+    key: `${id}:${index}`,
+    revisionId: id,
+    view: String(index + 1),
+    page: index + 1,
+    title: null,
+    frame,
+    frameNote: null,
+    floor: 1,
+    topMm: 0,
+    slabs: [],
+    verticals: [],
+    gaps: [],
+  })),
+  notBuilt: [],
+  omitted: [],
+});
+
+const state = (
+  id: string,
+  frames: readonly SheetFrame[] = ['building'],
+  changes: Partial<ISheetVolumeState> = {},
+): ISheetVolumeState => ({
+  source: source(id),
+  volume: volume(id, frames),
+  loading: false,
+  error: null,
+  retry: vi.fn(),
+  ...changes,
+});
+
+/** Готовый файл с правками отчёта. */
+const ready = (changes: Partial<CadMaskIfcReport>): CadMaskIfcRead => ({
+  ...READY,
+  file: READY.file && { ...READY.file, report: { ...READY.file.report, ...changes } },
+});
+
+/** Выбор тома и системы хранит экран. */
+const Host: FC<Omit<ComponentProps<typeof SheetBuildingIfc>, 'choice' | 'onChoice'>> = (props) => {
+  const [choice, setChoice] = useState(NO_IFC_CHOICE);
+  return <SheetBuildingIfc {...props} choice={choice} onChoice={setChoice} />;
+};
+
+const show = (
+  data: CadMaskIfcRead | null,
+  volumes: readonly ISheetVolumeState[] = [state('a')],
+  solo: string | null = null,
+): void => {
+  api.readCadMaskIfc.mockResolvedValue({ data });
+  wrap(<Host projectId="p1" volumes={volumes} solo={solo} />);
+};
+
+const frameSelect = () => screen.getByRole('combobox', { name: 'Система координат' });
+const asked = (revision_id: string, frame: SheetFrame) =>
+  expect.objectContaining({ query: { revision_id, frame } });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  flags.value = {};
+  api.readCadSheetBuilding.mockReturnValue(new Promise(() => undefined));
+});
+
+describe('SheetBuildingIfc', () => {
+  it('ставит выгрузку тома и показывает подготовку', async () => {
+    api.createCadMaskIfc.mockResolvedValue({ data: { ...READY, status: 'queued', file: null } });
+    show(null);
+    const button = await screen.findByRole('button', { name: 'Подготовить IFC' });
+    await waitFor(() => expect(button).toBeEnabled());
+    // Система одна: выбора нет, но она названа.
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByText('Система координат: Сетка здания')).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(await screen.findByRole('button', { name: 'Готовим файл…' })).toBeDisabled();
+    expect(api.createCadMaskIfc).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { revision_id: 'a', frame: 'building' } }),
+    );
+  });
+
+  it('у готового файла показывает пометку, полноту и причины пропуска', async () => {
+    show(READY);
+    expect(await screen.findByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.getByText('Предварительно, не принято')).toBeInTheDocument();
+    expect(screen.getByText('Видов в файле: 7 из 9, элементов: 6')).toBeInTheDocument();
+    expect(screen.getByText('Сетки осей в файле нет.')).toBeInTheDocument();
+    expect(screen.getByText('Вид 9.2: На виде нет сетки осей')).toBeInTheDocument();
+    expect(screen.queryByText(/обновил/)).toBeNull();
+  });
+
+  it('по умолчанию берёт том, открытый отдельно, и замечает обновлённые контуры', async () => {
+    show(READY, [state('b'), state('c')], 'c');
+    expect(await screen.findByText(/Контуры обновились после выгрузки/)).toBeInTheDocument();
+    const volumes = screen.getByRole('combobox', { name: 'Том' });
+    expect(volumes).toHaveValue('c');
+    fireEvent.change(volumes, { target: { value: 'b' } });
+    await waitFor(() => expect(api.readCadMaskIfc).toHaveBeenCalledWith(asked('b', 'building')));
+  });
+
+  it.each([
+    [null, 'building'],
+    ['a', 'volume'],
+  ] as const)('открыт отдельно: %s - система по умолчанию %s', async (solo, frame) => {
+    show(null, [state('a', ['building', 'volume'])], solo);
+    expect(frameSelect()).toHaveValue(frame);
+    await waitFor(() => expect(api.readCadMaskIfc).toHaveBeenCalledWith(asked('a', frame)));
+    expect(api.readCadMaskIfc).toHaveBeenCalledTimes(1);
+  });
+
+  it('смена системы не показывает файл прежней', async () => {
+    api.readCadMaskIfc.mockImplementation(({ query }: { query: { frame: SheetFrame } }) =>
+      Promise.resolve({ data: query.frame === 'building' ? READY : null }),
+    );
+    wrap(<Host projectId="p1" volumes={[state('a', ['building', 'volume'])]} solo={null} />);
+    await screen.findByRole('button', { name: 'Скачать IFC' });
+    fireEvent.change(frameSelect(), { target: { value: 'volume' } });
+    expect(screen.queryByRole('button', { name: 'Скачать IFC' })).toBeNull();
+    const button = await screen.findByRole('button', { name: 'Подготовить IFC' });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByRole('button', { name: 'Скачать IFC' })).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.createCadMaskIfc).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { revision_id: 'a', frame: 'volume' } }),
+      ),
+    );
+  });
+
+  it.each([
+    ['грузится', { volume: null, loading: true }, /Собираем модель тома/],
+    ['не построена', { volume: null, error: new Error('нет') }, /Модель тома не построена/],
+    ['пуста', { volume: volume('a', []) }, /нет ни одной плиты и вертикали/],
+  ] as const)('модель тома %s: ставить нечего, причина названа', (_, changes, reason) => {
+    show(READY, [state('a', [], changes)]);
+    expect(screen.getByRole('button', { name: 'Подготовить IFC' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(reason);
+    expect(api.readCadMaskIfc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['building', 'release-0', true],
+    ['building', RELEASE, false],
+    ['volume', 'release-0', true],
+    ['volume', RELEASE, false],
+    // Файл сделан, когда сетки не было: теперь часть видов могла на неё сесть.
+    ['volume', null, true],
+  ] as const)('файл в системе %s от выпуска %s: предупреждение %s', async (frame, id, warned) => {
+    show(ready({ frame, grid_release_id: id }), [state('a', [frame])]);
+    await screen.findByRole('button', { name: 'Скачать IFC' });
+    expect(screen.queryAllByText(/Сетка здания у файла и у модели на экране разная/)).toHaveLength(
+      warned ? 1 : 0,
+    );
+  });
+
+  it.each([
+    ['failed', 'Выгружать нечего', 'Выгружать нечего'],
+    ['failed', null, 'Выгрузка не удалась'],
+    ['cancelled', null, 'Выгрузка отменена'],
+  ] as const)('состояние %s (%s): причина и прежний файл на месте', async (status, text, seen) => {
+    show({ ...READY, status, error_message: text });
+    expect(await screen.findByRole('alert')).toHaveTextContent(seen);
+    expect(screen.getByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Подготовить заново' })).toBeEnabled();
+  });
+
+  it('новая постановка убирает старую ошибку скачивания', async () => {
+    api.downloadCadMaskIfc.mockRejectedValue(new Error('обрыв'));
+    api.createCadMaskIfc.mockResolvedValue({ data: { ...READY, status: 'queued' } });
+    show(READY);
+    fireEvent.click(await screen.findByRole('button', { name: 'Скачать IFC' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Подготовить заново' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('ответ постановки потерян, но задание появилось: ошибка не висит у готового файла', async () => {
+    api.createCadMaskIfc.mockRejectedValue(new Error('обрыв'));
+    show(null);
+    const button = await screen.findByRole('button', { name: 'Подготовить IFC' });
+    await waitFor(() => expect(button).toBeEnabled());
+    api.readCadMaskIfc.mockResolvedValue({ data: READY });
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: 'Скачать IFC' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Файл готов');
+  });
+
+  it('постановка не дошла: ошибка видна', async () => {
+    api.createCadMaskIfc.mockRejectedValue(new Error('обрыв'));
+    show(READY);
+    fireEvent.click(await screen.findByRole('button', { name: 'Подготовить заново' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  it('скачивает файл под именем с пометкой впереди', async () => {
+    const named = { ...READY.file!.report, filename: 'КР1.PDF' };
+    expect(maskIfcFileName(named)).toBe('Предварительно, не принято — КР1.ifc');
+    expect(maskIfcFileName({ ...named, frame: 'volume' })).toBe(
+      'Предварительно, не принято — КР1, свои оси.ifc',
+    );
+    api.downloadCadMaskIfc.mockResolvedValue({ data: new Blob(['ISO']) });
+    const names: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = () => 'blob:1';
+        static override revokeObjectURL = () => undefined;
+      },
+    );
+    show(READY);
+    fireEvent.click(await screen.findByRole('button', { name: 'Скачать IFC' }));
+    await waitFor(() => expect(names).toEqual(['Предварительно, не принято — Том a.ifc']));
+    expect(api.downloadCadMaskIfc).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { project_id: 'p1', job_id: 'job-1' } }),
+    );
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('IFC черновика в панели «Скачать модель»', () => {
+  const building = (ids: readonly string[] = ['a']) =>
+    wrap(
+      <SheetBuilding
+        projectId="p1"
+        sources={ids.map(source)}
+        solo={null}
+        onSolo={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+
+  const toggle = () => fireEvent.click(screen.getByRole('button', { name: 'Скачать модель' }));
+
+  it('без выключателя выгрузки скачивать нечего', () => {
+    flags.value = { 'cad.export': true };
+    building();
+    expect(screen.queryByRole('button', { name: 'Скачать модель' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Черновик в IFC' })).toBeNull();
+  });
+
+  it('с выключателем панель открывает выгрузку тома', async () => {
+    flags.value = { 'cad.export': true, 'cad.ifc_export': true };
+    api.readCadMaskIfc.mockResolvedValue({ data: null });
+    building();
+    toggle();
+    // Модель тома в этом тесте не приходит: панель получает её от той же загрузки, что и сцена.
+    const draft = within(await screen.findByRole('region', { name: 'Черновик в IFC' }));
+    expect(draft.getByRole('button', { name: 'Подготовить IFC' })).toBeDisabled();
+    expect(screen.getByText(/Собираем модель тома/)).toBeInTheDocument();
+  });
+
+  it('выбранный том остаётся после закрытия панели', async () => {
+    flags.value = { 'cad.export': true, 'cad.ifc_export': true };
+    building(['a', 'b']);
+    toggle();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Том' }), { target: { value: 'b' } });
+    toggle();
+    expect(screen.queryByRole('combobox', { name: 'Том' })).toBeNull();
+    toggle();
+    expect(screen.getByRole('combobox', { name: 'Том' })).toHaveValue('b');
+  });
+});

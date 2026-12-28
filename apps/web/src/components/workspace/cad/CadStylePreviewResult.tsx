@@ -64,7 +64,7 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
       )}
       {preview === null ? (
         <p role="alert" className="text-xs text-danger">
-          Предпросмотр не разобран: формат ответа движка не совпал с ожидаемым.
+          Предпросмотр не разобран: формат ответа не совпал с ожидаемым.
         </p>
       ) : (
         <>
@@ -172,7 +172,7 @@ export const CadStylePreviewResultView: FC<IProps> = ({ result, preview, samples
             )}
           {preview.unsupported_samples.length > 0 && (
             <section className={LIST} aria-label="Неподдерживаемые классы">
-              <h4 className="text-xs font-medium">Движок пока не учитывает</h4>
+              <h4 className="text-xs font-medium">Пока не учитывается</h4>
               <ul className="flex flex-col gap-[var(--s-1)]">
                 {preview.unsupported_samples.map((item, index) => (
                   <li key={`${item.class}:${index}`}>{styleClassLabel(item.class)}</li>

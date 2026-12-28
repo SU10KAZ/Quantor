@@ -39,7 +39,7 @@ const mount = (onJobCreated = vi.fn()) => {
   return onJobCreated;
 };
 
-const button = () => screen.getByRole('button', { name: 'Преобразовать лист в CAD' });
+const button = () => screen.getByRole('button', { name: 'Посчитать лист' });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -91,7 +91,7 @@ describe('WorkspaceCadConvert', () => {
     expect(screen.getByText('Нет калибровки')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Масштаб определит движок по размерам чертежа; если не подтвердится — откалибруйте вручную.',
+        'Масштаб определится по размерам чертежа; если не подтвердится — откалибруйте вручную.',
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Откалибровать' }));
@@ -183,21 +183,22 @@ describe('WorkspaceCadConvert', () => {
       );
       return onJobCreated;
     };
-    const againButton = () => screen.getByRole('button', { name: 'Преобразовать заново' });
+    const againButton = () => screen.getByRole('button', { name: 'Посчитать заново' });
     const confirm = () => {
       fireEvent.click(againButton());
       const dialog = screen.getByRole('dialog');
-      expect(dialog).toHaveTextContent('Преобразовать лист заново?');
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Преобразовать заново' }));
+      expect(dialog).toHaveTextContent('Посчитать лист заново?');
+      expect(dialog).toHaveTextContent('Приёмку вида и трассы нужно будет сделать заново');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Посчитать заново' }));
     };
     const succeed = (job: unknown) => {
       const options = mocks.mutate.mock.calls[0]?.[1] as { onSuccess: (job: unknown) => void };
       act(() => options.onSuccess(job));
     };
 
-    it('вместо основной кнопки - «Преобразовать заново», запроса до подтверждения нет', () => {
+    it('вместо основной кнопки - «Посчитать заново», запроса до подтверждения нет', () => {
       mountAgain();
-      expect(screen.queryByRole('button', { name: 'Преобразовать лист в CAD' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Посчитать лист' })).toBeNull();
       fireEvent.click(againButton());
       expect(mocks.mutate).not.toHaveBeenCalled();
     });
@@ -219,7 +220,7 @@ describe('WorkspaceCadConvert', () => {
       expect(onJobCreated).not.toHaveBeenCalled();
       const status = screen.getByRole('status');
       expect(status).toHaveTextContent('Уже актуально');
-      expect(status).toHaveTextContent('CAD не перезапускался');
+      expect(status).toHaveTextContent('заново он не считался');
       expect(status).toHaveTextContent('кнопкой «Повторить» у шага');
     });
 
@@ -256,6 +257,6 @@ describe('WorkspaceCadConvert: роль без права на правку', ()
 
   it.each([false, true])('кнопки преобразования нет (повторный запуск: %s)', (again) => {
     show(again);
-    expect(screen.queryByRole('button', { name: /Преобразовать/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Посчитать/ })).toBeNull();
   });
 });

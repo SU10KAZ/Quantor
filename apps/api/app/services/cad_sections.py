@@ -112,7 +112,7 @@ async def schedule(
 ) -> Job:
     """Задание `cad_sections` по исходному PDF ревизии; тот же ключ - то же задание."""
     if not cad_service.is_pdf(revision):
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Файл не PDF: посчитать его нельзя")
     pages = normalized_pages(page_indexes)
     params = cad_mep_service.load_params(settings)
     return await jobs_service.enqueue(

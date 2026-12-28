@@ -61,7 +61,7 @@ export interface StatusView {
 
 /**
  * Состояние проекта по его последнему заданию импорта (сервер отдаёт в `last_job`
- * только задания загрузки и импорта документов, не CAD и не calc).
+ * только задания загрузки и импорта документов, не расчёт листов и не calc).
  *
  * Проект сам по себе не бывает «в процессе импорта» — это состояние задания.
  * Показываем именно его, а не выдуманный статус проекта.
@@ -80,7 +80,8 @@ export const projectStatus = (job: ProjectJobSummary | null | undefined): Status
       };
     }
     case 'succeeded':
-      return { label: 'Готов', tone: 'success' };
+      // Файлы загружены - ещё не «готов»: готовность проекта говорит число принятых листов.
+      return null;
     case 'failed':
       return { label: 'Ошибка импорта', tone: 'danger' };
     case 'cancelled':
@@ -93,7 +94,7 @@ export const projectStatus = (job: ProjectJobSummary | null | undefined): Status
 const PROCESSING_STATUS: Record<string, StatusView> = {
   pending: { label: 'В очереди', tone: 'warning' },
   importing: { label: 'Импортируется', tone: 'accent' },
-  ready: { label: 'Готов', tone: 'success' },
+  ready: { label: 'Загружен', tone: 'success' },
   unprocessed: { label: 'Не распознан', tone: 'warning' },
   processor_unavailable: { label: 'Обработчик не подключён', tone: 'neutral' },
   failed: { label: 'Ошибка', tone: 'danger' },

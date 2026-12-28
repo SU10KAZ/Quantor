@@ -26,7 +26,11 @@ const quantity = (n: number | null) => (n === null ? '—' : fmt.format(n));
 function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: number) => void }) {
   const rows = data.floors;
   const link = (view: string) => (
-    <Button compact onClick={() => open(Number(view.split('.')[0]))}>
+    <Button
+      compact
+      className="max-lg:min-w-[44px]"
+      onClick={() => open(Number(view.split('.')[0]))}
+    >
       {view}
     </Button>
   );
@@ -35,14 +39,14 @@ function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: numbe
     return (
       <div className="space-y-2 border-l-2 border-border pl-3">
         <p className="font-medium">
-          Вертикали до вычета капителей: {quantity(data.gross_m3 ?? null)} м³
+          Стены и колонны до вычета капителей: {quantity(data.gross_m3 ?? null)} м³
         </p>
         <p className="max-w-4xl text-muted">
-          На каждом этаже пересекающиеся маски объединены. Высота — от верха своей плиты до низа
+          На каждом этаже пересекающиеся контуры объединены. Высота — от верха своей плиты до низа
           следующей. При пропуске этажа объём не определён. Не складывайте с капителями.
         </p>
         <details>
-          <summary className="cursor-pointer">
+          <summary className="max-lg:py-[13px] cursor-pointer">
             По нижнему сечению · интервалов: {intervals.length}
           </summary>
           <div className="overflow-x-auto">
@@ -53,7 +57,7 @@ function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: numbe
                     'Корпус / этаж',
                     'Вид',
                     'Следующий вид',
-                    'Маски',
+                    'Контуры',
                     'Просвет, мм',
                     'До вычета, м³',
                   ].map((h) => (
@@ -86,22 +90,22 @@ function Joints({ data, open }: { data: CadJointScenarioRead; open: (page: numbe
   return (
     <div className="space-y-2 border-l-2 border-border pl-3">
       <p className="font-medium">
-        Капители сверх плит: {quantity(data.capital_extra_m3)} м³ · Вертикали по нижнему сечению:{' '}
-        {quantity(data.vertical_net_m3)} м³
+        Капители сверх плит: {quantity(data.capital_extra_m3)} м³ · Стены и колонны по нижнему
+        сечению: {quantity(data.vertical_net_m3)} м³
       </p>
       <p>
         Вычтены пересечения с капителями: {quantity(data.overlap_m3)} м³. Альтернатива по верхнему
         сечению: {quantity(data.upper_net_m3)} м³. Варианты не складываются.
       </p>
       <details>
-        <summary className="cursor-pointer">
+        <summary className="max-lg:py-[13px] cursor-pointer">
           Примыкания · рассчитано интервалов:{' '}
           {rows.filter((r) => r.vertical_net_m3 !== null).length}
         </summary>
         <p className="my-2 max-w-4xl text-muted">
-          Добавка вниз относится к плите текущего этажа. Вертикали идут от её верха до низа
+          Добавка вниз относится к плите текущего этажа. Стены и колонны идут от её верха до низа
           следующей плиты за вычетом пересечения с её капителями. Проверьте высоты по разрезам и
-          изменение сечений. При пропуске этажа объём вертикалей не определён.
+          изменение сечений. При пропуске этажа объём стен и колонн не определён.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full whitespace-nowrap text-right tabular">
@@ -189,10 +193,14 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
       {data.joints && <Joints data={data.joints} open={(n) => onOpen(volume.revision_id, n)} />}
       {data.review_plans && data.review_plans.length > 0 && (
         <div className="space-y-1">
-          <p className="text-warning">Маски вне суммы · условно по каждому контуру</p>
+          <p className="text-warning">Контуры вне суммы · условно по каждому</p>
           {data.review_plans.map((r) => (
             <p key={`${r.view}/${r.mask_id}`}>
-              <Button compact onClick={() => onOpen(volume.revision_id, r.page)}>
+              <Button
+                compact
+                className="max-lg:min-w-[44px]"
+                onClick={() => onOpen(volume.revision_id, r.page)}
+              >
                 {r.view}
               </Button>{' '}
               {r.mask_id} · Верх {r.top_mm} мм · {fmt.format(r.area_m2)} м² × {r.thickness_mm} мм ·{' '}
@@ -227,7 +235,11 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
               {data.rows.map((r) => (
                 <tr key={`${r.view}/${r.grid}/${r.floor}`} className="border-t border-border">
                   <td>
-                    <Button compact onClick={() => onOpen(volume.revision_id, r.page)}>
+                    <Button
+                      compact
+                      className="max-lg:min-w-[44px]"
+                      onClick={() => onOpen(volume.revision_id, r.page)}
+                    >
                       {r.view}
                     </Button>
                   </td>
@@ -239,7 +251,11 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
                   <td className="px-2">{fmt.format(r.volume_m3)}</td>
                   <td className="px-2">
                     {r.level_source === 'section' && r.section_page ? (
-                      <Button compact onClick={() => onOpen(volume.revision_id, r.section_page!)}>
+                      <Button
+                        compact
+                        className="max-lg:min-w-[44px]"
+                        onClick={() => onOpen(volume.revision_id, r.section_page!)}
+                      >
                         Разрез · стр. {r.section_page}
                       </Button>
                     ) : r.level_source === 'table' ? (
@@ -258,13 +274,14 @@ function Estimate({ volume, projectId, onOpen }: Props & { volume: CadMonolithVo
       )}
       {excluded.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-warning">
+          <summary className="max-lg:py-[13px] cursor-pointer text-warning">
             Вне расчёта: {excluded.length} · причины
           </summary>
           {excluded.map(([view, reason]) => (
             <p className="my-1" key={view}>
               <Button
                 compact
+                className="max-lg:min-w-[44px]"
                 onClick={() => onOpen(volume.revision_id, Number(view.split('.')[0]))}
               >
                 {view}
@@ -319,15 +336,15 @@ export function MonolithVolumes(props: Props) {
   const running = volumes.filter((v) => isMonolithJobActive(v.status)).length;
   const shown = volumes.filter((v) => all || v.suggested || !v.can_start || v.status || marked(v));
   return (
-    <section className="min-h-0 flex-1 overflow-auto p-4 text-sm md:p-6">
+    <section className="touch-scope min-h-0 flex-1 overflow-auto p-4 text-sm md:p-6">
       <h1 className="text-lg font-semibold">Монолит · плиты и примыкания</h1>
       <p className="my-2 max-w-4xl text-muted">
         Предварительный расчёт. Типовой план повторяется только по этажам с подтверждёнными
         отметками. Толщину по марке применяем ко всему контуру, отверстия вычитаем по внутренним
-        кольцам. Проверьте стыки, повторы и границы зон. Для поэтажных сборок с масками отдельно
-        показаны капители и вертикали. Объём по листам — отдельный черновик движка: плиты и
-        фундаменты с участками, балки, капители и вертикали; с базовыми плитами его не складывайте.
-        Лестницы и парапеты не считаются.
+        кольцам. Проверьте стыки, повторы и границы зон. Для поэтажных сборок с контурами отдельно
+        показаны капители, стены и колонны. Объём по листам — отдельный черновой расчёт: плиты и
+        фундаменты с участками, балки, капители, стены и колонны; с базовыми плитами его не
+        складывайте. Лестницы и парапеты не считаются.
       </p>
       <div className="my-4 flex flex-wrap items-center gap-3">
         {canStart && (
@@ -348,7 +365,7 @@ export function MonolithVolumes(props: Props) {
         <Button compact disabled={query.isFetching} onClick={() => void query.refetch()}>
           Обновить тома
         </Button>
-        <label>
+        <label className="flex min-h-[44px] items-center gap-2 lg:min-h-0">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Все PDF
           ({volumes.length})
         </label>
@@ -369,7 +386,7 @@ export function MonolithVolumes(props: Props) {
       {shown.map((v) => (
         <article className="border-t border-border py-3" key={v.revision_id}>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex min-w-0 items-center gap-2 font-medium">
+            <label className="flex min-h-[44px] min-w-0 items-center gap-2 font-medium lg:min-h-0">
               {(v.published_job_id || (v.can_start && canStart)) && (
                 <input
                   type="checkbox"

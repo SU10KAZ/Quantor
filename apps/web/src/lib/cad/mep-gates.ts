@@ -82,11 +82,11 @@ export const openRemarksBlock = (openRemarks: number | null): string | null => {
   return null;
 };
 
-/** «Одобрить вид»: уже одобрен - решения нет; иначе только без открытых замечаний. */
+/** «Принять вид»: уже принят - решения нет; иначе только без открытых замечаний. */
 export const approveBlock = (
   approval: CadDecisionRead | null | undefined,
   openRemarks: number | null,
-): string | null => (approval ? 'Вид уже одобрен.' : openRemarksBlock(openRemarks));
+): string | null => (approval ? 'Вид уже принят.' : openRemarksBlock(openRemarks));
 
 /**
  * «Принять трассы»: уже приняты - решения нет; одобрение вида отозвано - принять нельзя;
@@ -98,7 +98,7 @@ export const acceptBlock = (
   approvalRevoked = false,
 ): string | null => {
   if (acceptance) return 'Трассы уже приняты.';
-  if (approvalRevoked) return 'Одобрение вида отозвано: принять эти трассы нельзя.';
+  if (approvalRevoked) return 'Приёмка вида отозвана: принять эти трассы нельзя.';
   return openRemarksBlock(openRemarks);
 };
 
@@ -118,7 +118,7 @@ export const recomputeBlock = ({
   if (status === 'queued' || status === 'running') return 'Трассы считаются: дождитесь результата.';
   if (status !== 'succeeded' && status !== 'failed') return 'Задание отменено.';
   if (accepted) return 'Трассы приняты: сначала отзовите принятие.';
-  if (approvalRevoked) return 'Одобрение вида отозвано: одобрите вид заново.';
+  if (approvalRevoked) return 'Приёмка вида отозвана: примите вид заново.';
   return null;
 };
 

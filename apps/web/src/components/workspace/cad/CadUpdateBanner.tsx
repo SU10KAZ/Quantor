@@ -24,8 +24,8 @@ export const CadUpdateBanner: FC<{ update: IWorkspaceCadUpdate }> = ({ update })
       )}
     >
       {failed
-        ? `Обновление CAD не удалось: ${reason}. Показан прежний прогон.`
-        : `Идёт обновление CAD листа. Показан прежний прогон${shownAt !== null ? ` от ${shownAt}` : ''}.`}
+        ? `Пересчитать лист не удалось: ${reason}. Показан прежний расчёт.`
+        : `Лист считается. Показан прежний расчёт${shownAt !== null ? ` от ${shownAt}` : ''}.`}
     </div>
   );
 };

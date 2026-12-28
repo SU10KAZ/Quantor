@@ -26,7 +26,9 @@ from app.api.v1.cad_eom import qa_router as cad_eom_qa_router
 from app.api.v1.cad_facades import qa_router as cad_facades_qa_router
 from app.api.v1.cad_finishes import qa_router as cad_finishes_qa_router
 from app.api.v1.cad_floor3d import qa_router as cad_floor3d_qa_router
+from app.api.v1.cad_mask_ifc import qa_router as cad_mask_ifc_qa_router
 from app.api.v1.cad_mep import qa_router as cad_mep_qa_router
+from app.api.v1.cad_model_ifc import qa_router as cad_model_ifc_qa_router
 from app.api.v1.cad_monolith import qa_router as cad_monolith_qa_router
 from app.api.v1.cad_pipeline import qa_router as cad_pipeline_qa_router
 from app.api.v1.cad_queue import qa_router as cad_queue_qa_router
@@ -36,7 +38,9 @@ from app.api.v1.cad_roof import qa_router as cad_roof_qa_router
 from app.api.v1.cad_sections import qa_router as cad_sections_qa_router
 from app.api.v1.cad_site_pins import qa_router as cad_site_pins_qa_router
 from app.api.v1.cad_style_profiles import qa_router as cad_style_profiles_qa_router
+from app.api.v1.cad_underground import qa_router as cad_underground_qa_router
 from app.api.v1.cad_vor import qa_router as cad_vor_qa_router
+from app.api.v1.cad_waterproofing import qa_router as cad_waterproofing_qa_router
 from app.api.v1.cad_zones import qa_router as cad_zones_qa_router
 from app.api.v1.doc_questions import qa_router as doc_questions_qa_router
 from app.api.v1.model_sheets import qa_router as model_sheets_qa_router
@@ -125,6 +129,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(cad_finishes_qa_router)
     # Кровля (ADR-0064): `/cad/roof-templates` тоже раньше `/{job_id}`.
     app.include_router(cad_roof_qa_router)
+    # Гидроизоляция (ADR-0072): `/cad/waterproofing-templates` тоже раньше `/{job_id}`.
+    app.include_router(cad_waterproofing_qa_router)
+    # Подземная гидроизоляция (ADR-0073): `/cad/underground` тоже раньше `/{job_id}`.
+    app.include_router(cad_underground_qa_router)
     # Полистовой статус монолита КР: `/cad/monolith/...` раньше `/{job_id}` из cad_qa_router.
     app.include_router(cad_monolith_qa_router)
     app.include_router(cad_qa_router)
@@ -148,6 +156,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(building_models_qa_router)
     app.include_router(model_sheets_qa_router)
     app.include_router(cad_building3d_qa_router)
+    # Выгрузка модели «Здания» в IFC (ADR-0071).
+    app.include_router(cad_model_ifc_qa_router)
+    # Черновик тома КР по маскам в IFC: не принятая модель, свои маршруты.
+    app.include_router(cad_mask_ifc_qa_router)
     # Ручная привязка корпуса к площадке (ADR-0052).
     app.include_router(cad_site_pins_qa_router)
     # Паспорт листа (ADR-0043, С1): маршруты закрыты флагом пространства `project.consistency`.

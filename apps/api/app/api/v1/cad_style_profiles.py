@@ -119,6 +119,7 @@ async def create_style_profile_version(
     body: CadStyleVersionWrite,
     session: SessionDep,
     context: AuthDep,
+    settings: SettingsDep,
 ) -> CadStyleVersionRead:
     document = await _document(session, context, project_id, document_id)
     if isinstance(body.source, CadStyleSamplesSource):
@@ -127,7 +128,7 @@ async def create_style_profile_version(
         )
         if revision is None or revision.document_id != document.id:
             raise DomainError(
-                ErrorCode.VALIDATION_FAILED, "Ревизия не принадлежит документу профиля"
+                ErrorCode.VALIDATION_FAILED, "Версия файла не принадлежит документу профиля"
             )
     created = await service.create_version(
         session,
@@ -136,6 +137,7 @@ async def create_style_profile_version(
         document_id=document_id,
         body=body,
         created_by=context.principal.user_id,
+        settings=settings,
     )
     await session.commit()
     return created
@@ -167,7 +169,9 @@ async def create_style_preview(
         session, project=project, revision_id=body.revision_id
     )
     if revision is None or revision.document_id != document.id:
-        raise DomainError(ErrorCode.VALIDATION_FAILED, "Ревизия не принадлежит документу профиля")
+        raise DomainError(
+            ErrorCode.VALIDATION_FAILED, "Версия файла не принадлежит документу профиля"
+        )
     # Масштаб определяет сервер: калибровка человека либо проверенный автомасштаб, иначе null.
     mm_per_pt, scale_source = await preview_service.resolve_scale(
         session, storage, project=project, revision=revision, page_index=body.page_index
@@ -240,6 +244,7 @@ async def create_style_version_from_preview(
     body: CadStyleVersionFromPreview,
     session: SessionDep,
     context: AuthDep,
+    settings: SettingsDep,
 ) -> CadStyleVersionRead:
     job = await _preview_job(session, context, project_id, document_id, body.job_id)
     created = await preview_service.accept(
@@ -250,6 +255,7 @@ async def create_style_version_from_preview(
         job=job,
         body=body,
         created_by=context.principal.user_id,
+        settings=settings,
     )
     await session.commit()
     return created

@@ -49,7 +49,7 @@ export const CadFilesSection: FC<ICadFilesSectionProps> = ({
               SHA-256: {dxf.sha256}
             </p>
             <p className="text-xs text-muted">
-              Кандидат движка: до приёмки инженером в работу не идёт.
+              Автоматический расчёт: до приёмки инженером в работу не идёт.
             </p>
           </div>
         ) : (

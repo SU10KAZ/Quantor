@@ -785,10 +785,18 @@ async def test_pipeline_marks_stages_done_by_another_version_as_stale(
             {"stage": "zones", "view": None, "was": "cad_mep.v1", "now": "cad_mep.v2"},
         ]
 
-        # Версия не записана - «версия неизвестна» (`was = null`), этап тоже считается устаревшим.
+        # Лист ждал в очереди и посчитан уже новым движком: версия берётся из результата.
         parent = await db_session.get(Job, uuid.UUID(job_id))
         assert parent is not None
-        parent.payload = {k: v for k, v in parent.payload.items() if k != "engine_version"}
+        before = dict(parent.payload)
+        done_by_new = {**cad_service.result_of(parent), "engine_version": "2099.01.01+new"}
+        parent.payload = {**before, "cad_result": done_by_new}
+        await db_session.commit()
+        (sheet,) = (await api.get(url)).json()["sheets"]
+        assert [item["stage"] for item in sheet["stale"]] == ["walls", "zones"]
+
+        # Версия не записана - «версия неизвестна» (`was = null`), этап тоже считается устаревшим.
+        parent.payload = {k: v for k, v in before.items() if k != "engine_version"}
         # Зона человека версии не имеет: зоны листа из метки уходят и не пересоздаются.
         zone = (await db_session.scalars(select(CadZone).limit(1))).one()
         await db_session.execute(

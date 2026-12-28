@@ -227,7 +227,7 @@ const RoleSection: FC<IRoleSectionProps> = ({ role }) => {
         onClose={() => setPending(null)}
         busy={activate.isPending}
         title="Сделать версию активной"
-        description={`Версия ${pending?.version ?? ''} станет активной для роли «${AI_PROMPT_ROLE_LABEL[role]}», прежняя уйдёт в архив. Следующие прогоны возьмут новый текст.`}
+        description={`Версия ${pending?.version ?? ''} станет активной для роли «${AI_PROMPT_ROLE_LABEL[role]}», прежняя уйдёт в архив. Следующие запуски возьмут новый текст.`}
         footer={
           <DialogActions>
             <Button onClick={() => setPending(null)} disabled={activate.isPending}>

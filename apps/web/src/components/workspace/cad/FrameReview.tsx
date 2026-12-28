@@ -15,7 +15,7 @@ function holdMessage(reason: string) {
     case 'duplicate_frame':
       return 'На листе есть совпадающие рамки.';
     case 'duplicate_mask':
-      return 'Не удалось однозначно определить исходную маску.';
+      return 'Не удалось однозначно определить исходный контур.';
     case 'view':
       return 'Не удалось привязать рамку к одному виду.';
     case 'visibility':
@@ -52,7 +52,7 @@ function holdMessage(reason: string) {
     case 'excluded':
       return 'Рамка попала в исключённую область.';
     case 'unsupported':
-      return 'Для этого вида обводка недоступна.';
+      return 'Для этого вида контуры построить нельзя.';
     default:
       return `Проверьте границы по PDF. Код причины: ${reason}.`;
   }
@@ -94,7 +94,7 @@ export function FrameReview({
       </div>
       {c.launch && (
         <Button compact className="whitespace-normal" onClick={c.launch}>
-          Запустить обводку замечаний листа
+          Построить контуры по замечаниям
         </Button>
       )}
       {c.refresh && (
@@ -150,8 +150,8 @@ export function FrameReview({
             </p>
           )}
           <p>
-            Показан один контур. Синий — опубликованная маска, оранжевый — вариант. В наложении
-            разница выделена жёлтым.
+            Показан один контур. Синий — опубликованный, оранжевый — вариант. В наложении разница
+            выделена жёлтым.
           </p>
         </>
       )}
@@ -180,7 +180,7 @@ export function FrameReview({
         />
       </label>
       <p className="text-muted">
-        Файл остаётся в браузере. Сравнение не меняет маску и статус замечания.
+        Файл остаётся в браузере. Сравнение не меняет контур и статус замечания.
       </p>
     </div>
   );

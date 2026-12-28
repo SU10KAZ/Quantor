@@ -2,7 +2,8 @@
 
 Движок не нужен: runner подменён заглушкой, которая по CLI-контракту подкоманды `style` пишет в
 `--out` `result.json`, `preview.json` и (если подпись есть) `style_profile.json`. Режим заглушки
-задаёт файл `mode` рядом со скриптом: `no_signature`, `input_invalid`, `huge`, `bad_result`.
+задаёт файл `mode` рядом со скриптом: `no_signature`, `input_invalid`, `huge`, `bad_result`,
+`wide_pen`, `keep_base`.
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ from app.main import create_app
 from app.models import CadStyleProfileVersion, DocumentRevision, Job, Project, Workspace
 from app.services import cad as cad_service
 from app.services import jobs as jobs_service
+from tests.cad_pins_helper import NO_KEY, write_style_pins
 from tests.conftest import FakeObjectStorage, clean_settings, make_context
 from tests.test_cad_qa import BROKEN_PDF, _upload, _upload_calibrated, cad_settings
-from tests.test_cad_style_profiles import PROFILE, body, samples_source, url
+from tests.test_cad_style_profiles import OPTIONAL, PROFILE, body, samples_source, url
 
 STUB = """
 import argparse, json, pathlib, sys
@@ -72,6 +74,9 @@ if status == "profile" and mode != "bad_result":
     profile = %(profile)r
     if mode == "wide_pen":
         profile = dict(profile, door_pen_max_width=6, shaft_labels=["x"] * 60)
+    if mode == "keep_base":
+        base_profile = json.loads(pathlib.Path(base).read_text(encoding="utf-8"))["profile"]
+        profile = dict(base_profile, monolith_fill_gray=[0.7])
     style = {"schema": "cad_engine.style_profile.v1", "id": samples["profile_id"],
              "version": samples["profile_version"], "profile": profile}
     (out / "style_profile.json").write_text(json.dumps(style))
@@ -101,7 +106,7 @@ def stub_runner(tmp_path: Path) -> Path:
     return script
 
 
-def worker_settings(runner: Path, tmp_path: Path, *, flag: bool = True) -> Settings:
+def worker_settings(runner: Path, tmp_path: Path, *, flag: bool = True, pins: str = "") -> Settings:
     return clean_settings(
         environment="test",
         feature_flags="cad.export=true" if flag else "",
@@ -109,6 +114,7 @@ def worker_settings(runner: Path, tmp_path: Path, *, flag: bool = True) -> Setti
         cad_engine_runner=str(runner),
         cad_engine_archive=str(runner.parent / "engine.zip"),
         cad_work_root=str(tmp_path / "work"),
+        cad_engine_pins=pins,
         cad_total_timeout_seconds=60,
     )
 
@@ -861,6 +867,143 @@ async def test_convert_carries_the_current_profile_and_without_one_stays_as_befo
             plain.json()["job_id"],
         )
         assert second["version"] == 2
+
+
+async def test_optional_fields_pass_from_the_base_through_the_preview_to_the_convert_job(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    stub_runner: Path,
+    tmp_path: Path,
+) -> None:
+    (stub_runner.parent / "mode").write_text("keep_base", encoding="utf-8")
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    settings = worker_settings(stub_runner, tmp_path, pins=pins)
+    base = {**PROFILE, **OPTIONAL, "masonry_hatch_gray": []}
+    edited = {**base, "monolith_fill_gray": [0.7]}
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, document_id, revision_id = await setup(api, db_session, calibrated=True)
+        versions = url(project_id, document_id, "/versions")
+        assert (await api.post(versions, json=body(profile=base))).status_code == 201
+        job_id = await queue(api, project_id, document_id, revision_id)
+        await run_worker(db_session, fake_storage, settings, job_id)
+        seen = json.loads((stub_runner.parent / "args.json").read_text(encoding="utf-8"))
+        assert seen["base"]["profile"] == base
+        result = (await api.get(previews_url(project_id, document_id, f"/{job_id}"))).json()[
+            "result"
+        ]
+        assert result["result_status"] == "profile" and result["profile"] == edited
+        accepted = await api.post(f"{versions}/from-preview", json=accept_body(job_id, 1))
+        assert accepted.status_code == 201, accepted.text
+        assert accepted.json()["style"]["profile"] == edited
+        convert = await api.post(
+            f"/api/v1/projects/{project_id}/revisions/{revision_id}/cad", json={"pages": [0]}
+        )
+        assert convert.status_code == 202, convert.text
+        job = await make_job(db_session, convert.json()["job_id"])
+        assert job.payload["params"]["style_profile"]["profile"] == edited
+
+
+# ------------------------------------------------------------------ сверка с пином движка
+
+UNSUPPORTED = "CAD_STYLE_PROFILE_UNSUPPORTED"
+
+
+async def test_preview_over_an_unsupported_base_is_refused_before_the_job(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    stub_runner: Path,
+    tmp_path: Path,
+) -> None:
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    settings = worker_settings(stub_runner, tmp_path, pins=pins)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, document_id, revision_id = await setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        extended = {**PROFILE, **OPTIONAL}
+        assert (await api.post(versions, json=body(profile=extended))).status_code == 201
+        write_style_pins(tmp_path, ["masonry_hatch_samples"])
+        refused = await api.post(
+            previews_url(project_id, document_id), json=preview_body(revision_id)
+        )
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == UNSUPPORTED
+        assert "masonry_speckle_signatures" in detail["message"]
+        assert "masonry_hatch_samples" not in detail["message"]
+        jobs = select(func.count()).select_from(Job).where(Job.job_type == "cad_style_preview")
+        assert await db_session.scalar(jobs) == 0
+        # Основа без новых полей - предпросмотр ставится и при старом пине.
+        write_style_pins(tmp_path, list(OPTIONAL))
+        plain = await api.post(versions, json=body(expected_current_version=1))
+        assert plain.status_code == 201
+        write_style_pins(tmp_path, NO_KEY)
+        await queue(api, project_id, document_id, revision_id)
+
+
+async def test_worker_refuses_a_base_queued_before_the_pin_rollback(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    stub_runner: Path,
+    tmp_path: Path,
+) -> None:
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    settings = worker_settings(stub_runner, tmp_path, pins=pins)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, document_id, revision_id = await setup(api, db_session)
+        extended = body(profile={**PROFILE, **OPTIONAL})
+        versions = url(project_id, document_id, "/versions")
+        assert (await api.post(versions, json=extended)).status_code == 201
+        job_id = await queue(api, project_id, document_id, revision_id)
+        write_style_pins(tmp_path, [])
+        job = await run_worker(db_session, fake_storage, settings, job_id)
+        assert job.status is JobStatus.FAILED and job.error_code == UNSUPPORTED
+        assert not (stub_runner.parent / "args.json").exists(), "движок не запускался"
+        read = (await api.get(previews_url(project_id, document_id, f"/{job_id}"))).json()
+        assert read["status"] == "failed" and read["error_code"] == UNSUPPORTED
+        assert cad_service.ENGINE_VERSION in read["error_message"]
+        assert all(name in read["error_message"] for name in OPTIONAL)
+        # Тот же предпросмотр снова: при старом пине отказ, с возвратом пина то же задание оживает.
+        again = await api.post(
+            previews_url(project_id, document_id), json=preview_body(revision_id)
+        )
+        assert again.status_code == 409 and again.json()["detail"]["code"] == UNSUPPORTED
+        assert (await make_job(db_session, job_id)).status is JobStatus.FAILED
+        write_style_pins(tmp_path, list(OPTIONAL))
+        assert await queue(api, project_id, document_id, revision_id) == job_id
+        job = await run_worker(db_session, fake_storage, settings, job_id)
+        assert job.status is JobStatus.SUCCEEDED and job.attempt == 2
+
+
+async def test_accept_refuses_a_result_the_current_pin_does_not_support(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    stub_runner: Path,
+    tmp_path: Path,
+) -> None:
+    (stub_runner.parent / "mode").write_text("keep_base", encoding="utf-8")
+    pins = write_style_pins(tmp_path, list(OPTIONAL))
+    settings = worker_settings(stub_runner, tmp_path, pins=pins)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, document_id, revision_id = await setup(api, db_session)
+        versions = url(project_id, document_id, "/versions")
+        extended = body(profile={**PROFILE, **OPTIONAL})
+        assert (await api.post(versions, json=extended)).status_code == 201
+        job_id = await queue(api, project_id, document_id, revision_id)
+        job = await run_worker(db_session, fake_storage, settings, job_id)
+        assert job.status is JobStatus.SUCCEEDED
+        write_style_pins(tmp_path, [])
+        accept_url = f"{versions}/from-preview"
+        refused = await api.post(accept_url, json=accept_body(job_id, 1))
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == UNSUPPORTED
+        current = (await api.get(url(project_id, document_id))).json()["current"]
+        assert current["version"] == 1
+        write_style_pins(tmp_path, list(OPTIONAL))
+        accepted = await api.post(accept_url, json=accept_body(job_id, 1))
+        assert accepted.status_code == 201, accepted.text
+        assert OPTIONAL.items() <= accepted.json()["style"]["profile"].items()
 
 
 async def _revision(session: AsyncSession, revision_id: str) -> Any:

@@ -49,7 +49,8 @@ const MepExperimentPage = () => {
   return (
     <>
       <TopBar
-        crumbs={[{ label: 'Эксперименты' }, { label: 'MEP · П → РД → ВОР' }]}
+        title="MEP · П → РД → ВОР"
+        back={{ label: 'Проекты', href: '/projects' }}
         status={<StatusBadge tone="warning">MOCK · синтетика</StatusBadge>}
       />
       <main className="min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)]">

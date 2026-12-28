@@ -49,7 +49,7 @@ export const ToolButton = ({
       // grid и flex вместе давали бы конфликт display: раскладка выбирается одна.
       wide
         ? 'flex items-center gap-[var(--s-3)] px-[var(--s-4)] text-xs whitespace-nowrap'
-        : 'grid w-[30px] place-items-center',
+        : 'grid w-[30px] place-items-center max-lg:w-[44px]',
       active ? 'bg-accent-soft text-accent' : 'text-muted',
       !disabled && !active && 'hover:bg-surface-muted hover:text-text active:bg-surface-sunken',
       // 45%, как у Button: разные значения у соседних кнопок читаются как разное

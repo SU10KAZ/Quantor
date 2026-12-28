@@ -213,7 +213,7 @@ it('показывает проекцию только на исходном л�
   });
   rerender(show(6));
   await user.click(await screen.findByText('Показать кандидата'));
-  expect(screen.getByText('IoU вертикалей снизу: нет сравнения')).toBeVisible();
+  expect(screen.getByText('Совпадение стен и колонн снизу: нет сравнения')).toBeVisible();
   expect(screen.getByText('Одобрить пробу')).toBeDisabled();
   await user.type(screen.getByLabelText('Обоснование решения'), 'Сверено');
   await user.click(screen.getByText('Одобрить пробу'));

@@ -9,12 +9,11 @@ import { describe, expect, it } from 'vitest';
 import {
   isUpdateActive,
   pipelineHasActive,
-  shortStateLabel,
   sheetProgress,
   sheetStaleHint,
   sheetSteps,
   sheetSummary,
-  sheetUpdateBadge,
+  sheetUpdateNote,
   type PipelineStepKey,
 } from './pipeline';
 
@@ -68,7 +67,7 @@ describe('шаги листа', () => {
   it('порядок и подписи', () => {
     expect(sheetSteps(sheet()).map((step) => step.label)).toEqual([
       'Масштаб / Оси',
-      'Вектор CAD',
+      'Контуры чертежа',
       'Конструкции',
       'Зоны',
       'Приёмка',
@@ -77,7 +76,7 @@ describe('шаги листа', () => {
     ]);
   });
 
-  it('нетронутый лист: калибровка и CAD не начаты, остальное заблокировано, итог «Не запущено»', () => {
+  it('нетронутый лист: калибровка и контуры не начаты, остальное заблокировано, добавить нечего', () => {
     const s = sheet({ calibrated: false, scale_source: null, convert: null, views: [] });
     expect(sheetSteps(s).map((step) => step.state)).toEqual([
       'todo',
@@ -88,7 +87,7 @@ describe('шаги листа', () => {
       'blocked',
       'blocked',
     ]);
-    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не запущено' });
+    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не посчитан', detail: null });
     expect(sheetProgress(s)).toEqual({ done: 0, total: 6 });
   });
 
@@ -96,7 +95,7 @@ describe('шаги листа', () => {
     const s = sheet({ calibrated: false, scale_source: 'auto', views: [], state: 'failed' });
     expect(state(s, 'calibration')).toMatchObject({ state: 'done', detail: 'Масштаб: авто' });
     expect(state(s, 'convert')?.state).toBe('done');
-    expect(sheetSummary(s).label).not.toContain('откалибровать');
+    expect(sheetSummary(s).detail).not.toContain('откалибровать');
   });
 
   it('масштаб не подтверждён: ошибка CAD с причиной, калибровка нужна человеку', () => {
@@ -119,7 +118,11 @@ describe('шаги листа', () => {
       state: 'failed',
       detail: expect.stringContaining('Масштаб листа не подтверждён') as string,
     });
-    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'Ошибка: Вектор CAD' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'danger',
+      label: 'Ошибка',
+      detail: 'Ошибка: контуры чертежа',
+    });
   });
 
   it('калиброван, задания нет: CAD ждёт запуска', () => {
@@ -127,7 +130,11 @@ describe('шаги листа', () => {
     expect(state(s, 'calibration')?.state).toBe('done');
     expect(state(s, 'convert')?.state).toBe('todo');
     expect(state(s, 'walls')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не запущено: Вектор CAD' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'neutral',
+      label: 'Не посчитан',
+      detail: 'Не запущено: контуры чертежа',
+    });
   });
 
   it('преобразование идёт: процент в подписи, дальше заблокировано', () => {
@@ -138,7 +145,11 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'convert')).toMatchObject({ state: 'running', detail: '40 %' });
     expect(state(s, 'walls')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Вектор CAD · 40 %' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: контуры чертежа · 40 %',
+    });
   });
 
   it('преобразование без хода: идёт, но без процента', () => {
@@ -147,7 +158,11 @@ describe('шаги листа', () => {
       views: [],
       state: 'running',
     });
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Вектор CAD' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: контуры чертежа',
+    });
   });
 
   it('задание в очереди: состояние «в очереди» с номером задания, итог «В очереди»', () => {
@@ -158,7 +173,7 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'convert')).toMatchObject({ state: 'queued', detail: null, jobId: 'job-q' });
     expect(state(s, 'walls')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'В очереди' });
+    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Считается', detail: 'В очереди' });
   });
 
   it('этап вида в очереди: шаг «в очереди», идущий этап важнее в итоге', () => {
@@ -167,7 +182,11 @@ describe('шаги листа', () => {
       state: 'running',
     });
     expect(state(queued, 'walls')).toMatchObject({ state: 'queued', jobId: 'w-q' });
-    expect(sheetSummary(queued)).toEqual({ tone: 'accent', label: 'В очереди' });
+    expect(sheetSummary(queued)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'В очереди',
+    });
     const mixed = sheet({
       views: [
         view({
@@ -177,7 +196,11 @@ describe('шаги листа', () => {
       ],
       state: 'running',
     });
-    expect(sheetSummary(mixed)).toEqual({ tone: 'accent', label: 'Идёт: Зоны' });
+    expect(sheetSummary(mixed)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: зоны',
+    });
   });
 
   it('отказ преобразования: код ошибки в подписи, итог - ошибка CAD', () => {
@@ -188,10 +211,14 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'convert')).toMatchObject({
       state: 'failed',
-      detail: 'Движок CAD не выдал проверенный результат.',
+      detail: 'Расчёт листа не дал проверенного результата.',
     });
     expect(state(s, 'walls')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'Ошибка: Вектор CAD' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'danger',
+      label: 'Ошибка',
+      detail: 'Ошибка: контуры чертежа',
+    });
   });
 
   it('итог failed у успешного задания - тоже отказ', () => {
@@ -211,7 +238,11 @@ describe('шаги листа', () => {
         .slice(2)
         .map((step) => step.state),
     ).toEqual(['skipped', 'skipped', 'skipped', 'skipped', 'skipped']);
-    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'CAD: DXF не выпущен' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'danger',
+      label: 'Ошибка',
+      detail: 'Ошибка: DXF не выпущен',
+    });
   });
 
   it('CAD готов, видов нет: шаги пропущены', () => {
@@ -223,7 +254,11 @@ describe('шаги листа', () => {
     expect(state(sheet(), 'walls')?.state).toBe('todo');
     expect(state(sheet(), 'zones')?.state).toBe('todo');
     expect(state(sheet(), 'approval')?.state).toBe('blocked');
-    expect(sheetSummary(sheet())).toEqual({ tone: 'neutral', label: 'Не запущено: Конструкции' });
+    expect(sheetSummary(sheet())).toEqual({
+      tone: 'neutral',
+      label: 'Не посчитан',
+      detail: 'Не запущено: конструкции',
+    });
   });
 
   it('конструкции идут: «Идёт» с процентом', () => {
@@ -232,14 +267,22 @@ describe('шаги листа', () => {
       state: 'running',
     });
     expect(state(running, 'walls')).toMatchObject({ state: 'running', detail: '50 %' });
-    expect(sheetSummary(running)).toEqual({ tone: 'accent', label: 'Идёт: Конструкции · 50 %' });
+    expect(sheetSummary(running)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: конструкции · 50 %',
+    });
   });
 
   it('конструкции готовы, зоны не запускались (лист старше автозон): «Не запущено: Зоны»', () => {
     const s = sheet({ views: [view({ walls, zones: null, zones_count: 0 })] });
     expect(state(s, 'walls')?.state).toBe('done');
     expect(state(s, 'zones')?.state).toBe('todo');
-    expect(sheetSummary(s)).toEqual({ tone: 'neutral', label: 'Не запущено: Зоны' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'neutral',
+      label: 'Не посчитан',
+      detail: 'Не запущено: зоны',
+    });
   });
 
   it('зоны идут, трассы ждут принятия: «Идёт» важнее «Нужно»', () => {
@@ -255,7 +298,7 @@ describe('шаги листа', () => {
       state: 'running',
     });
     expect(state(s, 'routes')?.state).toBe('review');
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Зоны' });
+    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Считается', detail: 'Идёт: зоны' });
   });
 
   it('отказ конструкций: ошибка, одобрение заблокировано', () => {
@@ -276,7 +319,11 @@ describe('шаги листа', () => {
     expect(state(s, 'walls')?.state).toBe('failed');
     expect(state(s, 'zones')?.state).toBe('done');
     expect(state(s, 'approval')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'Ошибка: Конструкции' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'danger',
+      label: 'Ошибка',
+      detail: 'Ошибка: конструкции',
+    });
   });
 
   it('зоны разложены: число зон с правильным склонением', () => {
@@ -313,7 +360,11 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'approval')?.state).toBe('review');
     expect(state(s, 'routes')?.state).toBe('blocked');
-    expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Нужно: одобрить вид' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'warning',
+      label: 'Проверить',
+      detail: 'Нужно: принять лист',
+    });
   });
 
   it('одобрен, трасс нет: лист готов, трассы можно строить', () => {
@@ -323,7 +374,7 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'approval')?.state).toBe('done');
     expect(state(s, 'routes')?.state).toBe('todo');
-    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Принят', detail: null });
   });
 
   it('трассы идут: процент', () => {
@@ -339,7 +390,11 @@ describe('шаги листа', () => {
       state: 'running',
     });
     expect(state(s, 'routes')).toMatchObject({ state: 'running', detail: '60 %' });
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'Идёт: Трассы · 60 %' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: трассы · 60 %',
+    });
   });
 
   it('трассы построены, но не приняты: ждут человека', () => {
@@ -355,7 +410,11 @@ describe('шаги листа', () => {
       state: 'review',
     });
     expect(state(s, 'routes')?.state).toBe('review');
-    expect(sheetSummary(s)).toEqual({ tone: 'warning', label: 'Нужно: принять трассы' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'warning',
+      label: 'Проверить',
+      detail: 'Нужно: принять трассы',
+    });
   });
 
   it('трассы приняты: готово, 3D DXF необязателен', () => {
@@ -373,7 +432,7 @@ describe('шаги листа', () => {
     });
     expect(state(s, 'routes')).toMatchObject({ state: 'done', detail: 'приняты' });
     expect(state(s, 'floor3d')?.state).toBe('todo');
-    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Принят', detail: null });
   });
 
   it('3D DXF не входит в итог листа: идёт или готов - итог «Готово»', () => {
@@ -394,14 +453,14 @@ describe('шаги листа', () => {
       state: 'done',
     });
     expect(state(running, 'floor3d')).toMatchObject({ state: 'running', detail: '20 %' });
-    expect(sheetSummary(running)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetSummary(running)).toEqual({ tone: 'success', label: 'Принят', detail: null });
 
     const done = sheet({
       views: [view({ ...base, floor3d: stage({ job_type: 'cad_floor3d_dxf' }) })],
       state: 'done',
     });
     expect(state(done, 'floor3d')?.state).toBe('done');
-    expect(sheetSummary(done).label).toBe('Готово');
+    expect(sheetSummary(done)).toMatchObject({ label: 'Принят', detail: null });
   });
 
   it('отказ 3D DXF виден в шаге, но итог листа не меняет', () => {
@@ -423,7 +482,7 @@ describe('шаги листа', () => {
       state: 'done',
     });
     expect(state(s, 'floor3d')?.state).toBe('failed');
-    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Принят', detail: null });
   });
 
   it('несколько видов: побеждает худшее состояние, виды без DXF не считаются', () => {
@@ -456,13 +515,16 @@ describe('итог листа: состояние определяет серв�
     expect(tones).toEqual(['success', 'danger', 'accent', 'warning', 'neutral']);
   });
 
-  it('обновление в очереди: «CAD обновляется»', () => {
+  it('обновление в очереди: лист считается', () => {
     const s = sheet({
       views: [ready],
       update: stage({ status: 'queued', progress: null, result_status: null }),
       state: 'running',
     });
-    expect(sheetSummary(s).label).toBe('CAD обновляется');
+    expect(sheetSummary(s)).toMatchObject({
+      label: 'Считается',
+      detail: 'Идёт: новый расчёт листа',
+    });
   });
 
   it('идущий 3D DXF и незапущенные трассы готовому листу не мешают', () => {
@@ -470,12 +532,12 @@ describe('итог листа: состояние определяет серв�
       views: [{ ...ready, floor3d: stage({ status: 'running' }) }],
       state: 'done',
     });
-    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Готово' });
+    expect(sheetSummary(s)).toEqual({ tone: 'success', label: 'Принят', detail: null });
   });
 
-  it('второй вид не одобрен: «Нужно: одобрить вид»', () => {
+  it('второй вид не одобрен: лист ждёт приёмки', () => {
     const s = sheet({ views: [ready, { ...ready, view: 2, approved: false }], state: 'review' });
-    expect(sheetSummary(s).label).toBe('Нужно: одобрить вид');
+    expect(sheetSummary(s)).toMatchObject({ label: 'Проверить', detail: 'Нужно: принять лист' });
   });
 });
 
@@ -539,7 +601,7 @@ describe('pipelineHasActive', () => {
   });
 });
 
-describe('обновление CAD листа', () => {
+describe('новый расчёт листа поверх готового', () => {
   const running = stage({ job_id: 'new', status: 'running', result_status: null, progress: 0.3 });
   const failed = stage({
     job_id: 'new',
@@ -548,27 +610,36 @@ describe('обновление CAD листа', () => {
     error_code: 'CAD_AUTO_SCALE_UNCONFIRMED',
   });
 
-  it('идущее обновление: лист в работе, шаги прежнего прогона, метка - «обновляется»', () => {
+  it('идущее обновление: лист в работе, шаги прежнего расчёта, пометка говорит, что показано', () => {
     const s = sheet({
       update: running,
       state: 'running',
       views: [view({ walls, zones: zonesReady, approved: true })],
     });
-    expect(sheetSummary(s)).toEqual({ tone: 'accent', label: 'CAD обновляется' });
-    expect(sheetUpdateBadge(s)).toMatchObject({ tone: 'accent', label: 'обновляется' });
+    expect(sheetSummary(s)).toEqual({
+      tone: 'accent',
+      label: 'Считается',
+      detail: 'Идёт: новый расчёт листа',
+    });
+    expect(sheetUpdateNote(s)).toEqual({
+      tone: 'accent',
+      text: 'Идёт новый расчёт, показан прежний результат',
+    });
     expect(isUpdateActive(s)).toBe(true);
   });
 
-  it('упавшее обновление - метка с причиной, активным не считается', () => {
+  it('упавшее обновление - пометка с причиной, активным не считается', () => {
     const s = sheet({ update: failed });
-    expect(sheetUpdateBadge(s)).toMatchObject({ tone: 'danger', label: 'обновление не удалось' });
-    expect(sheetUpdateBadge(s)?.hint).toContain('Показан прежний готовый результат');
+    const note = sheetUpdateNote(s);
+    expect(note?.tone).toBe('danger');
+    expect(note?.text).toMatch(/^Новый расчёт не удался: .*Масштаб.*\. Показан прежний результат$/);
+    expect(note?.text).not.toContain('..');
     expect(isUpdateActive(s)).toBe(false);
   });
 
-  it('без обновления метки нет', () => {
-    expect(sheetUpdateBadge(sheet())).toBeNull();
-    expect(sheetUpdateBadge(sheet({ update: null }))).toBeNull();
+  it('без обновления пометки нет', () => {
+    expect(sheetUpdateNote(sheet())).toBeNull();
+    expect(sheetUpdateNote(sheet({ update: null }))).toBeNull();
   });
 
   it('идущее обновление держит опрос конвейера', () => {
@@ -608,7 +679,7 @@ describe('отказы этапов словами этого этапа', () =>
       sheet({ views: [view({ walls, zones: zonesFailed('CAD_INPUT_INVALID') })] }),
       'zones',
     );
-    expect(zones?.detail).toMatch(/^CAD не совпал с PDF листа/);
+    expect(zones?.detail).toMatch(/^Контуры чертежа не совпали с PDF листа/);
   });
 
   it('у преобразования тот же код значит своё: «PDF не подходит»', () => {
@@ -616,7 +687,7 @@ describe('отказы этапов словами этого этапа', () =>
       convert: stage({ status: 'failed', result_status: null, error_code: 'CAD_INPUT_INVALID' }),
       views: [],
     });
-    expect(state(s, 'convert')?.detail).toBe('PDF не подходит для преобразования в CAD.');
+    expect(state(s, 'convert')?.detail).toBe('PDF не подходит для расчёта.');
   });
 
   it('одобрение не ждёт зон, которые авторазметка не нашла; итог листа остаётся ошибкой зон', () => {
@@ -628,12 +699,12 @@ describe('отказы этапов словами этого этапа', () =>
       state: 'review',
       detail: 'нужно решение человека',
     });
-    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'Ошибка: Зоны' });
+    expect(sheetSummary(s)).toEqual({ tone: 'danger', label: 'Ошибка', detail: 'Ошибка: зоны' });
   });
 });
 
 describe('устаревший лист словами', () => {
-  it('шаги и что нажать; без версий движка', () => {
+  it('какие шаги пересчитать; без версий', () => {
     const s = sheet({
       stale: [
         {
@@ -646,23 +717,8 @@ describe('устаревший лист словами', () => {
       ],
     });
     const hint = sheetStaleHint(s);
-    expect(hint).toBe(
-      'Посчитан старой версией движка (Вектор CAD, Конструкции) — «Пересчитать устаревшие»',
-    );
+    expect(hint).toBe('Доступен пересчёт: контуры чертежа, конструкции');
     expect(hint).not.toMatch(/f80883e8ef80/);
     expect(sheetStaleHint(sheet())).toBeNull();
-  });
-});
-
-describe('shortStateLabel', () => {
-  it.each([
-    ['Не запущено: Конструкции', 'Не запущено'],
-    ['Нужно: одобрить вид', 'Одобрить'],
-    ['Нужно: принять трассы', 'Принять'],
-    ['На проверку: Конструкции', 'На проверку'],
-    ['CAD: DXF не выпущен', 'Нет DXF'],
-    ['Готово', 'Готово'],
-  ])('%s - %s', (label, short) => {
-    expect(shortStateLabel(label)).toBe(short);
   });
 });

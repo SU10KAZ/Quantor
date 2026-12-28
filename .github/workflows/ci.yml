@@ -14,6 +14,23 @@ env:
   NODE_VERSION: '22'
 
 jobs:
+  changes:
+    name: Что изменилось
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci_scope.sh
+
   web:
     name: Фронтенд
     runs-on: ubuntu-latest
@@ -59,9 +76,37 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
-  api:
-    name: Бэкенд
+  api-lint:
+    name: Бэкенд — стиль и типы
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Установка зависимостей
+        run: pip install --editable '.[dev]'
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy app
+
+  api:
+    # Полный набор в одном процессе шёл 30 минут: файлы тестов делятся на части, у каждой своя база.
+    name: Бэкенд — тесты ${{ matrix.shard }} из 8
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
+    runs-on: ubuntu-latest
+    strategy:
+      # Упавшая часть не прячет ошибки остальных.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # Тесты базы данных должны выполняться по-настоящему, иначе они молча пропускаются.
     services:
       postgres:
@@ -72,7 +117,9 @@ jobs:
           POSTGRES_PASSWORD: quantor_ci_password
         ports:
           - 5432:5432
+        # База в памяти: после каждого теста очищаются все таблицы, на диске это медленно.
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U quantor -d quantor"
           --health-interval 5s
           --health-timeout 5s
@@ -90,19 +137,20 @@ jobs:
           cache: pip
       - name: Установка зависимостей
         run: pip install --editable '.[dev]'
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: mypy app
       - name: Тесты
         # Тесты базы данных умеют пропускаться на машине без PostgreSQL. В CI база есть,
         # поэтому пропуск означает поломку окружения, а не отсутствие инфраструктуры.
         run: |
           set -o pipefail
-          pytest -q -rs 2>&1 | tee pytest.log
+          python ../../scripts/ci_test_shard.py ${{ matrix.shard }} 8 > shard.txt
+          test -s shard.txt
+          xargs -a shard.txt pytest -q -rs --durations=15 --junitxml=junit.xml 2>&1 | tee pytest.log
           if grep -q "PostgreSQL недоступен" pytest.log; then
             echo "::error::Тесты базы данных пропущены — база в CI недоступна"
             exit 1
           fi
+      - name: Время по файлам
+        run: python ../../scripts/ci_test_shard.py times junit.xml
 
   vision:
     name: ML-контур, датасет и лицензии

@@ -3,6 +3,7 @@
 import type { FC } from 'react';
 
 import { useCadEomJob, useCadEomRoutes3d } from '@/lib/cad/eom-queries';
+import { versionHint } from '@/lib/cad/engine-version';
 import { useCadCandidate } from '@/lib/cad/mep-queries';
 import { buildSpec, type ISpecSystem } from '@/lib/cad/mep-spec';
 import type { ICadViewParams } from '@/lib/cad/view-queries';
@@ -93,7 +94,7 @@ export const CadMepSpec: FC<ICadMepSpecProps> = ({ parent, routeParams }) => {
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-4)]" data-testid="mep-spec">
       <p className="text-xs text-muted">
-        Кандидат генераторов: до принятия человеком в работу не идёт.
+        Автоматический расчёт: до принятия человеком в работу не идёт.
       </p>
       <ul
         className="flex flex-col gap-[var(--s-1)] text-xs text-muted"
@@ -109,13 +110,13 @@ export const CadMepSpec: FC<ICadMepSpecProps> = ({ parent, routeParams }) => {
                 ? 'итоги не загружены.'
                 : 'по итогам открытых трасс.'}
         </li>
-        <li data-testid="spec-eom-status">
+        <li data-testid="spec-eom-status" title={versionHint(job?.generator_version)}>
           ЭОМ и СС:{' '}
           {job === null
             ? eomJob.isPending
               ? 'загрузка…'
               : 'ещё не строились.'
-            : `${EOM_STATUS_TEXT[job.status] ?? job.status}${job.generator_version ? ` · ${job.generator_version}` : ''}`}
+            : (EOM_STATUS_TEXT[job.status] ?? job.status)}
           {job?.status === 'failed' && job.error_message ? ` — ${job.error_message}` : ''}
           {eom.status === 'ready' && eom.data.apartments != null
             ? ` · квартир: ${eom.data.apartments}`
@@ -134,7 +135,7 @@ export const CadMepSpec: FC<ICadMepSpecProps> = ({ parent, routeParams }) => {
       {issues.length > 0 && (
         <details className="text-xs text-muted">
           <summary className="flex min-h-[44px] cursor-pointer items-center">
-            Замечания генератора ЭОМ и СС: {issues.length}
+            Замечания расчёта ЭОМ и СС: {issues.length}
           </summary>
           <ul className="list-disc pl-[var(--s-6)]">
             {issues.map((text) => (

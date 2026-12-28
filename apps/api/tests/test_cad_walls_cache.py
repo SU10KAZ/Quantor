@@ -69,10 +69,10 @@ async def test_repeated_constructions_request_does_not_read_storage(
         reads: list[str] = []
         original = cad_views.read_json
 
-        async def counting(storage: ObjectStorage, key: str) -> Any:
+        async def counting(storage: ObjectStorage, key: str, limit: int | None = None) -> Any:
             if key.endswith("/walls.json"):
                 reads.append(key)
-            return await original(storage, key)
+            return await original(storage, key, limit)
 
         monkeypatch.setattr(cad_views, "read_json", counting)
         url = _url(project_id, job_id, "constructions")

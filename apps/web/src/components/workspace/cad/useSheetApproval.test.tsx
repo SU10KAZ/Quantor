@@ -1,11 +1,12 @@
 import type * as ApiClient from '@quantor/api-client';
-import type { CadPipelineSheetRead } from '@quantor/api-client';
+import type { CadMonolithSheetRead, CadPipelineSheetRead } from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ICadViewParams } from '@/lib/cad/view-queries';
 
+import type { IWorkspaceCadMonolith } from './types';
 import { useSheetApproval } from './useSheetApproval';
 
 const mocks = vi.hoisted(() => ({ approve: vi.fn() }));
@@ -23,7 +24,8 @@ const sheet = (page: number, views: View[], label: string | null = null): CadPip
   ({
     page_index: page,
     page_label: label,
-    convert: { job_id: `j${page}` },
+    convert: { job_id: `j${page}`, status: 'succeeded' },
+    state: 'review',
     views,
   }) as CadPipelineSheetRead;
 
@@ -156,5 +158,126 @@ describe('useSheetApproval', () => {
     expect(mount(rows, params(6)).result.current).toBeNull();
     expect(mount(rows, params(5, 1, 'old')).result.current).toBeNull();
     expect(mount(rows, params(9)).result.current).toBeNull();
+  });
+
+  it('конструкции, зоны или трассы упали: вид принимают; упал сам расчёт листа - нет', async () => {
+    const row = sheet(5, [
+      view(1, {
+        walls: { status: 'failed' } as View['walls'],
+        zones: { status: 'cancelled' } as View['zones'],
+      }),
+    ]);
+    const failed: CadPipelineSheetRead = { ...row, state: 'failed' };
+    const { result } = mount([failed], params(5));
+    expect(result.current?.block).toBeNull();
+    act(() => result.current?.onApprove());
+    await waitFor(() => expect(mocks.approve).toHaveBeenCalledTimes(1));
+
+    const convert = { job_id: 'j5', status: 'failed' } as CadPipelineSheetRead['convert'];
+    expect(mount([{ ...failed, convert }], params(5)).result.current).toBeNull();
+  });
+
+  const maskSheet = (
+    page: number,
+    patch: Partial<CadMonolithSheetRead> = {},
+  ): CadMonolithSheetRead =>
+    ({
+      id: `m${page}`,
+      page_index: page + 1,
+      mask_status: 'ready',
+      has_masks: true,
+      ...patch,
+    }) as CadMonolithSheetRead;
+  /** Лист КР прежнего задания: шагов сверки у него нет. */
+  const maskState = (row: CadMonolithSheetRead) =>
+    ({
+      sheet: row,
+      visible: true,
+      masks: { elements: [{}] },
+      masksLoading: false,
+      masksError: null,
+      updating: false,
+      updateError: null,
+      onSetStatus: vi.fn((_status: string, after?: () => void) => after?.()),
+    }) as unknown as IWorkspaceCadMonolith;
+  const mountMixed = (
+    sheets: CadPipelineSheetRead[],
+    rows: CadMonolithSheetRead[],
+    at: ICadViewParams | null,
+    mask: IWorkspaceCadMonolith | null,
+  ) => {
+    const onOpen = vi.fn();
+    const client = new QueryClient();
+    const masks = new Map(rows.map((row) => [row.page_index - 1, row]));
+    const hook = renderHook(
+      () => useSheetApproval({ sheets, masks, mask, params: at, onOpen, onOpenRemarks: vi.fn() }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    return { ...hook, onOpen };
+  };
+
+  it('после листа АР предлагает лист КР, которого в конвейере нет', async () => {
+    const { result, onOpen } = mountMixed(
+      [sheet(5, [view(1)]), sheet(7, [view(1)])],
+      [maskSheet(6)],
+      params(5),
+      null,
+    );
+    expect(result.current?.nextLabel).toBe('лист 7');
+    act(() => result.current?.onApprove());
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
+    expect(onOpen.mock.calls[0]?.[0]).toMatchObject({ pageIndex: 6, named: false });
+  });
+
+  it('лист КР без шагов сверки принимается прежним способом и ведёт на лист АР', () => {
+    const mask = maskState(maskSheet(5));
+    // Вид CAD у этого листа есть, но решают по контурам: одобрение вида не вызывается.
+    const { result, onOpen } = mountMixed(
+      [sheet(5, [view(1)]), sheet(7, [view(1)])],
+      [mask.sheet],
+      params(5),
+      mask,
+    );
+    expect(result.current).toMatchObject({ byMask: true, block: null, nextLabel: 'лист 8' });
+    act(() => result.current?.onApprove());
+    expect(mask.onSetStatus).toHaveBeenCalledWith('approved', expect.any(Function));
+    expect(mocks.approve).not.toHaveBeenCalled();
+    expect(onOpen.mock.calls[0]?.[0]).toMatchObject({ pageIndex: 7 });
+  });
+
+  it.each<[string, Partial<IWorkspaceCadMonolith>]>([
+    ['Контуры строятся', { jobActive: true }],
+    ['Контуров на листе нет', { masks: null }],
+    ['недоступны', { masksError: 'сеть' }],
+    ['загружаются', { masksLoading: true }],
+    ['Контуры скрыты', { visible: false }],
+  ])('лист КР нельзя принять: %s', (text, patch) => {
+    const mask = { ...maskState(maskSheet(5)), ...patch };
+    const { result } = mountMixed([], [mask.sheet], null, mask);
+    expect(result.current?.block).toContain(text);
+    act(() => result.current?.onApprove());
+    expect(mask.onSetStatus).not.toHaveBeenCalled();
+  });
+
+  it('очередь пропускает принятые, недостроенные и идущие листы обоих разделов', () => {
+    const { result } = mountMixed(
+      [
+        sheet(5, [view(1)]),
+        { ...sheet(6, [view(1)]), state: 'running' },
+        { ...sheet(7, [view(1)]), state: 'failed' },
+      ],
+      [
+        maskSheet(8, { mask_status: 'approved' }),
+        maskSheet(9, { has_masks: false }),
+        maskSheet(10),
+      ],
+      params(5),
+      null,
+    );
+    expect(result.current?.nextLabel).toBe('лист 11');
   });
 });

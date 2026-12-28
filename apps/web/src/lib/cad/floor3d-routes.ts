@@ -55,7 +55,7 @@ import { readMepColors } from './mep-layers';
  * `InstancedMesh` элементов - соответствие экземпляра элементу; оболочка изоляции и линии v1 в выбор
  * не входят. Выделение - оверлей из тел выбранной трассы или элемента.
  *
- * Полилиния с изделием (`product`, ADR-0072) рисуется лотком, трубой, коробом или кабелем
+ * Полилиния с изделием (`product`, ADR-0080) рисуется лотком, трубой, коробом или кабелем
  * (`floor3d-product-bodies.ts`): меш на пару (слой, вид материала), в каждом - та же карта выбора.
  */
 
@@ -109,7 +109,7 @@ export interface IFloor3dRoutePolyline {
   readonly item?: string | null;
   /** Объект расчёта TENDER (ADR-0051): источник и исходная запись для плашки; у трасс движка нет. */
   readonly tender?: ITenderRef | null;
-  /** Изделия ADR-0072: ключи справочника вида уже раскрыты. */
+  /** Изделия ADR-0080: ключи справочника вида уже раскрыты. */
   readonly product?: CalcProduct | null;
   readonly cover?: CalcProduct | null;
   readonly clip?: CalcProduct | null;

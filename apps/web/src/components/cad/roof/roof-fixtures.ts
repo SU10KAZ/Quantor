@@ -1,8 +1,16 @@
-import type { CadRoofAreaRead, CadRoofSheetRead, CadRoofTemplateRead } from '@quantor/api-client';
+import type {
+  CadRoofAreaRead,
+  CadRoofLayerRead,
+  CadRoofSheetRead,
+  CadRoofTemplateRead,
+} from '@quantor/api-client';
 
 export const roofArea = (patch: Partial<CadRoofAreaRead> = {}): CadRoofAreaRead => ({
   id: 'r1',
+  kind: 'roof',
   area_m2: 50,
+  slope_area_m2: 50,
+  rise: null,
   perimeter_m: 30,
   holes_perimeter_m: 0,
   shell: [
@@ -23,8 +31,28 @@ export const roofArea = (patch: Partial<CadRoofAreaRead> = {}): CadRoofAreaRead 
   template_id: null,
   template_name: null,
   layers: [],
+  low_thickness_mm: null,
   outdated_m2: null,
   previous_template_id: null,
+  previous_low_thickness_mm: null,
+  ...patch,
+});
+
+export const roofLayer = (patch: Partial<CadRoofLayerRead> = {}): CadRoofLayerRead => ({
+  work: 'Разуклонка',
+  material: null,
+  thickness_mm: 50,
+  template_thickness_mm: 50,
+  thickness_by_area: false,
+  coats: 1,
+  by_slope: true,
+  thickness_max_mm: null,
+  upstand_mm: null,
+  area_m2: 50,
+  volume_m3: null,
+  volume_reason: 'rise_missing',
+  upstand_area_m2: null,
+  upstand_volume_m3: null,
   ...patch,
 });
 
@@ -41,6 +69,7 @@ export const roofSheet = (patch: Partial<CadRoofSheetRead> = {}): CadRoofSheetRe
   unreviewed_m2: 50,
   excluded_m2: 0,
   no_template_m2: 0,
+  ramps: null,
   lost_decisions: 0,
   warnings: [],
   ...patch,
@@ -51,8 +80,24 @@ export const roofTemplate = (patch: Partial<CadRoofTemplateRead> = {}): CadRoofT
   project_id: 'p1',
   name: 'Кровля 1',
   layers: [
-    { work: 'Пароизоляция', material: 'плёнка', thickness_mm: null, coats: 1, by_slope: false },
-    { work: 'Утепление', material: 'XPS', thickness_mm: 100, coats: 2, by_slope: false },
+    {
+      work: 'Пароизоляция',
+      material: 'плёнка',
+      thickness_mm: null,
+      coats: 1,
+      by_slope: false,
+      thickness_max_mm: null,
+      upstand_mm: 300,
+    },
+    {
+      work: 'Разуклонка',
+      material: 'керамзит',
+      thickness_mm: 50,
+      coats: 1,
+      by_slope: true,
+      thickness_max_mm: 200.5,
+      upstand_mm: null,
+    },
   ],
   created_at: '2026-12-24T00:00:00Z',
   updated_at: '2026-12-24T00:00:00Z',

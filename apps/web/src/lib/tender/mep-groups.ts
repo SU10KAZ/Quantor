@@ -13,6 +13,21 @@ type Layer = Pick<TenderBuildingLayerRead, 'calc_id' | 'discipline' | 'system' |
 export const isElectrical = (layer: Pick<TenderBuildingLayerRead, 'discipline'>): boolean =>
   layer.discipline === 'eom' || layer.discipline === 'ss';
 
+/** Сколько процентов включённых расчётов загружено; `null` - всё пришло. */
+export const loadingPercent = (
+  rows: readonly {
+    readonly selected: boolean;
+    readonly floors: number;
+    readonly loaded: number;
+    readonly failed: number;
+  }[],
+): number | null => {
+  const selected = rows.filter((row) => row.selected);
+  const total = selected.reduce((sum, row) => sum + row.floors, 0);
+  const done = selected.reduce((sum, row) => sum + row.loaded + row.failed, 0);
+  return done < total ? Math.floor((done / total) * 100) : null;
+};
+
 export interface IMepSystem<TRow> {
   readonly system: string;
   readonly label: string;

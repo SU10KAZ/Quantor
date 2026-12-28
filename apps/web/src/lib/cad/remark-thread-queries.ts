@@ -26,6 +26,7 @@ import {
 } from '@tanstack/react-query';
 
 import { unwrap } from '@/lib/queries';
+import { useKeyAfterHydration } from '@/lib/use-hydrated';
 
 import { cadProjectRemarksKey, invalidateCadRemarks } from './remark-cache';
 
@@ -36,13 +37,16 @@ export const CAD_REMARK_PERMISSION = 'cad.remark';
 export const useCadProjectRemarks = (
   projectId: string,
   enabled = true,
-): UseQueryResult<CadRemarkListRead> =>
-  useQuery({
-    queryKey: [...cadProjectRemarksKey(projectId), 'list'],
-    enabled,
+): UseQueryResult<CadRemarkListRead> => {
+  // Нижняя полоса спрашивает замечания раньше гидрации страницы.
+  const key = useKeyAfterHydration([...cadProjectRemarksKey(projectId), 'list']);
+  return useQuery({
+    queryKey: key.queryKey,
+    enabled: key.enabled && enabled,
     queryFn: async () =>
       unwrap(await listCadProjectRemarks({ throwOnError: true, path: { project_id: projectId } })),
   });
+};
 
 export const useCadRemarkEvents = (
   projectId: string,

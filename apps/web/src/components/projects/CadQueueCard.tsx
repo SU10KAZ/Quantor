@@ -26,7 +26,7 @@ export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId, embedded = fal
 
   return (
     <section
-      aria-label="Очередь CAD"
+      aria-label="Очередь расчёта"
       className={
         embedded
           ? 'min-w-0 shrink-0 bg-surface'
@@ -35,7 +35,7 @@ export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId, embedded = fal
     >
       <div className="flex shrink-0 items-center justify-between gap-[var(--s-4)] border-b border-border px-[var(--s-6)] py-[var(--s-3)]">
         <h2 className="m-0 flex min-h-[var(--h-ctl)] items-center text-sm font-medium max-md:min-h-[44px]">
-          Очередь CAD
+          Очередь расчёта
         </h2>
         {/* Тап-цель 44px при высоте шапки, как у «Документы»: лишнее съедают отрицательные поля. */}
         <Link
@@ -53,7 +53,7 @@ export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId, embedded = fal
       {queue.isError && (
         <div className="px-[var(--s-6)] py-[var(--s-5)]">
           <ErrorState
-            title="Не удалось получить очередь CAD"
+            title="Не удалось получить очередь расчёта"
             onRetry={() => void queue.refetch()}
           />
         </div>
@@ -69,12 +69,10 @@ export const CadQueueCard: FC<ICadQueueCardProps> = ({ projectId, embedded = fal
             проекты)
           </p>
           {data.items.length === 0 ? (
-            <p className="m-0 px-[var(--s-6)] py-[var(--s-5)] text-sm text-muted">
-              Заданий CAD нет
-            </p>
+            <p className="m-0 px-[var(--s-6)] py-[var(--s-5)] text-sm text-muted">Заданий нет</p>
           ) : (
             <ul
-              aria-label="Задания CAD проекта"
+              aria-label="Задания проекта"
               className={
                 embedded
                   ? 'm-0 min-h-0 flex-1 list-none overflow-y-auto overscroll-contain p-0'

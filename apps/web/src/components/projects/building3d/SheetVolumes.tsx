@@ -14,19 +14,19 @@ const KINDS = [
   ['zone', 'Участки'],
   ['beam', 'Балки'],
   ['capital', 'Капители'],
-  ['upright', 'Вертикали'],
+  ['upright', 'Стены и колонны'],
 ] as const;
 const NAMES: Record<CadSheetVolumeGapRead['kind'], string> = {
   slab: 'Плита',
   zone: 'Участок',
   beam: 'Балки',
   capital: 'Капители',
-  upright: 'Вертикали',
+  upright: 'Стены и колонны',
   sheet: 'Лист',
   stairs: 'Лестницы',
   review: 'Спорные контуры',
 };
-const SUMMARY = 'flex min-h-11 cursor-pointer items-center md:min-h-0';
+const SUMMARY = 'flex min-h-11 cursor-pointer items-center lg:min-h-0';
 const TEXT = new Set(['Элемент', 'Основание']);
 const VIEW = 'sticky left-0 bg-bg py-1 pr-2 text-left';
 
@@ -61,7 +61,7 @@ function Head({ titles }: { titles: readonly string[] }) {
 
 export function SheetVolumes({ data, onOpen }: Props) {
   const link = (row: { page: number; view: string }) => (
-    <Button compact onClick={() => onOpen(row.page)}>
+    <Button compact className="max-lg:min-w-[44px]" onClick={() => onOpen(row.page)}>
       {row.view}
     </Button>
   );
@@ -73,12 +73,14 @@ export function SheetVolumes({ data, onOpen }: Props) {
           ? 'Объём по листам не определён'
           : `Монолит по листам: ${cubic.format(data.total_m3)} м³`}
         {' · '}
-        <span className="text-warning">по маскам КР, черновик, не проверено человеком</span>
+        <span className="text-warning">по контурам КР, черновик, не проверено человеком</span>
       </p>
-      <p className="text-muted">
+      <p
+        className="text-muted"
+        title={`Версия расчёта ${data.generator_version}, контуры ${data.masks_sha256.slice(0, 8)}`}
+      >
         Посчитано не всё: пропусков {data.not_counted.length}, они перечислены ниже и в сумму не
-        входят. С монолитом по АР не складывайте: это те же конструкции. Движок{' '}
-        {data.generator_version}, маски {data.masks_sha256.slice(0, 8)}.
+        входят. С монолитом по АР не складывайте: это те же конструкции.
       </p>
       {data.sheets.length > 0 && (
         <div className="overflow-x-auto overscroll-x-contain">
@@ -140,7 +142,7 @@ export function SheetVolumes({ data, onOpen }: Props) {
       )}
       {data.unmasked_pages.length > 0 && (
         <p className="break-words text-warning">
-          Листы без масок ({data.unmasked_pages.length}): {data.unmasked_pages.join(', ')}
+          Листы без контуров ({data.unmasked_pages.length}): {data.unmasked_pages.join(', ')}
         </p>
       )}
       {data.other_pages.length > 0 && (
@@ -180,9 +182,9 @@ export function SheetVolumes({ data, onOpen }: Props) {
           <summary className={SUMMARY}>Строки расчёта: {data.rows.length}</summary>
           <p className="my-1 max-w-4xl text-muted">
             Плита: площадь без отверстий × толщина × число плит вида. Участок: разница с толщиной
-            своей плиты. Высота вертикалей — от верха своей плиты до низа следующей, у пачки этажей
-            это сумма. Повтор — часть, уже посчитанная на другом листе: в площадь и объём строки она
-            не входит.
+            своей плиты. Высота стен и колонн — от верха своей плиты до низа следующей, у пачки
+            этажей это сумма. Повтор — часть, уже посчитанная на другом листе: в площадь и объём
+            строки она не входит.
           </p>
           <div className="overflow-x-auto overscroll-x-contain">
             <table className="w-full whitespace-nowrap text-right tabular">

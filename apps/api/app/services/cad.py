@@ -25,15 +25,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.ai_loop_models import AI_MODEL_KEY, check_ai_model
 from app.contracts.cad_convert_hints import CadConvertHints
 from app.core.config import Settings
-from app.domain import JobStatus, JobType
+from app.domain import AUTO_START_KEY, JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import Document, DocumentRevision, Job, Project, ScaleCalibration, Sheet
 from app.services import cad_style_profiles
 from app.services import jobs as jobs_service
 
 # Закрепление движка: архив сверяется и здесь (передаётся runner'у), и в tools/cad_engine/pins.json.
-ENGINE_VERSION: Final = "2026.12.26+54773faa0d0a"
-ENGINE_ARCHIVE_SHA256: Final = "97b95b1f69e6761dfad28c87b2e08d3796a10642f10428216dc9622c147d48bb"
+ENGINE_VERSION: Final = "2026.12.28+9bda65dc5d0d"
+ENGINE_ARCHIVE_SHA256: Final = "a40c0e7554d7469c89d695cb1a77e986ea5147d00852f4fc5b7c0f78e692cef9"
 PARAMS_SCHEMA: Final = "quantor.cad_engine.params.v2"
 PAGE_SELECTION: Final = "operator"
 MAX_PAGES: Final = 50
@@ -225,7 +225,7 @@ def validate_request(pages: list[int], *, finishes: bool, schedules: bool) -> li
     """Проверка до постановки: параметры вне контракта задание не создают."""
     if finishes or schedules:
         raise DomainError(
-            ErrorCode.CAD_PARAMS_INVALID, "Отделка и ведомости объёмов в CAD выключены"
+            ErrorCode.CAD_PARAMS_INVALID, "Отделка и ведомости объёмов в этом расчёте выключены"
         )
     if not pages or len(set(pages)) != len(pages) or any(p < 0 for p in pages):
         raise DomainError(
@@ -301,12 +301,16 @@ async def schedule_convert(
     auto_scale: bool = False,
     convert_hints: CadConvertHints | None = None,
     ai_model: str | None = None,
+    auto_start: bool = False,
 ) -> Job:
-    """Ставит преобразование; `ai_model` - модель петли ИИ этого прогона (иначе модель пилота)."""
+    """Ставит преобразование; `ai_model` - модель петли ИИ этого прогона (иначе модель пилота).
+
+    `auto_start` - ставит автозапуск, а не человек: в очереди такое задание ждёт за ручными.
+    """
     if ai_model is not None:
         check_ai_model(ai_model)
     if not is_pdf(revision):
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Файл не PDF: посчитать его нельзя")
     scales = await resolve_scales(session, revision=revision, pages=pages, auto_scale=auto_scale)
     params = build_params(pages, scales, settings)
     # Профиль оформления тома (ADR-0049): текущая версия идёт движку в параметрах; нет профиля -
@@ -328,6 +332,7 @@ async def schedule_convert(
         style_ref=style_ref,
         settings=settings,
         ai_model=ai_model,
+        auto_start=auto_start,
     )
 
 
@@ -340,14 +345,17 @@ async def enqueue_convert(
     style_ref: dict[str, Any] | None,
     settings: Settings,
     ai_model: str | None = None,
+    auto_start: bool = False,
 ) -> Job:
     """Ставит преобразование с готовыми параметрами; ключ идемпотентности - от всех параметров.
 
     `ai_model` (из набора `AI_LOOP_MODELS`) уходит в полезную нагрузку и в ключ: тот же лист с
     другой моделью - новое задание; параметры движка и их хеш модель не меняет.
+    Профиль сверяется с пином здесь: повторное преобразование несёт профиль исходного задания.
     """
     if ai_model is not None:
         check_ai_model(ai_model)
+    cad_style_profiles.ensure_style_supported(params.get("style_profile"), settings)
     job = await jobs_service.enqueue(
         session,
         job_type=JobType.CAD_PDF_CONVERT,
@@ -356,6 +364,7 @@ async def enqueue_convert(
         idempotency_key=idempotency_key(revision.id, params, ai_model),
         payload={
             **({AI_MODEL_KEY: ai_model} if ai_model is not None else {}),
+            **({AUTO_START_KEY: True} if auto_start else {}),
             "revision_id": str(revision.id),
             "params": params,
             "params_sha256": params_sha256(params),
@@ -364,6 +373,13 @@ async def enqueue_convert(
             **({"style_profile": style_ref} if style_ref is not None else {}),
         },
     )
+    if not auto_start and jobs_service.is_auto_start(job):
+        # Человек запустил лист, который уже ждёт в автозапуске: ключ вернул то же задание.
+        # Под блокировкой: взятое исполнителем задание само пишет payload, его не трогаем.
+        await session.refresh(job, with_for_update=True)
+        if job.status is JobStatus.QUEUED:
+            jobs_service.take_over(job)
+            await session.flush()
     return await requeue_if_retryable_failure(session, job, settings=settings, refresh=True)
 
 
@@ -446,21 +462,21 @@ def find_artifact(job: Job, name: str, attempt: int | None = None) -> dict[str, 
 # разрешён только для отказов из jobs.RETRYABLE_ERROR_CODES: движок детерминирован, и тот же
 # PDF с теми же параметрами даст тот же отказ.
 _NOT_RETRYABLE_REASONS: Final = {
-    ErrorCode.CAD_INPUT_INVALID.value: "PDF не прошёл входной контроль движка: повтор того же "
-    "файла даст тот же отказ. Загрузите исправленный PDF новой ревизией.",
+    ErrorCode.CAD_INPUT_INVALID.value: "PDF не прошёл проверку перед расчётом: повтор того же "
+    "файла даст тот же отказ. Загрузите исправленный PDF новой версией файла.",
     ErrorCode.CAD_AUTO_SCALE_UNCONFIRMED.value: "Масштаб не подтверждён размерами чертежа: "
-    "повтор даст тот же отказ. Откалибруйте лист вручную и преобразуйте заново.",
-    ErrorCode.CAD_PARAMS_INVALID.value: "Параметры вне контракта или страница вне PDF: "
-    "поставьте задание с другим выбором страниц.",
-    ErrorCode.CAD_INPUT_LIMIT_EXCEEDED.value: "PDF превышает пределы преобразования: уменьшите "
-    "число страниц.",
-    ErrorCode.CAD_ENGINE_FAILED.value: "Движок детерминирован: на том же PDF и тех же "
-    "параметрах повтор даст тот же результат.",
-    ErrorCode.CAD_ENGINE_UNAVAILABLE.value: "Движок не установлен или не прошёл проверку: "
-    "повтор возможен после исправления установки, через администратора.",
-    ErrorCode.CAD_MEP_NOT_BUILT.value: "Генератор детерминирован: на том же виде и тех же "
-    "параметрах он даст тот же отказ. Результат изменят другие отметки этажа или новая версия "
-    "генератора.",
+    "повтор даст тот же отказ. Откалибруйте лист вручную и посчитайте заново.",
+    ErrorCode.CAD_PARAMS_INVALID.value: "Параметры не подходят или такой страницы нет в PDF: "
+    "запустите расчёт с другим выбором страниц.",
+    ErrorCode.CAD_INPUT_LIMIT_EXCEEDED.value: "PDF слишком большой для расчёта: выберите меньше "
+    "страниц.",
+    ErrorCode.CAD_ENGINE_FAILED.value: "Повтор не поможет: на том же PDF и с теми же "
+    "параметрами результат будет тем же.",
+    ErrorCode.CAD_ENGINE_UNAVAILABLE.value: "Расчёт листов на сервере не настроен или не прошёл "
+    "проверку. Обратитесь к администратору: повторить можно после исправления.",
+    ErrorCode.CAD_MEP_NOT_BUILT.value: "Повтор не поможет: на том же виде и с теми же "
+    "параметрами отказ будет тем же. Результат изменят другие отметки этажа или обновление "
+    "портала.",
 }
 
 
@@ -470,8 +486,8 @@ def retry_state(job: Job) -> tuple[bool, str | None]:
         return False, "Задание ещё в очереди или выполняется."
     if job.status is JobStatus.SUCCEEDED:
         return False, (
-            "Попытка завершена успешно: результат неизменен. Новый прогон — новая ревизия PDF "
-            "или другой выбор страниц."
+            "Расчёт уже завершён успешно, повтор его не изменит. Для нового расчёта загрузите "
+            "новую версию PDF или выберите другие страницы."
         )
     if job.status is JobStatus.CANCELLED:
         return False, "Задание отменено."

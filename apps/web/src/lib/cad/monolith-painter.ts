@@ -8,7 +8,7 @@
  *
  * Многоугольники с внутренними кольцами (`polygon[0]` — внешний контур, `polygon[1:]` — отверстия)
  * заливаются с правилом `evenodd`, чтобы проёмы вырезались из заливки плиты, а сами проёмы
- * (`slab_hole`) рисуются поверх оранжевым контуром и заливкой.
+ * (`slab_hole`) рисуются поверх фиолетовым контуром и заливкой.
  */
 
 import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
@@ -64,6 +64,11 @@ export const OPENING_REVIEW_LAYER = {
 } as const;
 
 /**
+ * Плиты, стены и вертикали - цвета материалов `--cad-construction-*`, как у контуров листа: холст рисует по бумаге
+ * листа, поэтому значения записаны здесь, а их совпадение с токенами проверяет тест.
+ * Заливка плиты на белой бумаге даёт ровно цвет плиты в 3D (`--site-tower`); стены, колонны и вертикали одного цвета,
+ * как в 3D, от плиты их отделяет тёмный контур монолита.
+ *
  * Порядок отрисовки слоёв: координатная база и область плана, затем плиты снизу, проёмы, стены и колонны поверх.
  */
 export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
@@ -84,31 +89,31 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
   {
     key: 'slab',
     label: 'Плиты',
-    fill: 'rgba(37, 99, 235, 0.30)',
-    stroke: '#2563eb',
-    swatch: '#2563eb',
+    fill: 'rgba(91, 131, 167, 0.42)',
+    stroke: '#5b83a7',
+    swatch: '#bacbda',
   },
   {
     key: 'slab_hole',
     label: 'Проёмы',
-    fill: 'rgba(234, 88, 12, 0.45)',
-    stroke: '#ea580c',
-    swatch: '#ea580c',
+    fill: 'rgba(101, 89, 199, 0.65)',
+    stroke: '#6559c7',
+    swatch: '#6559c7',
   },
   OPENING_REVIEW_LAYER,
   {
     key: 'wall',
     label: 'Стены',
-    fill: 'rgba(124, 58, 237, 0.42)',
-    stroke: '#7c3aed',
-    swatch: '#7c3aed',
+    fill: 'rgba(105, 127, 145, 0.70)',
+    stroke: '#1f4e73',
+    swatch: '#697f91',
   },
   {
     key: 'column',
     label: 'Колонны',
-    fill: 'rgba(220, 38, 38, 0.55)',
-    stroke: '#dc2626',
-    swatch: '#dc2626',
+    fill: 'rgba(105, 127, 145, 0.70)',
+    stroke: '#1f4e73',
+    swatch: '#697f91',
   },
   {
     key: 'beam',
@@ -133,15 +138,15 @@ export const MONOLITH_LAYERS: readonly IMonolithLayerStyle[] = [
   },
   {
     key: 'vertical',
-    label: 'Вертикали',
-    fill: 'rgba(126,34,206,0.45)',
-    stroke: '#7e22ce',
-    swatch: '#7e22ce',
+    label: 'Стены и колонны',
+    fill: 'rgba(105, 127, 145, 0.70)',
+    stroke: '#1f4e73',
+    swatch: '#697f91',
   },
   {
     key: 'vertical_review',
-    label: 'Вертикали на проверку',
-    fill: 'rgba(126,34,206,0.22)',
+    label: 'Стены и колонны на проверку',
+    fill: 'rgba(105, 127, 145, 0.25)',
     stroke: '#b45309',
     swatch: '#b45309',
   },

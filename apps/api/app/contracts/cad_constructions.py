@@ -28,6 +28,7 @@ from pydantic import (
 )
 
 from app.contracts.cad_roof import WallsRoof
+from app.contracts.cad_waterproofing import WallsRooms
 from app.domain import JobStatus
 
 WALLS_SCHEMA: Final = "quantor.cad_walls.v1"
@@ -296,6 +297,8 @@ class WallsDocument(BaseModel):
     hints_applied: list[CadHintResultRead] | None = None
     # Кровля (cad_walls v1.32, ADR-0064); в старых файлах блока нет - «не посчитана».
     roof: WallsRoof | None = None
+    # Помещения (ADR-0072); в старых файлах блока нет - «не посчитаны».
+    rooms: WallsRooms | None = None
 
     @field_validator("roof", mode="wrap")
     @classmethod
@@ -307,6 +310,19 @@ class WallsDocument(BaseModel):
             return WallsRoof(
                 status="missing",
                 message="Блок кровли в walls.json не читается: пересчитайте конструкции листа",
+            )
+
+    @field_validator("rooms", mode="wrap")
+    @classmethod
+    def _tolerant_rooms(cls, value: object, handler: ValidatorFunctionWrapHandler) -> object:
+        """Битый блок помещений не роняет чтение конструкций листа."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return WallsRooms(
+                version=1,
+                status="missing",
+                message="Блок помещений в walls.json не читается: пересчитайте конструкции листа",
             )
 
 

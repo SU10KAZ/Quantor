@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.contracts.cad_pipeline import CadPipelineSheetRead
-from app.services.cad_sheet_state import SheetState, sheet_state
+from app.services.cad_sheet_state import SheetState, merged_state, sheet_state
 from tests.test_cad_queue import BASE
 
 
@@ -185,3 +185,58 @@ CASES: list[tuple[str, CadPipelineSheetRead, SheetState]] = [
 )
 def test_sheet_state(given: CadPipelineSheetRead, expected: SheetState) -> None:
     assert sheet_state(given) == expected
+
+
+# (cad, mask_status, has_masks, volume_running) -> состояние; номера - строки правила.
+MERGED_CASES: list[tuple[SheetState | None, str | None, bool, bool, SheetState]] = [
+    # 1. Маски приняты человеком: важнее любого состояния CAD и идущего задания.
+    (None, "approved", True, False, "done"),
+    ("failed", "approved", True, False, "done"),
+    ("running", "approved", True, True, "done"),
+    # 2. Маски есть, но не приняты.
+    (None, "ready", True, False, "review"),
+    (None, "needs_review", True, False, "review"),
+    ("done", "ready", True, False, "review"),
+    ("running", "needs_review", True, True, "review"),
+    # 3. Масок нет: строка КР работу CAD не перекрывает.
+    ("done", "ready", False, False, "done"),
+    ("done", "approved", False, False, "done"),
+    ("done", "pending", False, True, "done"),
+    ("review", "failed", False, False, "review"),
+    ("running", "failed", False, False, "running"),
+    ("failed", "pending", False, True, "failed"),
+    ("done", None, False, False, "done"),
+    ("done", None, False, True, "done"),
+    # 4. Отказ КР, работы CAD нет; идущее задание его не прячет.
+    (None, "failed", False, False, "failed"),
+    ("idle", "failed", False, False, "failed"),
+    ("idle", "failed", False, True, "failed"),
+    # 5. Задание тома идёт.
+    (None, "pending", False, True, "running"),
+    ("idle", "ready", False, True, "running"),
+    # 6. Остальное, в том числе `pending` без задания и лист без строки КР.
+    (None, "pending", False, False, "idle"),
+    ("idle", "ready", False, False, "idle"),
+    ("idle", "approved", False, False, "idle"),
+    ("idle", None, False, True, "idle"),
+    (None, None, False, True, "idle"),
+    (None, None, False, False, "idle"),
+]
+
+
+@pytest.mark.parametrize(
+    ("cad", "mask_status", "has_masks", "volume_running", "expected"), MERGED_CASES
+)
+def test_merged_state(
+    cad: SheetState | None,
+    mask_status: str | None,
+    has_masks: bool,
+    volume_running: bool,
+    expected: SheetState,
+) -> None:
+    assert (
+        merged_state(
+            cad=cad, mask_status=mask_status, has_masks=has_masks, volume_running=volume_running
+        )
+        == expected
+    )

@@ -149,7 +149,7 @@ const Summary: FC<{ readonly data: PlanAlignmentsOut }> = ({ data }) => {
       Планов: {num(run.plans)} · видов: {num(run.views)} · совмещено: {num(run.aligned)} ·
       проверить: {num(run.check)} · не совмещено: {num(run.failed)} · не совмещалось:{' '}
       {num(run.not_run)}
-      {(run.without_cad ?? 0) > 0 && ` · без CAD: ${run.without_cad}`}
+      {(run.without_cad ?? 0) > 0 && ` · без контуров: ${run.without_cad}`}
     </p>
   );
 };
@@ -196,7 +196,7 @@ export const FramePlanAlignPanel: FC<IPanelProps> = ({ projectId }) => {
         </h2>
         <p className="min-w-0 flex-1 basis-[14rem] text-xs text-muted">
           Планы любого раздела переводятся в систему координат эталонного плана АР секции по маркам
-          осей из CAD. Нужны подтверждённые паспорта планов и листы, преобразованные в CAD.
+          осей. Нужны подтверждённые паспорта планов и посчитанные листы.
           {data &&
             ` Допуск марки — ${data.params.axis_agree_mm} мм, порог невязки — ${data.params.residual_check_mm} мм.`}
         </p>

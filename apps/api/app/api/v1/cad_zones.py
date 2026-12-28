@@ -50,7 +50,7 @@ async def _revision_scope(
         await cad_service.revision_in_project(session, project=project, revision_id=revision_id)
         is None
     ):
-        raise not_found("Ревизия")
+        raise not_found("Файл")
 
 
 async def _zone(session: SessionDep, context: AuthDep, zone_id: uuid.UUID) -> CadZone:
@@ -163,7 +163,9 @@ async def update_cad_zone(
 ) -> CadZoneRead:
     zone = await _zone(session, context, zone_id)
     if body.selected_mask and body.points is None:
-        raise DomainError(ErrorCode.VALIDATION_FAILED, "Маска относится к правке контура")
+        raise DomainError(
+            ErrorCode.VALIDATION_FAILED, "Контур КР выбирают только вместе с правкой границы зоны"
+        )
     before = cad_zone_audit.summary(zone)
     zone = await cad_zones.update_zone(session, zone=zone, body=body)
     if body.points is not None:

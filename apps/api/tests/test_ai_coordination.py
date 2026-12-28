@@ -604,7 +604,7 @@ def test_labels_alone_fail_but_coordination_aligns_the_floor() -> None:
     assert aligned.alignment == "axes" and aligned.alignment_source == "ai_coordination"
     assert aligned.offset_mm == (3000.0, 500.0) and aligned.rotation_deg == 0.0
     assert aligned.alignment_note == (
-        "оси сопоставлены ИИ (координация): 4 пар, смещение посчитано движком"
+        "оси сопоставлены ИИ (координация): 4 пар, смещение посчитано автоматически"
     )
     assert "11→7 (верт.)" in aligned.alignment_axes
     assert aligned.alignment_max_mm == 0.0 and aligned.alignment_axes_common == 4

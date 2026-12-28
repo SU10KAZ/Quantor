@@ -55,6 +55,8 @@ interface WorkspaceState {
   toggleRight: () => void;
   /** Показать правую панель на любом экране: выбор на чертеже, замечания, раздел обработки. */
   openRight: () => void;
+  /** Закрыть правую панель и вернуть место чертежу; список листов на узком экране не трогает. */
+  closeRight: () => void;
   setCompactPane: (pane: CompactPane | null) => void;
   setTool: (tool: Tool) => void;
   toggleOverlay: () => void;
@@ -62,14 +64,16 @@ interface WorkspaceState {
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
-  mode: 'sheets',
+  // Лист открывается сразу на проверку; без права на CAD режим даёт `resolveMode`.
+  mode: 'cad',
   leftTab: 'documents',
   // null означает «ширина из токена»: пока пользователь не тянул разделитель,
   // панель должна слушаться дизайн-системы, в том числе на широком мониторе.
   leftWidth: null,
   rightWidth: null,
   leftCollapsed: false,
-  rightCollapsed: false,
+  // Правая панель - инструмент правки и проверки: лист открывается чертежом во всю ширину.
+  rightCollapsed: true,
   compactPane: null,
   tool: 'pointer',
   // Распознанные блоки - второстепенный просмотр: по умолчанию скрыты, включает пользователь.
@@ -83,6 +87,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   toggleLeft: () => set((state) => ({ leftCollapsed: !state.leftCollapsed })),
   toggleRight: () => set((state) => ({ rightCollapsed: !state.rightCollapsed })),
   openRight: () => set({ rightCollapsed: false, compactPane: 'right' }),
+  closeRight: () =>
+    set((state) => ({
+      rightCollapsed: true,
+      compactPane: state.compactPane === 'right' ? null : state.compactPane,
+    })),
   // Открытая здесь панель не свёрнута и после поворота: свёрнутая размонтировала бы набранный текст.
   setCompactPane: (compactPane) =>
     set(compactPane === 'right' ? { compactPane, rightCollapsed: false } : { compactPane }),
@@ -99,5 +108,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       return { hiddenTypes: next };
     }),
 }));
+
+/** Уход с экрана листа: следующий вход снова начинается с листа, закрытой панели и «Выбора». */
+export const resetSheetPanels = (): void =>
+  useWorkspaceStore.setState({
+    mode: 'cad',
+    leftTab: 'documents',
+    rightCollapsed: true,
+    compactPane: null,
+    tool: 'pointer',
+    overlayVisible: false,
+  });
 
 export const PANE_LIMITS = { MIN_LEFT, MAX_LEFT, MIN_RIGHT, MAX_RIGHT } as const;

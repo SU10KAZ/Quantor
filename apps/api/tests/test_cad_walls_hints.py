@@ -120,7 +120,10 @@ def test_ensure_hints_supported(version: str, supported: bool) -> None:
     with pytest.raises(DomainError) as caught:
         cad_walls.ensure_hints_supported(version)
     assert caught.value.code is ErrorCode.CAD_ENGINE_UNAVAILABLE
-    assert caught.value.detail == "Движок не поддерживает перестроение по замечаниям"
+    assert (
+        caught.value.detail
+        == "Построить контуры по замечаниям пока нельзя: дождитесь обновления портала"
+    )
 
 
 def test_hints_document_translates_frame() -> None:

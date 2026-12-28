@@ -70,6 +70,22 @@ def test_pack_adds_up_every_storey() -> None:
     assert _upright(pages[0]) == {"height_mm": 2 * 3400 + 3300, "above": "7"}
 
 
+def test_height_to_a_plate_of_the_neighbouring_fill_names_the_assumption() -> None:
+    pages = [_page(6, [0]), _page(7, [3600], source="same_fill"), _page(8, [7200], source="label")]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"height_mm": 3400, "above": "7", "above_same_fill": True}
+    assert _upright(pages[1]) == {"height_mm": 3400, "above": "8"}
+    # Участок со своей толщиной соседней заливке ничем не обязан.
+    zone = _element("z1", "zone", 140, 140, 160, 160, mm=400, top_mm=3600)
+    pages = [_page(6, [0]), _page(7, [3600], source="same_fill", extra=(zone,))]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"height_mm": 3200, "above": "7"}
+    # В пачке та же плита стоит и между её этажами.
+    pages = [_page(6, [0, 3600], source="same_fill"), _page(7, [7200])]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"height_mm": 6800, "above": "7", "above_same_fill": True}
+
+
 def test_zone_above_sets_its_own_thickness_and_level() -> None:
     zone = _element("z1", "zone", 140, 140, 160, 160, mm=400, top_mm=3500)
     pages = [_page(6, [0]), _page(7, [3600], extra=(zone,))]
@@ -132,6 +148,240 @@ def test_scheme_without_masks_between_the_levels_blocks_the_height() -> None:
     assert (row["reason"], row["candidate_mm"]) == ("sheet_without_masks", 5800)
 
 
+def test_plate_without_a_level_is_not_jumped_over() -> None:
+    # Плита есть только в заголовке соседнего листа, без отметки и корпуса.
+    pages = [_page(6, [0]), _page(8, [6000])]
+    empty = {"page": 7, "elements": [], "diagnostics": {"plan_views": {"views": []}}}
+    empty["diagnostics"]["plan_views"]["without_masks"] = ["План плиты перекрытия над +1-м этажом"]
+    pages[0]["diagnostics"]["plan_views"]["views"][0]["title"] = "Этаж. Корпус 1"
+    pages[1]["diagnostics"]["plan_views"]["views"][0]["title"] = "Этаж. Корпус 1"
+    heights.add_heights([pages[0], empty, pages[1]])
+    assert _upright(pages[0])["reason"] == "sheet_without_masks"
+
+    # Маска есть, отметка не прочитана.
+    pages = [_page(6, [0]), _page(7, []), _page(8, [6000])]
+    heights.add_heights(pages)
+    assert _upright(pages[0])["reason"] == "sheet_unread"
+
+
+@pytest.mark.parametrize(
+    ("title", "plate"),
+    [
+        ("План платы и схема вертикальных элементов +4-го этажа", True),
+        ("План фундаментной плиты", True),
+        ("Схема расположения несущих конструкций плиты покрытия", True),
+        ("Схема расположения нижней арматуры плиты перекрытия", False),
+        ("План плиты перекрытия. Нижнее армирование", False),
+        ("Схема расположения закладных деталей плиты", False),
+        ("Схема расположения трансферных балок плиты", False),
+        ("Узел 1. План плиты у колонны", False),
+        ("Разрез 1-1 по плите", False),
+    ],
+)
+def test_only_a_plan_of_the_plate_itself_stands_between_sheets(title: str, plate: bool) -> None:
+    empty = _page(7, [])
+    empty["elements"] = []
+    for key, reason in (
+        ("without_masks", "sheet_without_masks"),
+        ("unscaled", "sheet_unscaled"),
+    ):
+        named = [title] if key == "without_masks" else {"1": title}
+        empty["diagnostics"]["plan_views"] = {"views": [], key: named}
+        pages = [_page(6, [0]), empty, _page(8, [6000])]
+        heights.add_heights(pages)
+        row = _upright(pages[0])
+        assert (row.get("reason"), row.get("height_mm")) == (
+            (reason, None) if plate else (None, 5800)
+        )
+
+
+def test_disputed_level_gives_a_reference_only() -> None:
+    pages = [_page(6, []), _page(7, [3600])]
+    view = pages[0]["diagnostics"]["plan_views"]["views"][0]
+    view |= {"title_mm": [0], "reason": "ambiguous_levels", "tops_disputed": True}
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"reason": "ambiguous_levels", "candidate_mm": 3400}
+    # У пачки одна отметка заголовка высоты всех этажей не даёт.
+    view["floors"] = [5, 6]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"reason": "ambiguous_levels"}
+
+
+def _titled(number: int, top: int, *, label: int | None = None) -> dict[str, Any]:
+    """Лист, отметка которого взята из заголовка: у главной плиты своей подписи нет."""
+    page = _page(number, [top], mm=None, reason="no_label")
+    (view,) = page["diagnostics"]["plan_views"]["views"]
+    view["source"] = "title"
+    view["plates"]["s1"]["top_mm"] = label
+    return page
+
+
+def test_level_of_the_title_beside_a_labelled_plate_gives_no_height() -> None:
+    pages = [_page(6, [0]), _page(7, [3600]), _titled(8, 3700), _page(9, [7200])]
+    heights.add_heights(pages)
+    # Лист 8 повторяет вертикали этажа листа 7: вторая высота в объём не идёт.
+    assert _upright(pages[2])["reason"] == "ambiguous_levels"
+    assert "height_mm" not in _upright(pages[2])
+    assert _upright(pages[1]) == {"height_mm": 3400, "above": "9"}
+    # Спорен весь вид: и вертикаль рядом с подписанной плитой, и вид без своей плиты.
+    aside = _page(7, [3600], slab=(160, 100, 300, 300))
+    bare = _titled(8, 3700)
+    bare["elements"] = [e for e in bare["elements"] if e["class"] == "vertical"]
+    # Стены делят плиту листа 7 на части со своими подписями: спор тот же.
+    parts = _page(
+        7,
+        [3600],
+        slab=(100, 100, 180, 300),
+        extra=(_element("s2", "slab", 180, 100, 300, 300),),
+    )
+    plates = parts["diagnostics"]["plan_views"]["views"][0]["plates"]
+    plates["s2"] = dict(plates["s1"])
+    own = _page(7, [3600])
+    for low, page in (
+        (aside, _titled(8, 3700)),
+        (own, bare),
+        (parts, _titled(8, 3700)),
+    ):
+        pages = [_page(6, [0]), low, page, _page(9, [7200])]
+        heights.add_heights(pages)
+        assert _upright(pages[2])["reason"] == "ambiguous_levels"
+    # Далёкая от чужих плит отметка заголовка и своя подпись главной плиты спора не дают.
+    for page in (_titled(8, 5400), _titled(8, 3700, label=3700)):
+        pages = [_page(7, [3600]), page, _page(9, [7200])]
+        heights.add_heights(pages)
+        assert "height_mm" in _upright(pages[1])
+
+
+def test_plate_at_the_disputed_level_is_a_reference_only() -> None:
+    # Плита листа 8 подписана только толщиной, отметку дал заголовок: с листом 7 она спорит.
+    lower, upper = _page(7, [3600]), _titled(8, 3700)
+    beam = _element("bm1", "beam", 120, 120, 180, 122)
+    upper["elements"] += [_element("s2", "slab", 310, 100, 330, 300), beam]
+    view = upper["diagnostics"]["plan_views"]["views"][0]
+    view["plates"] = {
+        "s1": {"mm": 250, "top_mm": None, "source": "label"},
+        # Свою отметку плита назвала сама: заголовок ей не нужен.
+        "s2": {"mm": 300, "top_mm": 4100, "source": "label"},
+    }
+    top = _page(9, [7200])
+    # Та же балка на том же уровне: лист 8 её не считает — считает лист 10.
+    again = _page(10, [3700], slab=None, column=(250, 250, 255, 255), extra=(dict(beam),))
+    pages = [_page(6, [0]), lower, upper, top, again]
+    heights.add_heights(pages)
+    assert (view["tops_mm"], view["reason"]) == ([3700], "ambiguous_levels")
+    held = {"mm": None, "candidate_mm": 250, "top_mm": None, "source": "label"}
+    assert view["plates"]["s1"] == held | {"reason": "ambiguous_levels"}
+    assert view["plates"]["s2"] == {"mm": 300, "top_mm": 4100, "source": "label"}
+    assert _view(lower)["plates"]["s1"]["mm"] == 200
+    assert _upright(upper) == {"reason": "ambiguous_levels"}
+    assert "repeats" not in _view(again)
+
+
+def test_height_does_not_end_under_a_plate_of_the_disputed_level() -> None:
+    # Заголовок опустил плиту листа 8 ниже подписанной плиты листа 7.
+    pages = [_page(6, [0]), _page(7, [3600]), _titled(8, 3400)]
+    pages[2]["diagnostics"]["plan_views"]["views"][0]["plates"]["s1"] = {"mm": 200, "top_mm": None}
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"reason": "ambiguous_levels", "above": "8", "candidate_mm": 3200}
+
+
+ZONES_ONLY: dict[str, Any] = {"mm": None, "reason": "zone_labels", "top_mm": None}
+
+
+@pytest.mark.parametrize(
+    ("zone", "top", "height"),
+    [
+        ((140, 140, 160, 160), 3500, 3500 - 400),
+        # Край участка не дотянут до грани колонны на 40 мм — неточность обводки.
+        ((140, 140, 154.6, 160), 3500, 3500 - 400),
+        # Больше половины колонны, но не вся: что над остальной, лист не называет.
+        ((140, 140, 153, 160), 3500, None),
+        ((200, 200, 250, 250), 3500, None),
+        ((140, 140, 160, 160), None, None),
+        # Уступ дальше полуметра: подпись называет уже другое перекрытие.
+        ((140, 140, 160, 160), 4100, None),
+    ],
+    ids=["whole", "edge", "border", "rest", "no_level", "other_storey"],
+)
+def test_only_a_zone_wholly_over_the_upright_replaces_its_unnamed_plate(
+    zone: tuple[float, float, float, float], top: int | None, height: int | None
+) -> None:
+    extra = (_element("z1", "zone", *zone, mm=400, top_mm=top),)
+    pages = [_page(6, [0]), _page(7, [3600], extra=extra, candidate_mm=200, **ZONES_ONLY)]
+    heights.add_heights(pages)
+    refusal = {"reason": "above_thickness_unknown", "above": "7", "candidate_mm": 3400}
+    assert _upright(pages[0]) == ({"height_mm": height, "above": "7"} if height else refusal)
+
+
+def test_labelled_zone_does_not_settle_the_disputed_level_of_its_plate() -> None:
+    zone = _element("z1", "zone", 140, 140, 160, 160, mm=400, top_mm=3400)
+    pages = [_page(6, [0]), _page(7, [3600]), _titled(8, 3400), _page(9, [3400])]
+    pages[2]["elements"].append(zone)
+    _view(pages[2])["plates"]["s1"] = {**ZONES_ONLY, "candidate_mm": 200}
+    heights.add_heights(pages)
+    assert _view(pages[2])["reason"] == "ambiguous_levels"
+    assert _upright(pages[0]) == {"reason": "ambiguous_levels", "above": "8", "candidate_mm": 3200}
+    # Лист 8 участок не посчитал: место остаётся за листом 9.
+    assert "repeats" not in _view(pages[3])
+
+
+@pytest.mark.parametrize(("top", "height"), [(3600, 2 * 3200 + 3300), (3000, None), (None, None)])
+def test_zone_of_a_pack_counts_at_every_storey_only_from_a_level_of_the_pack(
+    top: int | None, height: int | None
+) -> None:
+    zone = _element("z1", "zone", 140, 140, 160, 160, mm=400, top_mm=top)
+    pack = _page(6, [0, 3600, 7200], extra=(zone,), candidate_mm=200, **ZONES_ONLY)
+    pages = [_page(5, [-3600]), pack, _page(7, [10800], mm=300)]
+    heights.add_heights(pages)
+    below, own = _upright(pages[0]), _upright(pages[1])
+    if height:
+        assert (below["height_mm"], own["height_mm"]) == (3600 - 400, height)
+    else:
+        # Снизу не названа толщина над вертикалью, а у своей неизвестен и низ: она стоит на участке.
+        assert below["reason"] == "above_thickness_unknown"
+        assert own == {"reason": "ambiguous_levels"}
+
+
+@pytest.mark.parametrize("top", [None, 33000])
+def test_zone_refused_for_its_level_is_not_a_repeat_on_a_later_sheet(top: int | None) -> None:
+    zone = _element("z1", "zone", 100, 100, 150, 150, mm=400, top_mm=top)
+    pages = [_page(6, [0], extra=(zone,), **ZONES_ONLY), _page(7, [0]), _page(8, [3600])]
+    heights.add_heights(pages)
+    assert set(_view(pages[1])["repeats"]) == {"v1"}
+
+
+def test_zone_counted_without_its_plate_is_a_repeat_on_a_later_sheet() -> None:
+    zone = _element("z1", "zone", 100, 100, 150, 150, mm=400, top_mm=0)
+    first = _page(6, [0], extra=(zone,), **ZONES_ONLY)
+    # Лист 7 ту же плиту подписал: остаток за ним, место участка — за листом 6.
+    pages = [first, _page(7, [0], extra=(dict(zone),)), _page(8, [3600])]
+    heights.add_heights(pages)
+    assert "repeats" not in _view(pages[0])
+    repeat = [{"top_mm": 0, "sheet": "6", "area_m2": pytest.approx(25.0)}]
+    repeats = _view(pages[1])["repeats"]
+    assert repeats == {"s1": repeat, "z1": repeat, "v1": repeats["v1"]}
+
+
+@pytest.mark.parametrize(
+    ("top", "row"),
+    [
+        (0, {"height_mm": 3400, "above": "7"}),
+        (-300, {"height_mm": 3700, "above": "7"}),
+        (-1200, {"reason": "ambiguous_levels"}),
+        (None, {"reason": "ambiguous_levels"}),
+    ],
+)
+def test_upright_on_a_zone_without_its_level_has_no_bottom(
+    top: int | None, row: dict[str, Any]
+) -> None:
+    # Толщина плиты не названа, вертикаль стоит на участке: чужая отметка вида ей низа не даёт.
+    zone = _element("z1", "zone", 140, 140, 240, 240, mm=600, top_mm=top)
+    plate = {**ZONES_ONLY, "source": None, "zones": [1]}
+    pages = [_page(6, [0], extra=(zone,), **plate), _page(7, [3600])]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == row
+
+
 def test_missing_plate_is_not_jumped_over() -> None:
     pages = [_page(6, [0]), _page(7, [3600], slab=None), _page(8, [7200])]
     heights.add_heights(pages)
@@ -141,9 +391,11 @@ def test_missing_plate_is_not_jumped_over() -> None:
 def test_wall_under_a_partial_plate_is_split_by_its_length() -> None:
     # Стена 200 мм: плита техпространства накрывает её четверть, остальное идёт до следующей.
     wall = (110, 150, 210, 152)
+    # На плане техпространства стена начерчена, но движок оставил её спорной.
+    drawn = _element("r1", "review", *wall, reason="outside_grid")
     pages = [
         _page(6, [0], column=wall),
-        _page(7, [3000], slab=(100, 100, 135, 300), column=(290, 290, 295, 295)),
+        _page(7, [3000], slab=(100, 100, 135, 300), column=(290, 290, 295, 295), extra=(drawn,)),
         _page(8, [6000], column=(290, 290, 295, 295)),
     ]
     heights.add_heights(pages)
@@ -195,6 +447,40 @@ def test_views_without_common_axes_are_not_compared() -> None:
     pages = [_page(6, [0]), other]
     heights.add_heights(pages)
     assert _upright(pages[0]) == {"reason": "no_plate_above"}
+
+
+def _out_of_the_grid(top: int) -> dict[str, Any]:
+    """Лист 7, на котором прочитана одна цифровая ось: места в сетке тома у него нет."""
+    return _page(7, [top]) | {"axes": {"x_pt": {"1": 100}, "y_pt": AXES["y_pt"]}}
+
+
+@pytest.mark.parametrize("top", [0, 300])
+def test_plate_of_a_sheet_out_of_the_grid_is_a_reference_only(top: int) -> None:
+    # Повтора не найти, а плита листа 6 — та же: отметки разошлись меньше чем на этаж.
+    pages = [_page(6, [0]), _out_of_the_grid(top), _page(8, [3600])]
+    heights.add_heights(pages)
+    assert _view(pages[0])["plates"]["s1"]["mm"] == 200
+    lost, why = _view(pages[1]), "sheet_unseated"
+    assert (lost["reason"], lost["uprights"]) == (why, {"v1": [{"reason": why}]})
+    held = {"mm": None, "candidate_mm": 200, "top_mm": top, "reason": why}
+    assert lost["plates"]["s1"] == held
+
+
+@pytest.mark.parametrize("title", ["", "Корпус 2. Схема расположения несущих конструкций"])
+def test_plate_that_nobody_repeats_is_counted_without_a_place(title: str) -> None:
+    # Этажом ниже и выше — другие плиты; на той же отметке — только плита другого корпуса.
+    pages = [_page(6, [0]), _out_of_the_grid(0 if title else 1800), _page(8, [3600])]
+    pages[0]["diagnostics"]["plan_views"]["views"][0]["title"] = title.replace("2", "1")
+    pages[1]["diagnostics"]["plan_views"]["views"][0]["title"] = title
+    heights.add_heights(pages)
+    assert _view(pages[1])["plates"]["s1"]["mm"] == 200 and "reason" not in _view(pages[1])
+    assert _upright(pages[1]) == {"reason": "sheet_unseated"}
+
+
+def test_plate_of_a_sheet_out_of_the_grid_is_not_jumped_over() -> None:
+    pages = [_page(6, [0]), _out_of_the_grid(3600), _page(8, [7200])]
+    heights.add_heights(pages)
+    assert _upright(pages[0]) == {"reason": "sheet_unseated", "above": "7", "candidate_mm": 7000}
 
 
 def test_same_place_on_three_sheets_of_one_level_is_counted_once() -> None:
@@ -398,7 +684,7 @@ def test_one_bad_page_does_not_drop_the_rest_of_the_volume() -> None:
     with pymupdf.open() as pdf:
         for _ in pages:
             pdf.new_page()
-        heights.add_plan_views(pdf, pages, read)
+        heights.add_plan_views(pdf, pages, read, lambda _: [])
     assert [p["elements"] for p in pages] == masks
     plans = [p["diagnostics"]["plan_views"] for p in pages]
     assert plans[1] == {"views": [], "failed": "RuntimeError"}
@@ -413,6 +699,6 @@ def test_failure_leaves_the_masks_alone() -> None:
     masks = [dict(e) for e in page["elements"]]
     with pymupdf.open() as pdf:
         pdf.new_page()
-        heights.add_plan_views(pdf, [page], lambda _: [])
+        heights.add_plan_views(pdf, [page], lambda _: [], lambda _: [])
     assert page["elements"] == masks
     assert page["diagnostics"]["plan_views"] == {"views": [], "failed": "KeyError"}

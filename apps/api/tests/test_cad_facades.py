@@ -373,7 +373,7 @@ async def test_scheduling_says_the_generator_is_not_configured_without_a_pin(
         )
         assert response.status_code == 503, response.text
         assert response.json()["detail"]["code"] == "CAD_ENGINE_UNAVAILABLE"
-        assert "Генератор фасадов не настроен" in response.text
+        assert "Расчёт фасадов на сервере не настроен" in response.text
 
 
 @pytest.mark.parametrize(
@@ -383,10 +383,10 @@ async def test_scheduling_says_the_generator_is_not_configured_without_a_pin(
         ("bad_schema", "CAD_ENGINE_FAILED", "вне контракта"),
         ("bad_sha", "CAD_ENGINE_FAILED", "другому PDF"),
         ("bad_page", "CAD_ENGINE_FAILED", "вне задания"),
-        ("extra_file", "CAD_ENGINE_FAILED", "состав out/"),
+        ("extra_file", "CAD_ENGINE_FAILED", "не тот набор файлов"),
         ("nan", "CAD_ENGINE_FAILED", "вне контракта"),
         ("nul", "CAD_ENGINE_FAILED", "вне контракта"),
-        ("bad_version", "CAD_ENGINE_FAILED", "другой версией генератора"),
+        ("bad_version", "CAD_ENGINE_FAILED", "другой версией расчёта"),
     ],
 )
 async def test_generator_failure_fails_the_job_and_publishes_nothing(

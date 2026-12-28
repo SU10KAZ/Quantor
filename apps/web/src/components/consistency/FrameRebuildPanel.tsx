@@ -21,7 +21,7 @@ export const FrameRebuildPanel: FC<IPanelProps> = ({ projectId, frame }) => {
 
   return (
     <section
-      aria-label="Сборка каркаса"
+      aria-label="Сборка этажей и корпусов"
       className="flex flex-col gap-[var(--s-3)] rounded-[var(--radius-md)] border border-border bg-surface px-[var(--s-5)] py-[var(--s-4)]"
     >
       <div className="flex flex-wrap items-center gap-[var(--s-4)]">
@@ -29,7 +29,7 @@ export const FrameRebuildPanel: FC<IPanelProps> = ({ projectId, frame }) => {
           Подтверждённых планов: <strong>{frame.confirmed_plans}</strong>
           {frame.candidate_plans > 0 && (
             <>
-              {' · '}непроверенных: <strong>{frame.candidate_plans}</strong> — в каркас не идут,{' '}
+              {' · '}непроверенных: <strong>{frame.candidate_plans}</strong> — в сборку не идут,{' '}
               <Link className="text-accent underline" href={`/projects/${projectId}/sheets`}>
                 подтвердить в листах комплекта
               </Link>

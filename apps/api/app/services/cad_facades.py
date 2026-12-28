@@ -67,7 +67,8 @@ def load_params(settings: Settings) -> FacadesParams:
         pin = cad_pins.load_generator_pin(settings, "cad_facades")
     except DomainError as error:
         raise DomainError(
-            ErrorCode.CAD_ENGINE_UNAVAILABLE, f"Генератор фасадов не настроен: {error.detail}"
+            ErrorCode.CAD_ENGINE_UNAVAILABLE,
+            f"Расчёт фасадов на сервере не настроен: {error.detail}",
         ) from error
     path, configured = cad_pins.params_file(settings, settings.cad_facades_params, pin)
     if configured:
@@ -111,7 +112,7 @@ async def schedule(
 ) -> Job:
     """Задание `cad_facades` по исходному PDF ревизии; тот же ключ - то же задание."""
     if not cad_service.is_pdf(revision):
-        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Источник ревизии не PDF")
+        raise DomainError(ErrorCode.CAD_INPUT_INVALID, "Файл не PDF: посчитать его нельзя")
     pages = normalized_pages(page_indexes)
     params = load_params(settings)
     return await jobs_service.enqueue(

@@ -51,11 +51,11 @@ const Actions = ({ user, ...actions }: IUserActions & { user: AdminUserRead }) =
   return (
     <div className="flex flex-wrap gap-[var(--s-2)]">
       <Button compact disabled={busy} onClick={() => actions.onMembership(user)}>
-        Роль
+        Изменить роль
       </Button>
       {user.is_local && (
         <Button compact disabled={busy} onClick={() => actions.onPassword(user)}>
-          Пароль
+          Выдать пароль
         </Button>
       )}
       {user.id !== actions.selfId && (
@@ -63,6 +63,7 @@ const Actions = ({ user, ...actions }: IUserActions & { user: AdminUserRead }) =
           compact
           variant={user.is_active ? 'danger' : 'default'}
           loading={busy}
+          title={user.is_active ? 'Сразу завершит все сеансы пользователя' : undefined}
           onClick={() => actions.onToggleActive(user)}
         >
           {user.is_active ? 'Отключить' : 'Включить'}
@@ -90,18 +91,29 @@ export const UsersTable = ({ items, ...actions }: IUsersTableProps) => (
           const memberships = user.memberships ?? [];
           return (
             <tr key={user.id}>
-              <td>
+              <td data-label="">
                 <div className="flex flex-col gap-[2px]">
-                  <span className="text-xs wrap-anywhere">{user.display_name ?? '—'}</span>
-                  <span className="text-micro text-muted wrap-anywhere">{user.email ?? ''}</span>
+                  <span className="text-sm font-medium wrap-anywhere">
+                    {user.display_name ?? '—'}
+                    {/* Объясняет, почему у своей строки нет кнопки «Отключить». */}
+                    {user.id === actions.selfId && (
+                      <span className="font-normal text-muted"> · это вы</span>
+                    )}
+                  </span>
+                  <span className="text-xs text-muted wrap-anywhere">{user.email ?? ''}</span>
                   {user.is_platform_admin && (
                     <span className="text-micro text-accent">администратор платформы</span>
                   )}
                 </div>
               </td>
-              <td>
+              <td data-label="Состояние">
                 <div className="flex flex-col items-start gap-[var(--s-2)]">
                   <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                  {user.approval_status === 'pending' && (
+                    <span className="text-micro text-muted">
+                      заявка от {formatDate(user.created_at)}
+                    </span>
+                  )}
                   {isLocked(user) && (
                     <span className="text-micro text-warning">
                       вход заблокирован до {formatDate(user.locked_until)}
@@ -112,7 +124,7 @@ export const UsersTable = ({ items, ...actions }: IUsersTableProps) => (
                   )}
                 </div>
               </td>
-              <td>
+              <td data-label="Пространства">
                 {memberships.length === 0 ? (
                   <span className="text-micro text-muted">—</span>
                 ) : (
@@ -125,10 +137,10 @@ export const UsersTable = ({ items, ...actions }: IUsersTableProps) => (
                   </div>
                 )}
               </td>
-              <td className="mono text-micro whitespace-nowrap">
+              <td data-label="Последний вход" className="mono text-micro whitespace-nowrap">
                 {formatDate(user.last_login_at)}
               </td>
-              <td>
+              <td data-label="">
                 <Actions user={user} {...actions} />
               </td>
             </tr>

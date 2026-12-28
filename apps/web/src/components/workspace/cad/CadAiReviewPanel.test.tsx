@@ -97,7 +97,7 @@ it('shows the last review: findings, property suggestions, VOR check and cost', 
     data: state,
   } as Awaited<ReturnType<typeof readCadAiReviews>>);
   renderPanel();
-  const region = await screen.findByRole('region', { name: 'ИИ-проверка вида' });
+  const region = await screen.findByRole('region', { name: 'Проверка ИИ' });
   expect(within(region).getByRole('status')).toHaveTextContent('Требуются исправления');
   expect(within(region).getByText(/Круг 1 из 3/)).toBeInTheDocument();
   expect(within(region).getByText(/Нет стены/)).toBeInTheDocument();
@@ -165,6 +165,6 @@ it('shows the report but no start buttons without document.upload', async () => 
     data: state,
   } as Awaited<ReturnType<typeof readCadAiReviews>>);
   renderPanel();
-  await screen.findByRole('region', { name: 'ИИ-проверка вида' });
+  await screen.findByRole('region', { name: 'Проверка ИИ' });
   expect(screen.queryByRole('button', { name: /ИИ-/ })).toBeNull();
 });

@@ -21,7 +21,7 @@ export const DocQuestionsTable: FC<ITableProps> = ({ projectId, questions }) => 
   <div className="rounded-[var(--radius-md)] border border-border-strong bg-surface">
     <table
       aria-label="Вопросы к документации"
-      className="w-full border-collapse text-left md:table-fixed max-md:block"
+      className="relative w-full border-collapse text-left md:table-fixed max-md:block"
     >
       <thead className="max-md:sr-only">
         <tr className="border-b border-border-strong bg-surface-muted text-micro font-semibold tracking-[0.06em] text-muted uppercase">

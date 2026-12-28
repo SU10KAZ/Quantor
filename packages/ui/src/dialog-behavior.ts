@@ -6,7 +6,9 @@
  * остаётся про раскладку.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import { prefersReducedMotion } from './motion';
 
 /**
  * Длительность из токена движения.
@@ -17,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  */
 export const motionMs = (token: string): number => {
   if (typeof window === 'undefined') return 0;
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
+  if (prefersReducedMotion()) return 0;
 
   const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   if (raw.endsWith('ms')) return Number.parseFloat(raw);
@@ -212,7 +214,9 @@ export const useEscape = (active: boolean, onEscape: () => void): void => {
     [onEscape],
   );
 
-  useEffect(() => {
+  // Не `useEffect`: его React откладывает до конца перехода страницы, и уже видимое окно Escape не
+  // слышит.
+  useLayoutEffect(() => {
     if (!active) return;
 
     document.addEventListener('keydown', handler, true);

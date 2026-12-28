@@ -148,7 +148,7 @@ export const ConstructionsPanel: FC<IConstructionsPanelProps> = ({
         )}
         {reconvert?.queued && (
           <p role="status" className="text-xs text-muted">
-            Повторное преобразование с подсказками поставлено в очередь.
+            Повторный расчёт листа с подсказками поставлен в очередь.
           </p>
         )}
       </div>

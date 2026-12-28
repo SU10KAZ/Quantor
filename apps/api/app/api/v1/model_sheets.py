@@ -70,7 +70,7 @@ async def read_storey_sheets(
             storey_key=storey.storey_key,
             elevation_mm=storey.elevation_mm,
             items=[],
-            message="Листы CAD выключены для этого пространства: чертёж наложить не из чего.",
+            message="Расчёт листов выключен для этого пространства: чертёж наложить не из чего.",
         )
     return await sheets_service.storey_sheets(
         session,

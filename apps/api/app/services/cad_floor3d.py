@@ -400,7 +400,7 @@ def build_floor3d(
             CadFloor3dWarningRead(
                 code="walls_outdated",
                 message=(
-                    "Результат конструкций построен прежней версией генератора или без плиты, "
+                    "Конструкции посчитаны по прежним правилам или без плиты, "
                     "отверстий и перемычек. Пересчитайте конструкции."
                 ),
             )
@@ -655,7 +655,7 @@ def build_floor3d(
             CadFloor3dWarningRead(
                 code=FACADE_WINDOWS_UNACCEPTED,
                 message=(
-                    f"Окна по непринятым видам фасадов: {unaccepted}, показаны как кандидаты."
+                    f"Окна по непринятым видам фасадов: {unaccepted}, показаны предварительно."
                 ),
             )
         )

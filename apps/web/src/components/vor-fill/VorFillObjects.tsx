@@ -23,7 +23,7 @@ export const VorFillObjects: FC<IObjectsProps> = ({
   emptyText,
   onLink,
 }) => {
-  if (objects.length === 0) return <p className="text-xs text-muted">{emptyText}</p>;
+  if (objects.length === 0) return <p className="m-0 text-sm text-muted">{emptyText}</p>;
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {objects.map((object) => (
@@ -31,12 +31,13 @@ export const VorFillObjects: FC<IObjectsProps> = ({
           key={object.group_key}
           className="flex flex-wrap items-center gap-[var(--s-3)] border-t border-border py-[var(--s-2)] first:border-t-0"
         >
-          <span className="min-w-0 flex-1 basis-[240px] text-xs [overflow-wrap:anywhere]">
+          <span className="min-w-0 flex-1 basis-[240px] text-sm [overflow-wrap:anywhere]">
             <span className="text-text">{object.title}</span>
             <span className="block text-muted">
               {OBJECT_KIND_LABELS[object.kind]} · {objectQuantitiesText(object)} · листов:{' '}
               {object.sources.length}
             </span>
+            {object.note && <span className="block text-muted">{object.note}</span>}
             <SheetLinks
               projectId={projectId}
               sources={object.sources}

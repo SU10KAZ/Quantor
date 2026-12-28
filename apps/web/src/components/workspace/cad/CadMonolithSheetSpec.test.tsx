@@ -74,7 +74,8 @@ describe('CadMonolithSheetSpec', () => {
   it('отображает шапку и сводную таблицу, замечания остаются в проверке', () => {
     render(<CadMonolithSheetSpec sheet={makeSheet()} />);
 
-    expect(screen.getByText('Принят (монолит КР)')).toBeInTheDocument();
+    // Состояние листа написано над чертежом, во второй раз его здесь нет.
+    expect(screen.queryByText('Принят')).toBeNull();
     expect(screen.getByText('План перекрытия на отм. +6.600')).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -82,7 +83,7 @@ describe('CadMonolithSheetSpec', () => {
       ),
     ).toBeInTheDocument();
 
-    const table = screen.getByRole('table', { name: 'Спецификация обводок' });
+    const table = screen.getByRole('table', { name: 'Спецификация контуров' });
     const rows = within(table).getAllByRole('row');
     // 1 заголовок + 8 ненулевых классов + 1 итог
     expect(rows).toHaveLength(10);
@@ -97,7 +98,7 @@ describe('CadMonolithSheetSpec', () => {
       'Колонны',
       'Пилоны',
       'ramp',
-      'Всего обводок',
+      'Всего контуров',
     ]);
 
     // Плиты: 2 шт., 1 234,56 м²
@@ -107,7 +108,7 @@ describe('CadMonolithSheetSpec', () => {
 
     // Итоговая строка: сумма количеств = 1+2+3+5+1+4+2+1 = 19, площадь не суммируется ('—')
     const totalCells = within(rows[9]!).getAllByRole('cell');
-    expect(totalCells[0]).toHaveTextContent('Всего обводок');
+    expect(totalCells[0]).toHaveTextContent('Всего контуров');
     expect(totalCells[1]).toHaveTextContent('19');
     expect(totalCells[2]).toHaveTextContent('—');
 
@@ -130,14 +131,14 @@ describe('CadMonolithSheetSpec', () => {
       />,
     );
 
-    expect(screen.getByText('На проверке (монолит КР)')).toBeInTheDocument();
+    expect(screen.queryByText('Проверить')).toBeNull();
     expect(
       screen.getByText(
         'Перекрытия · отм. -3.300 · масштаб листа не подтверждён · режим: растр-тайлы',
       ),
     ).toBeInTheDocument();
 
-    const table = screen.getByRole('table', { name: 'Спецификация обводок' });
+    const table = screen.getByRole('table', { name: 'Спецификация контуров' });
     const rows = within(table).getAllByRole('row');
     const totalCells = within(rows.at(-1)!).getAllByRole('cell');
     expect(totalCells[1]).toHaveTextContent('3');
@@ -152,10 +153,10 @@ describe('CadMonolithSheetSpec', () => {
       />,
     );
 
-    const table = screen.getByRole('table', { name: 'Спецификация обводок' });
+    const table = screen.getByRole('table', { name: 'Спецификация контуров' });
     const rows = within(table).getAllByRole('row');
     const rowLabels = rows.slice(1).map((row) => within(row).getAllByRole('cell')[0]?.textContent);
-    expect(rowLabels).toEqual(['Плиты', 'Колонны', 'Всего обводок']);
+    expect(rowLabels).toEqual(['Плиты', 'Колонны', 'Всего контуров']);
 
     const totalCells = within(rows.at(-1)!).getAllByRole('cell');
     expect(totalCells[1]).toHaveTextContent('3');

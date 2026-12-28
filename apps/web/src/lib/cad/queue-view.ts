@@ -29,7 +29,7 @@ const STEP_OF_JOB: Readonly<Partial<Record<JobType, PipelineStepKey>>> = {
 export const queueJobLabel = (jobType: JobType): string => {
   if (jobType === 'cad_sections') return 'Разрезы';
   if (jobType === 'cad_facades') return 'Фасады';
-  if (jobType === 'cad_monolith') return 'Монолит КР';
+  if (jobType === 'cad_monolith') return 'Конструкции КР';
   if (jobType === 'cad_style_preview') return 'Профиль оформления';
   const key = STEP_OF_JOB[jobType];
   // Не шаг конвейера листа (модель из IFC, паспорта листов…) - общая подпись задания, не код.

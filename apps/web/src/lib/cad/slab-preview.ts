@@ -1,6 +1,7 @@
 import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
 
 import type { Point2 } from './building3d-geometry';
+import { floorTone } from './building-viewer-colors';
 import type { ScenePlan } from './building-viewer-geometry';
 import { stairDirection, steps } from './stair-preview';
 
@@ -89,6 +90,7 @@ export const slabPlan = (
       }));
       return {
         key: String(row.floor),
+        tone: floorTone(row.grid, row.top_mm),
         floor: { base_z_mm: row.top_mm },
         slabTop,
         slabBottom: slabTop - row.thickness_mm / 1000,

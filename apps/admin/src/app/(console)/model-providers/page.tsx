@@ -44,7 +44,7 @@ const Page = () => {
   return (
     <Section
       title="Провайдеры моделей"
-      description="Что описано развёртыванием. Портал к моделям не обращается: на этом этапе реестр только описывает, что настроено."
+      description="Реестр поставщиков и правила передачи данных. Проверка связи не вызывает модель."
     >
       {providers.data.length === 0 ? (
         <EmptyState
@@ -82,7 +82,7 @@ const Page = () => {
 
                 return (
                   <tr key={provider.id}>
-                    <td>
+                    <td data-label="">
                       <div className="flex flex-col gap-[2px]">
                         <span className="font-medium">{provider.name}</span>
                         <span className="text-micro text-muted">{provider.kind}</span>
@@ -91,10 +91,10 @@ const Page = () => {
                         </span>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Данные">
                       <StatusBadge tone={policy.tone}>{policy.label}</StatusBadge>
                     </td>
-                    <td>
+                    <td data-label="Ключ">
                       {provider.credential_env === null ? (
                         <span className="text-micro text-muted">не требуется</span>
                       ) : (
@@ -108,7 +108,7 @@ const Page = () => {
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Модели">
                       <div className="flex flex-col gap-[var(--s-2)]">
                         {provider.models.length === 0 ? (
                           <span className="text-micro text-muted">не перечислены</span>
@@ -124,12 +124,12 @@ const Page = () => {
                         )}
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Готовность">
                       <StatusBadge tone={provider.is_usable ? 'success' : 'neutral'}>
                         {provider.is_usable ? 'готов' : provider.enabled ? 'нет ключа' : 'выключен'}
                       </StatusBadge>
                     </td>
-                    <td>
+                    <td data-label="Связь">
                       <div className="flex flex-col gap-[var(--s-3)]">
                         <Button
                           compact
@@ -161,19 +161,9 @@ const Page = () => {
         </div>
       )}
 
-      <div className="flex flex-col gap-[var(--s-3)] rounded-[var(--radius-md)] border border-dashed border-border-strong p-[var(--s-5)]">
-        <h3 className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">
-          Чего здесь нет
-        </h3>
-        <p className="max-w-[70ch] text-sm text-muted">
-          Вызовов моделей. Реестр описывает возможности и границы — куда позволено уходить данным,
-          какие модели заявлены, задан ли ключ. Сам шлюз появится на Stage 2 вместе с первым, кто к
-          моделям обратится.
-        </p>
-        <p className="text-micro text-muted">
-          Ротация ключа: изменить значение переменной окружения и перезапустить процесс.
-        </p>
-      </div>
+      <p className="text-xs text-muted">
+        Для замены ключа обновите переменную окружения на сервере и перезапустите процесс.
+      </p>
     </Section>
   );
 };

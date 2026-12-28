@@ -1,115 +1,72 @@
 'use client';
 
 import type { CadBuilding3dFloorRead, CadBuilding3dGroupRead } from '@quantor/api-client';
-import { cx } from '@quantor/ui';
-import type { FC } from 'react';
+import type { FC, ReactNode } from 'react';
 
 import { AlignmentMark } from '@/components/workspace/cad/building3d/AlignmentMark';
-import {
-  alignmentNote,
-  floorKey,
-  formatElevation,
-  sheetCountOf,
-  splitFloors,
-} from '@/lib/cad/building3d-geometry';
+import { alignmentNote, floorKey, sheetCountOf, splitFloors } from '@/lib/cad/building3d-geometry';
+import { elevationText, shortFloorName } from '@/lib/cad/floor-names';
+import { floorState } from '@/lib/cad/sheet-places';
 
-import { BuildingGroupPlacement } from './BuildingGroupPlacement';
+import { useBuildingChrome } from './shell/building-chrome';
+import { FloorRail, type IRailFloor } from './shell/FloorRail';
 
 interface IBuildingFloorListProps {
-  readonly projectId: string;
-  /** Есть право записи в CAD при включённом `cad.export`: показывать «Привязать вручную» и «Снять привязку». */
-  readonly canEditPins: boolean;
-  readonly onPin: (group: CadBuilding3dGroupRead) => void;
   /** Этажи выбранного здания (в режиме «Весь объект» - всех зданий). */
   readonly floors: readonly CadBuilding3dFloorRead[];
   /** Режим «Весь объект»: список разбит по зданиям в порядке групп. */
   readonly groups?: readonly CadBuilding3dGroupRead[];
   readonly selectedKey: string | null;
+  readonly onWhole: () => void;
   readonly onSelect: (key: string) => void;
   readonly onHover: (key: string | null) => void;
+  readonly picker?: ReactNode;
 }
 
-const ROW =
-  'flex min-h-[44px] w-full items-center justify-between gap-[var(--s-3)] px-[var(--s-4)] py-[var(--s-2)] text-left text-sm transition-colors motion-reduce:transition-none hover:bg-bg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
-
-/**
- * Список этажей здания: с отметкой сверху вниз, без отметки - внизу (в 3D они не строятся). Выбор и
- * наведение синхронны с холстом.
- */
+/** Этажи здания по листам: с отметкой сверху вниз, без отметки - внизу (в 3D они не строятся). */
 export const BuildingFloorList: FC<IBuildingFloorListProps> = ({
-  projectId,
-  canEditPins,
-  onPin,
   floors,
   groups,
   selectedKey,
+  onWhole,
   onSelect,
   onHover,
+  picker,
 }) => {
-  const renderRow = (
-    floor: CadBuilding3dFloorRead,
-    groupFloors: readonly CadBuilding3dFloorRead[],
-  ) => {
-    const key = floorKey(floor);
-    const selected = key === selectedKey;
-    const note = alignmentNote(floor, sheetCountOf(groupFloors));
-    return (
-      <li key={key}>
-        <button
-          type="button"
-          aria-current={selected ? 'true' : undefined}
-          title={note?.title ?? undefined}
-          className={cx(ROW, selected ? 'bg-bg text-accent' : 'text-text')}
-          onClick={() => onSelect(key)}
-          onMouseEnter={() => onHover(key)}
-          onMouseLeave={() => onHover(null)}
-          onFocus={() => onHover(key)}
-          onBlur={() => onHover(null)}
-        >
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {floor.label}
-            {note && <AlignmentMark note={note} />}
-          </span>
-          <span className="flex-none text-xs text-muted">
-            {floor.elevation_known
-              ? formatElevation(floor.base_z_mm)
-              : 'отметка не определена, в 3D нет'}
-          </span>
-        </button>
-      </li>
-    );
+  const { places } = useBuildingChrome();
+  const rows = (items: readonly CadBuilding3dFloorRead[]): readonly IRailFloor[] => {
+    const { known, unknown } = splitFloors(items);
+    const sheets = sheetCountOf(items);
+    return [...known, ...unknown].map((floor) => {
+      const note = alignmentNote(floor, sheets);
+      return {
+        key: floorKey(floor),
+        name: shortFloorName(floor.label, floor.group_label),
+        note: floor.elevation_known ? elevationText(floor.base_z_mm) : 'отметка не определена',
+        state: floorState(places, [floor]),
+        title: note?.title ?? floor.label,
+        // В списке - только этаж, которому в модели верить нельзя; остальное - в карточке.
+        mark: note?.warn && <AlignmentMark note={note} />,
+      };
+    });
   };
-
-  const renderList = (items: readonly CadBuilding3dFloorRead[], label: string) => {
-    const split = splitFloors(items);
-    return (
-      <ul aria-label={label} className="divide-y divide-border">
-        {split.known.map((floor) => renderRow(floor, items))}
-        {split.unknown.map((floor) => renderRow(floor, items))}
-      </ul>
-    );
-  };
-
-  if (groups === undefined) return renderList(floors, 'Этажи');
   return (
-    <div className="divide-y divide-border">
-      {groups.map((group) => {
-        const items = floors.filter((floor) => floor.group_key === group.key);
-        return items.length === 0 ? null : (
-          <section key={group.key} aria-label={group.label}>
-            <h3 className="px-[var(--s-4)] pt-[var(--s-3)] pb-[var(--s-2)] text-xs font-medium text-muted [overflow-wrap:anywhere]">
-              {group.label}
-            </h3>
-            <BuildingGroupPlacement
-              projectId={projectId}
-              group={group}
-              canEdit={canEditPins}
-              onPin={onPin}
-            />
-            {renderList(items, `Этажи: ${group.label}`)}
-          </section>
-        );
-      })}
-    </div>
+    <FloorRail
+      picker={picker}
+      selectedKey={selectedKey}
+      onWhole={onWhole}
+      onSelect={onSelect}
+      onHover={onHover}
+      groups={
+        groups === undefined
+          ? [{ key: 'all', label: null, floors: rows(floors) }]
+          : groups.flatMap((group) => {
+              const items = floors.filter((floor) => floor.group_key === group.key);
+              return items.length === 0
+                ? []
+                : [{ key: group.key, label: group.label, floors: rows(items) }];
+            })
+      }
+    />
   );
 };

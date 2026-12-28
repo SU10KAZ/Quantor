@@ -42,23 +42,40 @@ export const IconQueue = (props: IconProps) => (
   </Base>
 );
 
-export const IconTemplates = (props: IconProps) => (
+export const IconHome = (props: IconProps) => (
   <Base {...props}>
-    <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
+    <path d="M4 11l8-7 8 7v9H4zM10 20v-6h4v6" />
   </Base>
 );
 
-export const IconModels = (props: IconProps) => (
+export const IconSheet = (props: IconProps) => (
   <Base {...props}>
-    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
-    <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
+    <path d="M5 3h14v18H5zM8 14h8M8 17h5M8 7h8v4H8z" />
   </Base>
 );
 
-export const IconReports = (props: IconProps) => (
+export const IconVolumes = (props: IconProps) => (
   <Base {...props}>
-    <path d="M6 3h9l5 5v13H6z" />
-    <path d="M9 13h6M9 17h4" />
+    <path d="M4 6h16M4 12h16M4 18h16M14 6v12" />
+  </Base>
+);
+
+export const IconRemarks = (props: IconProps) => (
+  <Base {...props}>
+    <path d="M4 5h16v11H9l-5 4z" />
+  </Base>
+);
+
+export const IconMore = (props: IconProps) => (
+  <Base strokeWidth="3" {...props}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </Base>
+);
+
+export const IconUser = (props: IconProps) => (
+  <Base {...props}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21a8 8 0 0116 0" />
   </Base>
 );
 

@@ -30,6 +30,7 @@ from app.models.mixins import TimestampMixin, uuid_pk
 NAME_MAX = 200
 DECISION_MAX = 16
 SOURCE_MAX = 16
+KIND_MAX = 16
 
 
 class CadRoofTemplate(TimestampMixin, Base):
@@ -74,14 +75,19 @@ class CadRoofDecision(TimestampMixin, Base):
     x_norm: Mapped[float] = mapped_column(Float, nullable=False)
     y_norm: Mapped[float] = mapped_column(Float, nullable=False)
     decision: Mapped[str] = mapped_column(String(DECISION_MAX), nullable=False)
-    # Площадь и источник контура на момент решения: участок изменился - решение не действует.
+    # Площадь, источник контура и вид участка на момент решения: изменились - оно не действует.
     area_mm2: Mapped[int] = mapped_column(BigInteger, nullable=False)
     source: Mapped[str] = mapped_column(String(SOURCE_MAX), nullable=False)
+    area_kind: Mapped[str] = mapped_column(
+        String(KIND_MAX), nullable=False, server_default=text("'roof'")
+    )
     template_id: Mapped[uuid.UUID | None] = mapped_column(
         pg.UUID(as_uuid=True),
         ForeignKey("cad_roof_templates.id", ondelete="SET NULL"),
         index=True,
     )
+    # Наименьшая толщина слоя по уклону на этом участке вместо заданной в составе.
+    low_thickness_mm: Mapped[float | None] = mapped_column(Float)
     created_by: Mapped[uuid.UUID | None] = mapped_column(pg.UUID(as_uuid=True))
 
     __table_args__ = (
@@ -93,4 +99,11 @@ class CadRoofDecision(TimestampMixin, Base):
         CheckConstraint("decision in ('accepted', 'excluded')", name="decision_known"),
         CheckConstraint("area_mm2 > 0", name="area_mm2_positive"),
         CheckConstraint("source in ('facets', 'lines')", name="source_known"),
+        CheckConstraint("area_kind in ('roof', 'ramp')", name="area_kind_known"),
+        CheckConstraint(
+            "low_thickness_mm > 0 and low_thickness_mm <= 1000", name="low_thickness_range"
+        ),
+        CheckConstraint(
+            "low_thickness_mm is null or decision = 'accepted'", name="low_thickness_accepted"
+        ),
     )

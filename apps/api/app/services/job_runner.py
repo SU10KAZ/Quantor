@@ -114,7 +114,7 @@ async def execute_legacy_import(
             session,
             job=job,
             error_code=ErrorCode.IMPORT_FAILED.value,
-            error_message="в задании нет ссылки на ревизию пакета",
+            error_message="в задании не указан файл пакета",
         )
 
     revision = await session.get(DocumentRevision, uuid.UUID(revision_id))
@@ -179,7 +179,7 @@ async def execute_legacy_import(
             "attached_by": result.attached_by,
         },
     )
-    # Автопайплайн пилотных проектов: сбой постановки импорт не рушит.
+    # Автозапуск после загрузки: сбой постановки импорт не рушит.
     await pipeline_auto.after_revision_ready(session, done, settings)
     return done
 
@@ -224,7 +224,7 @@ async def execute_pdf_geometry_extract(
             session,
             job=job,
             error_code=ErrorCode.GEOMETRY_EXTRACT_FAILED.value,
-            error_message="в задании нет ссылки на ревизию",
+            error_message="в задании не указан файл",
         )
 
     revision = await session.get(DocumentRevision, uuid.UUID(revision_id))
@@ -233,7 +233,7 @@ async def execute_pdf_geometry_extract(
             session,
             job=job,
             error_code=ErrorCode.GEOMETRY_EXTRACT_FAILED.value,
-            error_message="ревизия не найдена",
+            error_message="файл не найден",
         )
 
     await jobs_service.start(session, job=job, stage="geometry")
@@ -286,7 +286,7 @@ async def execute_pdf_geometry_extract(
             "parser_version": result.parser_version,
         },
     )
-    # Автопайплайн пилотных проектов: сбой постановки извлечение геометрии не рушит.
+    # Автозапуск после загрузки: сбой постановки извлечение геометрии не рушит.
     await pipeline_auto.after_revision_ready(session, done, settings)
     return done
 

@@ -1,17 +1,23 @@
 @import 'tailwindcss';
 @import '@quantor/ui/base.css';
+@import './compact.css';
 
 /* Tailwind не сканирует node_modules: без этой строки классы, использованные
    в примитивах пакета, не попадут в сборку и стили просто не применятся. */
 @source '../../../../packages/ui/src';
 
-/* Общая модель КР: один и тот же материал на светлой и тёмной подложках. */
+/* Шапка портала выше общей: в админке она прежняя. */
+:root {
+  --h-topbar: 50px;
+}
+
+/* Здание в 3D: одинаково на всех вкладках, светлой и тёмной подложках. Стены и кладка - токены
+   --cad-construction-* (packages/ui), общие с планом листа. */
 :root {
   --site-tower: #bacbda;
   --site-tower-alt: #9db4ca;
   --site-underground: #90b5b3;
   --site-podium: #92b0bc;
-  --site-wall: #697f91;
   --site-addition: #00ae90;
   --site-disputed: #da3f49;
   --site-thickening: #f2a730;

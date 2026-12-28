@@ -21,14 +21,9 @@ import { ConstructionPropsForm } from './ConstructionPropsForm';
 import type { IWorkspaceCadConstructionCard } from './types';
 
 interface IConstructionCardProps extends IWorkspaceCadConstructionCard {
-  /** Режим «Правка»: параметры можно менять. В проверке карточка только показывает и принимает. */
-  readonly editing?: boolean;
-  /** Форму параметров открыть сразу: в правку пришли кнопкой «Править» этой карточки. */
+  /** Форму параметров открыть сразу: в правку пришли кнопкой «Исправить» этой конструкции. */
   readonly formOpen?: boolean;
-  /** «Править»; `null` или нет - кнопки нет (уже правка, нет права). */
-  readonly onEdit?: (() => void) | null;
-  readonly editBlocked?: boolean;
-  /** Роль может менять конструкции: без права «Принять» нет, остаётся значок «Принято». */
+  /** Роль может менять конструкции: без права «Принять» нет, остаётся значок состояния. */
   readonly canEdit?: boolean;
 }
 
@@ -50,9 +45,8 @@ const headline = ({ kind, computed }: CadConstructionRead): string => {
 };
 
 /**
- * Карточка выбранной конструкции в правой панели, над разделами: чертёж она не закрывает и живёт,
- * пока конструкция выбрана. Сверху - объём и «Принять». Параметры правят только в режиме «Правка»,
- * в проверке вместо них кнопка «Править».
+ * Выбранная конструкция в правке: расчёт, принятие и параметры. Стоит над разделами правой панели и
+ * живёт, пока конструкция выбрана; без правки её показывает карточка над чертежом.
  * Закрывают крестик и Esc (из поля ввода Esc карточку не закрывает), выделение снимается вместе с ней.
  */
 export const ConstructionCard: FC<IConstructionCardProps> = ({
@@ -66,10 +60,7 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
   onSave,
   onBulk,
   onAccept,
-  editing = false,
   formOpen = false,
-  onEdit = null,
-  editBlocked = false,
   canEdit = true,
 }) => {
   const stored = useMemo(() => draftOf(construction.props), [construction.props]);
@@ -89,13 +80,11 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
   const params = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLElement>(null);
 
-  // «Править» исчезает вместе с проверкой: фокус переходит в открывшуюся форму, а не теряется.
-  const wasEditing = useRef(editing);
+  // Нажатая «Исправить» исчезла вместе с карточкой над чертежом: фокус - в открывшуюся форму.
+  const openedForm = useRef(formOpen);
   useEffect(() => {
-    if (editing && !wasEditing.current && formOpen)
-      params.current?.querySelector<HTMLElement>('select, input')?.focus();
-    wasEditing.current = editing;
-  }, [editing, formOpen]);
+    if (openedForm.current) params.current?.querySelector<HTMLElement>('select, input')?.focus();
+  }, []);
 
   useEffect(() => {
     if (suspended) return undefined;
@@ -134,7 +123,9 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
             {computed.status !== 'ok' && (
               <StatusBadge tone="warning">{statusLabels[computed.status]}</StatusBadge>
             )}
-            {construction.accepted && <StatusBadge tone="success">Принято</StatusBadge>}
+            <StatusBadge tone={construction.accepted ? 'success' : 'neutral'}>
+              {construction.accepted ? 'Принято' : 'Не проверено'}
+            </StatusBadge>
           </div>
         </div>
         <button
@@ -172,18 +163,21 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
       </header>
 
       <div className="flex min-w-0 flex-col items-start gap-[var(--s-3)] empty:hidden">
-        {canEdit && (
-          <Button
-            disabled={saving || dirty}
-            className="max-md:h-[44px]"
-            onClick={() => {
-              setFromForm(false);
-              onAccept(!construction.accepted);
-            }}
-          >
-            {construction.accepted ? 'Снять принятие' : 'Принять'}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-[var(--s-3)] empty:hidden">
+          {canEdit && (
+            <Button
+              variant={construction.accepted ? 'default' : 'primary'}
+              disabled={saving || dirty}
+              className="max-md:h-[44px]"
+              onClick={() => {
+                setFromForm(false);
+                onAccept(!construction.accepted);
+              }}
+            >
+              {construction.accepted ? 'Снять принятие' : 'Принять'}
+            </Button>
+          )}
+        </div>
         {canEdit && dirty && (
           <p className="text-xs text-muted">
             Чтобы принять конструкцию, сначала сохраните изменения.
@@ -198,59 +192,52 @@ export const ConstructionCard: FC<IConstructionCardProps> = ({
 
       <ConstructionComputed construction={construction} doors={doors} />
 
-      {onEdit !== null && (
-        <Button disabled={editBlocked} className="self-start max-md:h-[44px]" onClick={onEdit}>
-          Править
-        </Button>
-      )}
-      {editing && (
-        <details className="group min-w-0" open={formOpen}>
-          <summary
-            ref={summary}
-            className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]"
+      <details className="group min-w-0" open={formOpen}>
+        <summary
+          ref={summary}
+          className="flex min-h-[32px] cursor-pointer items-center text-xs font-medium text-muted hover:text-text max-md:min-h-[44px]"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="mr-[var(--s-2)] h-[12px] w-[12px] flex-none transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
           >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="mr-[var(--s-2)] h-[12px] w-[12px] flex-none transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-            Параметры
-          </summary>
-          <div ref={params} className="pt-[var(--s-3)]">
-            <ConstructionPropsForm
-              construction={construction}
-              stored={stored}
-              draft={draft}
-              onDraft={setDraft}
-              groupCount={groupCount}
-              saving={saving}
-              onSave={(props) => {
-                // «Сохранить» на время запроса недоступна и теряет фокус: он уходит на «Параметры».
-                // Enter в поле фокус не теряет - оттуда не уводим.
-                if (!document.activeElement?.matches('input, select, textarea'))
-                  summary.current?.focus();
-                setFromForm(true);
-                onSave(props);
-              }}
-              onBulk={(patch) => {
-                setFromForm(true);
-                onBulk(patch);
-              }}
-            />
-            {error !== null && fromForm && (
-              <p role="alert" className="pt-[var(--s-3)] text-xs text-danger">
-                {error}
-              </p>
-            )}
-          </div>
-        </details>
-      )}
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+          Параметры
+        </summary>
+        <div ref={params} className="pt-[var(--s-3)]">
+          <ConstructionPropsForm
+            construction={construction}
+            stored={stored}
+            draft={draft}
+            onDraft={setDraft}
+            groupCount={groupCount}
+            saving={saving}
+            onSave={(props) => {
+              // «Сохранить» на время запроса недоступна и теряет фокус: он уходит на «Параметры».
+              // Enter в поле фокус не теряет - оттуда не уводим.
+              if (!document.activeElement?.matches('input, select, textarea'))
+                summary.current?.focus();
+              setFromForm(true);
+              onSave(props);
+            }}
+            onBulk={(patch) => {
+              setFromForm(true);
+              onBulk(patch);
+            }}
+          />
+          {error !== null && fromForm && (
+            <p role="alert" className="pt-[var(--s-3)] text-xs text-danger">
+              {error}
+            </p>
+          )}
+        </div>
+      </details>
     </section>
   );
 };

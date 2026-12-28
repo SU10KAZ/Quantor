@@ -163,10 +163,10 @@ def _verified_output(
     """В out/ строго один DXF вида; версия скрипта, sha256 модели и файла совпадают с заданием."""
     present = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
     if present != {name}:
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "состав out/ не совпал с контрактом скрипта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул не тот набор файлов")
     path = out / name
     if path.is_symlink() or not path.resolve().is_relative_to(out.resolve()):
-        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "скрипт выдал файл вне контракта")
+        raise CadError(ErrorCode.CAD_ENGINE_FAILED, "расчёт вернул лишний файл")
     size = path.stat().st_size
     if size == 0 or size > MAX_DXF_BYTES:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "DXF пуст или больше допустимого размера")
@@ -190,7 +190,9 @@ async def execute_cad_floor3d_dxf(
         else None
     )
     if revision is None:
-        return await _fail(session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "нет ревизии"))
+        return await _fail(
+            session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
+        )
 
     owner, attempt = job.worker_id, job.attempt
     await jobs_service.start(session, job=job, stage="cad_floor3d_dxf")
@@ -210,7 +212,7 @@ async def execute_cad_floor3d_dxf(
             job.payload,
             attempt,
             "download",
-            "Модель этажа: чтение из хранилища и сверка SHA256",
+            "Модель этажа: чтение из хранилища и проверка",
             cad_progress.now(),
         )
         await session.commit()

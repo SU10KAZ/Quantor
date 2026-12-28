@@ -13,14 +13,12 @@ import {
   type MaterialSource,
 } from '@/lib/cad/construction-labels';
 import {
-  STATUS_GROUP_PREFIX,
   groupIds,
   groupKeyOf,
-  statusIds,
-  sumGroups,
   type ConstructionGroup,
   type IGroupSum,
 } from '@/lib/cad/constructions';
+import { roundVolume, sheetSpecials, sumWithLintels } from '@/lib/cad/sheet-summary';
 import { formatNumber } from '@/lib/cad/view-format';
 
 interface IConstructionsTotalsProps {
@@ -41,8 +39,6 @@ const NO_VOLUME = '—';
  * и толщины (признак «в т.ч. перемычки» остаётся подписью). Данные API и ВОР по-прежнему делят их.
  */
 const LINTEL_NOTE = 'в т.ч. перемычки';
-
-const roundVolume = (value: number): number => Math.round(value * 10_000) / 10_000;
 
 /** Строка свода: группа стен и объём перемычек, вошедший в неё (`null` - перемычек нет). */
 interface IWallRow {
@@ -92,19 +88,6 @@ const wallRowsOf = (groups: readonly ConstructionGroup[]): IWallRow[] => {
     }
   }
   return rows;
-};
-
-/** Итог по группам: шт., длина, площадь - только стен, объём - со стенами и перемычками. */
-const sumWithLintels = (
-  groups: readonly ConstructionGroup[],
-  pick: (group: ConstructionGroup) => boolean,
-): IGroupSum | null => {
-  const walls = sumGroups(groups, (group) => group.element !== 'lintel' && pick(group));
-  const lintels = groups.filter((group) => group.element === 'lintel' && pick(group));
-  if (lintels.length === 0) return walls;
-  const volume = lintels.reduce((total, group) => total + (group.volume_m3 ?? 0), 0);
-  const base = walls ?? { count: 0, length_m: 0, wall_area_m2: 0, volume_m3: 0 };
-  return { ...base, volume_m3: roundVolume(base.volume_m3 + volume) };
 };
 
 const SumRow: FC<{ label: string; sum: IGroupSum; withVolume?: boolean }> = ({
@@ -159,38 +142,7 @@ export const ConstructionsTotals: FC<IConstructionsTotalsProps> = ({
     return sources;
   };
 
-  const materialCheckIds = constructions
-    .filter((item) => item.computed.warnings.includes('material_check'))
-    .map((item) => item.id);
-
-  const specials = [
-    {
-      key: `${STATUS_GROUP_PREFIX}thickness_check`,
-      label: 'Толщина не определена',
-      count: summary.thickness_check_count,
-      ids: statusIds(constructions, 'thickness_check'),
-    },
-    {
-      key: `${STATUS_GROUP_PREFIX}height_missing`,
-      label: 'Нет высоты',
-      count: summary.height_missing_count,
-      ids: statusIds(constructions, 'height_missing'),
-    },
-    {
-      key: `${STATUS_GROUP_PREFIX}material_check`,
-      label: 'Проверить материал',
-      count: materialCheckIds.length,
-      ids: materialCheckIds,
-    },
-    { key: 'gaps', label: 'Проёмы без данных', count: summary.unaccounted_gap_openings, ids: [] },
-    { key: 'doors', label: 'Двери без стены', count: summary.door_openings_without_host, ids: [] },
-    {
-      key: 'lintels',
-      label: 'Перемычки без объёма',
-      count: summary.lintels_without_volume ?? 0,
-      ids: [],
-    },
-  ];
+  const specials = sheetSpecials(data);
 
   const infillCount = summary.window_infill_count ?? 0;
 

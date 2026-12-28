@@ -100,7 +100,10 @@ describe('CadZonesQuality', () => {
         'Квартиры: 68,9 м² против 53,1 м² по экспликации (+29,8 %), зон в сверке: 4',
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText('Авто: 5 · человек: 0 · cad_mep.v16.6')).toBeInTheDocument();
+    expect(screen.getByText('Авто: 5 · человек: 0')).toHaveAttribute(
+      'title',
+      'Версия расчёта cad_mep.v16.6',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Марки без зоны: 1' }));
     expect(

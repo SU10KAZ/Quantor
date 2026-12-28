@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useCadEditControls, useCadSideMode } from './useCadEditMode';
 import type { IWorkspaceCadSideProps } from './types';
 
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/lib/session', () => ({ useHasPermission: () => true }));
 
 /** Ширина экрана меняется, как при повороте планшета. */

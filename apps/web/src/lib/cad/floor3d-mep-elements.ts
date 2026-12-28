@@ -25,7 +25,7 @@ import { MEP_PICK_KEY, type IMepElementPickData } from './floor3d-mep-pick';
 
 export interface IFloor3dMepElement {
   /** `device` и `box` - щиты, приборы и коробки ЭОМ и СС (`cad_eom`): короб w×h×d, ось - нормаль. */
-  /** `support` - подвес или крепление (ADR-0072): `pos` - середина планки, `axis` - вдоль неё. */
+  /** `support` - подвес или крепление (ADR-0080): `pos` - середина планки, `axis` - вдоль неё. */
   readonly type:
     'fitting' | 'valve' | 'sleeve' | 'terminal' | 'device' | 'box' | 'equipment' | 'support';
   readonly subtype: string;
@@ -48,7 +48,7 @@ export interface IFloor3dMepElement {
   readonly rotation_deg?: number;
   /** Объект расчёта TENDER (ADR-0051): источник и исходная запись для плашки; у элементов движка нет. */
   readonly tender?: ITenderRef | null;
-  /** Изделие из справочника вида (ADR-0072). */
+  /** Изделие из справочника вида (ADR-0080). */
   readonly product?: CalcProduct | null;
 }
 

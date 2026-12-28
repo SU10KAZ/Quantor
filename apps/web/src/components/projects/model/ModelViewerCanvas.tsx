@@ -8,6 +8,7 @@ import {
   type IModelViewer,
   type IModelViewerColors,
 } from '@/lib/model/model-scene';
+import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 
 interface IModelViewerCanvasProps {
@@ -33,8 +34,7 @@ const readColors = (): IModelViewerColors => {
   return { accent: token('--accent'), background: token('--bg') };
 };
 
-const reducedMotion = (): boolean =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = (): boolean => prefersReducedMotion();
 
 /**
  * Холст 3D этажа модели: владеет renderer'ом и освобождает его при размонтировании. Части GLB,

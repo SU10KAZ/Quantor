@@ -88,7 +88,7 @@ it('показывает черновик по листам и отделяет 
   const onOpen = vi.fn();
   render(<SheetVolumes data={data} onOpen={onOpen} />);
   expect(screen.getByText(/Монолит по листам: 280,0 м³/)).toHaveTextContent(
-    'по маскам КР, черновик, не проверено человеком',
+    'по контурам КР, черновик, не проверено человеком',
   );
   expect(screen.getByText(/С монолитом по АР не складывайте/)).toBeInTheDocument();
   const table = within(screen.getAllByRole('table')[0]!);
@@ -103,7 +103,7 @@ it('показывает черновик по листам и отделяет 
   await userEvent.click(screen.getByText(/Не посчитано: 2/));
   const gap = screen.getByText(/Внутри контура нет подписи толщины/);
   expect(gap).toHaveTextContent('справочно 537,2 м³ при 300 мм, в сумму не входит');
-  expect(screen.getByText(/Вертикали, 2 шт\./)).not.toHaveTextContent('справочно');
+  expect(screen.getByText(/Стены и колонны, 2 шт\./)).not.toHaveTextContent('справочно');
   await userEvent.click(within(gap.closest('li')!).getByText('12.2'));
   expect(onOpen).toHaveBeenCalledWith(12);
 });
@@ -137,7 +137,7 @@ it('называет планы без масок и листы без план�
       onOpen={vi.fn()}
     />,
   );
-  expect(screen.getByText(/Листы без масок/)).toHaveTextContent('Листы без масок (2): 8, 21');
+  expect(screen.getByText(/Листы без контуров/)).toHaveTextContent('Листы без контуров (2): 8, 21');
   expect(screen.getByText(/Листы без плана/)).toHaveTextContent(
     'Листы без плана (разрезы, узлы, общие данные): 3, 4',
   );

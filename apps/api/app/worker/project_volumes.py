@@ -42,20 +42,31 @@ async def _compute(
         )
     if project is None:
         raise DomainError(ErrorCode.NOT_FOUND, "Проект удалён или не найден")
-    # Отметка до чтения листов: правки за время расчёта дадут «устарело».
+    # Отметка и счётчики - до чтения листов: правки за время расчёта дадут «устарело». В READ
+    # COMMITTED чтение листов видит не меньше, чем счётчики, поэтому обратной ошибки нет.
     started = await project_volumes.current_moment(session)
+    inputs = await project_volumes.input_counts(session, project.id)
     built = await build_project_objects(
         session, storage, settings, _Tenant(project.workspace_id), project
     )
+    collected = built.collected
     volumes = project_volumes.build_volumes(
         computed_at=started,
         objects=built.objects,
-        sheets=built.collected.sheets,
+        sheets=collected.sheets,
         unavailable=built.unavailable,
         warnings=built.warnings,
-        skipped_sheets=built.collected.skipped,
+        skipped_sheets=collected.skipped,
+        parts=project_volumes.contributions(
+            collected.sheets,
+            collected.finishes,
+            collected.roofs,
+            wet=collected.wet,
+            wet_templates=collected.wet_templates,
+            underground=collected.underground,
+        ),
     )
-    await project_volumes.save(storage, project, volumes)
+    await project_volumes.save(storage, project, volumes, inputs)
     return volumes.sheets_counted
 
 

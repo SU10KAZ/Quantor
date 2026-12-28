@@ -17,6 +17,7 @@ ADR-0051, дополнение 2026-11-18. Источник — то, что у�
 
 from __future__ import annotations
 
+import io
 import math
 import statistics
 import uuid
@@ -31,16 +32,13 @@ from app.contracts.tender_exchange import (
     ObjectBaseCoordinationGroup,
     ObjectBaseCoordinationStorey,
 )
+from app.services.ifc_grid import add_grid
+from app.services.ifc_step import StepWriter, ifc_guid, real, step_text
 
 # Две подписи одной оси на разных этажах после совмещения расходятся больше - сомнение: совмещение
 # «Здания»
 # допускает до ширины линии, 50 мм уже видно на плане 1:100.
 SPREAD_DOUBT_MM = 50.0
-# На сколько оси выходят за крайние пересечения в IFC: чтобы подписи не лежали на углу здания.
-AXIS_OVERHANG_MM = 3000.0
-# Ось без пересечений (в группе нет осей другого направления) рисуется отрезком такой длины.
-LONE_AXIS_MM = 20000.0
-IFC_GUID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
 
 
 @dataclass(frozen=True)
@@ -254,98 +252,6 @@ def build_coordination(floors: Iterable[CoordinationFloor]) -> ObjectBaseCoordin
 # ------------------------------------------------------------------------------------------- IFC
 
 
-def ifc_guid(value: uuid.UUID) -> str:
-    """GlobalId IFC: 128 бит uuid в 22 знаках (основание 64, первый знак - старшие 2 бита)."""
-    number = value.int
-    chars = []
-    for _ in range(22):
-        number, rest = divmod(number, 64)
-        chars.append(IFC_GUID_CHARS[rest])
-    return "".join(reversed(chars))
-
-
-def _step_text(value: str) -> str:
-    """Строка STEP: апостроф и обратная косая удваиваются, не-ASCII - кодом X2 (UTF-16)."""
-    out: list[str] = []
-    wide: list[str] = []
-
-    def flush() -> None:
-        if wide:
-            data = "".join(wide).encode("utf-16-be").hex().upper()
-            out.append(f"\\X2\\{data}\\X0\\")
-            wide.clear()
-
-    for char in value:
-        if 32 <= ord(char) < 127:
-            flush()
-            out.append("''" if char == "'" else "\\\\" if char == "\\" else char)
-        else:
-            wide.append(char)
-    flush()
-    return "'" + "".join(out) + "'"
-
-
-def _real(value: float) -> str:
-    text = f"{float(value):.3f}".rstrip("0")
-    return text if not text.endswith(".") else text + "0"
-
-
-class _Step:
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-
-    def add(self, entity: str) -> str:
-        self.lines.append(entity)
-        return f"#{len(self.lines)}"
-
-    def point2(self, x: float, y: float) -> str:
-        return self.add(f"IFCCARTESIANPOINT(({_real(x)},{_real(y)}))")
-
-    def placement(self, z: float, relative_to: str | None) -> str:
-        origin = self.add(f"IFCCARTESIANPOINT((0.,0.,{_real(z)}))")
-        axis = self.add(f"IFCAXIS2PLACEMENT3D({origin},$,$)")
-        return self.add(f"IFCLOCALPLACEMENT({relative_to or '$'},{axis})")
-
-
-def _segment(
-    axis: ObjectBaseCoordinationAxis, others: Sequence[ObjectBaseCoordinationAxis]
-) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Отрезок оси в мм здания: от крайнего пересечения с осями другого направления до другого, с
-    вылетом.
-    """
-    px, py = axis.point_mm
-    dx, dy = axis.direction
-    params: list[float] = []
-    for other in others:
-        ox, oy = other.point_mm
-        ex, ey = other.direction
-        det = dx * ey - dy * ex
-        if abs(det) < 1e-6:
-            continue
-        params.append(((ox - px) * ey - (oy - py) * ex) / det)
-    if params:
-        lo, hi = min(params) - AXIS_OVERHANG_MM, max(params) + AXIS_OVERHANG_MM
-    else:
-        lo, hi = -LONE_AXIS_MM / 2, LONE_AXIS_MM / 2
-    return (px + dx * lo, py + dy * lo), (px + dx * hi, py + dy * hi)
-
-
-def _grid_axes(
-    step: _Step,
-    axes: Sequence[ObjectBaseCoordinationAxis],
-    others: Sequence[ObjectBaseCoordinationAxis],
-    curves: list[str],
-) -> list[str]:
-    """Оси одной семьи как IfcGridAxis; их линии добавляются в `curves` (вид «FootPrint» сетки)."""
-    refs = []
-    for axis in axes:
-        (x1, y1), (x2, y2) = _segment(axis, others)
-        curve = step.add(f"IFCPOLYLINE(({step.point2(x1, y1)},{step.point2(x2, y2)}))")
-        curves.append(curve)
-        refs.append(step.add(f"IFCGRIDAXIS({_step_text(axis.label)},{curve},.T.)"))
-    return refs
-
-
 def coordination_ifc(
     coordination: ObjectBaseCoordination,
     *,
@@ -354,7 +260,8 @@ def coordination_ifc(
     moment: datetime,
 ) -> bytes:
     """`coordination.ifc`: IFC4, мм. GlobalId - из id выпуска: тот же выпуск, те же id."""
-    step = _Step()
+    out = io.BytesIO()
+    step = StepWriter(out, name="coordination.ifc", moment=moment)
     counter = iter(range(1, 1_000_000))
 
     def guid() -> str:
@@ -370,66 +277,36 @@ def coordination_ifc(
         f"IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,{context},$,.GRAPH_VIEW.,$)"
     )
     project = step.add(
-        f"IFCPROJECT({guid()},$,{_step_text(project_name)},"
-        f"{_step_text('Координационный файл: сетка осей и этажи')},$,$,$,({context}),{units})"
+        f"IFCPROJECT({guid()},$,{step_text(project_name)},"
+        f"{step_text('Координационный файл: сетка осей и этажи')},$,$,$,({context}),{units})"
     )
     site_place = step.add(f"IFCLOCALPLACEMENT($,{world})")
     site = step.add(
-        f"IFCSITE({guid()},$,{_step_text('Участок')},$,$,{site_place},$,$,.ELEMENT.,$,$,$,$,$)"
+        f"IFCSITE({guid()},$,{step_text('Участок')},$,$,{site_place},$,$,.ELEMENT.,$,$,$,$,$)"
     )
     step.add(f"IFCRELAGGREGATES({guid()},$,$,$,{project},({site}))")
     buildings: list[str] = []
     for group in coordination.groups:
         building_place = step.placement(0.0, site_place)
         building = step.add(
-            f"IFCBUILDING({guid()},$,{_step_text(group.group_label or 'Здание')},$,$,"
+            f"IFCBUILDING({guid()},$,{step_text(group.group_label or 'Здание')},$,$,"
             f"{building_place},$,$,.ELEMENT.,$,$,$)"
         )
         buildings.append(building)
-        vertical = [a for a in group.axes if a.orient == "vertical"]
-        horizontal = [a for a in group.axes if a.orient == "horizontal"]
         storeys: list[str] = []
         for storey in group.storeys:
             if not storey.elevation_known:
                 continue
             storey_place = step.placement(storey.base_z_mm, building_place)
             storey_ref = step.add(
-                f"IFCBUILDINGSTOREY({guid()},$,{_step_text(storey.label)},$,$,{storey_place},$,$,"
-                f".ELEMENT.,{_real(storey.base_z_mm)})"
+                f"IFCBUILDINGSTOREY({guid()},$,{step_text(storey.label)},$,$,{storey_place},$,$,"
+                f".ELEMENT.,{real(storey.base_z_mm)})"
             )
             storeys.append(storey_ref)
-            if not group.axes:
-                continue
-            # IfcGrid требует обе семьи осей: при одной - только этаж, без сетки.
-            if not vertical or not horizontal:
-                continue
-            curves: list[str] = []
-            u = _grid_axes(step, vertical, horizontal, curves)
-            v = _grid_axes(step, horizontal, vertical, curves)
-            curve_set = step.add(f"IFCGEOMETRICCURVESET(({','.join(curves)}))")
-            shape = step.add(
-                f"IFCSHAPEREPRESENTATION({axis_context},'FootPrint',"
-                f"'GeometricCurveSet',({curve_set}))"
-            )
-            product_shape = step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
-            grid_place = step.placement(0.0, storey_place)
-            u_list = f"({','.join(u)})"
-            v_list = f"({','.join(v)})"
-            grid = step.add(
-                f"IFCGRID({guid()},$,{_step_text('Сетка осей')},$,$,{grid_place},{product_shape},"
-                f"{u_list},{v_list},$,$)"
-            )
-            step.add(f"IFCRELCONTAINEDINSPATIALSTRUCTURE({guid()},$,$,$,({grid}),{storey_ref})")
+            add_grid(step, group.axes, storey_place, storey_ref, axis_context, guid)
         if storeys:
             step.add(f"IFCRELAGGREGATES({guid()},$,$,$,{building},({','.join(storeys)}))")
     if buildings:
         step.add(f"IFCRELAGGREGATES({guid()},$,$,$,{site},({','.join(buildings)}))")
-    stamp = moment.strftime("%Y-%m-%dT%H:%M:%S")
-    header = (
-        "ISO-10303-21;\nHEADER;\n"
-        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\n"
-        f"FILE_NAME('coordination.ifc','{stamp}',(''),(''),'Quantor','Quantor','');\n"
-        "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
-    )
-    body = "".join(f"#{i}={line};\n" for i, line in enumerate(step.lines, start=1))
-    return (header + body + "ENDSEC;\nEND-ISO-10303-21;\n").encode("ascii")
+    step.close()
+    return out.getvalue()

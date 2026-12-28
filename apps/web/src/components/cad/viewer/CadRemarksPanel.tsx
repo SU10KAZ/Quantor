@@ -108,7 +108,7 @@ export const CadRemarksPanel: FC<ICadRemarksPanelProps> = ({
     >
       <div className="flex min-w-0 flex-col gap-[var(--s-5)]" data-testid="cad-remarks">
         <p className="rounded-[var(--radius-sm)] border border-warning-soft bg-warning-soft px-[var(--s-4)] py-[var(--s-3)] text-xs">
-          Замечания хранятся на сервере и видны всем, у кого есть доступ к этой ревизии; для
+          Замечания хранятся на сервере и видны всем, у кого есть доступ к этой версии файла; для
           передачи вне портала — экспорт JSON. Это не инженерная приёмка.
         </p>
         {store.loadError && (

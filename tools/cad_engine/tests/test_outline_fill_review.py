@@ -96,13 +96,14 @@ def test_touching_clip_local_only(rule: bytes) -> None:
                 review._review(page, PLAN, Polygon(), Polygon(), 35, MaskProfile())
         else:
             result = review._review(page, PLAN, Polygon(), Polygon(), 35, MaskProfile())
-            assert result["before"] == ["unsupported_graphics"]
-            assert result["old"] == 0 and result["new"] == 1
+            # Чёт-нечет движок читает и сам: его плита обязана совпасть с местным разбором.
+            assert result["before"] == []
+            assert result["old"] == 1 and result["new"] == 1
             cuts = result["cuts"]
             assert isinstance(cuts, list) and cuts[0]["boundary_contact"]
             assert not cuts[0]["review_candidate"]
         assert geometry_source._compound is original
-        assert geometry_source.probe(page, WIN).unsupported == 1
+        assert geometry_source.probe(page, WIN).unsupported == (rule == b"W")
 
 
 @pytest.mark.parametrize(

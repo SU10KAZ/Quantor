@@ -179,14 +179,14 @@ async def create_source(
         )
     if not manual and payload.document_revision_id is None:
         raise DomainError(
-            ErrorCode.CALC_EVIDENCE_REQUIRED, "Источник-документ ссылается на ревизию проекта"
+            ErrorCode.CALC_EVIDENCE_REQUIRED, "Для источника «документ» укажите файл проекта"
         )
 
     content_sha256: str | None = None
     if payload.document_revision_id is not None:
         revision = await _revision_in_project(session, project.id, payload.document_revision_id)
         if revision is None:
-            raise DomainError(ErrorCode.CALC_EVIDENCE_INVALID, "Ревизия не относится к проекту")
+            raise DomainError(ErrorCode.CALC_EVIDENCE_INVALID, "Файл не относится к проекту")
         content_sha256 = revision.source_sha256
 
     source = CalcSource(
@@ -308,13 +308,13 @@ async def _evidence_rows(
                 )
                 if revision is None:
                     raise DomainError(
-                        ErrorCode.CALC_EVIDENCE_INVALID, "Ревизия не относится к проекту"
+                        ErrorCode.CALC_EVIDENCE_INVALID, "Файл не относится к проекту"
                     )
                 if item.sheet_id is not None:
                     sheet = await session.get(Sheet, item.sheet_id)
                     if sheet is None or sheet.revision_id != revision.id:
                         raise DomainError(
-                            ErrorCode.CALC_EVIDENCE_INVALID, "Лист не относится к ревизии"
+                            ErrorCode.CALC_EVIDENCE_INVALID, "Лист не относится к этому файлу"
                         )
                 rows.append(
                     CalcFactEvidence(

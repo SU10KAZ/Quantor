@@ -3,6 +3,9 @@
 Версии неизменяемы: сервис только добавляет. Номер следующей версии назначается под блокировкой
 строки профиля; первый профиль тома защищён уникальностью `document_id`. Хеш считается от
 канонического JSON объекта `style` - как `operator_profile_hash` в движке.
+
+Незнакомое поле профиля роняет у движка всё преобразование, поэтому `ensure_engine_supports`
+сверяет тело с пином везде, откуда профиль идёт в базу или к движку. Чтение версий не проверяется.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Mapping
+from typing import Final
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,13 +22,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_style_profiles import (
     STYLE_SCHEMA,
+    CadStyleProfileBody,
     CadStyleProfileRead,
     CadStyleVersionBrief,
     CadStyleVersionRead,
     CadStyleVersionWrite,
 )
+from app.core.config import Settings
 from app.errors import DomainError, ErrorCode
 from app.models import CadStyleProfile, CadStyleProfileVersion
+from app.services import cad_pins
+
+# Поля, которые понимает любой закреплённый движок. Необязательное для движка поле в контракте имеет
+# умолчание `None` (ключа в теле нет); `concrete_hatch_signatures` с умолчанием `[]` есть всегда.
+_BASE_FIELDS: Final = frozenset(
+    name for name, field in CadStyleProfileBody.model_fields.items() if field.default is not None
+)
 
 
 def profile_key_for(document_id: uuid.UUID) -> str:
@@ -44,6 +57,32 @@ def build_style(profile_key: str, version: int, profile: Mapping[str, object]) -
         "version": version,
         "profile": dict(profile),
     }
+
+
+def ensure_engine_supports(profile: Mapping[str, object], settings: Settings) -> None:
+    """Отказ, если в теле профиля есть поля, которых не понимает закреплённый движок.
+
+    Поле не выбрасывается: это изменило бы смысл профиля и его хеш. Профилю без необязательных
+    полей пин не нужен. Поле, которого не знает и сам контракт (откат портала), - тоже отказ.
+    """
+    optional = profile.keys() - _BASE_FIELDS
+    if not optional:
+        return
+    pin = cad_pins.load_engine_pin(settings)
+    unknown = sorted(optional - pin.style_profile_optional_fields)
+    if unknown:
+        raise DomainError(
+            ErrorCode.CAD_STYLE_PROFILE_UNSUPPORTED,
+            f"Расчёт (версия {pin.version}) пока не читает поля профиля оформления: "
+            f"{', '.join(unknown)}. Дождитесь обновления портала.",
+        )
+
+
+def ensure_style_supported(style: object, settings: Settings) -> None:
+    """То же для объекта `style` версии или задания; нет профиля - сверять нечего."""
+    profile = style.get("profile") if isinstance(style, dict) else None
+    if isinstance(profile, dict):
+        ensure_engine_supports(profile, settings)
 
 
 def _version_read(row: CadStyleProfileVersion) -> CadStyleVersionRead:
@@ -156,9 +195,12 @@ async def create_version(
     document_id: uuid.UUID,
     body: CadStyleVersionWrite,
     created_by: uuid.UUID | None,
+    settings: Settings,
     preview_job_id: uuid.UUID | None = None,
 ) -> CadStyleVersionRead:
     """Создаёт профиль тома, если его нет, и следующую версию."""
+    dumped = body.profile.model_dump(mode="json")
+    ensure_engine_supports(dumped, settings)
     profile = await _find_profile(
         session, workspace_id=workspace_id, document_id=document_id, lock=True
     )
@@ -195,7 +237,7 @@ async def create_version(
         raise conflict(current)
 
     number = (current or 0) + 1
-    style = build_style(profile.profile_key, number, body.profile.model_dump(mode="json"))
+    style = build_style(profile.profile_key, number, dumped)
     row = CadStyleProfileVersion(
         profile_id=profile.id,
         version=number,

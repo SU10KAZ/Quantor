@@ -210,7 +210,7 @@ async def trial(
     (part,) = view.slabs_m
     area = cad_slab_preview._area(part[0]) - math.fsum(cad_slab_preview._area(h) for h in part[1:])
     if area <= 0 or abs(area - control) > 1e-5 or not items:
-        raise ValueError("Не подтверждена проекция плиты или нет вертикалей")
+        raise ValueError("Не подтверждено положение плиты или нет стен и колонн")
     row = CadSlabFloorRead(
         grid=grid,
         floor=gap.floor,

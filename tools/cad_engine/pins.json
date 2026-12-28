@@ -3,18 +3,27 @@
   "runner_version": "0.1.0",
   "engine": {
     "name": "quantor-cad-legacy-ar",
-    "version": "2026.12.26+54773faa0d0a",
-    "archive_name": "Quantor_CAD_source_2026.12.26_54773faa0d0a.zip",
+    "version": "2026.12.28+9bda65dc5d0d",
+    "archive_name": "Quantor_CAD_source_2026.12.28_9bda65dc5d0d.zip",
     "repo": "baldmaxim/CAD_engine",
-    "repo_ref": "49927bc6a886edfba0c85059c83bd5bbc1b9f2e8",
-    "archive_path": "engine/dist/Quantor_CAD_source_2026.12.26_54773faa0d0a.zip",
-    "archive_sha256": "97b95b1f69e6761dfad28c87b2e08d3796a10642f10428216dc9622c147d48bb",
-    "manifest_sha256": "a573ba430b8d6e55d3b2c0096f18534e41996e9be15529810f006e550ebe2bfc",
-    "source_snapshot_sha256": "54773faa0d0a142040ef08515257895329540a7df0e6e58a7ae161378ab9efcf",
-    "archive_entries": 263,
+    "repo_ref": "d546bd1258231d6a071304febd79ad6a0e9ce0a4",
+    "archive_path": "engine/dist/Quantor_CAD_source_2026.12.28_9bda65dc5d0d.zip",
+    "archive_sha256": "a40c0e7554d7469c89d695cb1a77e986ea5147d00852f4fc5b7c0f78e692cef9",
+    "manifest_sha256": "16dc8b7c9b32911aa5a6d4ca49dcb1df54b4fdebbfef66d0ddfc50b2d6001e30",
+    "source_snapshot_sha256": "9bda65dc5d0d998e42284f91ad67a4510dd0bcfeb8fad64c09a39b3f7fb7075f",
+    "archive_entries": 270,
     "max_unpacked_bytes": 4194304,
     "worker": "АР_Обработка/90_Пайплайн/pdf_job_monitor/worker.py",
-    "intake": "АР_Обработка/90_Пайплайн/pdf_job_monitor"
+    "intake": "АР_Обработка/90_Пайплайн/pdf_job_monitor",
+    "style_profile_optional_fields": [
+      "concrete_hatch_pattern_marks",
+      "isolated_fill_gap_pt",
+      "masonry_face_min_pen_pt",
+      "masonry_hatch_samples",
+      "masonry_hatch_signatures",
+      "masonry_speckle_signatures",
+      "stipple_partitions"
+    ]
   },
   "python": "3.12",
   "packages": {
@@ -30,16 +39,17 @@
   "generators": {
     "path": "generators",
     "cad_mep": {
-      "generator_version": "cad_mep.v16.13",
+      "generator_version": "cad_mep.v16.13.1",
       "params_path": "generators/cad_mep/params/v1.json",
       "params_sha256": "e04ff597ece7e018770658a666cc88248c54fe67a564b4c7ae6190e34682fb4a",
-      "params_canonical_sha256": "14ecced81cac15752efbfdedbe4c228bc352dc10306715c7937a08d7e3603969"
+      "params_canonical_sha256": "14ecced81cac15752efbfdedbe4c228bc352dc10306715c7937a08d7e3603969",
+      "supports_cad_checks": true
     },
     "cad_walls": {
-      "generator_version": "cad_walls.v1.34",
+      "generator_version": "cad_walls.v1.38.1",
       "params_path": "generators/cad_walls/params/v1.json",
-      "params_sha256": "f3038949999a5f93f61311180b47f10d7cb2569cbb06ee62d3752cd6a300c884",
-      "params_canonical_sha256": "8e3a7d1f2fb231b351d90a752466ca765f8733db54bc43d995a1387f2bb16181",
+      "params_sha256": "1341fb0d2303f6c0c84b362bd75d7e953f47086ac1634c69731e73eccbd502af",
+      "params_canonical_sha256": "f1e94da05737ef2109399cc7850bd196376fb0a43611876c847d7210525a16d8",
       "floor3d_dxf_version": "cad_floor3d_dxf.v2"
     },
     "cad_eom": {
@@ -55,7 +65,7 @@
       "params_canonical_sha256": "ea103961485296a1072cc677941b25270cd7b8bb8afefe2bcb79c7fdc4b11b06"
     },
     "cad_monolith": {
-      "generator_version": "cad_monolith.v0.25",
+      "generator_version": "cad_monolith.v0.26.1",
       "params_path": "generators/cad_monolith/params/v1.json",
       "params_sha256": "f5008facd1ad81be0116d2bc4d7bc8838a9dfe1fd86e3689d8d643e6a429df06",
       "params_canonical_sha256": "b59674b29942b384c132262f519093d11d9428e68011315c0fbacf1e685a4a04",

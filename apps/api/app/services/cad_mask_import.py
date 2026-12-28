@@ -439,7 +439,10 @@ async def building(
                     _verticals, raw, sources[-1].sha256, preview, projections, plans
                 )
             except (ValueError, ObjectNotFoundError) as exc:
-                raise DomainError(ErrorCode.CAD_RESULT_NOT_READY, "Проверьте срез масок") from exc
+                raise DomainError(
+                    ErrorCode.CAD_RESULT_NOT_READY,
+                    "Проверьте контуры КР: обновите страницу или повторите расчёт тома",
+                ) from exc
             except StorageUnavailableError as exc:
                 raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
         # Контролю пары этажей не нужна отдельная схема площадки.
@@ -477,7 +480,7 @@ async def building(
             data = await cad_mask_site.auto_artifact(storage, job, revision.id, source.sha256)
             budget -= len(data)
             if budget < 0:
-                assembly_issue = "Суммарный размер масок превышает 128 МиБ"
+                assembly_issue = "Контуры томов вместе больше 128 МиБ"
                 combine = False
                 volumes.clear()
             candidate = await asyncio.to_thread(
@@ -498,7 +501,7 @@ async def building(
                     plans.update(checks)
         except (ValueError, ObjectNotFoundError):
             # Необязательная проекция не должна блокировать реестр масок.
-            assembly_issue = "Не удалось проверить комплект масок одного из томов"
+            assembly_issue = "Не удалось проверить контуры одного из томов"
             combine = False
         except StorageUnavailableError as exc:
             if preview is not None:

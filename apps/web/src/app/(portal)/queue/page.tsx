@@ -18,10 +18,9 @@ const QueuePage = () => {
 
   return (
     <>
-      <TopBar crumbs={[{ label: 'Очередь заданий' }]} />
+      <TopBar title="Очередь заданий" back={{ label: 'Проекты', href: '/projects' }} />
       <main className="min-w-0 flex-1 px-[var(--s-5)] py-[var(--s-6)] md:px-[var(--s-7)] md:py-[var(--s-7)]">
         <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-[var(--s-6)]">
-          <h1 className="m-0 text-lg font-medium">Очередь заданий</h1>
           <QueueBoard
             projectId={projectId}
             onProjectChange={(next) =>

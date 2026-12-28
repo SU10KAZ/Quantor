@@ -123,9 +123,9 @@ export const parseStylePreview = (raw: unknown): StylePreview | null => {
 
 const REJECT_REASONS: Readonly<Record<string, string>> = {
   no_fill_at_point: 'в точке нет заливки',
-  color_fill_unsupported: 'цветная заливка: движок снимает только серые',
+  color_fill_unsupported: 'цветная заливка: пока читаются только серые',
   no_hatch_at_point: 'в точке нет штриховки',
-  color_hatch_unsupported: 'цветная штриховка: движок снимает только серую',
+  color_hatch_unsupported: 'цветная штриховка: пока читается только серая',
   no_arc_at_point: 'в точке нет дуги двери',
   no_fill_or_hatch_at_point: 'Ни заливки, ни штриховки в точке',
 };
@@ -134,7 +134,7 @@ export const rejectReasonText = (reason: string): string => REJECT_REASONS[reaso
 
 const SCALE_SOURCES: Readonly<Record<CadStylePreviewResult['scale_source'], string>> = {
   calibration: 'калибровка листа',
-  cad_auto: 'автомасштаб преобразования',
+  cad_auto: 'автомасштаб листа',
   none: 'не определён',
 };
 

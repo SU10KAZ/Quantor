@@ -3,7 +3,7 @@ import type { CalcElement, CalcPolyline, CalcProduct } from '@quantor/api-client
 import type { IRouteContent, IRouteJoint } from '@/lib/cad/floor3d-products';
 
 /**
- * Изделия расчёта (ADR-0072): ключи объекта раскрываются по справочнику вида. Неизвестный ключ не
+ * Изделия расчёта (ADR-0080): ключи объекта раскрываются по справочнику вида. Неизвестный ключ не
  * ошибка: изделия нет, позиция содержимого и фасонная деталь пропускаются.
  */
 
