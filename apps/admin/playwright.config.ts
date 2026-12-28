@@ -5,9 +5,6 @@ const MOCK_API_PORT = Number(process.env.MOCK_API_PORT ?? 8099);
 const baseURL = process.env.E2E_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 const apiURL = `http://127.0.0.1:${MOCK_API_PORT}`;
 
-// Контур управления десктопный: таблицы прав, настроек и журнала не сжимаются до
-// телефона без потери смысла. Телефонный прогон отдельный и проверяет не удобство,
-// а отсутствие горизонтального скролла и то, что невозможные действия не предлагаются.
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,

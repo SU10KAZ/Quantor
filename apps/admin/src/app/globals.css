@@ -5,49 +5,551 @@
    не попадут в сборку и стили просто не применятся. */
 @source '../../../../packages/ui/src';
 
-/* ============================================================================
-   Специфичное для контура управления.
+:root {
+  --nav-bg: #142238;
+  --nav-text: #e0e8f4;
+  --nav-caption: #9eb1cd;
+  --nav-mark: #68b5ff;
+  --nav-current: #2464b1;
+  --nav-active-text: #fff;
+  --nav-divider: #304158;
+  --panel-radius: 12px;
+  --gutter: clamp(14px, 2.4vw, 36px);
+}
 
-   Админка десктопная по природе: таблицы прав, настроек и журнала не сжимаются
-   до телефона без потери смысла. На узком экране они прокручиваются вбок внутри
-   своего контейнера, а страница по горизонтали не едет.
-   ============================================================================ */
-
+.console-nav {
+  height: 100%;
+  width: min(264px, 90vw);
+  background: var(--nav-bg);
+  color: var(--nav-text);
+  display: flex;
+  flex-direction: column;
+  padding: var(--safe-t) 14px var(--safe-b) max(14px, env(safe-area-inset-left));
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 74px;
+  padding-inline: 12px;
+  font-size: 23px;
+  font-weight: 680;
+  letter-spacing: -0.04em;
+  color: var(--nav-text);
+}
+.brand svg {
+  color: var(--nav-mark);
+}
+.brand svg path:last-child {
+  fill: var(--nav-text);
+}
+.nav-group {
+  margin: 8px 0 22px;
+}
+.nav-group h2 {
+  margin: 0 12px 8px;
+  color: var(--nav-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  font-size: var(--fs-micro);
+  font-weight: 600;
+}
+.console-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 10px;
+  margin: 2px 0;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.console-nav a svg {
+  color: var(--nav-caption);
+}
+.console-nav a:hover {
+  background: var(--nav-divider);
+}
+.console-nav a[aria-current] {
+  background: var(--nav-current);
+  color: var(--nav-active-text);
+}
+.console-nav a[aria-current] svg {
+  color: inherit;
+}
+.console-nav :focus-visible {
+  outline-color: var(--nav-mark);
+  outline-offset: -2px;
+}
+.console-nav .portal-link {
+  border-top: 1px solid var(--nav-divider);
+  border-radius: 0;
+  min-height: 60px;
+}
+.nav-drawer {
+  position: fixed;
+  margin: 0;
+  border: 0;
+  max-height: 100dvh;
+  height: 100dvh;
+  max-width: 100%;
+  background: transparent;
+}
+.nav-drawer::backdrop {
+  background: color-mix(in srgb, var(--nav-bg) 55%, transparent);
+}
+.nav-toggle {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+.nav-toggle svg {
+  margin: auto;
+}
+.console-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--safe-t) max(var(--gutter), env(safe-area-inset-right)) 0
+    max(6px, env(safe-area-inset-left));
+  min-height: calc(58px + var(--safe-t));
+  flex-shrink: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.console-main {
+  padding: var(--gutter) max(var(--gutter), env(safe-area-inset-right))
+    calc(var(--gutter) + var(--safe-b)) max(var(--gutter), env(safe-area-inset-left));
+}
+.console-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1400px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.console-section > header:first-child {
+  align-items: center;
+}
+.console-section h1 {
+  font-size: clamp(22px, 2vw, 28px);
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+}
+.console-section .ctl {
+  border-radius: var(--radius-md);
+  min-height: 32px;
+}
+.panel,
+.table-scroll,
+.console-section > .bg-surface:not(.table-scroll) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--shadow-1);
+  min-width: 0;
+}
+.panel h2 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.request-line,
+.invite-line,
+.info-row,
+.overview-lists header,
+.metric-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.request-line,
+.invite-line {
+  flex-wrap: wrap;
+  padding: 16px;
+}
+.request-line .ctl,
+.console-section > header .ctl {
+  min-height: 38px;
+}
+.invite-line {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  gap: 2px 12px;
+  padding-block: 8px;
+  border-top: 1px solid var(--border);
+}
+.invite-line .ctl {
+  color: var(--accent);
+}
+.metrics,
+.overview-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.metric {
+  padding: 14px;
+  position: relative;
+}
+.metric > svg {
+  position: absolute;
+  top: 15px;
+  right: 10px;
+  color: var(--muted);
+}
+.metric-main {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.metric strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 620;
+  font-size: 26px;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+.metric-label {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+[data-tone='accent'] {
+  --tint: var(--accent-soft);
+  --ink: var(--accent);
+}
+[data-tone='success'] {
+  --tint: var(--success-soft);
+  --ink: var(--success);
+}
+[data-tone='warning'] {
+  --tint: var(--warning-soft);
+  --ink: var(--warning);
+}
+[data-tone='danger'] {
+  --tint: var(--danger-soft);
+  --ink: var(--danger);
+  color: var(--danger);
+}
+.metric-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--tint, var(--surface-muted));
+  color: var(--ink, var(--muted));
+}
+.metric:hover {
+  border-color: var(--accent);
+}
+.metric:hover > svg {
+  color: var(--accent);
+}
+.overview-lists {
+  grid-template-columns: minmax(0, 1fr);
+}
+.overview-lists .panel {
+  display: flex;
+  flex-direction: column;
+}
+.overview-lists header,
+.overview-lists footer,
+.info-row {
+  padding-inline: 16px;
+}
+.overview-lists header {
+  min-height: 58px;
+  justify-content: space-between;
+  gap: 6px;
+}
+.overview-lists header a {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  min-height: 44px;
+}
+.overview-lists header a:hover {
+  text-decoration: underline;
+}
+.info-row {
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  min-height: 58px;
+  padding-block: 10px;
+  flex: 1;
+  gap: 8px;
+}
+.info-row > div {
+  flex: 1;
+}
+.info-row > svg,
+.info-row small {
+  color: var(--muted);
+}
+.info-row small {
+  display: block;
+  font-size: var(--fs-xs);
+}
+.overview-lists footer {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-block: 14px;
+}
+a.info-row:hover,
+.admin-table tbody tr:hover {
+  background: color-mix(in srgb, var(--accent-soft) 42%, var(--surface));
+}
 .table-scroll {
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
 }
-
 .admin-table {
   width: 100%;
-  min-width: 720px;
   border-collapse: collapse;
   font-size: var(--fs-sm);
 }
-
-.admin-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background-color: var(--surface);
-  border-bottom: 1px solid var(--border-strong);
-  padding: var(--s-4) var(--s-5);
-  text-align: left;
-  font-size: var(--fs-micro);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
+.admin-table th,
 .admin-table td {
+  text-align: left;
+  padding: 14px 12px;
   border-bottom: 1px solid var(--border);
-  padding: var(--s-4) var(--s-5);
-  vertical-align: top;
 }
-
+.admin-table th {
+  background: color-mix(in srgb, var(--bg) 60%, var(--surface));
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  overflow-wrap: normal;
+}
 .admin-table tr:last-child td {
   border-bottom: 0;
+}
+.admin-table :is(input, select) {
+  max-width: 100%;
+}
+@media (width < 900px), (1024px <= width < 1180px) {
+  .table-scroll {
+    background: none;
+    box-shadow: none;
+    border: 0;
+    overflow: visible;
+  }
+  .admin-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .admin-table,
+  .admin-table tbody,
+  .admin-table tr,
+  .admin-table td {
+    display: block;
+  }
+  .admin-table tbody {
+    display: grid;
+    gap: 14px;
+  }
+  .admin-table tr {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-1);
+    border-radius: var(--panel-radius);
+    padding: 6px 16px;
+    min-width: 0;
+  }
+  .admin-table td {
+    padding: 8px 0;
+    border: 0;
+    white-space: normal;
+  }
+  .admin-table td:first-child {
+    padding-block: 12px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+  }
+  .admin-table td:first-child span:first-child {
+    font-size: var(--fs-md);
+    font-weight: 600;
+  }
+  .admin-table td[data-label]:not([data-label='']) {
+    display: grid;
+    grid-template-columns: 34% minmax(0, 1fr);
+    column-gap: 8px;
+    align-items: start;
+    justify-items: start;
+  }
+  .admin-table td[data-label]:not([data-label=''])::before {
+    content: attr(data-label);
+    font-family: Inter, sans-serif;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+    grid-row: 1/4;
+  }
+  .admin-table td:last-child[data-label=''] {
+    border-top: 1px solid var(--border);
+    padding-block: 12px;
+    margin-top: 4px;
+  }
+  .admin-table td > * {
+    max-width: 100%;
+  }
+}
+@media (width < 1024px), (pointer: coarse) {
+  .console-section :is(.ctl, button, input, select) {
+    min-height: 44px;
+  }
+  .console-section :is(input, select) {
+    font-size: 16px;
+    min-width: 0;
+  }
+}
+@media (width < 520px) {
+  .request-line .ctl {
+    width: 100%;
+  }
+  .invite-line span:first-child {
+    width: 100%;
+  }
+  .invite-line .ctl {
+    padding-inline: 0;
+  }
+  .overview-lists h2 {
+    font-size: var(--fs-md);
+  }
+  .overview-lists header a {
+    font-size: var(--fs-xs);
+  }
+  .info-row {
+    flex-wrap: wrap;
+  }
+  .info-row .tabular.text-muted {
+    display: none;
+  }
+  .info-row > div {
+    min-width: 38%;
+  }
+  .overview-lists header,
+  .overview-lists footer,
+  .info-row {
+    padding-inline: 12px;
+  }
+}
+@media (min-width: 760px) {
+  .metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .overview-lists {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .request-line,
+  .invite-line,
+  .overview-lists header,
+  .overview-lists footer,
+  .info-row {
+    padding-inline: 20px;
+  }
+  .request-line {
+    padding-block: 18px;
+  }
+  .metrics,
+  .overview-lists {
+    gap: 16px;
+  }
+  .metric-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+  }
+  .metric-label {
+    grid-column: span 2;
+  }
+  .metric {
+    padding: 18px 30px 18px 18px;
+  }
+  .metric > svg {
+    top: 30px;
+  }
+  .console-section {
+    gap: 20px;
+  }
+}
+@media (min-width: 1024px) {
+  .console-bar {
+    padding-left: var(--gutter);
+    gap: 16px;
+    min-height: calc(68px + var(--safe-t));
+  }
+}
+
+@media (width < 760px) {
+  .metric-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+  .metric-label {
+    grid-column: span 2;
+    font-size: var(--fs-xs);
+  }
+  .metric-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .metric-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .metric strong {
+    font-size: 21px;
+    padding-right: 10px;
+  }
+  .metric > svg {
+    top: 21px;
+    right: 5px;
+    width: 13px;
+  }
+  .invite-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+  }
+  .invite-line span:first-child {
+    grid-column: 1;
+    align-self: end;
+  }
+  .invite-line .ctl {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .invite-line .mono {
+    grid-column: 1;
+    align-self: start;
+    font-size: var(--fs-micro);
+    font-family: inherit;
+  }
+}
+@media (760px <= width < 870px), (1024px <= width < 1140px) {
+  .metric {
+    padding-inline: 12px 20px;
+  }
+  .metric-main {
+    gap: 6px;
+  }
+  .metric strong {
+    font-size: 21px;
+  }
+  .metric > svg {
+    right: 5px;
+  }
 }

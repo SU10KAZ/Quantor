@@ -21,9 +21,13 @@ export const Tile = ({
   badge?: string;
   hint?: ReactNode;
 }) => (
-  <div className="flex flex-col gap-[var(--s-3)] rounded-[var(--radius-md)] border border-border bg-surface p-[var(--s-5)]">
-    <span className="text-micro font-semibold tracking-[0.06em] text-muted uppercase">{label}</span>
-    <span className="text-md font-medium wrap-anywhere">{value}</span>
+  <div className="flex flex-col gap-[var(--s-3)] rounded-[var(--radius-lg)] border border-border bg-surface p-[var(--s-6)]">
+    <span className="text-sm text-muted">{label}</span>
+    <span
+      className={`text-xl font-semibold tabular wrap-anywhere ${tone === 'danger' ? 'text-danger' : ''}`}
+    >
+      {value}
+    </span>
     {badge && <StatusBadge tone={tone ?? 'neutral'}>{badge}</StatusBadge>}
     {hint && <span className="text-xs text-muted">{hint}</span>}
   </div>

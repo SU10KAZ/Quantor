@@ -202,3 +202,85 @@ test('обзор показывает, где одобрять заявки, и 
     'true',
   );
 });
+
+test('с показателя отказов можно перейти к отфильтрованным заданиям', async ({ page }) => {
+  await page.goto('/dashboard');
+  const request = page.waitForRequest(
+    (req) =>
+      req.url().includes('/admin/jobs?') &&
+      new URL(req.url()).searchParams.get('status') === 'failed',
+  );
+  await page.getByRole('link', { name: /Отказы заданий за сутки/ }).click();
+  await request;
+  await expect(page.getByRole('button', { name: 'отказы' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('числа недоступной очереди не заменяются нулём, обновление возвращает данные', async ({
+  page,
+}) => {
+  const path = '**/admin/jobs/stats';
+  await page.route(path, (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/dashboard');
+  await expect(page.getByText(/Часть данных недоступна/)).toBeVisible();
+  const failures = page.getByRole('link', { name: /Отказы заданий за сутки/ });
+  await expect(failures).toContainText('—');
+  await page.unroute(path);
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await expect(failures).toContainText('2');
+});
+
+test('пространства загружаются с сервера и фильтруются по коду', async ({ page }) => {
+  await page.goto('/workspaces');
+  await expect(page.getByText('текущее', { exact: true })).toBeVisible();
+  const field = page.getByRole('searchbox');
+  await field.fill('нет совпадений');
+  await expect(page.getByText('Ничего не найдено')).toBeVisible();
+  await field.fill('DEFAULT');
+  await expect(page.getByRole('row').filter({ hasText: 'default' })).toContainText('активно');
+});
+
+test('поиск по части имени и почты, переход к следующему блоку', async ({ page }) => {
+  await page.route('**/admin/users?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('limit') !== '500') return route.continue();
+    const response = await route.fetch();
+    const data = await response.json();
+    const offset = Number(params.get('offset'));
+    const items =
+      offset === 0
+        ? Array.from({ length: 500 }, (_, id) => ({
+            ...data.items[0],
+            id: String(id),
+            display_name: 'Пользователь',
+            email: 'test@example.ru',
+          }))
+        : data.items;
+    await route.fulfill({ response, json: { ...data, items, total: 501, limit: 500, offset } });
+  });
+  await page.goto('/users');
+  await page.getByRole('searchbox').fill('ENGINEER заявкин');
+  await expect(page.getByText('На этой странице совпадений нет')).toBeVisible();
+  await page.getByRole('button', { name: 'Искать дальше' }).click();
+  await expect(page.getByText('Инженер Заявкин')).toBeVisible();
+});
+
+test('ответ 503 с диагностикой показывает отказ конкретной службы', async ({ page }) => {
+  await page.route('**/health/ready', (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        status: 'degraded',
+        schema_revision: 'test',
+        components: [{ name: 'database', required: true, status: 'unavailable', duration_ms: 13 }],
+      },
+    }),
+  );
+  await page.goto('/dashboard');
+  await expect(page.getByRole('link', { name: /Сбой обязательных/ })).toBeVisible();
+  await expect(page.locator('.info-row').filter({ hasText: 'PostgreSQL' })).toContainText(
+    'недоступно',
+  );
+});
