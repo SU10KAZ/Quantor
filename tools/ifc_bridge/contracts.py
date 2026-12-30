@@ -73,6 +73,7 @@ class WorkerReport:
     # Пары «класс IFC - количество», только ненулевые. Пусто - файл повреждён,
     # учитываемых классов в нём нет или отчёт записан до появления поля.
     model_inventory: tuple[tuple[str, int], ...] = ()
+    assumption_count: int = 0
 
 
 class ReviewArgs(TypedDict):

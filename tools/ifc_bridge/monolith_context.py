@@ -20,7 +20,8 @@ from tools.ifc_core.context import (
     SlabRegionMask,
     ViewRegion,
 )
-from tools.ifc_core.extract import _bbox, _contains, _edges, _intersect
+from tools.ifc_core.contracts import EvidenceRef
+from tools.ifc_core.extract import Box, Point, _bbox, _contains, _edges, _intersect
 from tools.ifc_core.ifc_io import Ring, _area
 from tools.ifc_core.resolver import normalize_mark
 
@@ -79,7 +80,9 @@ def _axes(data: _Record) -> tuple[GridAxis, ...]:
     return tuple(axes)
 
 
-def _ring(raw: object, height: float, factor: float) -> Ring:
+def _ring(
+    raw: object, height: float, factor: float, points_pt: list[Point] | None = None
+) -> Ring:
     if not isinstance(raw, list | tuple) or not raw:
         raise ValueError("invalid_ring")
     points: list[tuple[float, float]] = []
@@ -87,6 +90,8 @@ def _ring(raw: object, height: float, factor: float) -> Ring:
         point = _pair(value)
         if point is None:
             raise ValueError("invalid_point")
+        if points_pt is not None:
+            points_pt.append(point)
         x, y = point
         converted = (x * factor, (height - y) * factor)
         if not all(map(isfinite, converted)):
@@ -140,14 +145,17 @@ def _check_disjoint(profiles: Sequence[_Profile], reason: str) -> None:
                 raise ValueError(reason)
 
 
-def _profiles(raw: object, height: float, factor: float) -> tuple[_Profile, ...]:
+def _profiles(
+    raw: object, height: float, factor: float
+) -> tuple[tuple[_Profile, ...], Box]:
     if not isinstance(raw, list | tuple) or not raw:
         raise ValueError("missing_polygons")
     profiles: list[_Profile] = []
+    outer_points_pt: list[Point] = []
     for part in raw:
         if not isinstance(part, list | tuple) or not part:
             raise ValueError("missing_outer")
-        outer = _ring(part[0], height, factor)
+        outer = _ring(part[0], height, factor, outer_points_pt)
         holes = tuple(_ring(r, height, factor) for r in part[1:])
         if any(not _contains(outer, hole) for hole in holes):
             raise ValueError("invalid_hole")
@@ -156,17 +164,28 @@ def _profiles(raw: object, height: float, factor: float) -> tuple[_Profile, ...]
             raise ValueError("nonpositive_area")
         profiles.append((outer, holes))
     _check_disjoint(profiles, "overlapping_profiles")
-    return tuple(profiles)
+    return tuple(profiles), _bbox(tuple(outer_points_pt))
 
 
 def _refused(data: _Record) -> bool:
     flags = ("rejected", "refused", "conflict", "conflicts", "tops_disputed", "error")
-    statuses = ("rejected", "refused", "conflict", "ambiguous_levels", "failed")
+    statuses = (
+        "rejected",
+        "refused",
+        "conflict",
+        "ambiguous_levels",
+        "failed",
+        "hold_do_not_guess",
+    )
     return (
         any(data.get(flag) for flag in flags)
         or data.get("closed") is False
+        or data.get("resolution_source") == "skill_assumption"
+        or data.get("source") == "skill_assumption"
+        or bool(data.get("assumptions"))
+        or "skill_assumption" in _record(data.get("parameter_sources")).values()
         or str(data.get("status", "")).lower() in statuses
-        or data.get("reason") in statuses
+        or str(data.get("reason", "")).lower() in statuses
     )
 
 
@@ -266,13 +285,15 @@ def _views(
     digest: str,
     plans: _Record,
     elements: Sequence[_Record],
-    height: float,
+    size: tuple[float, float],
     scale: ScaleEvidence | None,
     axes: tuple[GridAxis, ...],
     *,
     allow_unconfirmed_clear: bool,
-) -> tuple[ViewRegion, ...]:
+) -> tuple[tuple[ViewRegion, ...], tuple[EvidenceRef, ...]]:
     views: list[_View] = []
+    evidences: list[EvidenceRef] = []
+    width, height = size
     plates: dict[str, tuple[_View, _Record] | None] = {}
     for index, data in enumerate(_records(plans.get("views", []), "views"), 1):
         key = _text(data.get("view")) or _text(data.get("key")) or f"p{page}:v{index}"
@@ -284,10 +305,12 @@ def _views(
 
     fallback = _View(f"p{page}", {})
     marks: dict[str, str] = {}
-    for element in elements:
+    missing = set(plates)
+    for index, element in enumerate(elements, 1):
         el_id = _text(element.get("id"))
         if el_id is None:
             raise ValueError("elements.id: требуется непустая строка")
+        missing.discard(el_id)
         match = plates.get(el_id)
         view, binding = match if match else (fallback, None)
         if view is fallback and (not views or views[-1] is not fallback):
@@ -295,7 +318,14 @@ def _views(
         if scale is None:
             continue
         try:
-            profiles = _profiles(element.get("polygons_pt"), height, scale.mm_per_pt)
+            profiles, bbox = _profiles(
+                element.get("polygons_pt"), height, scale.mm_per_pt
+            )
+            x0, y0, x1, y1 = bbox
+            if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+                raise ValueError("outside_page")
+            if bbox == (0, 0, width, height):
+                raise ValueError("whole_sheet")
         except (ValueError, OverflowError) as exc:
             view.issues.append(SheetIssue("invalid_geometry", page, f"{el_id}: {exc}"))
             continue
@@ -314,14 +344,34 @@ def _views(
         while marks.setdefault(normalize_mark(mark), el_id) != el_id:
             suffix += 1
             mark = f"p{page}:{el_id}:{suffix}"
-        # Ядро требует confirmed для построения. Источник проходит в IFC отдельно.
-        evidence_ids: tuple[str, ...] = ()
-        if (
+        # Привязка из вида без явной отметки или толщины остаётся автоматической.
+        confirmed = (
             reason is None
             and binding is not None
-            and binding.get("confirmed") is not True
-        ):
-            evidence_ids = (f"{AUTO_PARSED_PREFIX}{digest[:12]}:{view.key}:{mark}",)
+            and binding.get("confirmed") is True
+            and binding.get("top_mm") is not None
+            and binding.get("mm") is not None
+            and all(
+                data.get("resolution_source") != "auto_parsed"
+                and data.get("source") != "auto_parsed"
+                for data in (binding, element)
+            )
+        )
+        if not allow_unconfirmed_clear and not confirmed and reason is None:
+            top, mm, reason = None, None, "unconfirmed_plate"
+        prefix = "confirmed:" if confirmed else AUTO_PARSED_PREFIX
+        evidence_id = f"{prefix}{digest[:12]}:{page}:{index}:{view.key}:{mark}"
+        evidences.append(
+            EvidenceRef(
+                id=evidence_id,
+                document_sha256=digest,
+                revision_id=digest,
+                page=page,
+                bbox_pt=bbox,
+                kind="slab_contour",
+                source_text=reason,
+            )
+        )
         view.slabs.append(
             SlabRegionMask(
                 mask_id=el_id,
@@ -334,10 +384,19 @@ def _views(
                 thickness_mm=mm,
                 confirmed=reason is None,
                 issue_reason=reason,
-                evidence_ids=evidence_ids,
+                evidence_ids=(evidence_id,),
+                source="confirmed" if confirmed else "auto_parsed",
             )
         )
-    return tuple(
+    for el_id in sorted(missing):
+        match = plates[el_id]
+        view = match[0] if match else fallback
+        if view is fallback and (not views or views[-1] is not fallback):
+            views.append(fallback)
+        view.issues.append(
+            SheetIssue("invalid_geometry", page, f"{el_id}: missing_polygons")
+        )
+    regions = tuple(
         ViewRegion(
             view_key=v.key,
             page=page,
@@ -350,6 +409,7 @@ def _views(
         )
         for v in views
     )
+    return regions, tuple(evidences)
 
 
 def _sheet(
@@ -382,23 +442,25 @@ def _sheet(
     if plans.get("unscaled"):
         issues.append(SheetIssue("plan_views_unscaled", page, "Виды без масштаба"))
     axes = _axes(_record(data.get("axes")))
+    views, evidences = _views(
+        page,
+        data,
+        digest,
+        plans,
+        elements,
+        size,
+        scale,
+        axes,
+        allow_unconfirmed_clear=allow_unconfirmed_clear,
+    )
     return SheetContext(
         document_sha256=digest,
         revision_id=digest,
         page=page,
         width_pt=size[0],
         height_pt=size[1],
-        views=_views(
-            page,
-            data,
-            digest,
-            plans,
-            elements,
-            size[1],
-            scale,
-            axes,
-            allow_unconfirmed_clear=allow_unconfirmed_clear,
-        ),
+        views=views,
+        evidences=evidences,
         issues=tuple(issues),
     )
 
@@ -482,4 +544,13 @@ class MonolithPagesContextProvider(ContextProvider):
         return cls(payload=data, allow_unconfirmed_clear=allow_unconfirmed_clear)
 
     def load_contexts(self, revision_id: str) -> tuple[SheetContext, ...]:
-        return tuple(replace(s, revision_id=revision_id) for s in self._sheets)
+        return tuple(
+            replace(
+                sheet,
+                revision_id=revision_id,
+                evidences=tuple(
+                    replace(ref, revision_id=revision_id) for ref in sheet.evidences
+                ),
+            )
+            for sheet in self._sheets
+        )

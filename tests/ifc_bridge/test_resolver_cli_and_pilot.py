@@ -44,7 +44,14 @@ def _slab(index: int, thickness: int = 200) -> ElementCandidate:
         f"level-{index}", f"П-{index}", 3000, 3000 - thickness, thickness, (section,)
     )
     return ElementCandidate(
-        f"{_PROJECT}/{index}", "slab", f" п-{index} ", "1", polygon, (level,), (plan,)
+        f"{_PROJECT}/{index}",
+        "slab",
+        f" п-{index} ",
+        "1",
+        polygon,
+        (level,),
+        (plan,),
+        resolution_source="auto_parsed",
     )
 
 
@@ -95,6 +102,9 @@ def _invoke(
         "evidence_ids",
         "reason",
         "alternatives",
+        "resolution_source",
+        "assumptions",
+        "rule_package_sha256",
     }
     return answer
 
@@ -249,6 +259,7 @@ def test_external_contract(
     mock.assert_called_once()
     assert answer["element_key"] == slab.element_key
     assert answer["status"] == ("resolved" if scenario == "ok" else "error")
+    assert answer["resolution_source"] == ("ai_resolved" if scenario == "ok" else None)
     assert answer["chosen_candidate_id"] == ("level-0" if scenario == "ok" else None)
 
 

@@ -81,6 +81,7 @@ def slab(key: str, *, top_mm: int = 200) -> ResolvedElement:
         bottom_mm=0,
         top_mm=top_mm,
         evidence_ids=("plan-1", "section-1"),
+        resolution_source="confirmed",
         decision=ResolutionDecision(
             element_key=key,
             status="resolved",
@@ -347,7 +348,7 @@ def test_report_shows_review_queue_and_missing_evidence() -> None:
 
 
 def triage(document: str) -> list[tuple[str, int]]:
-    """Прочитать заголовки и числа трёх колонок сводки."""
+    """Прочитать заголовки и числа колонок сводки."""
     pattern = r'<h3 class="\w+">([^<]+)</h3>\s*<p class="count">(\d+)</p>'
     return [(title, int(count)) for title, count in re.findall(pattern, document)]
 
@@ -369,14 +370,15 @@ def test_report_splits_elements_by_resolution_source() -> None:
     document = render_engineer_report(output)
 
     parse(document)
-    # Элемент без явного поля считается подтверждённым.
     assert triage(document) == [
         ("Подтверждено человеком", 3),
-        ("Разобрано автоматически", 2),
+        ("Разобрано автоматически", 1),
+        ("Выбрано ИИ", 1),
+        ("Выведено правилом", 0),
+        ("Допущение скилла — требует проверки инженера", 0),
         ("Требует решения инженера", 1),
     ]
-    assert "из них выбрано ИИ: 1" in document
-    assert "Пм1 (Выбрано ИИ) — <code>chosen</code>" in document
+    assert "Пм1 — <code>chosen</code>" in document
     assert "Противоречие — <code>zone-T</code>" in document
     assert "<h3>Основание</h3><p>Разобрано автоматически</p>" in document
     assert (output.build.confirmed_count, output.build.auto_parsed_count) == (3, 1)
@@ -387,11 +389,11 @@ def test_unknown_resolution_source_is_rejected() -> None:
         replace(slab("one"), resolution_source=cast(ResolutionSource, XSS))
 
 
-def test_resolution_source_keeps_repr_for_build_id() -> None:
+def test_resolution_source_changes_repr_for_build_id() -> None:
     parsed = replace(slab("one"), resolution_source="auto_parsed")
 
     assert parsed != slab("one")
-    assert repr(parsed) == repr(slab("one"))
+    assert repr(parsed) != repr(slab("one"))
 
 
 def test_report_does_not_hide_failed_verification() -> None:
@@ -542,8 +544,8 @@ def test_report_escapes_untrusted_text() -> None:
     assert "<script" not in document.lower()
     assert f"<title>{escape(XSS)}</title>" in document
     assert f"«{escape(XSS)}»" in document
-    for prefix, name in (("auto", XSS), ("ai", f"{XSS} (Выбрано ИИ)")):
-        assert f"{escape(name)} — <code>{prefix}{escape(XSS)}</code>" in document
+    for prefix in ("auto", "ai"):
+        assert f"{escape(XSS)} — <code>{prefix}{escape(XSS)}</code>" in document
     assert f"<code>{escape(XSS)}</code> — теперь: нет данных" in document
     assert "&quot; onclick=&quot;x&quot;" in document
 

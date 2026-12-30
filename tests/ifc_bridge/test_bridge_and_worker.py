@@ -76,6 +76,7 @@ def make_element(key: str = "slab-1", storey: str | None = None) -> ResolvedElem
         bottom_mm=3400,
         top_mm=3600,
         evidence_ids=("e1", "e2"),
+        resolution_source="confirmed",
         decision=ResolutionDecision(key, "resolved", "c1", ("e2",), "одна отметка"),
     )
 

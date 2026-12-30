@@ -145,12 +145,28 @@ def _external(backend: str, raw: str, timeout_s: float) -> ResolutionDecision:
     )
 
 
-def _check(request: _Request, answer: ResolutionDecision) -> ResolutionDecision:
+def _check(
+    request: _Request, answer: ResolutionDecision, *, external: bool
+) -> ResolutionDecision:
     element = request.element
     candidates = {c.id: c for c in element.elevation_candidates}
-    checked = validate_decision(answer, element, request.evidences)
+    checked = validate_decision(
+        answer,
+        element,
+        request.evidences,
+        decision_origin="ai" if external else "deterministic",
+    )
     if (
         checked.status == "error"
+        or (
+            checked.status == "resolved"
+            and checked.reason.strip().upper() == "HOLD_DO_NOT_GUESS"
+        )
+        or (
+            external
+            and checked.status == "resolved"
+            and checked.resolution_source != "ai_resolved"
+        )
         or not checked.reason.strip()
         or not set(checked.alternatives) <= candidates.keys()
         or (
@@ -202,7 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             answer = _external(args.backend, raw, args.timeout_s)
         else:
             raise ValueError("external_backend_disabled")
-        decision = _check(request, answer)
+        decision = _check(request, answer, external=args.backend != "stub")
     except (
         argparse.ArgumentError,
         ValueError,

@@ -76,6 +76,7 @@ def zone(
         plan_polygon_mm=POLYGON,
         elevation_candidates=candidates,
         evidence_ids=(f"plan-{mark}",),
+        resolution_source="auto_parsed",
     )
 
 

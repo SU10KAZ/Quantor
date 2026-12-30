@@ -21,7 +21,7 @@ from typing import Final
 
 from tools.ifc_bridge.contracts import WorkerReport
 from tools.ifc_bridge.worker_report import _is_clean
-from tools.ifc_core.ifc_io import Ring, SlabSpec, verify_ifc
+from tools.ifc_core.ifc_io import ASSUMPTION_SET, Ring, SlabSpec, verify_ifc
 from tools.ifc_core.moscow_profile import (
     DIAGNOSTICS_TRUNCATED,
     INVENTORY_TYPES,
@@ -155,6 +155,41 @@ def _model_inventory(profile: MoscowProfileReport) -> tuple[tuple[str, int], ...
     return tuple((name, total) for name, total in totals if total)
 
 
+def _assumption_count(ifc_path: Path, profile: MoscowProfileReport) -> int:
+    """Считать элементы, даже если на одно тело ссылаются несколько наборов."""
+    if not profile.spf_ok or not dict(profile.entity_counts).get("IFCPROPERTYSET"):
+        return 0
+
+    import ifcopenshell
+
+    try:
+        model = ifcopenshell.open(ifc_path, format=".ifc")
+        marked = {
+            pset.id()
+            for pset in model.by_type("IfcPropertySet")
+            if pset.Name == ASSUMPTION_SET
+        }
+        if not marked:
+            return 0
+        elements: set[int] = set()
+        for kind in ("IfcRelDefinesByProperties", "IfcRelDefinesByType"):
+            for link in model.by_type(kind):
+                if kind == "IfcRelDefinesByType":
+                    definitions = link.RelatingType.HasPropertySets or ()
+                else:
+                    ref = link.RelatingPropertyDefinition
+                    definitions = ref if isinstance(ref, tuple) else (ref,)
+                if any(pset.id() in marked for pset in definitions):
+                    elements.update(
+                        obj.id()
+                        for obj in link.RelatedObjects
+                        if obj.is_a("IfcElement")
+                    )
+        return len(elements)
+    except (ifcopenshell.Error, RuntimeError, AttributeError, TypeError) as exc:
+        raise ValueError("Не удалось проверить допущения IFC") from exc
+
+
 class _Diagnostics:
     """Один бюджет на три списка с резервом под ключи, флаги и маркеры."""
 
@@ -199,7 +234,10 @@ def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerRe
     verification_ok: bool | None = None
     checked_elements = 0
     volumes: dict[str, float] = {}
-    if expected is not None:
+    assumption_count = _assumption_count(ifc_path, profile)
+    if assumption_count:
+        issues = chain(issues, ("Quantor_Assumption: черновик исключён из объёмов",))
+    elif expected is not None:
         verification = verify_ifc(ifc_path, expected, expected_sha256=sha256)
         if verification.ifc_sha256 != sha256:
             raise ValueError("ifc: файл изменился во время проверки")
@@ -226,6 +264,7 @@ def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerRe
         moscow_disallowed_entities=disallowed,
         moscow_schema_issues=schema_issues,
         model_inventory=_model_inventory(profile),
+        assumption_count=assumption_count,
     )
 
 

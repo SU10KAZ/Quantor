@@ -18,11 +18,13 @@ from .context import (
     ViewRegion,
 )
 from .contracts import (
+    AssumptionRef,
     BuildResult,
     ElementCandidate,
     ElevationCandidate,
     EvidenceRef,
     ExtractedSheet,
+    ParameterProvenance,
     Polygon2D,
     QuantityLine,
     ResolutionDecision,
@@ -62,6 +64,7 @@ from .resolver import (
 from .standalone import run_pdf
 
 __all__ = [
+    "AssumptionRef",
     "BuildResult",
     "CandidateBuilder",
     "CandidateLevel",
@@ -79,6 +82,7 @@ __all__ = [
     "IfcOpenShellVerifier",
     "IfcVerifier",
     "IfcWriter",
+    "ParameterProvenance",
     "PipelineOutput",
     "Polygon2D",
     "QuantityLine",

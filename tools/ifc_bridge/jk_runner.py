@@ -311,6 +311,7 @@ def _case(slabs: Sequence[ExtractedSlabInfo], digest: str, revision: str) -> Pil
                 ),
                 elevation_candidates=(pair,),
                 evidence_ids=ids,
+                resolution_source="auto_parsed",
             )
         )
         volumes[spec.element_key] = info.ref_volume_m3 * (

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from math import isfinite
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from tools.ifc_bridge.contracts import SectionContext
 from tools.ifc_core.contracts import BuildResult, ResolvedElement
+from tools.ifc_core.ifc_io import write_assumptions_draft_ifc
 
 if TYPE_CHECKING:
     from app.services.model_ifc import ModelBuilding, ModelSolid
@@ -53,7 +55,12 @@ def _solid(el: ResolvedElement, ctx: SectionContext) -> ModelSolid:
     )
 
 
-def to_model_building(build: BuildResult, *, ctx: SectionContext) -> ModelBuilding:
+def to_model_building(
+    build: BuildResult,
+    *,
+    ctx: SectionContext,
+    assumptions_draft_path: Path | None = None,
+) -> ModelBuilding:
     """Перевести построенные элементы в здание; очередь ручного разбора не входит.
 
     Отметки именованных этажей ядро не хранит: берётся низ самого нижнего тела этажа.
@@ -67,6 +74,8 @@ def to_model_building(build: BuildResult, *, ctx: SectionContext) -> ModelBuildi
     global_ids: set[str] = set()
     groups: defaultdict[str, list[ModelSolid]] = defaultdict(list)
     for el in build.elements:
+        if el.has_skill_assumption:
+            continue
         if el.kind not in CLASS_MAP:
             raise ValueError(f"unsupported_kind:{el.kind}")
         if (
@@ -99,6 +108,13 @@ def to_model_building(build: BuildResult, *, ctx: SectionContext) -> ModelBuildi
             )
         )
     storeys.sort(key=lambda storey: (storey.elevation_mm, storey.key))
+    if assumptions_draft_path is not None and build.skill_assumption_count:
+        write_assumptions_draft_ifc(
+            build.elements,
+            assumptions_draft_path,
+            accepted_path=Path(build.ifc_path) if build.ifc_path else None,
+            offset_mm=(ctx.offset_x_mm, ctx.offset_y_mm, ctx.offset_z_mm),
+        )
     return ModelBuilding(
         key=ctx.building_key, label=ctx.building_label, storeys=tuple(storeys)
     )

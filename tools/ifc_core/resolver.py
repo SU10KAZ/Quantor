@@ -6,25 +6,54 @@
 import json
 import math
 import subprocess
-from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
 from itertools import chain
-from typing import Final, Protocol, get_args
+from typing import Final, Literal, Protocol, get_args
 
 from .contracts import (
+    AssumptionRef,
     ElementCandidate,
+    ElevationCandidate,
     EvidenceRef,
     ResolutionDecision,
+    ResolutionSource,
     ResolutionStatus,
 )
+
+# Ссылка размером с лист вместо настоящего места: только для ручного разбора.
+WHOLE_SHEET_FALLBACK_KIND: Final = "whole_sheet_fallback"
+# Замечание контекста - тоже запись размером с лист, а не доказательство.
+_DIAGNOSTIC_KINDS: Final = frozenset({WHOLE_SHEET_FALLBACK_KIND, "context_issue"})
 
 _STATUSES: Final[dict[str, ResolutionStatus]] = {
     status: status for status in get_args(ResolutionStatus)
 }
+_SOURCES: Final[dict[str, ResolutionSource]] = {
+    source: source for source in get_args(ResolutionSource)
+}
 _REQUIRED_KEYS: Final = frozenset(
     {"element_key", "status", "chosen_candidate_id", "evidence_ids", "reason"}
 )
-_ALLOWED_KEYS: Final = _REQUIRED_KEYS | {"alternatives"}
+_ALLOWED_KEYS: Final = _REQUIRED_KEYS | {
+    "alternatives",
+    "resolution_source",
+    "assumptions",
+    "rule_package_sha256",
+}
+_ASSUMPTION_REQUIRED_KEYS: Final = frozenset(
+    {
+        "id",
+        "skill_id",
+        "skill_version",
+        "package_sha256",
+        "rule_id",
+        "rationale",
+        "alternatives",
+        "question_for_engineer",
+    }
+)
+_ASSUMPTION_ALLOWED_KEYS: Final = _ASSUMPTION_REQUIRED_KEYS | {"volume_impact_note"}
 
 
 class ResolverAdapter(Protocol):
@@ -57,31 +86,114 @@ def _error_decision(
     return ResolutionDecision(element.element_key, "error", None, known, reason)
 
 
+def _package_refusal(
+    decision: ResolutionDecision,
+    assumptions: Sequence[AssumptionRef],
+    approved_packages: Mapping[str, str] | None,
+) -> str | None:
+    """Причина отказа, если пакет допущения не утверждён или назван другой пакет."""
+    for item in assumptions:
+        if (
+            approved_packages is not None
+            and approved_packages.get(item.skill_id) != item.package_sha256
+        ):
+            return f"пакет скилла {item.skill_id!r} не утверждён или изменён"
+        if decision.rule_package_sha256 not in (None, item.package_sha256):
+            return f"rule_package_sha256 не совпадает с пакетом допущения {item.id!r}"
+    return None
+
+
+def _assumption_refusal(
+    decision: ResolutionDecision,
+    chosen: ElevationCandidate,
+    assumptions: Sequence[AssumptionRef],
+) -> str | None:
+    """Причина отказа, если выбор скрывает допущение или не может его назвать."""
+    if not set(chosen.assumptions) <= set(decision.assumptions):
+        return (
+            "выбранный кандидат опирается на допущение, "
+            "но assumptions пуст или передан не полностью"
+        )
+    if not assumptions:
+        return "resolution_source='skill_assumption' без единого допущения"
+    if decision.resolution_source != "skill_assumption":
+        return "решение с допущением должно иметь resolution_source='skill_assumption'"
+    return None
+
+
 def validate_decision(
     decision: ResolutionDecision,
     element: ElementCandidate,
     evidences: Mapping[str, EvidenceRef],
+    *,
+    approved_packages: Mapping[str, str] | None = None,
+    has_current_stage_p_fact: bool = False,
+    decision_origin: Literal["deterministic", "ai", "skill"] = "deterministic",
 ) -> ResolutionDecision:
-    """Пропустить решение, только если все его ссылки существуют."""
+    """Пропустить решение, только если его источники и происхождение честные.
+
+    `approved_packages` - утверждённые пакеты, `skill_id -> sha256`. При `None` пакет
+    не сверяется; пустой словарь отклоняет любое допущение.
+    """
     if decision.element_key != element.element_key:
         return _error_decision(element, evidences, "решение для другого элемента")
 
     cited = decision.evidence_ids
+    chosen: ElevationCandidate | None = None
     if decision.status == "resolved":
         chosen_id = decision.chosen_candidate_id
-        chosen = [c for c in element.elevation_candidates if c.id == chosen_id]
-        if len(chosen) != 1:
+        matches = [c for c in element.elevation_candidates if c.id == chosen_id]
+        if len(matches) != 1:
             reason = f"кандидат {chosen_id!r} отсутствует или не единственный"
             return _error_decision(element, evidences, reason)
-        if not decision.evidence_ids or not chosen[0].evidence_ids:
+        chosen = matches[0]
+        if not decision.evidence_ids or not chosen.evidence_ids:
             reason = f"выбор {chosen_id!r} не подтверждён источниками"
             return _error_decision(element, evidences, reason)
-        cited = merge_ids(cited, element.evidence_ids, chosen[0].evidence_ids)
+        cited = merge_ids(cited, element.evidence_ids, chosen.evidence_ids)
 
     unknown = [item for item in cited if item not in evidences]
     if unknown:
         reason = f"неизвестные источники: {', '.join(unknown)}"
         return _error_decision(element, evidences, reason)
+    if chosen and any(evidences[item].kind in _DIAGNOSTIC_KINDS for item in cited):
+        reason = "фоллбэк на весь лист не является доказательством решения"
+        return _error_decision(element, evidences, reason)
+
+    # Без этого решение ИИ унаследовало бы от элемента пометку «подтвердил человек».
+    if decision_origin != "deterministic" and (
+        decision.resolution_source == "confirmed"
+        or (chosen and element.resolution_source == "confirmed")
+    ):
+        reason = "ИИ и скилл не имеют права выставлять resolution_source='confirmed'"
+        return _error_decision(element, evidences, reason)
+
+    chosen_assumptions = chosen.assumptions if chosen else ()
+    assumptions = tuple(dict.fromkeys((*decision.assumptions, *chosen_assumptions)))
+    if assumptions or decision.resolution_source == "skill_assumption":
+        refusal = _package_refusal(decision, assumptions, approved_packages)
+        if refusal:
+            return _error_decision(element, evidences, refusal)
+        if has_current_stage_p_fact:
+            return ResolutionDecision(
+                element_key=element.element_key,
+                status="conflict",
+                chosen_candidate_id=None,
+                evidence_ids=cited,
+                reason="допущение скилла запрещено при наличии факта текущей стадии П",
+            )
+        if chosen:
+            refusal = _assumption_refusal(decision, chosen, assumptions)
+            if refusal:
+                return _error_decision(element, evidences, refusal)
+
+    if chosen and decision_origin == "ai" and decision.resolution_source is None:
+        decision = replace(decision, resolution_source="ai_resolved")
+    if chosen and decision_origin != "deterministic":
+        source = "ai_resolved" if decision_origin == "ai" else "rule_derived"
+        if decision.resolution_source not in (source, "skill_assumption"):
+            reason = f"недопустимый resolution_source для {decision_origin}"
+            return _error_decision(element, evidences, reason)
     return decision
 
 
@@ -141,6 +253,54 @@ def _string_tuple(name: str, value: object) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _string(name: str, value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name}: ожидается строка")
+    return value
+
+
+def _optional_string(name: str, value: object) -> str | None:
+    return None if value is None else _string(name, value)
+
+
+def _parse_source(value: object) -> ResolutionSource | None:
+    if value is None:
+        return None
+    source = _SOURCES.get(_string("resolution_source", value))
+    # Подтверждает только человек, внешний процесс этого сделать не может.
+    if source is None or source == "confirmed":
+        raise ValueError("resolution_source: недопустимое значение")
+    return source
+
+
+def _parse_assumptions(value: object) -> tuple[AssumptionRef, ...]:
+    if not isinstance(value, list):
+        raise TypeError("assumptions: ожидается список")
+    result: list[AssumptionRef] = []
+    for item in value:
+        keys: set[str] = set(item) if isinstance(item, dict) else set()
+        if not _ASSUMPTION_REQUIRED_KEYS <= keys <= _ASSUMPTION_ALLOWED_KEYS:
+            raise ValueError("assumptions: набор полей не соответствует схеме")
+        result.append(
+            AssumptionRef(
+                id=_string("id", item["id"]),
+                skill_id=_string("skill_id", item["skill_id"]),
+                skill_version=_string("skill_version", item["skill_version"]),
+                package_sha256=_string("package_sha256", item["package_sha256"]),
+                rule_id=_string("rule_id", item["rule_id"]),
+                rationale=_string("rationale", item["rationale"]),
+                alternatives=_string_tuple("alternatives", item["alternatives"]),
+                question_for_engineer=_string(
+                    "question_for_engineer", item["question_for_engineer"]
+                ),
+                volume_impact_note=_optional_string(
+                    "volume_impact_note", item.get("volume_impact_note")
+                ),
+            )
+        )
+    return tuple(result)
+
+
 def _parse_response(raw: str) -> ResolutionDecision:
     data = json.loads(raw)
     if not isinstance(data, dict):
@@ -166,6 +326,11 @@ def _parse_response(raw: str) -> ResolutionDecision:
         evidence_ids=_string_tuple("evidence_ids", data["evidence_ids"]),
         reason=data["reason"],
         alternatives=_string_tuple("alternatives", data.get("alternatives", [])),
+        resolution_source=_parse_source(data.get("resolution_source")),
+        assumptions=_parse_assumptions(data.get("assumptions", [])),
+        rule_package_sha256=_optional_string(
+            "rule_package_sha256", data.get("rule_package_sha256")
+        ),
     )
 
 
@@ -174,7 +339,8 @@ class CliResolverAdapter:
     """Резолвер во внешнем процессе: JSON в stdin, JSON из stdout.
 
     Запрос: `element`, `elevation_candidates`, `evidences`, `all_mark_counts`.
-    Ответ: поля `ResolutionDecision`, необязательно только `alternatives` (ID кандидатов).
+    Ответ: поля `ResolutionDecision`; необязательны `alternatives` (ID кандидатов),
+    `resolution_source` (кроме `confirmed`), `assumptions` и `rule_package_sha256`.
     Любой сбой возвращается как `error`; к другому резолверу адаптер не переходит.
     """
 

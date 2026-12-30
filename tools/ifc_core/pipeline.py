@@ -5,24 +5,34 @@
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from math import fsum
+from pathlib import Path
 from typing import Protocol
 
 from .contracts import (
     BuildResult,
     ElementCandidate,
+    ElevationCandidate,
     EvidenceRef,
     ExtractedSheet,
     Polygon2D,
     QuantityLine,
+    ResolutionDecision,
     ResolvedElement,
     ReviewItem,
     VerificationReport,
     stable_global_id,
 )
-from .resolver import ResolverAdapter, merge_ids, normalize_mark, validate_decision
+from .ifc_io import write_assumptions_draft_ifc
+from .resolver import (
+    CliResolverAdapter,
+    ResolverAdapter,
+    merge_ids,
+    normalize_mark,
+    validate_decision,
+)
 
 
 class SheetExtractor(Protocol):
@@ -169,6 +179,26 @@ def _quantity_line(
     )
 
 
+def _provenance_refusal(
+    element: ElementCandidate, chosen: ElevationCandidate, decision: ResolutionDecision
+) -> str | None:
+    """Проверить, что решение не отменяет ограничения входного элемента."""
+    if decision.reason.strip().upper() == "HOLD_DO_NOT_GUESS":
+        return "HOLD_DO_NOT_GUESS"
+    if (
+        element.resolution_source == "skill_assumption"
+        and decision.resolution_source not in (None, "skill_assumption")
+    ):
+        return "Решение скрывает допущение элемента"
+    package = chosen.rule_package_sha256
+    if package is not None and (
+        decision.rule_package_sha256 not in (None, package)
+        or any(ref.package_sha256 != package for ref in decision.assumptions)
+    ):
+        return "Пакет решения отличается от пакета кандидата"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class CorePipeline:
     """Строит только подтверждённое; остальное отдаёт человеку."""
@@ -178,6 +208,9 @@ class CorePipeline:
     resolver: ResolverAdapter
     writer: IfcWriter
     verifier: IfcVerifier
+    approved_packages: Mapping[str, str] | None = None
+    has_current_stage_p_fact: bool = False
+    assumptions_draft_path: Path | None = None
 
     def run(self, build_id: str | None = None) -> PipelineOutput:
         """Выполнить все этапы; без `build_id` он выводится из содержимого."""
@@ -190,24 +223,36 @@ class CorePipeline:
         review_queue += tuple(_sheet_reviews(sheets, candidates))
         if build_id is None:
             build_id = _default_build_id(sheets, resolved, review_queue)
-        if not resolved:
-            build = BuildResult(
-                build_id=build_id,
-                ifc_path=None,
-                ifc_sha256=None,
-                elements=(),
-                review_queue=review_queue,
-                complete=False,
-            )
-            return PipelineOutput(build, None, (), evidences)
+        accepted = tuple(e for e in resolved if not e.has_skill_assumption)
+        has_assumptions = len(accepted) != len(resolved)
+        ifc_path: str | None = None
+        ifc_sha256: str | None = None
+        report: VerificationReport | None = None
+        volumes: dict[str, float] = {}
+        if accepted:
+            ifc_path, ifc_sha256 = self.writer.write(accepted, build_id)
+            report = self.verifier.verify(ifc_path, ifc_sha256, accepted)
+            if report.ok and report.ifc_sha256 == ifc_sha256:
+                volumes = report.measured_volumes_m3
+            if any(e.global_id not in volumes for e in accepted):
+                review_queue += (
+                    ReviewItem(
+                        "ifc:verification",
+                        "error",
+                        "Проверка IFC не подтвердила все объёмы",
+                        (),
+                    ),
+                )
+        elif not resolved and not review_queue:
+            review_queue = (ReviewItem("input", "missing", "Нет входных листов", ()),)
 
-        ifc_path, ifc_sha256 = self.writer.write(resolved, build_id)
-        report = self.verifier.verify(ifc_path, ifc_sha256, resolved)
-        # Отчёт о другом файле ничего не подтверждает, даже если он успешный.
-        trusted = report.ok and report.ifc_sha256 == ifc_sha256
-        volumes = report.measured_volumes_m3 if trusted else {}
-        all_measured = all(element.global_id in volumes for element in resolved)
-        complete = not review_queue and trusted and all_measured
+        if has_assumptions and self.assumptions_draft_path is not None:
+            write_assumptions_draft_ifc(
+                resolved,
+                self.assumptions_draft_path,
+                accepted_path=Path(ifc_path) if ifc_path else None,
+            )
+        complete = not review_queue and not has_assumptions
 
         build = BuildResult(
             build_id=build_id,
@@ -219,7 +264,7 @@ class CorePipeline:
         )
         quantities = tuple(
             _quantity_line(element, volumes.get(element.global_id), complete)
-            for element in resolved
+            for element in accepted
         )
         return PipelineOutput(build, report, quantities, evidences)
 
@@ -231,9 +276,21 @@ class CorePipeline:
         mark_counts = _count_marks(candidates)
         resolved: list[ResolvedElement] = []
         review_queue: list[ReviewItem] = []
+        external = isinstance(self.resolver, CliResolverAdapter)
         for element in candidates:
             answer = self.resolver.resolve(element, evidences, mark_counts)
-            decision = validate_decision(answer, element, evidences)
+            decision = validate_decision(
+                answer,
+                element,
+                evidences,
+                decision_origin="ai" if external else "deterministic",
+                approved_packages=self.approved_packages,
+                has_current_stage_p_fact=(
+                    self.has_current_stage_p_fact
+                    or element.resolution_source == "confirmed"
+                    or element.parameter_sources.has_source("confirmed")
+                ),
+            )
             if decision.status != "resolved":
                 review_queue.append(
                     ReviewItem(
@@ -249,6 +306,18 @@ class CorePipeline:
             # validate_decision гарантирует ровно одного кандидата с таким ID.
             chosen_id = decision.chosen_candidate_id
             chosen = next(c for c in element.elevation_candidates if c.id == chosen_id)
+            source = decision.resolution_source or element.resolution_source
+            refusal = _provenance_refusal(element, chosen, decision)
+            if refusal:
+                review_queue.append(
+                    ReviewItem(
+                        element.element_key,
+                        "error",
+                        refusal,
+                        element.evidence_ids,
+                    )
+                )
+                continue
             resolved.append(
                 ResolvedElement(
                     element_key=element.element_key,
@@ -266,7 +335,12 @@ class CorePipeline:
                         decision.evidence_ids,
                     ),
                     decision=decision,
-                    resolution_source=element.resolution_source,
+                    resolution_source=source,
+                    parameter_sources=element.parameter_sources,
+                    assumptions=decision.assumptions,
+                    rule_package_sha256=(
+                        decision.rule_package_sha256 or chosen.rule_package_sha256
+                    ),
                 )
             )
         return tuple(resolved), tuple(review_queue)
@@ -289,6 +363,8 @@ def _verification_text(line: QuantityLine, output: PipelineOutput) -> str:
 def _completeness_text(line: QuantityLine, output: PipelineOutput) -> str:
     if line.complete:
         return "ведомость полная"
+    if output.build.skill_assumption_count:
+        return "ведомость НЕПОЛНАЯ - допущения скилла исключены из объёмов"
     pending = len(output.build.review_queue)
     if pending:
         return f"ведомость НЕПОЛНАЯ - элементов на ручном разборе: {pending}"

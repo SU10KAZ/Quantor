@@ -1,14 +1,18 @@
 """Неизменяемые контракты ядра: источник -> кандидат -> решение -> IFC -> объём."""
 
 import math
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Final, Literal, get_args
 
 ResolutionStatus = Literal["resolved", "ambiguous", "missing", "conflict", "error"]
 ReviewStatus = Literal["ambiguous", "missing", "conflict", "error"]
-# Кто определил данные элемента: человек, детерминированный разбор или модель.
-ResolutionSource = Literal["confirmed", "auto_parsed", "ai_resolved"]
+# Кто определил данные: человек, детерминированный разбор, модель, утверждённое
+# правило или допущение скилла. Допущение - не факт (ADR-0078).
+ResolutionSource = Literal[
+    "confirmed", "auto_parsed", "ai_resolved", "rule_derived", "skill_assumption"
+]
 
 # Менять нельзя: от пространства имён зависят GlobalId всех уже выпущенных моделей.
 _GLOBAL_ID_NAMESPACE: Final = uuid.UUID("6f1d2c3a-8b4e-5f70-9a1b-2c3d4e5f6071")
@@ -38,6 +42,11 @@ def _require_source(source: str) -> None:
         raise ValueError("resolution_source: недопустимое значение")
 
 
+def _require_sha256(name: str, value: str) -> None:
+    if re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise ValueError(f"{name}: требуется 64 строчных шестнадцатеричных знака")
+
+
 @dataclass(frozen=True, slots=True)
 class EvidenceRef:
     """Место в документе, на которое опирается факт."""
@@ -56,6 +65,63 @@ class EvidenceRef:
         x0, y0, x1, y1 = self.bbox_pt
         if not (x0 < x1 and y0 < y1):
             raise ValueError("bbox_pt: требуется x0 < x1 и y0 < y1")
+
+
+@dataclass(frozen=True, slots=True)
+class AssumptionRef:
+    """Допущение скилла: предположение с вопросом инженеру, а не место в документе."""
+
+    id: str
+    skill_id: str
+    skill_version: str
+    package_sha256: str
+    rule_id: str
+    rationale: str
+    alternatives: tuple[str, ...]
+    question_for_engineer: str
+    volume_impact_note: str | None = None
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("id", self.id),
+            ("skill_id", self.skill_id),
+            ("skill_version", self.skill_version),
+            ("rule_id", self.rule_id),
+            ("rationale", self.rationale),
+            ("question_for_engineer", self.question_for_engineer),
+        ):
+            if not value.strip():
+                raise ValueError(f"{name}: пустая строка")
+        _require_sha256("package_sha256", self.package_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class ParameterProvenance:
+    """Источник каждого параметра элемента; `None` - отдельно не указан."""
+
+    plan_polygon: ResolutionSource | None = None
+    bottom_mm: ResolutionSource | None = None
+    top_mm: ResolutionSource | None = None
+    thickness_mm: ResolutionSource | None = None
+    storey: ResolutionSource | None = None
+
+    def __post_init__(self) -> None:
+        for source in self.sources():
+            _require_source(source)
+
+    def sources(self) -> tuple[ResolutionSource, ...]:
+        """Вернуть все указанные источники в порядке полей."""
+        values = (
+            self.plan_polygon,
+            self.bottom_mm,
+            self.top_mm,
+            self.thickness_mm,
+            self.storey,
+        )
+        return tuple(value for value in values if value is not None)
+
+    def has_source(self, source: ResolutionSource) -> bool:
+        return source in self.sources()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,16 +188,23 @@ class ElevationCandidate:
     bottom_mm: int
     thickness_mm: int
     evidence_ids: tuple[str, ...]
+    rule_package_sha256: str | None = None
+    assumptions: tuple[AssumptionRef, ...] = ()
 
     def __post_init__(self) -> None:
         _require_elevations(self.bottom_mm, self.top_mm)
         if self.thickness_mm != self.top_mm - self.bottom_mm:
             raise ValueError("thickness_mm должен равняться top_mm - bottom_mm")
+        if self.rule_package_sha256 is not None:
+            _require_sha256("rule_package_sha256", self.rule_package_sha256)
 
 
 @dataclass(frozen=True, slots=True)
 class ElementCandidate:
-    """Элемент плана, для которого отметки ещё не выбраны."""
+    """Элемент плана, для которого отметки ещё не выбраны.
+
+    `resolution_source` обязателен: забытый источник не должен стать `confirmed`.
+    """
 
     element_key: str
     kind: str
@@ -141,7 +214,8 @@ class ElementCandidate:
     elevation_candidates: tuple[ElevationCandidate, ...]
     evidence_ids: tuple[str, ...]
     extra_polygons: tuple[Polygon2D, ...] = ()
-    resolution_source: ResolutionSource = "confirmed"
+    resolution_source: ResolutionSource = field(kw_only=True)
+    parameter_sources: ParameterProvenance = field(default_factory=ParameterProvenance)
 
     def __post_init__(self) -> None:
         _require_source(self.resolution_source)
@@ -157,6 +231,9 @@ class ResolutionDecision:
     evidence_ids: tuple[str, ...]
     reason: str
     alternatives: tuple[str, ...] = ()
+    resolution_source: ResolutionSource | None = None
+    assumptions: tuple[AssumptionRef, ...] = ()
+    rule_package_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if (self.status == "resolved") != (self.chosen_candidate_id is not None):
@@ -164,11 +241,19 @@ class ResolutionDecision:
                 "chosen_candidate_id задаётся тогда и только тогда, "
                 "когда status == 'resolved'"
             )
+        if self.resolution_source is not None:
+            _require_source(self.resolution_source)
+        if self.rule_package_sha256 is not None:
+            _require_sha256("rule_package_sha256", self.rule_package_sha256)
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedElement:
-    """Элемент с выбранными отметками, готовый к построению."""
+    """Элемент с выбранными отметками, готовый к построению.
+
+    `build_id` считается по repr, поэтому источник, допущения и пакет правил входят
+    в repr: другое происхождение - другая сборка.
+    """
 
     element_key: str
     global_id: str
@@ -181,12 +266,28 @@ class ResolvedElement:
     evidence_ids: tuple[str, ...]
     decision: ResolutionDecision
     extra_polygons: tuple[Polygon2D, ...] = ()
-    # Вне repr: build_id считается по repr, и прежние сборки должны сохранить его.
-    resolution_source: ResolutionSource = field(default="confirmed", repr=False)
+    resolution_source: ResolutionSource = field(kw_only=True)
+    parameter_sources: ParameterProvenance = field(default_factory=ParameterProvenance)
+    assumptions: tuple[AssumptionRef, ...] = ()
+    rule_package_sha256: str | None = None
 
     def __post_init__(self) -> None:
         _require_elevations(self.bottom_mm, self.top_mm)
         _require_source(self.resolution_source)
+        if self.rule_package_sha256 is not None:
+            _require_sha256("rule_package_sha256", self.rule_package_sha256)
+
+    @property
+    def has_skill_assumption(self) -> bool:
+        """Опирается ли элемент на допущение хотя бы в одном месте происхождения."""
+        return (
+            self.resolution_source == "skill_assumption"
+            or bool(self.assumptions)
+            or self.parameter_sources.has_source("skill_assumption")
+            # Допущение решения не теряется, даже если его не перенесли в элемент.
+            or self.decision.resolution_source == "skill_assumption"
+            or bool(self.decision.assumptions)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +312,10 @@ class BuildResult:
     review_queue: tuple[ReviewItem, ...]
     complete: bool
 
+    def __post_init__(self) -> None:
+        if self.complete and self.skill_assumption_count > 0:
+            raise ValueError("complete не может быть True при наличии skill_assumption")
+
     @property
     def confirmed_count(self) -> int:
         return self._count("confirmed")
@@ -218,6 +323,19 @@ class BuildResult:
     @property
     def auto_parsed_count(self) -> int:
         return self._count("auto_parsed")
+
+    @property
+    def ai_resolved_count(self) -> int:
+        return self._count("ai_resolved")
+
+    @property
+    def rule_derived_count(self) -> int:
+        return self._count("rule_derived")
+
+    @property
+    def skill_assumption_count(self) -> int:
+        """Элементы с любым допущением; могут входить и в другие счётчики."""
+        return sum(item.has_skill_assumption for item in self.elements)
 
     def _count(self, source: ResolutionSource) -> int:
         return sum(item.resolution_source == source for item in self.elements)

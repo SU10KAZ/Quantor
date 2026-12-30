@@ -23,7 +23,7 @@ from tools.ifc_core.moscow_profile import check_moscow_ifc
 from tools.ifc_core.report import _facts, _section, render_engineer_report
 
 from .contracts import SectionContext
-from .monolith_context import AUTO_PARSED_PREFIX, MonolithPagesContextProvider
+from .monolith_context import MonolithPagesContextProvider
 
 
 def _check_alias(alias: str) -> None:
@@ -75,14 +75,16 @@ def run_monolith_pilot(
     resolver: ResolverAdapter | None = None,
     write_html_report: bool = True,
     allow_unconfirmed_clear: bool = True,
+    strict_blind: bool = False,
 ) -> MonolithPilotReport:
-    """Проверить построенные тела. Подробный отчёт инженера остаётся локальным."""
+    """В слепом прогоне строить только явно подтверждённые плиты."""
     from .jk_runner import _ModelWriter
 
     started = perf_counter()
     _check_alias(alias)
     provider = MonolithPagesContextProvider.from_path(
-        monolith_json_path, allow_unconfirmed_clear=allow_unconfirmed_clear
+        monolith_json_path,
+        allow_unconfirmed_clear=allow_unconfirmed_clear and not strict_blind,
     )
     contexts = provider.load_contexts(alias)
     ctx = SectionContext(alias, alias)
@@ -96,13 +98,13 @@ def run_monolith_pilot(
         verifier=IfcOpenShellVerifier(),
     ).run(alias)
     build = output.build
-    # Считаем построенные плиты по их собственным источникам, без ссылок резолвера.
-    auto_parsed = sum(
-        any(e.startswith(AUTO_PARSED_PREFIX) for e in el.plan_polygon_mm.evidence_ids)
-        for el in build.elements
+    sources = Counter(
+        e.resolution_source for e in build.elements if not e.has_skill_assumption
     )
-    confirmed = len(build.elements) - auto_parsed
+    auto_parsed = sources["auto_parsed"]
+    confirmed = sources["confirmed"]
     review_items = len(build.review_queue)
+    questions = review_items + build.skill_assumption_count
     verification = output.verification
     moscow = (
         check_moscow_ifc(Path(build.ifc_path), expected_sha256=build.ifc_sha256)
@@ -120,7 +122,7 @@ def run_monolith_pilot(
                 (
                     ("Принято автоматически", str(auto_parsed)),
                     ("Подтверждено человеком", str(confirmed)),
-                    ("Вопросов инженеру", str(review_items)),
+                    ("Вопросов инженеру", str(questions)),
                 )
             ),
         )
@@ -132,7 +134,7 @@ def run_monolith_pilot(
         pages_total=len(contexts),
         views_total=provider.views_total,
         slabs_total=provider.slabs_total,
-        resolved_count=len(build.elements),
+        resolved_count=sum(sources.values()),
         review_queue_count=review_items,
         confirmed_plates=confirmed,
         auto_parsed_plates=auto_parsed,

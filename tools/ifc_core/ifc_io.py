@@ -2,25 +2,27 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass, replace
 from hashlib import file_digest
 from itertools import pairwise
 from math import dist, fsum, isfinite
 from pathlib import Path
-from typing import Literal, TextIO
+from typing import TYPE_CHECKING, Literal, TextIO
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from ._rv12_entities import RV12_ENTITIES
-from .contracts import ResolvedElement, VerificationReport
+from .contracts import AssumptionRef, ResolvedElement, VerificationReport
 
 ViewDefinition = Literal["ReferenceView_V1.2", "CoordinationView"]
 Point = tuple[float, float]
 Ring = tuple[Point, ...]
 Edge = tuple[Point, Point]
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+ASSUMPTION_SET = "Quantor_Assumption"
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +156,43 @@ class _Step:
         return self.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({rep}))")
 
 
-def _write_model(step: _Step, slabs: Sequence[SlabSpec]) -> None:
+def _write_assumptions(
+    step: _Step, element: str, global_id: str, refs: tuple[AssumptionRef, ...]
+) -> None:
+    # Один набор на тело. При нескольких допущениях порядок значений одинаков
+    # во всех полях, чтобы вопрос можно было связать с правилом и пакетом.
+    fields: dict[str, Sequence[object]] = {
+        "SkillId": [r.skill_id for r in refs],
+        "SkillVersion": [r.skill_version for r in refs],
+        "PackageSha256": [r.package_sha256 for r in refs],
+        "RuleId": [r.rule_id for r in refs],
+        "Rationale": [r.rationale for r in refs],
+        "Alternatives": [r.alternatives for r in refs],
+        "QuestionForEngineer": [r.question_for_engineer for r in refs],
+        "VolumeImpactNote": [r.volume_impact_note or "" for r in refs],
+    }
+    properties: list[str] = []
+    for name, values in fields.items():
+        value = values[0] if len(refs) == 1 else values
+        text = (
+            value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        )
+        properties.append(
+            step.add(f"IFCPROPERTYSINGLEVALUE('{name}',$,IFCTEXT({_text(text)}),$)")
+        )
+    pset_id = step.guid("assumption:" + global_id)
+    pset = step.add(
+        f"IFCPROPERTYSET({pset_id},$,'{ASSUMPTION_SET}',$,({','.join(properties)}))"
+    )
+    rel_id = step.guid("assumption-link:" + global_id)
+    step.add(f"IFCRELDEFINESBYPROPERTIES({rel_id},$,$,$,({element}),{pset})")
+
+
+def _write_model(
+    step: _Step,
+    slabs: Sequence[SlabSpec],
+    assumptions: Mapping[str, tuple[AssumptionRef, ...]],
+) -> None:
     add, guid = step.add, step.guid
     origin = step.axis(0)
     up = add("IFCDIRECTION((0.,0.,1.))")
@@ -201,6 +239,10 @@ def _write_model(step: _Step, slabs: Sequence[SlabSpec]) -> None:
                 f"{placement},{shape},{_text(slab.element_key)},.FLOOR.)"
             )
             elements.append(element)
+            if slab.global_id in assumptions:
+                _write_assumptions(
+                    step, element, slab.global_id, assumptions[slab.global_id]
+                )
             for i, hole in enumerate(slab.openings_mm):
                 key = f"{slab.global_id}:{i}"
                 local = add(f"IFCLOCALPLACEMENT({placement},{origin})")
@@ -228,6 +270,15 @@ def write_slabs_ifc(
     view_definition: ViewDefinition = "ReferenceView_V1.2",
 ) -> str:
     """Записать IFC4 без загрузки IfcOpenShell. Координаты и высоты заданы в мм."""
+    return _write_slabs(slabs, out_path, view_definition, {})
+
+
+def _write_slabs(
+    slabs: Sequence[SlabSpec],
+    out_path: Path,
+    view_definition: ViewDefinition,
+    assumptions: Mapping[str, tuple[AssumptionRef, ...]],
+) -> str:
     if view_definition not in ("ReferenceView_V1.2", "CoordinationView"):
         raise ValueError(f"Неизвестный профиль IFC {view_definition}")
     ids: set[str] = set()
@@ -257,10 +308,64 @@ def write_slabs_ifc(
             "FILE_NAME('slabs.ifc','1970-01-01T00:00:00',('Quantor'),('Quantor'),'Quantor','Quantor','');\n"
             "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
         )
-        _write_model(_Step(stream, namespace, view_definition), slabs)
+        _write_model(_Step(stream, namespace, view_definition), slabs, assumptions)
         stream.write("ENDSEC;\nEND-ISO-10303-21;\n")
     with out_path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()
+
+
+def _translated(slab: SlabSpec, offset_mm: tuple[float, float, float]) -> SlabSpec:
+    x, y, z = offset_mm
+
+    def shift(ring: Ring) -> Ring:
+        return tuple((px + x, py + y) for px, py in ring)
+
+    profiles = tuple(
+        (shift(outer), tuple(map(shift, holes))) for outer, holes in slab.profiles_mm
+    )
+    return replace(
+        slab,
+        outer_mm=profiles[0][0],
+        holes_mm=profiles[0][1],
+        extra_profiles_mm=profiles[1:],
+        bottom_mm=slab.bottom_mm + z,
+        top_mm=slab.top_mm + z,
+    )
+
+
+def write_assumptions_draft_ifc(
+    elements: Sequence[ResolvedElement],
+    out_path: Path,
+    *,
+    accepted_path: Path | None = None,
+    offset_mm: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> tuple[Path, str]:
+    """Записать только допущения в отдельный IFC для проверки инженером."""
+    suffix = "-assumptions-draft.ifc"
+    if not out_path.name.endswith(suffix):
+        out_path = out_path.with_name(out_path.stem + suffix)
+    if accepted_path is not None and (
+        out_path.resolve() == accepted_path.resolve()
+        or (
+            out_path.exists()
+            and accepted_path.exists()
+            and out_path.samefile(accepted_path)
+        )
+    ):
+        raise ValueError("Черновик допущений затёр бы принятый IFC")
+    draft = tuple(e for e in elements if e.has_skill_assumption)
+    refs = {
+        e.global_id: tuple(dict.fromkeys((*e.assumptions, *e.decision.assumptions)))
+        for e in draft
+    }
+    if not draft or not all(refs.values()):
+        raise ValueError("Для черновика нужны описания допущений")
+    slabs = _slabs(draft)
+    if any(offset_mm):
+        slabs = tuple(_translated(slab, offset_mm) for slab in slabs)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    digest = _write_slabs(slabs, out_path, "ReferenceView_V1.2", refs)
+    return out_path, digest
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +379,8 @@ class StepIfcWriter:
     def write(
         self, elements: Sequence[ResolvedElement], build_id: str
     ) -> tuple[str, str]:
+        if any(e.has_skill_assumption for e in elements):
+            raise ValueError("Допущения запрещены в принятом IFC")
         if (
             not build_id
             or build_id in (".", "..")
@@ -472,8 +579,13 @@ def verify_ifc(
                 raise ValueError("Повреждён или обрезан конец файла STEP")
 
         import ifcopenshell
-        from ifcopenshell import geom
-        from ifcopenshell.ifcopenshell_wrapper import TriangulationElement
+        from ifcopenshell import geom, ifcopenshell_wrapper
+
+        # В IfcOpenShell 0.9 изменилось имя класса триангуляции.
+        if TYPE_CHECKING or hasattr(ifcopenshell_wrapper, "TriangulationElement"):
+            from ifcopenshell.ifcopenshell_wrapper import TriangulationElement
+        else:
+            TriangulationElement = ifcopenshell_wrapper.triangulation_element
     except (OSError, ImportError, ValueError) as exc:
         return VerificationReport(digest, False, 0, (f"Ошибка чтения IFC ({exc})",), {})
 

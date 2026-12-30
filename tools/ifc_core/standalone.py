@@ -142,6 +142,7 @@ class _SlabCandidates:
                         ),
                         elevation_candidates=pairs,
                         evidence_ids=ids,
+                        resolution_source="auto_parsed",
                     )
                 )
         return tuple(elements)

@@ -54,6 +54,7 @@ class _WorkerReport(BaseModel):
             Annotated[int, Field(strict=True, ge=0)],
         ]
     ] = Field(default_factory=list, max_length=64)
+    assumption_count: Annotated[int, Field(strict=True, ge=0)] = 0
 
 
 def _argv(settings: Settings, source: Path, sha256: str, html: Path) -> list[str]:

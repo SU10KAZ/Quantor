@@ -31,6 +31,8 @@ _SOURCE: Final[dict[ResolutionSource, str]] = {
     "confirmed": "Подтверждено человеком",
     "auto_parsed": "Разобрано автоматически",
     "ai_resolved": "Выбрано ИИ",
+    "rule_derived": "Выведено правилом",
+    "skill_assumption": "Допущение скилла — требует проверки инженера",
 }
 _UNCHECKED_ITEMS: Final[dict[str, str]] = {
     "msk77_georeferencing": "привязка к системе координат МСК-77",
@@ -157,7 +159,7 @@ def _elements_by_key(output: PipelineOutput) -> dict[str, ResolvedElement]:
     elements = {element.element_key: element for element in output.build.elements}
     if len(elements) != len(output.build.elements):
         raise ValueError("duplicate_element_key")
-    return elements
+    return {k: e for k, e in elements.items() if not e.has_skill_assumption}
 
 
 def _content(element: ResolvedElement) -> tuple[object, ...]:
@@ -311,6 +313,8 @@ def _incomplete_reasons(output: PipelineOutput) -> str:
     reasons: list[str] = []
     if output.build.review_queue:
         reasons.append(f"вопросов инженеру: {len(output.build.review_queue)}")
+    if output.build.skill_assumption_count:
+        reasons.append("допущения скилла исключены из принятого IFC и объёмов")
     unverified = sum(not line.verified for line in output.quantities)
     if unverified:
         reasons.append(f"строк без замера по IFC: {unverified}")
@@ -341,7 +345,10 @@ def _summary_section(output: PipelineOutput) -> str:
         issues = [_esc(issue) for issue in report.issues]
         rows.append(("Проверено элементов", _esc(report.checked_elements)))
         rows.append(("Замечания проверки", _list(issues, "Замечаний нет")))
-    rows.append(("Построено элементов", _esc(len(build.elements))))
+    assumptions = build.skill_assumption_count
+    rows.append(("Построено элементов", _esc(len(build.elements) - assumptions)))
+    if assumptions:
+        rows.append(("Допущения скилла", _badge("Черновик, complete = False", "warn")))
     rows.append(("Строк ведомости", _esc(len(output.quantities))))
     return _section("Сводка сборки", _facts(rows))
 
@@ -363,34 +370,43 @@ def _triage_column(
 
 def _triage_section(output: PipelineOutput) -> str:
     """Показать, что готово, а что ждёт решения инженера."""
-    confirmed: list[tuple[str, str]] = []
-    automatic: list[tuple[str, str]] = []
+    groups: dict[ResolutionSource, list[tuple[str, str]]] = {
+        source: [] for source in _SOURCE
+    }
     for element in output.build.elements:
-        if element.resolution_source == "confirmed":
-            confirmed.append((element.mark, element.element_key))
-        elif element.resolution_source == "auto_parsed":
-            automatic.append((element.mark, element.element_key))
-        else:
-            # Выбор модели виден отдельно от однозначного разбора.
-            name = f"{element.mark} ({_SOURCE[element.resolution_source]})"
-            automatic.append((name, element.element_key))
+        source: ResolutionSource = (
+            "skill_assumption"
+            if element.has_skill_assumption
+            else element.resolution_source
+        )
+        groups[source].append((element.mark, element.element_key))
     pending = [
         (_REVIEW_STATUS[item.status], item.element_key)
         for item in output.build.review_queue
     ]
-    note = "Чёткие данные без конфликта"
-    by_model = len(automatic) - output.build.auto_parsed_count
-    if by_model:
-        note += f"; из них выбрано ИИ: {by_model}"
     columns = (
         _triage_column(
-            _SOURCE["confirmed"], "good", "Данные приняты инженером", confirmed
+            _SOURCE["confirmed"], "good", "Принято инженером", groups["confirmed"]
         ),
-        _triage_column(_SOURCE["auto_parsed"], "good", note, automatic),
+        _triage_column(
+            _SOURCE["auto_parsed"], "good", "Однозначный разбор", groups["auto_parsed"]
+        ),
+        _triage_column(
+            _SOURCE["ai_resolved"], "good", "Выбор по источникам", groups["ai_resolved"]
+        ),
+        _triage_column(
+            _SOURCE["rule_derived"], "good", "Расчёт по правилу", groups["rule_derived"]
+        ),
+        _triage_column(
+            _SOURCE["skill_assumption"],
+            "warn" if groups["skill_assumption"] else "good",
+            "Исключено из принятого IFC и объёмов",
+            groups["skill_assumption"],
+        ),
         _triage_column(
             "Требует решения инженера",
             "warn" if pending else "good",
-            "Только конфликты и пропуски",
+            "Конфликты, пропуски и ошибки",
             pending,
         ),
     )
@@ -450,8 +466,6 @@ def _ledger_section(output: PipelineOutput) -> str:
 
 def _review_section(output: PipelineOutput) -> str:
     title = "Вопросы инженеру"
-    if not output.build.review_queue:
-        return _section(title, "<p>Открытых вопросов нет</p>")
     rows = [
         _row(
             _REVIEW_HEADERS,
@@ -465,6 +479,27 @@ def _review_section(output: PipelineOutput) -> str:
         )
         for item in output.build.review_queue
     ]
+    for element in output.build.elements:
+        if not element.has_skill_assumption:
+            continue
+        refs = element.assumptions or element.decision.assumptions
+        questions = [
+            _esc(f"{ref.question_for_engineer} {ref.rationale}") for ref in refs
+        ]
+        rows.append(
+            _row(
+                _REVIEW_HEADERS,
+                (
+                    _code(element.element_key),
+                    _badge(_SOURCE["skill_assumption"], "warn"),
+                    _list(questions, "Нужно уточнить основание допущения"),
+                    _alternatives(tuple(a for ref in refs for a in ref.alternatives)),
+                    _evidence_list(element.evidence_ids, output.evidences),
+                ),
+            )
+        )
+    if not rows:
+        return _section(title, "<p>Открытых вопросов нет</p>")
     return _section(title, _table(_REVIEW_HEADERS, rows))
 
 

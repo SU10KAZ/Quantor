@@ -6,7 +6,7 @@
 
 from collections.abc import Iterator, Sequence
 from dataclasses import KW_ONLY, dataclass
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 from .contracts import (
     ElementCandidate,
@@ -14,12 +14,16 @@ from .contracts import (
     EvidenceRef,
     ExtractedSheet,
     Polygon2D,
+    ResolutionSource,
     _require_finite,
     _require_page,
     make_element_key,
 )
 from .ifc_io import Ring
-from .resolver import merge_ids
+from .resolver import WHOLE_SHEET_FALLBACK_KIND, merge_ids
+
+# Так поставщик контекста помечает источник, который человек не подтверждал.
+_AUTO_PARSED_PREFIX: Final = "auto_parsed:"
 
 
 def _require_text(name: str, value: str) -> None:
@@ -168,6 +172,17 @@ def _slab_evidence_ids(
     return merge_ids(slab.evidence_ids) or (fallback,)
 
 
+def _slab_source(slab: SlabRegionMask, ev_ids: tuple[str, ...]) -> ResolutionSource:
+    """`confirmed` - только если это не опровергают ни маска, ни её источники."""
+    if slab.source != "confirmed":
+        return slab.source
+    if slab.confirmed is not True:
+        return "auto_parsed"
+    if any(evidence_id.startswith(_AUTO_PARSED_PREFIX) for evidence_id in ev_ids):
+        return "auto_parsed"
+    return "confirmed"
+
+
 def _issue_texts(
     ctx: SheetContext, scope: str, issues: Sequence[SheetIssue]
 ) -> dict[str, str]:
@@ -181,7 +196,10 @@ def _issue_texts(
 
 
 def _referenced_evidences(ctx: SheetContext) -> Iterator[EvidenceRef]:
-    """Источник размером с лист для каждого ID, на который ссылается контекст."""
+    """Запись размером с лист для каждого ID, на который ссылается контекст.
+
+    Это диагностика для ручного разбора: `validate_decision` не примет по ней решение.
+    """
 
     def whole_sheet(evidence_id: str, kind: str, text: str | None) -> EvidenceRef:
         return EvidenceRef(
@@ -202,7 +220,9 @@ def _referenced_evidences(ctx: SheetContext) -> Iterator[EvidenceRef]:
             yield whole_sheet(evidence_id, "context_issue", text)
         for slab in view.slabs:
             for evidence_id in _slab_evidence_ids(ctx, view, slab):
-                yield whole_sheet(evidence_id, "context_slab", slab.issue_reason)
+                yield whole_sheet(
+                    evidence_id, WHOLE_SHEET_FALLBACK_KIND, slab.issue_reason
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,7 +337,7 @@ class ContextCandidateBuilder:
                 Polygon2D(outer, holes, ev_ids)
                 for outer, holes in slab.extra_profiles_mm
             ),
-            resolution_source=slab.source,
+            resolution_source=_slab_source(slab, ev_ids),
         )
 
     def _elevations(
@@ -362,6 +382,7 @@ class ContextCandidateBuilder:
             plan_polygon_mm=Polygon2D((), (), ev_ids),
             elevation_candidates=(),
             evidence_ids=ev_ids,
+            resolution_source="auto_parsed",
         )
 
     def _unique_key(

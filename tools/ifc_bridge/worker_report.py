@@ -39,6 +39,7 @@ _KIB: Final = 1024
 def _is_clean(report: WorkerReport) -> bool:
     return (
         report.moscow_content_verified
+        and report.assumption_count == 0
         and report.verification_ok is not False
         and not report.issues
         and not report.moscow_disallowed_entities
@@ -73,24 +74,32 @@ def _summary_section(report: WorkerReport) -> str:
     else:
         view = _badge("ReferenceView_V1.2 не объявлен", "warn")
 
-    if report.verification_ok is None:
+    if report.assumption_count:
+        geometry = _badge("Черновик исключён из сверки объёмов", "warn")
+    elif report.verification_ok is None:
         geometry = _badge("Не сверялась: ожидаемые плиты не переданы", "warn")
     else:
         geometry = _passed(report.verification_ok)
 
-    return _section(
-        "Итог проверки",
-        _facts(
+    rows = [
+        ("Итог", verdict),
+        ("IFC sha256", _code(report.ifc_sha256)),
+        ("Профиль вида", view),
+        ("Проверено элементов", _esc(report.checked_elements)),
+        ("Профиль IFC Москвы", _passed(report.moscow_content_verified)),
+        ("Сверка геометрии", geometry),
+    ]
+    if report.assumption_count > 0:
+        rows.append(
             (
-                ("Итог", verdict),
-                ("IFC sha256", _code(report.ifc_sha256)),
-                ("Профиль вида", view),
-                ("Проверено элементов", _esc(report.checked_elements)),
-                ("Профиль IFC Москвы", _passed(report.moscow_content_verified)),
-                ("Сверка геометрии", geometry),
+                "Допущения скилла (Quantor_Assumption)",
+                (
+                    f"{_esc(report.assumption_count)} "
+                    f"{_badge('Черновик, не готово к сдаче', 'warn')}"
+                ),
             )
-        ),
-    )
+        )
+    return _section("Итог проверки", _facts(rows))
 
 
 def _view_note_section() -> str:
@@ -125,6 +134,8 @@ def _inventory_section(report: WorkerReport) -> str:
 
 def _volumes_section(report: WorkerReport) -> str:
     title = "Измеренные объёмы"
+    if report.assumption_count:
+        return _section(title, "<p>Черновик исключён из объёмов</p>")
     volumes = sorted(report.measured_volumes_m3.items())
     for global_id, volume in volumes:
         if not isfinite(volume):

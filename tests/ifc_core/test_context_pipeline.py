@@ -77,6 +77,7 @@ MULTI_SLAB = SlabRegionMask(
     top_mm=0,
     thickness_mm=250,
     confirmed=True,
+    evidence_ids=("ev-multi",),
 )
 
 
@@ -147,7 +148,8 @@ def assert_nothing_built(output: PipelineOutput) -> None:
 
 
 def test_confirmed_slabs_give_complete_verified_ifc(tmp_path: Path) -> None:
-    output = run(tmp_path, sheet(view(SLAB, MULTI_SLAB)))
+    refs = (evidence("ev-1"), evidence("ev-multi"))
+    output = run(tmp_path, sheet(view(SLAB, MULTI_SLAB), evidences=refs))
 
     assert output.build.review_queue == ()
     assert output.verification is not None
@@ -267,7 +269,8 @@ def test_candidates_keep_slab_source() -> None:
 
 def test_auto_parsed_slab_is_built_and_counted(tmp_path: Path) -> None:
     parsed = replace(MULTI_SLAB, source="auto_parsed")
-    build = run(tmp_path, sheet(view(SLAB, parsed))).build
+    refs = (evidence("ev-1"), evidence("ev-multi"))
+    build = run(tmp_path, sheet(view(SLAB, parsed), evidences=refs)).build
 
     assert build.complete is True
     sources = [element.resolution_source for element in build.elements]
@@ -427,7 +430,7 @@ def test_every_candidate_evidence_exists_in_sheets() -> None:
 
     kinds = {e.id: e.kind for item in sheets for e in item.evidences}
     assert kinds["ev-1"] == "text"
-    assert kinds["ev-unknown"] == "context_slab"
+    assert kinds["ev-unknown"] == "whole_sheet_fallback"
     assert kinds["ev-issue"] == "context_issue"
     assert len(candidates) == 3
     for candidate in candidates:
