@@ -1,6 +1,6 @@
 'use client';
 
-import type { CadModelIfcReport } from '@quantor/api-client';
+import type { CadModelIfcReport, CadModelIfcVerificationRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { IfcPreview } from '@/components/projects/IfcPreview';
@@ -10,6 +10,7 @@ import {
   isModelIfcActive,
   useCreateModelIfc,
   useDownloadModelIfc,
+  useDownloadModelIfcReport,
   useModelIfc,
 } from '@/lib/cad/model-ifc-queries';
 import { formatWhen } from '@/lib/format';
@@ -24,6 +25,12 @@ const Report: FC<{ readonly report: CadModelIfcReport }> = ({ report }) => {
       <p>
         Этажей в файле: {report.floors_exported} из {report.floors_total}, элементов: {elements}
       </p>
+      {report.view_definition && (
+        <p className="[overflow-wrap:anywhere]">
+          Профиль IFC: {report.view_definition}
+          {report.view_definition === 'ReferenceView_V1.2' ? ' (Москва)' : ''}
+        </p>
+      )}
       {(report.notes ?? []).map((note, index) => (
         <p key={index} className="[overflow-wrap:anywhere]">
           {note}
@@ -48,6 +55,43 @@ const Report: FC<{ readonly report: CadModelIfcReport }> = ({ report }) => {
   );
 };
 
+const Verification: FC<{
+  readonly verification: CadModelIfcVerificationRead;
+  readonly report: CadModelIfcReport;
+}> = ({ verification, report }) => {
+  if (verification.status === 'queued' || verification.status === 'running') {
+    return <p role="status">Проверка IFC выполняется…</p>;
+  }
+  if (verification.status === 'failed') {
+    return (
+      <p role="status" className="text-warning [overflow-wrap:anywhere]">
+        Проверка IFC не выполнена: {verification.error_message ?? 'ошибка проверки'}
+      </p>
+    );
+  }
+  if (verification.status !== 'succeeded') return null;
+  if (verification.moscow_content_verified === true) {
+    return <p role="status">Проверка RV 1.2 пройдена (требуются внешние проверки для сдачи)</p>;
+  }
+
+  const totalIssues =
+    (verification.issues?.length ?? 0) +
+    (verification.disallowed_entities?.length ?? 0) +
+    (verification.schema_issues?.length ?? 0);
+  if (
+    report.view_definition === 'CoordinationView' ||
+    verification.moscow_reference_view_ok === false
+  ) {
+    return (
+      <p role="status">
+        Проверка завершена: профиль не ReferenceView_V1.2
+        {totalIssues > 0 ? ` · замечаний: ${totalIssues}` : ''}
+      </p>
+    );
+  }
+  return <p role="status">Проверка выявила замечания ({totalIssues})</p>;
+};
+
 /**
  * Выгрузка модели здания в IFC (ADR-0071). В файл идут только виды, одобренные человеком; что не вошло
  * и почему - в отчёте под кнопками. Рисуется, когда выгрузка включена для пространства.
@@ -56,11 +100,12 @@ export const BuildingIfcExport: FC<{ readonly projectId: string }> = ({ projectI
   const query = useModelIfc(projectId);
   const create = useCreateModelIfc(projectId);
   const download = useDownloadModelIfc(projectId);
+  const downloadReport = useDownloadModelIfcReport(projectId);
   const data = query.data ?? null;
   const active = create.isPending || isModelIfcActive(data);
   // Последний готовый файл: отказ повторной выгрузки его не прячет.
   const file = data?.file ?? null;
-  const error = create.error ?? download.error ?? query.error;
+  const error = create.error ?? download.error ?? downloadReport.error ?? query.error;
 
   let failure: string | null = null;
   if (error !== null) failure = cadErrorText(error);
@@ -93,6 +138,15 @@ export const BuildingIfcExport: FC<{ readonly projectId: string }> = ({ projectI
             {download.isPending ? 'Скачиваем…' : 'Скачать IFC'}
           </Button>
         )}
+        {file !== null && file.verification?.report_ready === true && (
+          <Button
+            className={BUTTON}
+            disabled={downloadReport.isPending}
+            onClick={() => downloadReport.mutate(file.job_id)}
+          >
+            {downloadReport.isPending ? 'Скачиваем отчёт…' : 'Скачать отчёт проверки'}
+          </Button>
+        )}
       </div>
       {failure !== null && (
         <p role="alert" className="text-danger [overflow-wrap:anywhere]">
@@ -103,6 +157,9 @@ export const BuildingIfcExport: FC<{ readonly projectId: string }> = ({ projectI
         <>
           <p>Файл от {formatWhen(file.created_at)}</p>
           <Report report={file.report} />
+          {file.verification != null && (
+            <Verification verification={file.verification} report={file.report} />
+          )}
         </>
       )}
     </section>

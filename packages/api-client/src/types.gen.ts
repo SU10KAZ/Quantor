@@ -6232,6 +6232,7 @@ export type CadModelIfcFileRead = {
      */
     job_id: string;
     report: CadModelIfcReport;
+    verification?: CadModelIfcVerificationRead | null;
 };
 
 /**
@@ -6296,6 +6297,10 @@ export type CadModelIfcReport = {
      * Unmapped Kinds
      */
     unmapped_kinds?: Array<string>;
+    /**
+     * View Definition
+     */
+    view_definition?: string;
 };
 
 /**
@@ -6320,6 +6325,67 @@ export type CadModelIfcSkippedRead = {
      * Reason
      */
     reason: string;
+};
+
+/**
+ * CadModelIfcVerificationRead
+ *
+ * Проверка готового файла. Успех задания допускает замечания к файлу.
+ */
+export type CadModelIfcVerificationRead = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Disallowed Entities
+     */
+    disallowed_entities?: Array<string>;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Finished At
+     */
+    finished_at?: string | null;
+    /**
+     * Issues
+     */
+    issues?: Array<string>;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Moscow Content Verified
+     */
+    moscow_content_verified?: boolean | null;
+    /**
+     * Moscow Entities Ok
+     */
+    moscow_entities_ok?: boolean | null;
+    /**
+     * Moscow Reference View Ok
+     */
+    moscow_reference_view_ok?: boolean | null;
+    /**
+     * Moscow Schema Ok
+     */
+    moscow_schema_ok?: boolean | null;
+    /**
+     * Report Ready
+     */
+    report_ready?: boolean;
+    /**
+     * Schema Issues
+     */
+    schema_issues?: Array<string>;
+    status: JobStatus;
+    /**
+     * Submission Ready
+     */
+    submission_ready?: false;
 };
 
 /**
@@ -21812,7 +21878,7 @@ export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancell
  * Реальны legacy_import и pdf_geometry_extract. Остальные объявлены как контракт и
  * не исполняются.
  */
-export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release' | 'project_volumes' | 'cad_model_ifc' | 'cad_monolith_source' | 'cad_mask_ifc';
+export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release' | 'project_volumes' | 'cad_model_ifc' | 'cad_monolith_source' | 'cad_mask_ifc' | 'cad_ifc_verify';
 
 /**
  * JointSide
@@ -33498,6 +33564,40 @@ export type DownloadCadModelIfcResponses = {
 };
 
 export type DownloadCadModelIfcResponse = DownloadCadModelIfcResponses[keyof DownloadCadModelIfcResponses];
+
+export type DownloadCadModelIfcReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/ifc/{job_id}/report';
+};
+
+export type DownloadCadModelIfcReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadModelIfcReportError = DownloadCadModelIfcReportErrors[keyof DownloadCadModelIfcReportErrors];
+
+export type DownloadCadModelIfcReportResponses = {
+    /**
+     * Отчёт проверки IFC
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadModelIfcReportResponse = DownloadCadModelIfcReportResponses[keyof DownloadCadModelIfcReportResponses];
 
 export type ReadCadBuildingMasksData = {
     body?: never;
