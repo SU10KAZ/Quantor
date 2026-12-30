@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Final
 
@@ -26,6 +26,22 @@ REASON_OWN_AXES: Final = "Вид стоит в своих осях, а не на
 REASON_ON_GRID: Final = "Вид стоит на сетке здания, а файл — в своих осях тома"
 REASON_NO_SOLIDS: Final = "На виде нет тел плит и вертикалей"
 NOTE_NO_GRID: Final = "Сетки осей в файле нет."
+
+_REPEAT = re.compile(
+    r"Повтор: (плита этажа|стена или колонна) показана на листе "
+    r"(\d+(?:\.\d+)?(?:, \d+(?:\.\d+)?)*): \d+ шт\."
+)
+# Только причины про тела самого вида. На листе могут быть и другие схемы без контуров.
+_BODY_REASONS = (
+    "Повтор: ",
+    "Плита без подтверждённой толщины",
+    "Край плиты не подтверждён",
+    "Стена или колонна ",
+    "Высота стены или колонны ",
+    "Высоту пачки этажей ",
+    "Контур по краю плиты ",
+    "На проверке у человека:",
+)
 
 _VERTICAL_KINDS: Final = {
     "wall": "monolith_wall",
@@ -210,14 +226,31 @@ def _notes(model: CadSheetBuildingRead, partial_frame: bool) -> list[str]:
 
 
 def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
-    """Один том - одно здание. В файл идут виды только системы `frame`, остальные - в `skipped`."""
+    """Один том — одно здание. Повтор справочный, только если источник попал в этот файл."""
     coordinates = _coordinates(model, frame)
     views = {view.view: view for view in model.views}
-    skipped = [
-        SkippedItem(_view_name(key), reason)
-        for key, reasons in model.excluded.items()
-        for reason in reasons
-    ]
+    notes = _notes(model, any(view.frame != frame for view in model.views))
+    skipped: list[SkippedItem] = []
+    slabs = {
+        f.view
+        for f in model.floors
+        if f.frame == frame and any(model.shapes_m.get(s.shape) for s in f.slabs)
+    }
+    uprights = {
+        f.view
+        for f in model.floors
+        if f.frame == frame and f.verticals and model.verticals_m.get(f.verticals)
+    }
+    for key, reasons in model.excluded.items():
+        for reason, count in Counter(reasons).items():
+            repeat = _REPEAT.fullmatch(reason)
+            if repeat and key in views and views[key].frame == frame:
+                sources = set(repeat[2].split(", "))
+                included = slabs if repeat[1] == "плита этажа" else uprights
+                if sources <= included and not sources.intersection(model.excluded):
+                    notes.append(f"{_view_name(key)}. {reason}")
+                    continue
+            skipped.append(SkippedItem(_view_name(key), reason, count))
     for view in model.views:
         if view.frame == frame:
             continue
@@ -239,7 +272,9 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
             reason = gap.reason
             if gap.volume_gap_m3 is not None:
                 volume = f"{gap.volume_gap_m3:.1f}".replace(".", ",")
-                reason = f"{reason}; не поставлено {volume} м³"
+                if 0 < gap.volume_gap_m3 < 0.05:
+                    volume = "менее 0,1"
+                reason = f"{reason}. Не поставлено {volume} м³"
             skipped.append(SkippedItem(where, reason, gap.count))
         found = _floor_solids(model, floor, views.get(floor.view), coordinates)
         if not found:
@@ -247,9 +282,13 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
         solids[floor.top_mm] += found
         numbers[floor.top_mm].add(floor.floor)
         exported.add(floor.view)
-    # Причины в `excluded` бывают о листе или другой его схеме: этот вид они не объясняют.
     for view in model.views:
-        if view.frame == frame and view.view not in exported:
+        reasons = model.excluded.get(view.view, [])
+        if (
+            view.frame == frame
+            and view.view not in exported
+            and not any(reason.startswith(_BODY_REASONS) for reason in reasons)
+        ):
             skipped.append(SkippedItem(_view_name(view.view), REASON_NO_SOLIDS))
     storeys: list[ModelStorey] = []
     for top, found in sorted(solids.items()):
@@ -271,11 +310,10 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
                 storeys=tuple(storeys),
             ),
         )
-    partial_frame = any(view.frame != frame for view in model.views)
     return MaskPlan(
         buildings=buildings,
         skipped=tuple(skipped),
-        notes=tuple(_notes(model, partial_frame)),
+        notes=tuple(notes),
         frame=frame,
         coordinates=coordinates,
         views_total=model.views_total,

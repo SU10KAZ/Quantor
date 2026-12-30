@@ -9,15 +9,15 @@ from __future__ import annotations
 import asyncio
 import math
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
+from app.contracts.cad_monolith import MonolithElementFile, MonolithPageFile, MonolithPagesFile
 from app.contracts.cad_project_context import CadProjectCoordinationContext
 from app.contracts.cad_slab_preview import (
     CadSheetBuildingRead,
@@ -50,12 +50,38 @@ from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavaila
 log = get_logger(__name__)
 
 _CACHE_NAMESPACE = "krbuilding"
+_BODIES = cad_sheet_volumes._PLATES | cad_sheet_volumes._UPRIGHTS
 
 _NOTE = (
     "Черновик: построено по контурам КР, человеком не проверено. "
     "Балки строятся по маскам и разрезам. "
-    "Участки другой толщины, капители и лестницы в модель не входят."
+    "Локальные перепады толщины, капители и лестницы в модель не входят."
 )
+
+
+def _bound_page(page: MonolithPageFile) -> MonolithPageFile:
+    """Отсутствующую ссылку «лист.вид» восстанавливаем по рамке или однозначному id."""
+    plan = page.diagnostics.plan_views
+    if not plan or plan.failed or not plan.views or any(v.roi is None for v in plan.views):
+        return page
+    owners: dict[str, set[int]] = defaultdict(set)
+    for view in plan.views:
+        if view.roi is not None:
+            for key in view.plates.keys() | view.uprights.keys():
+                owners[key].add(view.roi)
+    ids = Counter(e.id for e in page.elements)
+    elements: list[MonolithElementFile] = []
+    for element in page.elements:
+        if element.details.get("view") in (None, "") and ids[element.id] == 1:
+            roi = element.details.get("roi")
+            found = owners.get(element.id, set())
+            if roi is None and len(found) == 1 and not plan.unscaled:
+                (roi,) = found
+            if type(roi) is int and (not found or found == {roi}):
+                details = element.details | {"view": f"{page.page}.{roi}"}
+                element = element.model_copy(update={"details": details})
+        elements.append(element)
+    return page.model_copy(update={"elements": elements})
 
 
 def _disputed_note(page: MonolithPageFile, roi: str | None) -> str | None:
@@ -90,6 +116,14 @@ def _without_views(page: MonolithPageFile, planned: bool, excluded: dict[str, li
     for title in titles:
         excluded[name].append(f"Схема «{title}» без контуров. {why or 'Причина не записана'}")
     read = {str(v.roi) for v in plan.views} | plan.unscaled.keys() if plan else set()
+    # Отказ по рамке и неоднозначный масштаб «рамка.корпус» описывают один вид.
+    if plan:
+        read.update(k.partition(".")[0] for k in plan.unscaled)
+        # Уточнение до корпуса учитываем только для явно подписанных масок этого вида.
+        for element in page.elements if page.diagnostics.view_skipped else ():
+            key = str(element.details.get("view", "")).removeprefix(f"{name}.")
+            if key.partition(".")[0] in read:
+                read.add(key)
     skipped = {k: v for k, v in page.diagnostics.view_skipped.items() if k not in read}
     for roi, code in skipped.items():
         reason = (
@@ -102,6 +136,54 @@ def _without_views(page: MonolithPageFile, planned: bool, excluded: dict[str, li
         excluded[name].append(why)
         return 1
     return len(titles) + len(skipped)
+
+
+def _plate_level(view: SheetView, page: MonolithPageFile, excluded: list[str]) -> SheetView:
+    """Без общей отметки ставим только плиты с собственной, без переноса на соседние тела."""
+    plan = view.plan
+    if (
+        plan.tops_mm
+        or plan.reason not in (None, "no_level")
+        or plan.note
+        or len(plan.floors) > 1
+        or page.status != "ok"
+    ):
+        return view
+    levels = {p.top_mm for p in plan.plates.values() if p.top_mm is not None}
+    if len(levels) != 1:
+        return view
+    (top,) = levels
+    evidence = page.diagnostics.plan_evidence
+    if evidence and (evidence.conflict or set(evidence.tops_mm.values()) - levels):
+        return view
+    own = {
+        key
+        for key, p in plan.plates.items()
+        if p.top_mm == top
+        and p.confirmed
+        and p.mm is not None
+        and not p.reason
+        and set(p.labels_mm) <= {p.mm}
+    }
+    plates = [e for e in view.elements if e.element_class in cad_sheet_volumes._PLATES]
+    if not any(e.id in own for e in plates):
+        return view
+    if missing := sum(e.id not in own for e in plates):
+        excluded.append(f"Нет подтверждённой пары отметки и толщины плиты: {missing} шт.")
+    if count := sum(e.element_class in cad_sheet_volumes._UPRIGHTS for e in view.elements):
+        excluded.append(f"Не определена отметка основания стены или колонны: {count} шт.")
+    # Марка плиты не задаёт этаж балкам и вертикалям.
+    other = cad_sheet_volumes._UPRIGHTS | {"beam"}
+    return replace(
+        view,
+        plan=plan.model_copy(update={"tops_mm": [top]}),
+        elements=[
+            e
+            for e in view.elements
+            if e.element_class not in other
+            and (e.element_class not in cad_sheet_volumes._PLATES or e.id in own)
+        ],
+    )
 
 
 def _sheet_views(
@@ -117,7 +199,8 @@ def _sheet_views(
         name = str(page.page)
         plan = page.diagnostics.plan_views
         total += _without_views(page, page.page in planned, excluded)
-        total += len(plan.views) + len(plan.unscaled) if plan else 0
+        by_roi = {v.roi: v for v in plan.views} if plan else {}
+        total += len(by_roi) + len(plan.unscaled) if plan else 0
         if not page.elements:
             continue
         if page.page not in masked:
@@ -135,12 +218,30 @@ def _sheet_views(
             excluded[f"{name}.{roi}"].append(f"Масштаб вида неоднозначен. {title}".strip())
             if note := _disputed_note(page, roi.partition(".")[0]):
                 excluded[f"{name}.{roi}"].append(note)
-        for item in plan.views:
+        conflicts = {v.roi for v in plan.views if v != by_roi[v.roi]}
+        for item in by_roi.values():
             key = name if item.roi is None else f"{name}.{item.roi}"
-            if note := _disputed_note(page, None if item.roi is None else str(item.roi)):
-                excluded[key].append(note)
+            if item.roi in conflicts:
+                excluded[key].append("Сведения об одном виде противоречат друг другу")
+                continue
+            if item.tops_mm and item.reason in (
+                "ambiguous_levels",
+                "ambiguous_title",
+                "stamp_disputed",
+                "pack_levels_unread",
+            ):
+                excluded[key].append(cad_sheet_volumes._why(item.reason))
+                continue
+            disputed = _disputed_note(page, None if item.roi is None else str(item.roi))
+            if disputed:
+                excluded[key].append(disputed)
             try:
-                views.append(cad_sheet_axes.sheet_view(page, item, key))
+                view = cad_sheet_axes.sheet_view(page, item, key)
+                if disputed:
+                    # Причина уже названа с площадью. Даже класс slab не отменяет отказ движка.
+                    kept = [e for e in view.elements if not cad_sheet_bodies.disputed(e)]
+                    view = replace(view, elements=kept)
+                views.append(_plate_level(view, page, excluded[key]))
             except SkipError as exc:
                 excluded[key].append(str(exc))
         rois = {str(v.roi) for v in plan.views} | {k.partition(".")[0] for k in plan.unscaled}
@@ -172,6 +273,11 @@ def _seat(
     if not left:
         return seats, why, None
     anchor = max(left, key=lambda v: len(v.marks))
+    # Изолированная схема без отметки не должна вытеснять из модели единственный план.
+    if not anchor.plan.tops_mm and all(
+        anchor.marks.keys().isdisjoint(v.marks) for v in left if v is not anchor
+    ):
+        anchor = max(left, key=lambda v: (bool(v.plan.tops_mm), len(v.marks)))
     own = cad_sheet_axes.anchor_seat(anchor)
     found, refused = cad_sheet_axes.settle(
         [view for view in left if view is not anchor], cad_sheet_axes.anchor_lines(anchor, own)
@@ -200,6 +306,159 @@ def _seat_note(seat: Seat) -> str | None:
     if seat.dropped:
         notes.append(f"Марки осей стоят иначе и не учтены: {', '.join(seat.dropped)}")
     return ". ".join(notes) or None
+
+
+def _whole_zone(
+    view: SheetView, page: MonolithPageFile, draft: tuple[str, str]
+) -> tuple[SheetView, float | None]:
+    """Единственный подписанный участок в точности покрывает плиту, включая все вырезы."""
+    plan = view.plan
+    evidence = page.diagnostics.plan_evidence
+    if (
+        len(plan.tops_mm) != 1
+        or len(plan.plates) != 1
+        or plan.reason
+        or plan.repeats
+        or page.status != "ok"
+        or (evidence and evidence.conflict)
+    ):
+        return view, None
+    ((key, plate),) = plan.plates.items()
+    if (
+        plate.mm is not None
+        or plate.reason != "zone_labels"
+        or not plate.confirmed
+        or len(plate.zones) != 1
+        or plate.unresolved
+    ):
+        return view, None
+    hosts = [e for e in view.elements if e.element_class in cad_sheet_volumes._PLATES]
+    zones = [e for e in view.elements if e.element_class in ("zone", "unresolved_zone")]
+    if len(hosts) != 1 or hosts[0].id != key or len(zones) != 1:
+        return view, None
+    (zone,) = zones
+    mm, top = zone.details.get("mm"), zone.details.get("top_mm")
+    if (
+        zone.element_class != "zone"
+        or zone.details.get("reason")
+        or sum(e.id == zone.id for e in page.elements) != 1
+        or type(mm) is not int
+        or mm <= 0
+        or type(top) is not int
+        or top != plan.tops_mm[0]
+        or plate.top_mm not in (None, top)
+        or zone.polygons_pt != hosts[0].polygons_pt
+    ):
+        return view, None
+    # Сверяем привязку с расчётом листа. Участок должен уже учитываться всей толщиной.
+    counted = cad_sheet_volumes._count(page, plan, draft)
+    if isinstance(counted, cad_sheet_volumes._Sheet):
+        for row in counted.rows:
+            if row.kind == "zone" and row.elements == [zone.id] and row.base_mm is None:
+                whole = plate.model_copy(update={"mm": mm, "top_mm": top, "reason": None})
+                updated = plan.model_copy(update={"plates": {key: whole}})
+                return replace(view, plan=updated), row.volume_m3
+    return view, None
+
+
+def _valid_mask(element: MonolithElementFile) -> bool:
+    if element.element_class not in _BODIES:
+        return True
+    try:
+        return bool(cad_sheet_bodies.areas(element))
+    except ValueError:
+        return False
+
+
+def _remaining_level(view: SheetView) -> SheetView:
+    """Высота дана за вычетом повторов. Для одного оставшегося этажа делить её не нужно."""
+    plan = view.plan
+    tops = plan.tops_mm
+    if len(tops) < 2 or not plan.repeats or plan.reason or plan.plates or tops != sorted(set(tops)):
+        return view
+    remaining: int | None = None
+    for element in view.elements:
+        if element.element_class not in cad_sheet_volumes._UPRIGHTS:
+            return view
+        parts = plan.uprights.get(element.id)
+        if not parts:
+            continue
+        repeats = plan.repeats.get(element.id, [])
+        area = math.fsum(cad_sheet_bodies.areas(element)) * view.scale**2 / 1e6
+        left = set(tops) - {r.top_mm for r in repeats}
+        if (
+            len(repeats) != len(tops) - 1
+            or len(left) != 1
+            or any(
+                not r.sheet
+                or r.sheet == view.key
+                or abs(r.area_m2 - area) > cad_sheet_volumes._ROUNDING_M2
+                for r in repeats
+            )
+        ):
+            return view
+        (top,) = left
+        if remaining is not None and top != remaining:
+            return view
+        higher = next((z for z in tops if z > top), None)
+        if higher is not None and any(
+            part.height_mm is not None and top + part.height_mm >= higher for part in parts
+        ):
+            return view
+        remaining = top
+    if remaining is None:
+        return view
+    floors = [plan.floors[tops.index(remaining)]] if len(plan.floors) == len(tops) else []
+    return replace(view, plan=plan.model_copy(update={"tops_mm": [remaining], "floors": floors}))
+
+
+def _build(
+    view: SheetView, seat: Seat, frame: SheetFrame
+) -> tuple[SheetView, cad_sheet_bodies.Built]:
+    """Изолируем только маски с доказанным дефектом. Прочие ошибки остаются отказом вида."""
+    try:
+        if any(not e.polygons_pt and e.element_class in _BODIES for e in view.elements):
+            raise ValueError("Пустой контур")
+        return view, cad_sheet_bodies.build(_remaining_level(view), seat, frame)
+    except ValueError:
+        valid = [e for e in view.elements if _valid_mask(e)]
+        damaged = len(view.elements) - len(valid)
+        if not damaged:
+            raise
+    # Сечения балок нельзя искать по неполному набору опор.
+    partial = replace(view, elements=[e for e in valid if e.element_class != "beam"])
+    built = cad_sheet_bodies.build(_remaining_level(partial), seat, frame)
+    if not built.floors:
+        raise ValueError("Нет пригодных тел")
+    built.skipped["Проверьте границы повреждённых контуров"] += damaged
+    return partial, built
+
+
+def _exclusions(view: SheetView, built: cad_sheet_bodies.Built) -> list[str]:
+    """Малое кольцо, уже вырезанное в поставленной плите, не требует повторной проверки."""
+    skipped = built.skipped.copy()
+    if unnamed := skipped.pop("Повтор: стена или колонна показана на листе ", 0):
+        skipped["Повтор: стена или колонна показана на другом листе, номер не указан"] += unnamed
+    review = "На проверке у человека"
+    if skipped[review]:
+        holes = [
+            ring
+            for slab in view.elements
+            if f"{view.key}:{slab.id}" in built.shapes
+            for part in slab.polygons_pt
+            for ring in part[1:]
+        ]
+        for element in view.elements:
+            if element.element_class != "review":
+                continue
+            reason = element.details.get("reason")
+            if reason == "small_ring" and any(element.polygons_pt == [[ring]] for ring in holes):
+                skipped[review] -= 1
+            elif reason in ("covered_opening", "opening_unconfirmed"):
+                skipped[review] -= 1
+                why = "Проём не вырезан" if reason == "covered_opening" else "Проём не подтверждён"
+                skipped[why] += 1
+    return [f"{why}: {n} шт." for why, n in skipped.items() if n]
 
 
 def _split(
@@ -243,6 +502,7 @@ def assemble(
     `grid` — сетка здания; без неё все виды стоят на опорном виде, причина — `grid_note`.
     """
     excluded: dict[str, list[str]] = defaultdict(list)
+    document = document.model_copy(update={"pages": [_bound_page(p) for p in document.pages]})
     views, total = _sheet_views(document, masked, planned, excluded)
     lines: cad_sheet_axes.Lines | None = None
     if grid is not None and grid.coordination is not None:
@@ -256,6 +516,9 @@ def assemble(
     shapes: dict[str, Parts] = {}
     verticals: dict[str, list[CadSheetVerticalRead]] = {}
     upright_volumes: dict[str, float] = {}
+    pages = {page.page: page for page in document.pages}
+    whole_zones: list[float] = []
+    placed: list[SheetView] = []
     for view in views:
         if not view.plan.tops_mm:
             why = cad_sheet_volumes._why(view.plan.reason or "no_level")
@@ -265,12 +528,16 @@ def assemble(
             excluded[view.key].append(refused[view.key])
             continue
         seat, frame, note = seats[view.key]
+        page = pages[int(view.key.partition(".")[0])]
         try:
-            built = cad_sheet_bodies.build(view, seat, frame)
+            prepared, zone = _whole_zone(view, page, (document.generator_version, masks_sha256))
+            ready, built = _build(prepared, seat, frame)
         except ValueError:
-            # Одна испорченная маска — не повод выдать неполный вид за построенный.
             excluded[view.key].append("Проверьте границы контуров вида")
             continue
+        placed.append(ready)
+        if zone is not None and built.shapes:
+            whole_zones.append(zone)
         seated.append(
             CadSheetViewRead(
                 view=view.key,
@@ -279,18 +546,25 @@ def assemble(
                 residual_mm=round(seat.residual, 1),
                 frame=frame,
                 frame_note=note,
-                sheet_accepted=int(view.key.partition(".")[0]) in approved,
+                sheet_accepted=page.page in approved,
             )
         )
         floors += built.floors
         shapes |= built.shapes
         verticals |= built.verticals
         upright_volumes[view.key] = built.verticals_m3
-        excluded[view.key] += [f"{why}: {n} шт." for why, n in built.skipped.items()]
+        excluded[view.key] += _exclusions(ready, built)
     if pdf_path:
         cad_beam_model.attach(
-            document, pdf_path, revision.source_sha256, views, seats, floors, verticals, shapes
+            document, pdf_path, revision.source_sha256, placed, seats, floors, verticals, shapes
         )
+    omitted = cad_sheet_bodies.omitted(
+        document, masks_sha256, masked, planned, floors if pdf_path else None
+    )
+    if whole_zones:
+        zones = omitted["omitted_zones"]
+        zones.count -= len(whole_zones)
+        zones.volume_m3 -= math.fsum(whole_zones)
     gaps = (gap.volume_gap_m3 for floor in floors for gap in floor.vertical_gaps)
     return CadSheetBuildingRead(
         revision_id=revision.id,
@@ -316,9 +590,7 @@ def assemble(
         verticals_m3=math.fsum(upright_volumes.values()),
         split=_split(seated, floors, upright_volumes),
         volume_gap_m3=math.fsum(gap for gap in gaps if gap is not None),
-        **cad_sheet_bodies.omitted(
-            document, masks_sha256, masked, planned, floors if pdf_path else None
-        ),
+        **omitted,
     )
 
 
