@@ -12,13 +12,14 @@ from typing import Any
 import pytest
 
 from app.contracts.cad_slab_preview import (
+    CadSheetBeamRead,
     CadSheetBuildingRead,
     CadSheetOmittedRead,
     SheetFrame,
 )
 from app.services import cad_mask_ifc
 from app.services.ifc_step import step_text
-from app.services.model_ifc import ModelIfc, ModelSolid, model_ifc
+from app.services.model_ifc import ModelIfc, ModelSolid, Point, Ring, model_ifc, prepare_solid
 from tests.test_cad_sheet_building import (
     SQUARE,
     Y_MARKS,
@@ -89,6 +90,153 @@ def test_parts_and_holes_become_separate_solids() -> None:
     assert (first.key, second.key) == ("1:s1:1", "1:s1:2")
     assert len(first.holes) == 1 and not second.holes
     assert not _write(plan).skipped
+
+
+SQUARE_MM: Ring = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]
+SPIKE_MM: Ring = [(0, 0), (500, 0), (500, -1), (500, 0), *SQUARE_MM[1:]]
+
+
+def _metres(ring: Ring) -> list[Point]:
+    return [(x / 1000, y / 1000) for x, y in ring]
+
+
+def _slab_mm(outer: Ring, *holes: Ring) -> CadSheetBuildingRead:
+    model = _assemble(_page(1, axes=_axes(), elements=[_element("s1", "slab")]))
+    slab = model.floors[0].slabs[0]
+    slab.holes = len(holes)
+    model.shapes_m[slab.shape] = [[_metres(ring) for ring in (outer, *holes)]]
+    return model
+
+
+def _wall_and_beam_mm(outer: Ring) -> CadSheetBuildingRead:
+    model = _assemble(_page(1, axes=_axes(), elements=[_element("v1", "wall")]))
+    floor = model.floors[0]
+    assert floor.verticals is not None
+    model.verticals_m[floor.verticals][0].polygons_m = [[_metres(outer)]]
+    floor.beams.append(
+        CadSheetBeamRead(
+            id="b1",
+            polygons_m=[[_metres(outer)]],
+            top_mm=0,
+            bottom_mm=-400,
+            width_mm=1000,
+            height_mm=400,
+            volume_m3=0.4,
+            source="test",
+        )
+    )
+    return model
+
+
+def _net_mm2(solid: ModelSolid) -> float:
+    def area(ring: Ring) -> float:
+        return (
+            abs(sum(ring[i - 1][0] * y - ring[i - 1][1] * x for i, (x, y) in enumerate(ring))) / 2
+        )
+
+    return area(solid.shell) - sum(area(hole) for hole in solid.holes)
+
+
+def test_wall_and_beam_recover_one_mm_spike_without_area_loss() -> None:
+    raw = ModelSolid("wall", "monolith_wall", SPIKE_MM, 0, 3000)
+    with pytest.raises(ValueError, match="рёбра 1 и 2"):
+        prepare_solid(raw, 0)
+    plan = _plan_masks(_wall_and_beam_mm(SPIKE_MM))
+    beam, wall = _solids(plan)
+    assert not plan.skipped
+    assert (beam.key, wall.key) == ("1:beam:b1:-400:0:1", "1:v1:1")
+    for solid in (wall, beam):
+        assert _net_mm2(solid) == _net_mm2(raw) == 1_000_000
+        assert len(solid.shell) == 4
+        prepare_solid(solid, 0)
+    assert _write(plan).written == {"monolith_wall": 1, "beam": 1}
+
+
+def test_slab_removes_spikes_in_both_rings_including_across_the_seam() -> None:
+    hole = [(300, 199), (300, 200), (400, 200), (400, 400), (200, 400), (200, 200), (300, 200)]
+    raw = ModelSolid("slab", "floor_slab", SPIKE_MM, -200, 0, holes=[hole])
+    plan = _plan_masks(_slab_mm(SPIKE_MM, hole))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and slab.key == "1:s1:1"
+    assert len(slab.shell) == len(slab.holes[0]) == 4
+    assert _net_mm2(slab) == _net_mm2(raw) == 960_000
+    prepare_solid(slab, 0)
+
+
+def test_spike_cleanup_rejects_excessive_area_change_from_rounding() -> None:
+    # На длинной грани сдвиг на 0,4 мкм изменит площадь на 200 мм² при допуске 100 мм².
+    ring = [(0, 0), (50, 0), (50, -1), (50, 0), (100.0004, 0), (100.0004, 500000), (0, 500000)]
+    plan = _plan_masks(_slab_mm(ring))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "рёбра 1 и 2" in skipped.reason
+
+
+def test_touching_holes_and_edge_cut_split_slab_without_area_loss() -> None:
+    pytest.importorskip("shapely")
+    left = [(100, 100), (200, 100), (200, 200), (100, 200)]
+    right = [(200, 100), (300, 100), (300, 200), (200, 200)]
+    cut = [(400, 0), (500, 0), (500, 1000), (400, 1000)]
+    model = _slab_mm(SQUARE_MM, left, right, cut)
+    plan = _plan_masks(model)
+    first, second = _solids(plan)
+    assert not plan.skipped and first.key != second.key
+    assert len(first.holes) == 1 and not second.holes
+    assert _net_mm2(first) + _net_mm2(second) == 1_000_000 - 2 * 10_000 - 100_000
+    for solid in (first, second):
+        prepare_solid(solid, 0)
+    assert _write(plan).written == {"floor_slab": 2}
+    assert _plan_masks(model) == plan
+
+
+@pytest.mark.parametrize(
+    ("outer", "holes"),
+    [
+        # Перекрытие вырезов меняет чистую площадь.
+        (
+            SQUARE_MM,
+            [
+                [(100, 100), (300, 100), (300, 300), (100, 300)],
+                [(200, 200), (400, 200), (400, 400), (200, 400)],
+            ],
+        ),
+        # После вычитания правая часть меньше 1 мм². Левую отдельно выдавать нельзя.
+        (
+            [(0, 0), (1000, 0), (1000, 500), (0, 500)],
+            [[(800, 0), (999.999, 0), (999.999, 500), (800, 500)]],
+        ),
+    ],
+    ids=["area_mismatch", "invalid_second_part"],
+)
+def test_unsafe_cut_reports_original_error_for_whole_slab(outer: Ring, holes: list[Ring]) -> None:
+    plan = _plan_masks(_slab_mm(outer, *holes))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
+def test_real_bowtie_is_still_rejected_for_all_kinds() -> None:
+    bowtie = [(0, 0), (1000, 1000), (0, 1000), (500, 0)]
+    for model, labels in (
+        (_slab_mm(bowtie), ["Плита"]),
+        (_wall_and_beam_mm(bowtie), ["Балка", "Вертикаль"]),
+    ):
+        plan = _plan_masks(model)
+        assert not plan.buildings
+        assert [item.reason.split()[0] for item in plan.skipped] == labels
+        assert all("рёбра 0 и 2" in item.reason for item in plan.skipped)
+
+
+def test_valid_slab_keeps_original_vertices(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected(outer: Ring, holes: Sequence[Ring]) -> None:
+        pytest.fail("Для корректной плиты нормализация не вызывается")
+
+    monkeypatch.setattr(cad_mask_ifc, "_normalize_part_mm", unexpected)
+    ring = [(0, 0), (250.125, 0), *SQUARE_MM[1:], (0, 0)]
+    plan = _plan_masks(_slab_mm(ring))
+    (slab,) = _solids(plan)
+    assert slab.shell == ring and slab.key == "1:s1:1"
+    assert not plan.skipped and _write(plan).written == {"floor_slab": 1}
 
 
 def test_two_views_at_one_level_share_a_storey() -> None:

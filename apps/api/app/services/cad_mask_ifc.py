@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import math
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from importlib import import_module
 from typing import Final
 
 from app.contracts.cad_slab_preview import (
@@ -17,7 +20,16 @@ from app.contracts.cad_slab_preview import (
     CadSheetViewRead,
     SheetFrame,
 )
-from app.services.model_ifc import ModelBuilding, ModelSolid, ModelStorey, prepare_solid
+from app.domain import GeometryIssueCode
+from app.services.model_ifc import (
+    ModelBuilding,
+    ModelSolid,
+    ModelStorey,
+    Profile,
+    Ring,
+    _load_validate_polygon,
+    prepare_solid,
+)
 
 PRELIMINARY: Final = "Предварительно, не принято"
 MARK: Final = PRELIMINARY.lower()
@@ -107,6 +119,113 @@ def _view_name(key: str) -> str:
     return f"{'Вид' if '.' in key else 'Лист'} {key}"
 
 
+def _clean_ring_um(ring: Ring) -> list[tuple[int, int]]:
+    """После удаления заново проверяем соседей, включая стык конца и начала кольца."""
+    points = deque((round(x * 1000), round(y * 1000)) for x, y in ring)
+    stable = 0
+    while len(points) >= 3 and stable < len(points):
+        ax, ay = points[-1]
+        bx, by = points[0]
+        cx, cy = points[1]
+        # Нулевой векторный продукт включает дубли и развороты на 180°.
+        if (bx - ax) * (cy - by) == (by - ay) * (cx - bx):
+            points.popleft()
+            points.rotate(1)
+            stable = 0
+        else:
+            points.rotate(-1)
+            stable += 1
+    return list(points)
+
+
+def _area(ring: Ring) -> float:
+    if len(ring) < 3:
+        return 0.0
+    x0, y0 = ring[0]
+    twice = sum(
+        (ring[i - 1][0] - x0) * (y - y0) - (ring[i - 1][1] - y0) * (x - x0)
+        for i, (x, y) in enumerate(ring)
+    )
+    return abs(twice) / 2
+
+
+def _profile_mm(rings_um: Sequence[Ring]) -> Profile:
+    shell, *holes = [[(x / 1000, y / 1000) for x, y in ring] for ring in rings_um]
+    return shell, holes
+
+
+def _cut_holes_mm(outer: Ring, holes: Sequence[Ring]) -> list[Profile] | None:
+    """Вычитаем объединение вырезов только для простых колец. В API Shapely необязателен."""
+    try:
+        geometry = import_module("shapely.geometry")
+        ops = import_module("shapely.ops")
+        errors = import_module("shapely.errors")
+    except ImportError:
+        return None
+    try:
+        shell = geometry.Polygon(outer)
+        voids = [geometry.Polygon(hole) for hole in holes]
+        if not shell.is_valid or any(not hole.is_valid for hole in voids):
+            return None
+        result = shell.difference(ops.unary_union(voids))
+        if result.is_empty or result.geom_type not in ("Polygon", "MultiPolygon"):
+            return None
+        polygons = [result] if result.geom_type == "Polygon" else result.geoms
+        return [
+            (list(p.exterior.coords), [list(h.coords) for h in p.interiors])
+            for p in sorted(polygons, key=lambda p: p.bounds)
+        ]
+    except errors.ShapelyError:
+        return None
+
+
+def _normalize_part_mm(outer: Ring, holes: Sequence[Ring]) -> list[Profile] | None:
+    """Площадь сравниваем с исходной маской до округления, допуск в мм²."""
+    original = _area(outer) - sum(_area(hole) for hole in holes)
+    if not math.isfinite(original) or original <= 0:
+        return None
+    tolerance = max(1e-6 * original, 100.0)
+    rings = [_clean_ring_um(ring) for ring in (outer, *holes)]
+    areas_um2 = [_area(ring) for ring in rings]
+    cleaned_mm2 = (areas_um2[0] - sum(areas_um2[1:])) / 1000**2
+    # Вырожденные кольца и отверстия меньше 1 мм² нельзя потерять при вычитании.
+    if min(areas_um2) < 1000**2 or abs(cleaned_mm2 - original) > tolerance:
+        return None
+    issue = _load_validate_polygon()(rings[0], rings[1:])
+    if issue is None:
+        return [_profile_mm(rings)]
+    if issue.code != GeometryIssueCode.RING_INTERSECTION:
+        return None
+
+    cut = _cut_holes_mm(*_profile_mm(rings))
+    if not cut:
+        return None
+    parts: list[Profile] = []
+    total_um2 = 0.0
+    for contour, inner in cut:
+        cleaned = [_clean_ring_um(ring) for ring in (contour, *inner)]
+        total_um2 += _area(cleaned[0]) - sum(_area(hole) for hole in cleaned[1:])
+        parts.append(_profile_mm(cleaned))
+    return parts if abs(total_um2 / 1000**2 - original) <= tolerance else None
+
+
+def _recovered_solids(solid: ModelSolid, elevation: int) -> list[ModelSolid]:
+    """В план попадают либо все части исходного тела, либо ни одна."""
+    recovered: list[ModelSolid] = []
+    try:
+        parts = _normalize_part_mm(solid.shell, solid.holes)
+        if not parts:
+            return []
+        for index, (shell, holes) in enumerate(parts, start=1):
+            key = solid.key if len(parts) == 1 else f"{solid.key}:part:{index}"
+            candidate = replace(solid, key=key, shell=shell, holes=holes)
+            prepare_solid(candidate, elevation)
+            recovered.append(candidate)
+    except (ValueError, OverflowError):
+        return []
+    return recovered
+
+
 def _solids(
     key: str,
     kind: str,
@@ -114,22 +233,33 @@ def _solids(
     z_bottom: int,
     z_top: int,
     props: dict[str, str | bool],
+    *,
+    elevation: int,
+    label: str,
+    errors: list[str],
 ) -> list[ModelSolid]:
     """Тело на каждую часть: первое кольцо - контур, остальные - отверстия; метры в мм."""
     solids: list[ModelSolid] = []
     for number, part in enumerate(parts, start=1):
         rings = [[(x * 1000, y * 1000) for x, y in ring] for ring in part]
-        solids.append(
-            ModelSolid(
-                key=f"{key}:{number}",
-                kind=kind,
-                shell=rings[0] if rings else (),
-                holes=rings[1:],
-                z_bottom=z_bottom,
-                z_top=z_top,
-                props=props,
-            )
+        solid = ModelSolid(
+            key=f"{key}:{number}",
+            kind=kind,
+            shell=rings[0] if rings else (),
+            holes=rings[1:],
+            z_bottom=z_bottom,
+            z_top=z_top,
+            props=props,
         )
+        try:
+            prepare_solid(solid, elevation)
+        except ValueError as error:
+            recovered = _recovered_solids(solid, elevation)
+            if not recovered:
+                errors.append(f"{label} {solid.key}: {error}")
+            solids.extend(recovered)
+        else:
+            solids.append(solid)
     return solids
 
 
@@ -164,20 +294,17 @@ def _floor_solids(
             own["Площадь посчитана на другом листе, м²"] = f"{slab.repeated_m2:.1f}".replace(
                 ".", ","
             )
-        for solid in _solids(
+        solids += _solids(
             slab.shape,
             _SLAB_KINDS[slab.kind],
             parts,
             slab.top_mm - slab.thickness_mm,
             slab.top_mm,
             own,
-        ):
-            try:
-                prepare_solid(solid, floor.top_mm)
-            except ValueError as error:
-                errors.append(f"Плита {solid.key}: {error}")
-                continue
-            solids.append(solid)
+            elevation=floor.top_mm,
+            label="Плита",
+            errors=errors,
+        )
     for beam in floor.beams:
         own = dict(props)
         own.update(
@@ -196,6 +323,9 @@ def _floor_solids(
             beam.bottom_mm,
             beam.top_mm,
             own,
+            elevation=floor.top_mm,
+            label="Балка",
+            errors=errors,
         )
     for upright in model.verticals_m[floor.verticals] if floor.verticals else []:
         own = dict(props)
@@ -212,6 +342,9 @@ def _floor_solids(
             floor.top_mm,
             floor.top_mm + upright.height_mm,
             own,
+            elevation=floor.top_mm,
+            label="Вертикаль",
+            errors=errors,
         )
     return solids
 
