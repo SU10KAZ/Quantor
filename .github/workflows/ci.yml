@@ -173,6 +173,23 @@ jobs:
       - run: mypy --strict --explicit-package-bases tools/ifc_core tools/ifc_bridge tools/ifc_skills tests/ifc_skills
       - run: pytest -q tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
 
+  structural:
+    name: Расчёт плит MITC4 и сходимость
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: .:tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Установка зависимостей
+        run: pip install numpy==2.6.0 scipy==1.18.1 pytest==9.1.1 ruff==0.16.6 mypy==2.3.1
+      - run: ruff check tools/ifc_structural tests/ifc_structural
+      - run: ruff format --check tools/ifc_structural tests/ifc_structural
+      - run: mypy --strict --explicit-package-bases tools/ifc_structural tests/ifc_structural
+      - run: pytest -q tests/ifc_structural
+
   vision:
     name: ML-контур, датасет и лицензии
     # torch — CPU-сборка той же версии, что на GPU-машине: mypy видит типы, обучение проверяется

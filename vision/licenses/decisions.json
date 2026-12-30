@@ -186,6 +186,46 @@
       "decision": "allow",
       "scope": "образ quantor-cad-worker (ADR-0036)",
       "evidence": "https://github.com/python-pillow/Pillow/blob/main/LICENSE; PyPI 12.3.0"
+    },
+    "scipy": {
+      "spdx": "BSD-3-Clause",
+      "decision": "allow",
+      "scope": "tools/ifc_structural (офлайн / R&D, Волна 12a); CI",
+      "evidence": "https://pypi.org/project/scipy/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись"
+    },
+    "structural-materials": {
+      "spdx": "MIT",
+      "decision": "allow",
+      "scope": "офлайн-проверки СП 63 (Волна 12b); использовать с long_term=False и явным gamma_b",
+      "evidence": "https://pypi.org/project/structural-materials/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись"
+    },
+    "ifcopenshell": {
+      "spdx": "LGPL-3.0-or-later",
+      "decision": "conditional",
+      "scope": "изолированный воркер quantor-cad-worker (ADR-0035) и офлайн-инструменты tools/ifc_skills",
+      "evidence": "https://pypi.org/project/ifcopenshell/ ; в манифестах tools/cad_model и tools/model_package закреплён 0.8.5; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "не импортировать в процесс apps/api; соблюдать LGPL-3.0 при распространении"
+    },
+    "pynitefea": {
+      "spdx": "MIT",
+      "decision": "conditional",
+      "scope": "только контрольный эталон в CI и офлайн-сверке (tools/ifc_structural), не в прод-образе",
+      "evidence": "https://pypi.org/project/PyNiteFEA/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "не добавлять в производственные образы"
+    },
+    "gmsh": {
+      "spdx": "GPL-2.0-or-later",
+      "decision": "blocked",
+      "scope": "запрещён в прод-образе (Волна 12); вместо него используется своя 4-угольная сетка",
+      "evidence": "https://pypi.org/project/gmsh/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "допускается только офлайн после отдельного решения владельца по лицензии GPL"
+    },
+    "xdfem2d": {
+      "spdx": "LGPL-3.0-or-later",
+      "decision": "blocked",
+      "scope": "не используется в Волне 12a (ошибка адаптера Node id)",
+      "evidence": "https://pypi.org/project/xdfem2d/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "пересмотреть после исправления адаптера и отдельного решения по LGPL"
     }
   },
   "weights": {
