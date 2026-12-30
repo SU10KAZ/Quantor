@@ -9,7 +9,6 @@
 import argparse
 import importlib
 import json
-import os
 import sys
 from collections.abc import Sequence
 from contextlib import redirect_stdout
@@ -51,42 +50,37 @@ def _load_modules() -> None:
         importlib.import_module(name)
 
 
-def _write_html(path: Path, html: str) -> None:
-    """Записать отчёт так, чтобы неполный файл не появился под итоговым именем."""
-    data = html.encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        temporary.write_bytes(data)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def _run(
     ifc_path: Path,
     sha256: str,
     expected_path: Path | None,
     html_path: Path | None,
     title: str,
+    out_path: Path | None = None,
 ) -> tuple[str, int]:
-    """Проверить файл, записать HTML и вернуть JSON отчёта с кодом выхода."""
+    """Проверить файл, записать отчёты и вернуть JSON с кодом выхода."""
     _load_modules()
-    from tools.ifc_bridge.verify_worker import EXIT_DEFECTS, EXIT_OK, _verify
+    from tools.ifc_bridge.verify_worker import _exit_code, _verify, _write_report
     from tools.ifc_bridge.worker_report import render_verification_report
 
-    if html_path is not None:
-        inputs = [path for path in (ifc_path, expected_path) if path is not None]
-        if html_path.resolve() in [path.resolve() for path in inputs]:
-            raise ValueError("html_out: отчёт затёр бы входной файл")
+    inputs = {path.resolve() for path in (ifc_path, expected_path) if path is not None}
+    for option, path in (("html_out", html_path), ("out_json", out_path)):
+        if path is not None and path.resolve() in inputs:
+            raise ValueError(f"{option}: отчёт затёр бы входной файл")
+    if (
+        out_path is not None
+        and html_path is not None
+        and out_path.resolve() == html_path.resolve()
+    ):
+        raise ValueError("out_json: пути JSON и HTML совпадают")
 
     report = _verify(ifc_path, sha256.lower(), expected_path)
     text = json.dumps(asdict(report), allow_nan=False)
     if html_path is not None:
-        _write_html(html_path, render_verification_report(report, title=title))
-    # Условие то же, что в `verify_worker_cli`: любое замечание снимает один из флагов.
-    verified = report.moscow_content_verified and report.verification_ok is not False
-    return text, EXIT_OK if verified else EXIT_DEFECTS
+        _write_report(html_path, render_verification_report(report, title=title))
+    if out_path is not None:
+        _write_report(out_path, text + "\n")
+    return text, _exit_code(report)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -98,6 +92,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--ifc", type=Path)
     parser.add_argument("--sha256", help="ожидаемый SHA-256 файла")
     parser.add_argument("--expected-json", type=Path, help="список плит SlabSpec, мм")
+    parser.add_argument("--out-json", type=Path, help="копия отчёта в файл")
     parser.add_argument("--html-out", type=Path, help="отчёт HTML")
     parser.add_argument("--title", default=_DEFAULT_TITLE, help="заголовок отчёта HTML")
     return parser
@@ -111,6 +106,7 @@ def run_verify_worker_cli(argv: Sequence[str] | None = None) -> int:
     ifc_path: Path | None = args.ifc
     sha256: str | None = args.sha256
     expected_path: Path | None = args.expected_json
+    out_path: Path | None = args.out_json
     html_path: Path | None = args.html_out
     title: str = args.title
     try:
@@ -121,7 +117,9 @@ def run_verify_worker_cli(argv: Sequence[str] | None = None) -> int:
                 return 0
             if ifc_path is None or sha256 is None:
                 parser.error("нужны --ifc и --sha256 либо --self-check")
-            text, code = _run(ifc_path, sha256, expected_path, html_path, title)
+            text, code = _run(
+                ifc_path, sha256, expected_path, html_path, title, out_path
+            )
     except _RUN_ERRORS as exc:
         print(f"run_verify_worker: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR

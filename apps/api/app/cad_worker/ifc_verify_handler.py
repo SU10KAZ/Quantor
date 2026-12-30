@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker.handler import CadError, _fail, _file_chunks, _run_while_owned, _still_owned
@@ -31,6 +32,9 @@ from app.storage.keys import (
     model_ifc_report_key,
 )
 
+_MAX_DIAGNOSTIC_BYTES: Final = 64 * 1024
+_TRUNCATED: Final = "diagnostics_truncated"
+
 
 class _WorkerReport(BaseModel):
     """Поля JSON, нужные порталу. Библиотеки проверки остаются в подпроцессе."""
@@ -44,6 +48,12 @@ class _WorkerReport(BaseModel):
     moscow_schema_issues: list[str]
     issues: list[str]
     submission_ready: Literal[False] = False
+    model_inventory: list[
+        tuple[
+            Annotated[str, Field(strict=True, max_length=128)],
+            Annotated[int, Field(strict=True, ge=0)],
+        ]
+    ] = Field(default_factory=list, max_length=64)
 
 
 def _argv(settings: Settings, source: Path, sha256: str, html: Path) -> list[str]:
@@ -123,15 +133,46 @@ def _summary(code: int, output: bytes, sha256: str, html: Path) -> dict[str, obj
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Отчёт относится к другому файлу IFC")
     if html.is_symlink() or not html.is_file() or not html.stat().st_size:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "Проверка IFC не вернула отчёт HTML")
+
+    # Старый исполнитель мог вернуть произвольно длинные списки. Оставляем 1 КиБ
+    # на ключи, флаги и маркеры всех трёх списков в jobs.payload.
+    remaining = _MAX_DIAGNOSTIC_BYTES - 1024
+
+    def limit(messages: list[str], max_length: int = 512) -> list[str]:
+        nonlocal remaining
+        result: list[str] = []
+        truncated = False
+        for message in messages:
+            if len(message) > max_length:
+                message = message[: max_length - 3] + "..."
+                truncated = True
+            size = len(json.dumps(message)) + 2
+            if size > remaining:
+                truncated = True
+                break
+            remaining -= size
+            result.append(message)
+        if truncated:
+            result.append(_TRUNCATED)
+        return result
+
+    schema_issues = limit(report.moscow_schema_issues)
+    disallowed = limit(report.moscow_disallowed_entities, 128)
+    issues = limit(report.issues)
     return {
-        "moscow_content_verified": report.moscow_content_verified,
+        "moscow_content_verified": (
+            report.moscow_content_verified
+            and not schema_issues
+            and not disallowed
+            and _TRUNCATED not in issues
+        ),
         "moscow_reference_view_ok": report.moscow_reference_view_ok,
         "moscow_entities_ok": report.moscow_entities_ok,
         "moscow_schema_ok": not report.moscow_schema_issues,
         "submission_ready": False,
-        "issues": report.issues,
-        "disallowed_entities": report.moscow_disallowed_entities,
-        "schema_issues": report.moscow_schema_issues,
+        "issues": issues,
+        "disallowed_entities": disallowed,
+        "schema_issues": schema_issues,
         "report_ready": True,
     }
 
