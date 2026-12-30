@@ -58,6 +58,11 @@ def cad_mask_ifc_key(project_id: uuid.UUID, job_id: uuid.UUID, attempt: int) -> 
     return f"models/{project_id}/ifc-masks/{job_id}/attempt-{attempt}/model-preliminary.ifc"
 
 
+def cad_mask_ifc_report_key(project_id: uuid.UUID, job_id: uuid.UUID, attempt: int) -> str:
+    """Отчёт относится к конкретной попытке черновой выгрузки тома."""
+    return f"models/{project_id}/ifc-masks/{job_id}/attempt-{attempt}/verification-report.html"
+
+
 def building_snapshot_key(project_id: uuid.UUID, *, kr: bool = False) -> str:
     """Вкладки до перехода на единое здание не могут перезаписать снимок КР."""
     if kr:

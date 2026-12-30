@@ -13,15 +13,23 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker.handler import CadError, _fail, _file_chunks, _run_while_owned, _still_owned
+from app.contracts.cad_mask_ifc import CadMaskIfcReport
+from app.contracts.cad_model_ifc import CadModelIfcReport
 from app.core.config import REPO_ROOT, Settings
 from app.domain import JobType
 from app.errors import ErrorCode
 from app.models import Job
+from app.services import cad_mask_ifc_job as mask_export_service
 from app.services import cad_model_ifc_job as export_service
 from app.services import cad_progress
 from app.services import jobs as jobs_service
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
-from app.storage.keys import model_ifc_key, model_ifc_report_key
+from app.storage.keys import (
+    cad_mask_ifc_key,
+    cad_mask_ifc_report_key,
+    model_ifc_key,
+    model_ifc_report_key,
+)
 
 
 class _WorkerReport(BaseModel):
@@ -68,21 +76,28 @@ async def _source(session: AsyncSession, job: Job) -> tuple[str, str, str]:
         job.project_id is None
         or job.workspace_id is None
         or export is None
-        or export.job_type is not JobType.CAD_MODEL_IFC
+        or export.job_type not in (JobType.CAD_MODEL_IFC, JobType.CAD_MASK_IFC)
         or export.workspace_id != job.workspace_id
         or export.project_id != job.project_id
         or export.attempt != job.payload.get("export_attempt")
     ):
         raise CadError(ErrorCode.CAD_INPUT_INVALID, "Выгрузка IFC недоступна")
-    report = export_service.report_of(export)
-    key = model_ifc_key(job.project_id, export.id, export.attempt)
+    report: CadModelIfcReport | CadMaskIfcReport | None
+    if export.job_type is JobType.CAD_MASK_IFC:
+        report = mask_export_service.report_of(export)
+        key = cad_mask_ifc_key(job.project_id, export.id, export.attempt)
+        report_key = cad_mask_ifc_report_key(job.project_id, export.id, export.attempt)
+    else:
+        report = export_service.report_of(export)
+        key = model_ifc_key(job.project_id, export.id, export.attempt)
+        report_key = model_ifc_report_key(job.project_id, export.id, export.attempt)
     if (
         report is None
         or job.payload.get("ifc_key") != key
         or job.payload.get("ifc_sha256") != report.sha256
     ):
         raise CadError(ErrorCode.CAD_INPUT_INVALID, "Файл IFC не совпадает с выгрузкой")
-    return key, report.sha256, model_ifc_report_key(job.project_id, export.id, export.attempt)
+    return key, report.sha256, report_key
 
 
 async def _download(storage: ObjectStorage, key: str, sha256: str, target: Path) -> None:
