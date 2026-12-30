@@ -133,9 +133,11 @@ def _gaps(
     if higher:
         volume = area_m2 * math.fsum(higher) / 1000
         gaps.append(("Части разной высоты: стена или колонна поставлена по меньшей", volume))
-    bare = next((part for part in parts if part.height_mm is None), None)
-    if bare:
-        why = cad_sheet_volumes._why(bare.reason)
+    # Причин бывает несколько: названа каждая, порядок частей на список не влияет.
+    reasons = sorted(
+        {cad_sheet_volumes._why(part.reason) for part in parts if part.height_mm is None}
+    )
+    for why in reasons:
         gaps.append((f"У части стены или колонны высота не подтверждена. {why}", None))
     return gaps
 
