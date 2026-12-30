@@ -44,6 +44,16 @@ _SLAB_FIELDS: Final = frozenset(
 )
 _OPTIONAL_SLAB_FIELDS: Final = frozenset({"storey", "extra_profiles_mm"})
 _PROFILE_FIELDS: Final = frozenset({"outer_mm", "holes_mm"})
+# Класс состава модели и типы STEP, которые в него входят. Порядок - как в отчёте.
+_INVENTORY_TYPES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("IfcBuildingStorey", ("IFCBUILDINGSTOREY",)),
+    ("IfcSlab", ("IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE")),
+    ("IfcWall", ("IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE")),
+    ("IfcColumn", ("IFCCOLUMN", "IFCCOLUMNSTANDARDCASE")),
+    ("IfcBeam", ("IFCBEAM", "IFCBEAMSTANDARDCASE")),
+    ("IfcOpeningElement", ("IFCOPENINGELEMENT",)),
+    ("IfcGrid", ("IFCGRID",)),
+)
 
 
 def _text(value: object) -> str:
@@ -133,6 +143,19 @@ def _profile_issues(profile: MoscowProfileReport) -> list[str]:
     return [name for name, passed in checks.items() if not passed]
 
 
+def _model_inventory(profile: MoscowProfileReport) -> tuple[tuple[str, int], ...]:
+    """Состав модели по счётчикам сканера; файл повторно не читается."""
+    if not profile.spf_ok:
+        # Сканер остановился на повреждении: неполный счёт нельзя выдавать за состав.
+        return ()
+    counts = dict(profile.entity_counts)
+    totals = (
+        (name, sum(counts.get(step_type, 0) for step_type in step_types))
+        for name, step_types in _INVENTORY_TYPES
+    )
+    return tuple((name, total) for name, total in totals if total)
+
+
 def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerReport:
     if _SHA256_RE.fullmatch(sha256) is None:
         raise ValueError("sha256: ожидались 64 шестнадцатеричных знака")
@@ -171,6 +194,7 @@ def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerRe
         moscow_entities_ok=profile.entities_ok,
         moscow_disallowed_entities=profile.disallowed_entities,
         moscow_schema_issues=profile.schema_issues,
+        model_inventory=_model_inventory(profile),
     )
 
 

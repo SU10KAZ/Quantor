@@ -23,6 +23,17 @@ from tools.ifc_core.report import (
 )
 
 _VOLUME_HEADERS: Final = ("GlobalId", "Объём, м³")
+_INVENTORY_HEADERS: Final = ("Класс элементов", "Количество")
+_CLASS_NAMES: Final[dict[str, str]] = {
+    "IfcBuildingStorey": "Этажи",
+    "IfcSlab": "Плиты",
+    "IfcWall": "Стены",
+    "IfcColumn": "Колонны",
+    "IfcBeam": "Балки",
+    "IfcOpeningElement": "Проёмы и отверстия",
+    "IfcGrid": "Сетки осей",
+}
+_KIB: Final = 1024
 
 
 def _is_clean(report: WorkerReport) -> bool:
@@ -91,6 +102,27 @@ def _view_note_section() -> str:
     )
 
 
+def _format_size(size_bytes: int) -> str:
+    if size_bytes < _KIB:
+        return f"{size_bytes} Б"
+    if size_bytes < _KIB**2:
+        return f"{size_bytes / _KIB:.1f} КБ"
+    return f"{size_bytes / _KIB**2:.1f} МБ"
+
+
+def _inventory_section(report: WorkerReport) -> str:
+    parts = [_facts((("Размер файла", _esc(_format_size(report.size_bytes))),))]
+    if report.model_inventory:
+        rows = [
+            _row(_INVENTORY_HEADERS, (_esc(_CLASS_NAMES.get(name, name)), _esc(count)))
+            for name, count in report.model_inventory
+        ]
+        parts.append(_table(_INVENTORY_HEADERS, rows))
+    else:
+        parts.append(_list((), "Данных о составе по классам нет"))
+    return _section("Состав модели IFC", *parts)
+
+
 def _volumes_section(report: WorkerReport) -> str:
     title = "Измеренные объёмы"
     volumes = sorted(report.measured_volumes_m3.items())
@@ -126,6 +158,7 @@ def render_verification_report(
     if not report.moscow_reference_view_ok:
         sections.append(_view_note_section())
     sections += [
+        _inventory_section(report),
         _section(
             "Недопустимые сущности",
             _list([_code(i) for i in report.moscow_disallowed_entities], "Не найдены"),
