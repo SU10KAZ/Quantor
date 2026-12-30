@@ -168,10 +168,10 @@ jobs:
         run: |
           pip install pytest==9.1.1 ruff==0.16.6 mypy==2.3.1
           pip install pydantic==2.13.5 ifcopenshell==0.8.5 pymupdf==1.28.2
-      - run: ruff check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge
-      - run: ruff format --check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge
-      - run: mypy --strict --explicit-package-bases tools/ifc_core tools/ifc_bridge
-      - run: pytest -q tests/ifc_core tests/ifc_bridge
+      - run: ruff check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: ruff format --check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: mypy --strict --explicit-package-bases tools/ifc_core tools/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: pytest -q tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
 
   vision:
     name: ML-контур, датасет и лицензии
