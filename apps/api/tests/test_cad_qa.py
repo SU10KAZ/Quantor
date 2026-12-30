@@ -214,6 +214,7 @@ def test_main_worker_never_claims_cad_and_cad_worker_claims_only_cad() -> None:
             JobType.CAD_EOM_ROUTE.value,
             JobType.CAD_STYLE_PREVIEW.value,
             JobType.MODEL_IFC_IMPORT.value,
+            JobType.CAD_IFC_VERIFY.value,
         ]
     )
 

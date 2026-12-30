@@ -110,6 +110,7 @@ class TestStageBoundaries:
             "cad_model_ifc",
             "cad_monolith_source",
             "cad_mask_ifc",
+            "cad_ifc_verify",
         ]
 
     def test_no_job_type_invokes_a_model(self) -> None:

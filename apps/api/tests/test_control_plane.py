@@ -228,6 +228,8 @@ def test_every_stage1_flag_key_survived() -> None:
         "tender.exchange",
         "cad.mep_engine",
         "cad.ifc_export",
+        "cad.ifc_reference_view",
+        "cad.ifc_verify",
         "model.import",
     }
     assert set(FLAG_REGISTRY) == expected

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -32,6 +33,26 @@ class CadModelIfcReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
     size: int
     sha256: str
+    view_definition: str = "CoordinationView"
+
+
+class CadModelIfcVerificationRead(BaseModel):
+    """Проверка готового файла. Успех задания допускает замечания к файлу."""
+
+    job_id: UUID
+    status: JobStatus
+    created_at: datetime
+    finished_at: datetime | None = None
+    error_message: str | None = None
+    moscow_content_verified: bool | None = None
+    moscow_reference_view_ok: bool | None = None
+    moscow_entities_ok: bool | None = None
+    moscow_schema_ok: bool | None = None
+    submission_ready: Literal[False] = False
+    issues: list[str] = Field(default_factory=list)
+    disallowed_entities: list[str] = Field(default_factory=list)
+    schema_issues: list[str] = Field(default_factory=list)
+    report_ready: bool = False
 
 
 class CadModelIfcFileRead(BaseModel):
@@ -40,6 +61,7 @@ class CadModelIfcFileRead(BaseModel):
     job_id: UUID
     created_at: datetime
     report: CadModelIfcReport
+    verification: CadModelIfcVerificationRead | None = None
 
 
 class CadModelIfcRead(BaseModel):

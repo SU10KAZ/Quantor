@@ -507,6 +507,8 @@ class JobType(StrEnum):
     # Черновик одного тома КР по маскам в IFC, «предварительно, не принято»: отдельно от принятой
     # модели, со своими маршрутами и ключом файла.
     CAD_MASK_IFC = "cad_mask_ifc"
+    # Проверка готовой выгрузки «Здания» отдельным процессом в cad-worker.
+    CAD_IFC_VERIFY = "cad_ifc_verify"
 
 
 # Приоритет захвата заданий (ранг: меньше - раньше). Короткие дочерние CAD-задания (секунды-минута)
@@ -533,6 +535,7 @@ HEAVY_JOB_TYPES: frozenset[JobType] = frozenset(
         JobType.CAD_OUTLINE_REVIEW,
         JobType.CAD_AI_VOR_MAP,
         JobType.MODEL_IFC_IMPORT,
+        JobType.CAD_IFC_VERIFY,
     }
 )  # ранг 2; все прочие типы - ранг 1
 # Метка преобразования, поставленного автозапуском: в очереди оно ждёт позади ручных запусков.
