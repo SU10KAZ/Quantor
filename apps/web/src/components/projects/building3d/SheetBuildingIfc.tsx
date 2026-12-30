@@ -1,4 +1,8 @@
-import type { CadMaskIfcReport, CadModelIfcVerificationRead } from '@quantor/api-client';
+import type {
+  CadMaskIfcReport,
+  CadModelIfcSkippedRead,
+  CadModelIfcVerificationRead,
+} from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
 import { IfcPreview } from '@/components/projects/IfcPreview';
@@ -26,15 +30,44 @@ const FRAMES: readonly SheetFrame[] = ['building', 'volume'];
 const viewDefinition = (report: CadMaskIfcReport): string =>
   report.view_definition || 'CoordinationView';
 
+const groupSkipped = (skipped: readonly CadModelIfcSkippedRead[]) => {
+  // Берём первое совпадение. Причина пропуска стены по высоте может упоминать толщину плиты.
+  const groups = [
+    { label: 'Проёмы', pattern: /про[ёе]м/i, count: 0 },
+    { label: 'Высоты стен/колонн', pattern: /высот|стена или колонна/i, count: 0 },
+    { label: 'Толщины плит', pattern: /толщин|плита без подтвержд/i, count: 0 },
+    { label: 'Сетка осей', pattern: /сетк[ае]|осей|место неоднозначно/i, count: 0 },
+    { label: 'Отметки', pattern: /отметк/i, count: 0 },
+    { label: 'На проверке у человека', pattern: /на проверке у человека/i, count: 0 },
+    {
+      label: 'Пустые виды / нет плана',
+      pattern: /нет тел|без контуров|не удалось выделить план/i,
+      count: 0,
+    },
+  ];
+  const other = { label: 'Прочее', count: 0 };
+  for (const item of skipped) {
+    const group = groups.find(({ pattern }) => pattern.test(item.reason)) ?? other;
+    group.count += item.count ?? 1;
+  }
+  return [...groups, other].filter(({ count }) => count > 0);
+};
+
 const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
   const elements = Object.values(report.elements).reduce((sum, count) => sum + count, 0);
+  const coverage =
+    Number.isFinite(report.views_exported) && Number.isFinite(report.views_total)
+      ? `Видов в файле: ${report.views_exported} из ${report.views_total}, элементов: ${elements}`
+      : `Элементов: ${elements}`;
   const skipped = report.skipped ?? [];
+  const groups = groupSkipped(skipped);
   const profile = viewDefinition(report);
   return (
     <>
       <p className="font-medium text-warning">Предварительно, не принято</p>
       <p>
-        Видов в файле: {report.views_exported} из {report.views_total}, элементов: {elements}
+        {coverage}
+        {Number.isFinite(report.storeys) && <span>, этажей: {report.storeys}</span>}
       </p>
       <p className="[overflow-wrap:anywhere]">
         Профиль IFC: {profile}
@@ -45,6 +78,18 @@ const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
           {note}
         </p>
       ))}
+      {groups.length > 0 && (
+        <>
+          <p className="font-medium text-text">Пропуски по причинам</p>
+          <ul aria-label="Сводка не вошедших" className="flex flex-wrap gap-[var(--s-2)]">
+            {groups.map(({ label, count }) => (
+              <li key={label}>
+                {label}: <span className="font-medium text-text">{count}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {skipped.length > 0 && (
         <details>
           <summary className="cursor-pointer py-3.5 text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">

@@ -10,8 +10,13 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
-from app.contracts.cad_monolith import MonolithSectionFile, MonolithSectionProof
+from app.contracts.cad_monolith import (
+    MAX_REQUEST_PAGES,
+    MonolithSectionFile,
+    MonolithSectionProof,
+)
 
 SCRIPT_PATH = Path(__file__).resolve().parents[3] / "tools" / "cad_engine" / "monolith_levels.py"
 MARKS = ("А/3", "Б/3", "В/3")
@@ -107,9 +112,55 @@ def test_matching_sections_become_one_proof_with_all_pages() -> None:
     proof, section = proofs[PLAN_PAGE], sections["3"]
     assert proof["page"] == section["page"] == 1
     assert proof["confirmed_pages"] == section["confirmed_pages"] == [1, 2]
-    # Действующие контракты принимают результат с дополнительным полем.
-    assert MonolithSectionProof.model_validate(proof).anchor_floors == (3, 5)
-    assert set(MonolithSectionFile.model_validate(section).labels) == {4700, 8200, 11800}
+    # Контракты сохраняют страницы всех согласных разрезов.
+    read_proof = MonolithSectionProof.model_validate(proof)
+    read_section = MonolithSectionFile.model_validate(section)
+    assert read_proof.anchor_floors == (3, 5)
+    assert set(read_section.labels) == {4700, 8200, 11800}
+    for read in (read_proof, read_section):
+        dumped = read.model_dump()
+        assert dumped["confirmed_pages"] == [1, 2]
+        assert type(read).model_validate(dumped) == read
+        assert type(read).model_validate_json(read.model_dump_json()) == read
+
+
+CONTRACTS = pytest.mark.parametrize("contract", [MonolithSectionProof, MonolithSectionFile])
+
+
+def _payload(contract: type[BaseModel]) -> dict[str, Any]:
+    """Свидетельство единственного разреза: прежний состав полей, без `confirmed_pages`."""
+    proofs, sections = _check([_section(4700, 8200, 11800)])
+    return proofs[PLAN_PAGE] if contract is MonolithSectionProof else sections["3"]
+
+
+@CONTRACTS
+def test_contract_without_confirmed_pages_keeps_previous_dump(contract: type[BaseModel]) -> None:
+    payload = _payload(contract)
+    assert "confirmed_pages" not in payload
+    read = contract.model_validate(payload)
+    assert read.model_dump().keys() == payload.keys()
+    assert "confirmed_pages" not in read.model_dump_json()
+    # Явно пустой список равнозначен отсутствию поля.
+    empty = contract.model_validate({**payload, "confirmed_pages": []})
+    assert empty.model_dump() == read.model_dump()
+
+
+@CONTRACTS
+def test_contract_sorts_confirmed_pages(contract: type[BaseModel]) -> None:
+    read = contract.model_validate({**_payload(contract), "confirmed_pages": [7, 1, 3]})
+    assert read.model_dump()["confirmed_pages"] == [1, 3, 7]
+
+
+@CONTRACTS
+@pytest.mark.parametrize(
+    "pages",
+    [[0], [-1], [True], [1, 1], "1", ["1"], [1.0], None, list(range(1, MAX_REQUEST_PAGES + 2))],
+    ids=["zero", "negative", "bool", "repeat", "str", "str_item", "float", "none", "too_many"],
+)
+def test_contract_rejects_bad_confirmed_pages(contract: type[BaseModel], pages: object) -> None:
+    with pytest.raises(ValidationError) as caught:
+        contract.model_validate({**_payload(contract), "confirmed_pages": pages})
+    assert {error["loc"] for error in caught.value.errors()} == {("confirmed_pages",)}
 
 
 def test_different_section_levels_stay_a_conflict() -> None:

@@ -273,6 +273,20 @@ class MonolithSlabFrames(BaseModel):
 _FLOOR_KEY_RE = re.compile(r"^[1-9]\d{0,2}$")
 
 
+def _validate_confirmed_pages(value: object) -> list[int]:
+    """Номера страниц согласных разрезов: порядок смысла не несёт, храним по возрастанию."""
+    if not isinstance(value, list):
+        raise ValueError("confirmed_pages должен быть списком")
+    seen: set[int] = set()
+    for item in value:
+        if type(item) is not int or item < 1:
+            raise ValueError("каждая страница должна быть целым числом от 1")
+        if item in seen:
+            raise ValueError("повторяющийся номер страницы в confirmed_pages")
+        seen.add(item)
+    return sorted(seen)
+
+
 class MonolithSectionProof(BaseModel):
     """Верх/низ на листе плана, две подписи на независимом разрезе того же PDF."""
 
@@ -285,6 +299,15 @@ class MonolithSectionProof(BaseModel):
     pairs_pt: list[tuple[tuple[float, float, float, float], tuple[float, float, float, float]]] = (
         Field(min_length=2, max_length=128)
     )
+    # Страницы всех совпавших разрезов; у единственного разреза поля нет.
+    confirmed_pages: list[int] = Field(
+        default_factory=list, max_length=MAX_REQUEST_PAGES, exclude_if=lambda v: not v
+    )
+
+    @field_validator("confirmed_pages", mode="before")
+    @classmethod
+    def _check_confirmed_pages(cls, value: object) -> list[int]:
+        return _validate_confirmed_pages(value)
 
 
 class MonolithLineMark(BaseModel):
@@ -681,6 +704,15 @@ class MonolithSectionFile(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     page: int = Field(strict=True, ge=1)
     labels: dict[int, list[tuple[float, float, float, float]]] = Field(max_length=2048)
+    # Страницы всех совпавших разрезов; у единственного разреза поля нет.
+    confirmed_pages: list[int] = Field(
+        default_factory=list, max_length=MAX_REQUEST_PAGES, exclude_if=lambda v: not v
+    )
+
+    @field_validator("confirmed_pages", mode="before")
+    @classmethod
+    def _check_confirmed_pages(cls, value: object) -> list[int]:
+        return _validate_confirmed_pages(value)
 
     @model_validator(mode="after")
     def check_labels(self) -> MonolithSectionFile:
