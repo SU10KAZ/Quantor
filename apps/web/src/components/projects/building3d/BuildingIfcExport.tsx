@@ -15,6 +15,8 @@ import {
 } from '@/lib/cad/model-ifc-queries';
 import { formatWhen } from '@/lib/format';
 
+import { SkippedSummaryList } from './ifc-report-summary';
+
 const BUTTON = 'min-h-[44px]';
 
 const Report: FC<{ readonly report: CadModelIfcReport }> = ({ report }) => {
@@ -36,6 +38,7 @@ const Report: FC<{ readonly report: CadModelIfcReport }> = ({ report }) => {
           {note}
         </p>
       ))}
+      <SkippedSummaryList skipped={skipped} />
       {skipped.length > 0 && (
         <details>
           <summary className="min-h-[44px] cursor-pointer content-center text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
