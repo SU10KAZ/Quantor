@@ -39,7 +39,7 @@ api_inputs() {
 # Поверх образа API; коммит движка и генераторов закреплён в pins.json (входит в api_inputs).
 cad_inputs() {
   api_inputs
-  files deploy/Dockerfile.cad-worker tools/cad_engine tools/cad_model \
+  files deploy/Dockerfile.cad-worker tools/cad_engine tools/cad_model tools/ifc_core tools/ifc_bridge \
     | awk -F'\t' '$2 !~ /^tools\/cad_(engine|model)\/tests\//'
 }
 
