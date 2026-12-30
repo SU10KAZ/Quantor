@@ -46,7 +46,10 @@ def _grid_axes(
     refs = []
     for axis in axes:
         (x1, y1), (x2, y2) = _segment(axis, others)
-        curve = step.add(f"IFCPOLYLINE(({step.point2(x1, y1)},{step.point2(x2, y2)}))")
+        if step.view_definition == "ReferenceView_V1.2":
+            curve = step.indexed_curve(((x1, y1), (x2, y2)), closed=False)
+        else:
+            curve = step.add(f"IFCPOLYLINE(({step.point2(x1, y1)},{step.point2(x2, y2)}))")
         curves.append(curve)
         refs.append(step.add(f"IFCGRIDAXIS({step_text(axis.label)},{curve},.T.)"))
     return refs
