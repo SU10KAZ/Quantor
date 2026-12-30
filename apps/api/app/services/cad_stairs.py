@@ -6,11 +6,52 @@ from collections import Counter
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from app.contracts.cad_monolith import MonolithPageFile, MonolithStairPair
+from app.contracts.cad_monolith import (
+    MonolithDiagnosticsFile,
+    MonolithOpeningReview,
+    MonolithPageFile,
+    MonolithStairPair,
+)
 from app.contracts.cad_slab_preview import CadSlabFloorRead, CadSlabPreviewRead, CadStairRead
 
 if TYPE_CHECKING:
     from app.services.cad_mask_site import Projection
+
+
+def _zone_candidates(pair: MonolithStairPair, reviews: list[MonolithOpeningReview]) -> list[int]:
+    """Как в проверке линейного вида, зоны со stair_hold тоже учитываем при поиске совпадений."""
+    axis = pair.axis
+    start = min(pair.lower_span_pt[0], pair.upper_span_pt[0])
+    end = max(pair.lower_span_pt[1], pair.upper_span_pt[1])
+    mid = pair.upper_pt[len(pair.upper_pt) // 2]
+    return [
+        i
+        for i, zone in enumerate(reviews)
+        if zone.kind == "stairs"
+        and min(p[1 - axis] for p in zone.ring_pt) == start
+        and max(p[1 - axis] for p in zone.ring_pt) == end
+        and min(p[axis] for p in zone.ring_pt) < mid < max(p[axis] for p in zone.ring_pt)
+    ]
+
+
+def unpaired_opening_reviews(diag: MonolithDiagnosticsFile) -> list[MonolithOpeningReview]:
+    """Оставить в ручной очереди всё, кроме однозначно спаренных лестниц без удержания."""
+    reviews = diag.opening_reviews
+    if not diag.stair_pairs:
+        return reviews.copy()
+
+    sole_candidates: set[int] = set()
+    pair_counts: Counter[int] = Counter()
+    for pair in diag.stair_pairs:
+        candidates = _zone_candidates(pair, reviews)
+        pair_counts.update(candidates)
+        if len(candidates) == 1:
+            sole_candidates.add(candidates[0])
+    return [
+        zone
+        for i, zone in enumerate(reviews)
+        if i not in sole_candidates or pair_counts[i] != 1 or zone.stair_hold is not None
+    ]
 
 
 def _bound_pairs(page: MonolithPageFile) -> list[MonolithStairPair]:
@@ -44,18 +85,8 @@ def _bound_pairs(page: MonolithPageFile) -> list[MonolithStairPair]:
     matches: list[tuple[int, int, MonolithStairPair]] = []
     for pair in diag.stair_pairs:
         axis = pair.axis
-        start = min(pair.lower_span_pt[0], pair.upper_span_pt[0])
-        end = max(pair.lower_span_pt[1], pair.upper_span_pt[1])
-        mid = pair.upper_pt[len(pair.upper_pt) // 2]
-        candidates = [
-            i
-            for i, zone in enumerate(zones)
-            if len(zone.ring_pt) == 5
-            and min(p[1 - axis] for p in zone.ring_pt) == start
-            and max(p[1 - axis] for p in zone.ring_pt) == end
-            and min(p[axis] for p in zone.ring_pt) < mid < max(p[axis] for p in zone.ring_pt)
-        ]
-        if len(candidates) != 1 or zones[candidates[0]].stair_hold:
+        candidates = [i for i in _zone_candidates(pair, zones) if len(zones[i].ring_pt) == 5]
+        if len(candidates) != 1 or zones[candidates[0]].stair_hold is not None:
             continue
         zone = zones[candidates[0]].ring_pt
         left, right = min(p[axis] for p in zone), max(p[axis] for p in zone)

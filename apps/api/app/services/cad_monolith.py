@@ -51,7 +51,7 @@ from app.errors import DomainError, ErrorCode, not_found
 from app.models import Document, DocumentRevision, Job, Project
 from app.models.cad_monolith import CadMonolithSheet
 from app.services import cad as cad_service
-from app.services import cad_pins
+from app.services import cad_pins, cad_stairs
 from app.services import jobs as jobs_service
 from app.services.cad_monolith_regions import (
     SheetRegionContext,
@@ -1111,7 +1111,7 @@ async def publish_pages(
                 counts["stair_review"] = len(stairs)
             review_bytes = _PlanReview(axes=spans, stairs=stairs).model_dump_json().encode()
         opening_bytes = None
-        reviews = page_item.diagnostics.opening_reviews
+        reviews = cad_stairs.unpaired_opening_reviews(page_item.diagnostics)
         if reviews and protected_masks and mask_bytes:
             opening_bytes = _OPENINGS.dump_json(reviews)
             counts["shaft_review"] = len(reviews)
