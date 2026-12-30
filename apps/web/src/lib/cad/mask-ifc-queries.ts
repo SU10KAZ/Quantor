@@ -3,6 +3,7 @@
 import {
   createCadMaskIfc,
   downloadCadMaskIfc,
+  downloadCadMaskIfcReport,
   readCadMaskIfc,
   type CadMaskIfcFileRead,
   type CadMaskIfcRead,
@@ -27,6 +28,9 @@ const maskIfcKey = (projectId: string, revisionId: string, frame: SheetFrame) =>
 export const isMaskIfcActive = (data: CadMaskIfcRead | null | undefined): boolean =>
   data?.status === 'queued' || data?.status === 'running';
 
+export const isMaskIfcVerificationActive = (data: CadMaskIfcRead | null | undefined): boolean =>
+  data?.file?.verification?.status === 'queued' || data?.file?.verification?.status === 'running';
+
 export const useMaskIfc = (projectId: string, revisionId: string, frame: SheetFrame) =>
   useQuery({
     queryKey: maskIfcKey(projectId, revisionId, frame),
@@ -38,7 +42,10 @@ export const useMaskIfc = (projectId: string, revisionId: string, frame: SheetFr
           query: { revision_id: revisionId, frame },
         }),
       ),
-    refetchInterval: ({ state }) => (isMaskIfcActive(state.data) ? MASK_IFC_POLL_MS : false),
+    refetchInterval: ({ state }) =>
+      isMaskIfcActive(state.data) || isMaskIfcVerificationActive(state.data)
+        ? MASK_IFC_POLL_MS
+        : false,
   });
 
 export const useCreateMaskIfc = (projectId: string, revisionId: string, frame: SheetFrame) => {
@@ -68,6 +75,14 @@ export const maskIfcFileName = ({ filename, frame }: CadMaskIfcFileRead['report'
   return `Предварительно, не принято — ${filename.replace(/\.pdf$/i, '')}${axes}.ifc`;
 };
 
+const downloadBlob = (data: Blob, filename: string): void => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(data);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
 export const useDownloadMaskIfc = (projectId: string) =>
   useMutation({
     mutationFn: async (file: CadMaskIfcFileRead) => {
@@ -78,10 +93,20 @@ export const useDownloadMaskIfc = (projectId: string) =>
           path: { project_id: projectId, job_id: file.job_id },
         }),
       );
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(data);
-      link.download = maskIfcFileName(file.report);
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      downloadBlob(data, maskIfcFileName(file.report));
+    },
+  });
+
+export const useDownloadMaskIfcReport = (projectId: string) =>
+  useMutation({
+    mutationFn: async (jobId: string) => {
+      const data = unwrap(
+        await downloadCadMaskIfcReport({
+          throwOnError: true,
+          parseAs: 'blob',
+          path: { project_id: projectId, job_id: jobId },
+        }),
+      );
+      downloadBlob(data, `quantor-ifc-report-${projectId.slice(0, 8)}.html`);
     },
   });

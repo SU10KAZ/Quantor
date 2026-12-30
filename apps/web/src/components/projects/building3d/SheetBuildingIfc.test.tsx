@@ -1,10 +1,14 @@
-import type { CadMaskIfcRead, CadMaskIfcReport } from '@quantor/api-client';
+import type {
+  CadMaskIfcRead,
+  CadMaskIfcReport,
+  CadModelIfcVerificationRead,
+} from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ComponentProps, type FC } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { maskIfcFileName } from '@/lib/cad/mask-ifc-queries';
+import { MASK_IFC_POLL_MS, maskIfcFileName } from '@/lib/cad/mask-ifc-queries';
 import type { ISheetSource, ISheetVolume, SheetFrame } from '@/lib/cad/sheet-building';
 import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
 
@@ -15,6 +19,7 @@ const api = vi.hoisted(() => ({
   readCadMaskIfc: vi.fn(),
   createCadMaskIfc: vi.fn(),
   downloadCadMaskIfc: vi.fn(),
+  downloadCadMaskIfcReport: vi.fn(),
   readCadSheetBuilding: vi.fn(),
 }));
 const flags = vi.hoisted(() => ({ value: {} as Record<string, boolean> }));
@@ -47,7 +52,7 @@ const source = (id: string): ISheetSource => ({
   name: `Том ${id}`,
 });
 
-const READY: CadMaskIfcRead = {
+const READY = {
   job_id: 'job-1',
   status: 'succeeded',
   created_at: '2026-12-26T12:00:00Z',
@@ -55,6 +60,7 @@ const READY: CadMaskIfcRead = {
   file: {
     job_id: 'job-1',
     created_at: '2026-12-26T12:00:00Z',
+    verification: null,
     report: {
       preliminary: true,
       revision_id: 'a',
@@ -77,7 +83,7 @@ const READY: CadMaskIfcRead = {
       sha256: 'x',
     },
   },
-};
+} satisfies CadMaskIfcRead;
 
 const wrap = (node: React.ReactElement) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -132,8 +138,39 @@ const state = (
 /** Готовый файл с правками отчёта. */
 const ready = (changes: Partial<CadMaskIfcReport>): CadMaskIfcRead => ({
   ...READY,
-  file: READY.file && { ...READY.file, report: { ...READY.file.report, ...changes } },
+  file: { ...READY.file, report: { ...READY.file.report, ...changes } },
 });
+
+const withVerification = (
+  verification: Omit<CadModelIfcVerificationRead, 'job_id' | 'created_at'>,
+  viewDefinition = 'ReferenceView_V1.2',
+): CadMaskIfcRead => ({
+  ...READY,
+  file: {
+    ...READY.file,
+    report: { ...READY.file.report, view_definition: viewDefinition },
+    verification: { job_id: 'verify-1', created_at: READY.created_at, ...verification },
+  },
+});
+
+const mockDownload = () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const names: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    names.push(this.download);
+  });
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL = () => 'blob:1';
+      static override revokeObjectURL = revoke;
+    },
+  );
+  return { names, revoke };
+};
 
 /** Выбор тома и системы хранит экран. */
 const Host: FC<Omit<ComponentProps<typeof SheetBuildingIfc>, 'choice' | 'onChoice'>> = (props) => {
@@ -161,6 +198,12 @@ beforeEach(() => {
 });
 
 describe('SheetBuildingIfc', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it('ставит выгрузку тома и показывает подготовку', async () => {
     api.createCadMaskIfc.mockResolvedValue({ data: { ...READY, status: 'queued', file: null } });
     show(null);
@@ -184,6 +227,103 @@ describe('SheetBuildingIfc', () => {
     expect(screen.getByText('Сетки осей в файле нет.')).toBeInTheDocument();
     expect(screen.getByText('Вид 9.2: На виде нет сетки осей')).toBeInTheDocument();
     expect(screen.queryByText(/обновил/)).toBeNull();
+  });
+
+  it('без проверки показывает профиль по умолчанию и только статус выгрузки', async () => {
+    show(READY);
+    expect(await screen.findByText('Профиль IFC: CoordinationView')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Файл готов');
+    expect(screen.queryByText(/Внешние проверки/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Скачать отчёт проверки' })).toBeNull();
+  });
+
+  it('показывает профиль Москвы и скачивает HTML-отчёт по заданию выгрузки', async () => {
+    const { names, revoke } = mockDownload();
+    api.downloadCadMaskIfcReport.mockResolvedValue({ data: new Blob(['<html></html>']) });
+    show(
+      withVerification({
+        status: 'succeeded',
+        moscow_content_verified: true,
+        report_ready: true,
+        submission_ready: false,
+      }),
+    );
+    expect(await screen.findByText('Профиль IFC: ReferenceView_V1.2 (Москва)')).toBeInTheDocument();
+    expect(screen.getByText('Проверка RV 1.2 пройдена')).toBeInTheDocument();
+    expect(
+      screen.getByText('Внешние проверки не пройдены. Файл не готов к сдаче.'),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать отчёт проверки' }));
+    await waitFor(() => expect(names).toEqual(['quantor-ifc-report-p1.html']));
+    expect(api.downloadCadMaskIfcReport).toHaveBeenCalledWith({
+      throwOnError: true,
+      parseAs: 'blob',
+      path: { project_id: 'p1', job_id: 'job-1' },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(revoke).toHaveBeenCalledWith('blob:1');
+  });
+
+  it('для CoordinationView показывает несовпадение профиля и доступный отчёт', async () => {
+    show(withVerification({ status: 'succeeded', report_ready: true }, 'CoordinationView'));
+    expect(await screen.findByText('Профиль IFC: CoordinationView')).toBeInTheDocument();
+    expect(
+      screen.getByText('Проверка завершена: профиль не ReferenceView_V1.2'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Скачать отчёт проверки' })).toBeEnabled();
+  });
+
+  it('опрашивает проверку до результата и не блокирует скачивание IFC', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.readCadMaskIfc
+      .mockResolvedValueOnce({ data: withVerification({ status: 'queued' }) })
+      .mockResolvedValueOnce({ data: withVerification({ status: 'running' }) });
+    show(
+      withVerification({
+        status: 'succeeded',
+        issues: ['Замечание'],
+        disallowed_entities: ['IfcProxy'],
+        schema_issues: ['Ошибка схемы'],
+        report_ready: true,
+      }),
+    );
+    expect(await screen.findByText('Проверка IFC в очереди…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    await act(() => vi.advanceTimersByTimeAsync(MASK_IFC_POLL_MS));
+    expect(await screen.findByText('Проверка IFC выполняется…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Подготовить заново' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Скачать отчёт проверки' })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(MASK_IFC_POLL_MS));
+    expect(await screen.findByText('Проверка выявила замечания (3)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Скачать отчёт проверки' })).toBeEnabled();
+    await act(() => vi.advanceTimersByTimeAsync(MASK_IFC_POLL_MS * 2));
+    expect(api.readCadMaskIfc).toHaveBeenCalledTimes(3);
+  });
+
+  it('при сбое проверки предупреждает и оставляет скачивание IFC доступным', async () => {
+    show(withVerification({ status: 'failed', error_message: 'Истекло время ожидания' }));
+    expect(
+      await screen.findByText('Проверка IFC не выполнена: Истекло время ожидания'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Скачать отчёт проверки' })).toBeNull();
+  });
+
+  it('показывает ошибку скачивания отчёта и позволяет повторить попытку', async () => {
+    const { names } = mockDownload();
+    api.downloadCadMaskIfcReport
+      .mockRejectedValueOnce({ detail: { code: 'CAD_RESULT_NOT_READY' } })
+      .mockResolvedValueOnce({ data: new Blob(['<html></html>']) });
+    show(withVerification({ status: 'succeeded', report_ready: true }));
+    const button = await screen.findByRole('button', { name: 'Скачать отчёт проверки' });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Результат расчёта ещё не готов.');
+    expect(button).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(() => expect(names).toEqual(['quantor-ifc-report-p1.html']));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('по умолчанию берёт том, открытый отдельно, и замечает обновлённые контуры', async () => {
@@ -303,33 +443,19 @@ describe('SheetBuildingIfc', () => {
   });
 
   it('скачивает файл под именем с пометкой впереди', async () => {
-    const named = { ...READY.file!.report, filename: 'КР1.PDF' };
+    const named = { ...READY.file.report, filename: 'КР1.PDF' };
     expect(maskIfcFileName(named)).toBe('Предварительно, не принято — КР1.ifc');
     expect(maskIfcFileName({ ...named, frame: 'volume' })).toBe(
       'Предварительно, не принято — КР1, свои оси.ifc',
     );
     api.downloadCadMaskIfc.mockResolvedValue({ data: new Blob(['ISO']) });
-    const names: string[] = [];
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      names.push(this.download);
-    });
-    vi.stubGlobal(
-      'URL',
-      class extends URL {
-        static override createObjectURL = () => 'blob:1';
-        static override revokeObjectURL = () => undefined;
-      },
-    );
+    const { names } = mockDownload();
     show(READY);
     fireEvent.click(await screen.findByRole('button', { name: 'Скачать IFC' }));
     await waitFor(() => expect(names).toEqual(['Предварительно, не принято — Том a.ifc']));
     expect(api.downloadCadMaskIfc).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p1', job_id: 'job-1' } }),
     );
-    click.mockRestore();
-    vi.unstubAllGlobals();
   });
 });
 

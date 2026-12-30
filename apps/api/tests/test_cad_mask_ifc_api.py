@@ -5,11 +5,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import AsyncMock
 from urllib.parse import unquote
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cad_worker import HANDLERS as CAD_HANDLERS
@@ -21,9 +23,11 @@ from app.services import cad_mask_ifc_job, cad_sheet_building
 from app.services import jobs as jobs_service
 from app.services.ifc_step import step_text
 from app.storage.base import ObjectStorage
+from app.storage.keys import cad_mask_ifc_key, cad_mask_ifc_report_key, model_ifc_key
 from app.worker import registry
 from tests.conftest import FakeObjectStorage, make_context
 from tests.test_cad_mask_ifc import _mixed
+from tests.test_cad_model_ifc_api import _FAKE_RUNNER
 from tests.test_cad_monolith_refresh import _auto_volume, _settings
 from tests.test_cad_monolith_worker import monolith_tools
 from tests.test_cad_sheet_building import _assemble, _axes, _page
@@ -39,6 +43,20 @@ def _enabled(
     return settings.model_copy(update={"feature_flags": f"{settings.feature_flags},{flags}"})
 
 
+def _with_flags(settings: Settings, *flags: str) -> Settings:
+    extra = "".join(f",{flag}=true" for flag in flags)
+    return settings.model_copy(update={"feature_flags": settings.feature_flags + extra})
+
+
+def _verifying(settings: Settings, tmp_path: Path, *flags: str) -> Settings:
+    """Проверка IFC включена, вместо настоящей - заглушка из тестов принятой модели."""
+    runner = tmp_path / "verify.py"
+    runner.write_text("mode = 'normal'\n" + _FAKE_RUNNER, encoding="utf-8")
+    return _with_flags(settings, "cad.ifc_verify", *flags).model_copy(
+        update={"cad_ifc_verify_runner": str(runner)}
+    )
+
+
 def _url(project_id: object) -> str:
     return f"/api/v1/projects/{project_id}/cad/building3d/masks/ifc"
 
@@ -47,19 +65,26 @@ def _accepted_url(project_id: object) -> str:
     return f"/api/v1/projects/{project_id}/cad/building3d/ifc"
 
 
-async def _run(session: AsyncSession, storage: FakeObjectStorage, settings: Settings) -> Job:
+async def _run(
+    session: AsyncSession,
+    storage: FakeObjectStorage,
+    settings: Settings,
+    job_type: JobType = JobType.CAD_MASK_IFC,
+) -> Job:
     await session.commit()
     job = await jobs_service.claim(
         session,
         worker_id="mask-ifc-test",
-        job_types=[JobType.CAD_MASK_IFC.value],
+        job_types=[job_type.value],
         lease_seconds=600,
     )
     await session.commit()
     assert job is not None
-    handler = registry.handler_for(job.job_type)
+    handler = CAD_HANDLERS.get(job.job_type) or registry.handler_for(job.job_type)
     assert handler is not None
-    return await handler(session, job, storage, settings)
+    result = await handler(session, job, storage, settings)
+    await session.commit()
+    return result
 
 
 def test_job_belongs_to_main_worker_only() -> None:
@@ -344,3 +369,229 @@ def test_report_without_a_grid_release_is_still_read() -> None:
     }
     found = cad_mask_ifc_job.report_of(Job(status=JobStatus.SUCCEEDED, payload={"report": report}))
     assert found is not None and found.grid_release_id is None
+    # Отчёты до появления профиля поля не содержат.
+    assert found.view_definition == "CoordinationView"
+
+
+@pytest.mark.usefixtures("mixed_volume")
+async def test_profile_and_verification_are_off_by_default(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    settings = _enabled(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _, volume = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        url = _url(project_id)
+        body = {"revision_id": str(volume.payload["revision_id"]), "frame": "volume"}
+        job_id = (await api.post(url, json=body)).json()["job_id"]
+        export = await _run(db_session, fake_storage, settings)
+        assert (str(export.id), export.status) == (job_id, JobStatus.SUCCEEDED)
+        assert export.payload["view_definition"] == "CoordinationView"
+        ready = (await api.get(url, params=body)).json()["file"]
+        assert ready["report"]["view_definition"] == "CoordinationView"
+        assert ready["verification"] is None
+        checks = select(Job.id).where(Job.job_type == JobType.CAD_IFC_VERIFY)
+        assert await db_session.scalar(checks) is None
+        data = (await api.get(f"{url}/{job_id}/file")).content
+        assert b"ViewDefinition [CoordinationView]" in data
+        closed = await api.get(f"{url}/{job_id}/report")
+        assert closed.status_code == 403
+        assert closed.json()["detail"]["code"] == "FEATURE_DISABLED"
+
+
+@pytest.mark.usefixtures("mixed_volume")
+async def test_active_export_is_reused_only_for_its_profile(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    legacy = _enabled(monolith_tools, tmp_path)
+    reference = _with_flags(legacy, "cad.ifc_reference_view")
+    async with (
+        build_api(make_context(), settings=legacy) as api,
+        build_api(make_context(), settings=reference) as rv_api,
+    ):
+        project_id, _, volume = await _auto_volume(
+            db_session, fake_storage, api, legacy, monolith_tools
+        )
+        url = _url(project_id)
+        body = {"revision_id": str(volume.payload["revision_id"]), "frame": "volume"}
+        old_id = (await api.post(url, json=body)).json()["job_id"]
+        old = await db_session.get(Job, UUID(old_id))
+        assert old is not None and old.payload["view_definition"] == "CoordinationView"
+        # Задания, поставленные до появления флага, не содержат профиля.
+        old.payload = {k: v for k, v in old.payload.items() if k != "view_definition"}
+        await db_session.commit()
+
+        new_id = (await rv_api.post(url, json=body)).json()["job_id"]
+        assert new_id != old_id
+        new = await db_session.get(Job, UUID(new_id))
+        assert new is not None and new.payload["view_definition"] == "ReferenceView_V1.2"
+        assert (await rv_api.post(url, json=body)).json()["job_id"] == new_id
+        assert (await api.post(url, json=body)).json()["job_id"] == old_id
+
+        # Профиль зафиксирован при постановке, даже если флаг с тех пор изменился.
+        profiles = {}
+        for settings in (reference, legacy):
+            export = await _run(db_session, fake_storage, settings)
+            assert export.status is JobStatus.SUCCEEDED, export.error_message
+            profiles[str(export.id)] = export.payload["report"]["view_definition"]
+        assert profiles == {old_id: "CoordinationView", new_id: "ReferenceView_V1.2"}
+        for job_id, profile in profiles.items():
+            data = (await api.get(f"{url}/{job_id}/file")).content
+            assert f"ViewDefinition [{profile}]".encode() in data
+
+
+@pytest.mark.usefixtures("mixed_volume")
+async def test_verification_publishes_report_of_the_draft(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    second_workspace: Workspace,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    plain = _enabled(monolith_tools, tmp_path)
+    settings = _verifying(plain, tmp_path, "cad.ifc_reference_view")
+    second_id = second_workspace.id
+    async with (
+        build_api(make_context(), settings=settings) as api,
+        build_api(make_context(), settings=plain) as plain_api,
+    ):
+        project_id, _, volume = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        url = _url(project_id)
+        body = {"revision_id": str(volume.payload["revision_id"]), "frame": "volume"}
+        export_id = (await api.post(url, json=body)).json()["job_id"]
+        report_url = f"{url}/{export_id}/report"
+        assert (await api.get(report_url)).status_code == 404
+
+        export = await _run(db_session, fake_storage, settings)
+        assert export.status is JobStatus.SUCCEEDED and export.project_id is not None
+        file = (await api.get(url, params=body)).json()["file"]
+        queued = file["verification"]
+        assert queued["status"] == "queued" and queued["report_ready"] is False
+        assert (await api.get(report_url)).status_code == 404
+        verify = await db_session.get(Job, UUID(queued["job_id"]))
+        assert verify is not None and verify.job_type is JobType.CAD_IFC_VERIFY
+        assert verify.payload == {
+            "project_id": project_id,
+            "export_job_id": export_id,
+            "export_attempt": export.attempt,
+            "ifc_key": cad_mask_ifc_key(export.project_id, export.id, export.attempt),
+            "ifc_sha256": file["report"]["sha256"],
+            "view_definition": "ReferenceView_V1.2",
+        }
+        checks = select(Job.id).where(Job.job_type == JobType.CAD_IFC_VERIFY)
+        await cad_mask_ifc_job._enqueue_verification(db_session, export, settings)
+        assert (await db_session.scalars(checks)).one() == verify.id
+
+        result = await _run(db_session, fake_storage, settings, JobType.CAD_IFC_VERIFY)
+        assert result.status is JobStatus.SUCCEEDED, result.error_message
+        # Законченная проверка той же попытки повторно тоже не ставится.
+        await cad_mask_ifc_job._enqueue_verification(db_session, export, settings)
+        assert (await db_session.scalars(checks)).one() == result.id
+        check = (await api.get(url, params=body)).json()["file"]["verification"]
+        assert (check["job_id"], check["status"]) == (str(result.id), "succeeded")
+        assert check["report_ready"] is True and check["submission_ready"] is False
+        assert check["moscow_reference_view_ok"] is True and check["issues"] == []
+
+        response = await api.get(report_url)
+        assert response.status_code == 200
+        assert response.text == "<html>Проверка IFC</html>"
+        key = cad_mask_ifc_report_key(export.project_id, export.id, export.attempt)
+        assert fake_storage.objects[key] == response.content
+        assert response.headers["content-type"] == "text/html; charset=utf-8"
+        assert response.headers["content-disposition"].startswith(
+            "attachment; filename=\"ifc-verification-report.html\"; filename*=UTF-8''"
+        )
+        assert response.headers["content-security-policy"] == (
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'none'"
+        )
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["cache-control"] == "private, no-store"
+        # Маршрут принятой модели отчёт черновика не отдаёт.
+        accepted = await api.get(f"{_accepted_url(project_id)}/{export_id}/report")
+        assert accepted.status_code == 404
+        stranger = make_context(platform_admin=False, workspace_id=second_id)
+        async with build_api(stranger, settings=settings) as foreign:
+            assert (await foreign.get(report_url)).status_code == 404
+
+        # Флаг проверки закрыт: ни состояния, ни отчёта.
+        hidden = (await plain_api.get(url, params=body)).json()["file"]
+        assert hidden["job_id"] == export_id and hidden["verification"] is None
+        assert (await plain_api.get(report_url)).status_code == 403
+
+        del fake_storage.objects[key]
+        missing = await api.get(report_url)
+        assert missing.status_code == 404
+        assert missing.json()["detail"]["code"] == "CONTENT_NOT_AVAILABLE"
+
+
+@pytest.mark.usefixtures("mixed_volume")
+async def test_verification_refuses_a_key_of_another_export_type(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+) -> None:
+    plain = _enabled(monolith_tools, tmp_path)
+    settings = _verifying(plain, tmp_path)
+    async with build_api(make_context(), settings=plain) as api:
+        project_id, _, volume = await _auto_volume(
+            db_session, fake_storage, api, plain, monolith_tools
+        )
+        body = {"revision_id": str(volume.payload["revision_id"]), "frame": "volume"}
+        assert (await api.post(_url(project_id), json=body)).status_code == 202
+    export = await _run(db_session, fake_storage, plain)
+    assert export.status is JobStatus.SUCCEEDED and export.project_id is not None
+    await jobs_service.enqueue(
+        db_session,
+        job_type=JobType.CAD_IFC_VERIFY,
+        workspace_id=export.workspace_id,
+        project_id=export.project_id,
+        payload={
+            "export_job_id": str(export.id),
+            "export_attempt": export.attempt,
+            "ifc_key": model_ifc_key(export.project_id, export.id, export.attempt),
+            "ifc_sha256": export.payload["report"]["sha256"],
+        },
+    )
+    failed = await _run(db_session, fake_storage, settings, JobType.CAD_IFC_VERIFY)
+    assert (failed.status, failed.error_code) == (JobStatus.FAILED, "CAD_INPUT_INVALID")
+
+
+@pytest.mark.usefixtures("mixed_volume")
+async def test_enqueue_failure_preserves_the_draft(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _verifying(_enabled(monolith_tools, tmp_path), tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _, volume = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        url = _url(project_id)
+        body = {"revision_id": str(volume.payload["revision_id"]), "frame": "volume"}
+        export_id = (await api.post(url, json=body)).json()["job_id"]
+        enqueue = AsyncMock(side_effect=RuntimeError("queue unavailable"))
+        monkeypatch.setattr(jobs_service, "enqueue", enqueue)
+        export = await _run(db_session, fake_storage, settings)
+        enqueue.assert_awaited_once()
+        assert export.status is JobStatus.SUCCEEDED
+        assert (await api.get(url, params=body)).json()["file"]["verification"] is None
+        assert (await api.get(f"{url}/{export_id}/file")).status_code == 200

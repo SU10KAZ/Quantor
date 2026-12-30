@@ -63,6 +63,12 @@ vi.mock('@/lib/cad/sheet-building-queries', () => ({
     })),
 }));
 vi.mock('@/lib/cad/mask-ifc-queries', () => ({
+  useDownloadMaskIfcReport: () => ({
+    isPending: false,
+    error: null,
+    mutate: vi.fn(),
+    reset: vi.fn(),
+  }),
   useMaskIfc: mocks.status,
   useCreateMaskIfc: () => ({ error: null }),
   useDownloadMaskIfc: () => ({ error: null }),

@@ -11780,6 +11780,16 @@
           },
           "report": {
             "$ref": "#/components/schemas/CadMaskIfcReport"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadModelIfcVerificationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -11943,6 +11953,11 @@
           "verticals_m3": {
             "title": "Verticals M3",
             "type": "number"
+          },
+          "view_definition": {
+            "default": "CoordinationView",
+            "title": "View Definition",
+            "type": "string"
           },
           "views_exported": {
             "title": "Views Exported",
@@ -64930,6 +64945,60 @@
           }
         },
         "summary": "Файл IFC черновой выгрузки тома по маскам",
+        "tags": [
+          "cad-mask-ifc"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks/ifc/{job_id}/report": {
+      "get": {
+        "operationId": "download_cad_mask_ifc_report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Отчёт проверки IFC"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Скачать отчёт проверки черновой выгрузки тома в IFC",
         "tags": [
           "cad-mask-ifc"
         ]
