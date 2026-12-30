@@ -1,4 +1,4 @@
-import type { CadMaskIfcReport } from '@quantor/api-client';
+import type { CadMaskIfcReport, CadModelIfcVerificationRead } from '@quantor/api-client';
 import { useState, type FC } from 'react';
 
 import { IfcPreview } from '@/components/projects/IfcPreview';
@@ -8,6 +8,7 @@ import {
   isMaskIfcActive,
   useCreateMaskIfc,
   useDownloadMaskIfc,
+  useDownloadMaskIfcReport,
   useMaskIfc,
 } from '@/lib/cad/mask-ifc-queries';
 import type { ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
@@ -22,14 +23,22 @@ const FRAME_NAMES: Readonly<Record<SheetFrame, string>> = {
 };
 const FRAMES: readonly SheetFrame[] = ['building', 'volume'];
 
+const viewDefinition = (report: CadMaskIfcReport): string =>
+  report.view_definition || 'CoordinationView';
+
 const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
   const elements = Object.values(report.elements).reduce((sum, count) => sum + count, 0);
   const skipped = report.skipped ?? [];
+  const profile = viewDefinition(report);
   return (
     <>
       <p className="font-medium text-warning">Предварительно, не принято</p>
       <p>
         Видов в файле: {report.views_exported} из {report.views_total}, элементов: {elements}
+      </p>
+      <p className="[overflow-wrap:anywhere]">
+        Профиль IFC: {profile}
+        {profile === 'ReferenceView_V1.2' ? ' (Москва)' : ''}
       </p>
       {(report.notes ?? []).map((note, index) => (
         <p key={index} className="[overflow-wrap:anywhere]">
@@ -55,6 +64,42 @@ const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
   );
 };
 
+const Verification: FC<{
+  readonly verification: CadModelIfcVerificationRead;
+  readonly report: CadMaskIfcReport;
+}> = ({ verification, report }) => {
+  if (verification.status === 'queued') return <p role="status">Проверка IFC в очереди…</p>;
+  if (verification.status === 'running') return <p role="status">Проверка IFC выполняется…</p>;
+  if (verification.status === 'failed') {
+    return (
+      <p role="status" className="text-warning [overflow-wrap:anywhere]">
+        Проверка IFC не выполнена: {verification.error_message ?? 'ошибка проверки'}
+      </p>
+    );
+  }
+  if (verification.status === 'cancelled') return <p role="status">Проверка IFC отменена</p>;
+  if (verification.moscow_content_verified === true) {
+    return <p role="status">Проверка RV 1.2 пройдена</p>;
+  }
+
+  const totalIssues =
+    (verification.issues?.length ?? 0) +
+    (verification.disallowed_entities?.length ?? 0) +
+    (verification.schema_issues?.length ?? 0);
+  if (
+    viewDefinition(report) === 'CoordinationView' ||
+    verification.moscow_reference_view_ok === false
+  ) {
+    return (
+      <p role="status">
+        Проверка завершена: профиль не ReferenceView_V1.2
+        {totalIssues > 0 ? ` · замечаний: ${totalIssues}` : ''}
+      </p>
+    );
+  }
+  return <p role="status">Проверка выявила замечания ({totalIssues})</p>;
+};
+
 interface IVolumeExportProps {
   readonly projectId: string;
   readonly source: ISheetSource;
@@ -68,6 +113,7 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
   const query = useMaskIfc(projectId, source.revisionId, frame);
   const create = useCreateMaskIfc(projectId, source.revisionId, frame);
   const download = useDownloadMaskIfc(projectId);
+  const downloadReport = useDownloadMaskIfcReport(projectId);
   const data = query.data ?? null;
   const active = create.isPending || isMaskIfcActive(data);
   // Последний готовый файл: отказ повторной выгрузки его не прячет.
@@ -83,10 +129,18 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
     file.report.masks_job_id === source.jobId &&
     file.report.beams_m3 != null;
   const jobId = data?.job_id ?? null;
+  const reportJobId = file?.verification?.report_ready === true ? file.job_id : null;
   const [before, setBefore] = useState<string | null>(null);
   // Ответ мог потеряться, а задание на сервере появиться: тогда ошибка постановки уже неверна.
   const createError = jobId === before ? create.error : null;
-  const error = createError ?? download.error ?? query.error;
+  const reportError = downloadReport.variables === reportJobId ? downloadReport.error : null;
+  const error = createError ?? download.error ?? reportError ?? query.error;
+
+  const resetErrors = () => {
+    if (create.isError) create.reset();
+    if (download.isError) download.reset();
+    if (downloadReport.isError) downloadReport.reset();
+  };
 
   let failure: string | null = null;
   if (error !== null) failure = cadErrorText(error);
@@ -100,7 +154,7 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
           className="min-h-[44px]"
           disabled={active || query.isPending}
           onClick={() => {
-            download.reset();
+            resetErrors();
             setBefore(jobId);
             create.mutate();
           }}
@@ -114,11 +168,23 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
             className="min-h-[44px]"
             disabled={download.isPending}
             onClick={() => {
-              create.reset();
+              resetErrors();
               download.mutate(file);
             }}
           >
             {download.isPending ? 'Скачиваем…' : 'Скачать IFC'}
+          </Button>
+        )}
+        {reportJobId !== null && (
+          <Button
+            className="min-h-[44px]"
+            disabled={downloadReport.isPending}
+            onClick={() => {
+              resetErrors();
+              downloadReport.mutate(reportJobId);
+            }}
+          >
+            {downloadReport.isPending ? 'Скачиваем отчёт…' : 'Скачать отчёт проверки'}
           </Button>
         )}
       </div>
@@ -158,6 +224,12 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
             </p>
           )}
           {current && <Report report={file.report} />}
+          {file.verification != null && (
+            <>
+              <Verification verification={file.verification} report={file.report} />
+              <p>Внешние проверки не пройдены. Файл не готов к сдаче.</p>
+            </>
+          )}
         </>
       )}
     </>

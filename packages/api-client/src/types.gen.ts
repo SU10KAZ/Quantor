@@ -5793,6 +5793,7 @@ export type CadMaskIfcFileRead = {
      */
     job_id: string;
     report: CadMaskIfcReport;
+    verification?: CadModelIfcVerificationRead | null;
 };
 
 /**
@@ -5893,6 +5894,10 @@ export type CadMaskIfcReport = {
      * Verticals M3
      */
     verticals_m3: number;
+    /**
+     * View Definition
+     */
+    view_definition?: string;
     /**
      * Views Exported
      */
@@ -33965,6 +33970,40 @@ export type DownloadCadMaskIfcResponses = {
 };
 
 export type DownloadCadMaskIfcResponse = DownloadCadMaskIfcResponses[keyof DownloadCadMaskIfcResponses];
+
+export type DownloadCadMaskIfcReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks/ifc/{job_id}/report';
+};
+
+export type DownloadCadMaskIfcReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadMaskIfcReportError = DownloadCadMaskIfcReportErrors[keyof DownloadCadMaskIfcReportErrors];
+
+export type DownloadCadMaskIfcReportResponses = {
+    /**
+     * Отчёт проверки IFC
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadMaskIfcReportResponse = DownloadCadMaskIfcReportResponses[keyof DownloadCadMaskIfcReportResponses];
 
 export type ReadCadSheetBuildingData = {
     body?: never;
