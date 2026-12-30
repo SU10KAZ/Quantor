@@ -1,8 +1,7 @@
-"""Шаг после разбора тома: записать опору спорных краёв плиты и, по параметру, принять их.
+"""Шаг после разбора тома: проверить спорные края плиты и построить подтверждённые.
 
-По умолчанию маски не меняются: действует решение владельца «неподтверждённый край в объём не
-входит», поэтому в `details` спорного края появляется только основание. Приём включает отдельный
-аргумент; сначала проверяются все листы, затем меняются, и принятый так край опорой не служит.
+По умолчанию в маску попадает только однозначно подтверждённый край самого листа.
+Сначала проверяются все листы, затем меняются маски. Построенная так плита опорой не служит.
 
 Отдельный запуск сводит несколько томов: вторая опора — плита соседнего тома на той же отметке.
 """
@@ -11,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from cad_monolith.elements import El
     from cad_monolith.params import Params
     from shapely.geometry import Polygon
+    from shapely.geometry.base import BaseGeometry
 
     from monolith_edge_support import Check, Ink
     from monolith_sheet_places import Sheet
@@ -77,6 +78,41 @@ def _solid(element: Record) -> El:
     return El(element["id"], element["class"], union_all(rings), {})
 
 
+def _valid_area(shape: BaseGeometry) -> bool:
+    return shape.is_valid and math.isfinite(shape.area) and shape.area > 0
+
+
+def _edge_problem(sheet: Sheet, record: Record, source: str, *, automatic: bool) -> str | None:
+    """Проверить исходную полосу до замены: при посадке buffer(0) мог исправить её геометрию."""
+    from shapely.geometry import Polygon
+
+    from monolith_sheet_places import DISPUTED
+
+    edges = [e for e in record["elements"] if e["details"].get("reason") == DISPUTED]
+    if len(edges) != 1 or len(sheet.disputed) != 1:
+        return "several_edges"
+    edge = edges[0]
+    if edge["class"] != "review" or edge["id"] != source:
+        return "ambiguous_element"
+    if any(e["class"] in ("slab", "foundation") for e in record["elements"]):
+        return "existing_plate"
+    scale = record.get("scale") or {}
+    # В прежних масках с явным разрешением мог быть только коэффициент.
+    if automatic and "confirmed" not in scale and "status" not in scale:
+        return "scale_unconfirmed"
+    if scale.get("confirmed", True) is not True or scale.get("status", "confirmed") != "confirmed":
+        return "scale_unconfirmed"
+    warning = record["diagnostics"].get("line_warning")
+    if warning in ("roof_floor_conflict", "slab_holes_conflict", "ambiguous_plan_title"):
+        return str(warning)
+    bands = edge["polygons_pt"]
+    if len(bands) != 1 or len(bands[0]) < 2 or any(len(ring) < 3 for ring in bands[0]):
+        return "not_an_edge"
+    if not _valid_area(Polygon(bands[0][0], bands[0][1:])):
+        return "invalid_geometry"
+    return None
+
+
 def accept(
     page: pymupdf.Page,
     params: Params,
@@ -107,6 +143,12 @@ def accept(
     if not record.get("scale"):
         return "view_sheet"
     k = float(record["scale"]["mm_per_pt"])
+    if not math.isfinite(k) or k <= 0:
+        return "scale_unconfirmed"
+    if not shapes or any(not isinstance(g, Polygon) or not _valid_area(g) for g in shapes):
+        return "invalid_geometry"
+    if pen is not None and line_plans.roof_floor_conflict(page_cache.text(page)):
+        return "roof_floor_conflict"
     win = tuple(record["diagnostics"]["window_pt"])
     ctx = Ctx(page, params, page_cache.drawings(page), win, k, None)
     walls = union_all(
@@ -122,6 +164,8 @@ def accept(
         plate = line_plans._plate(ctx, shape, walls, k, number)
         if not any(el.cls == "slab" for el in plate):
             return "slab_holes_conflict"
+        if any(el.cls == "slab" and not _valid_area(el.geom) for el in plate):
+            return "invalid_geometry"
         built += plate
     whole = union_all(shapes)
     kept = [e for e in record["elements"] if e["details"].get("reason") not in _EDGE_REASONS]
@@ -141,7 +185,7 @@ def accept(
             el.details.update(perimeter=SUPPORTED, edge_support=ground)
     built_rows = [el.out(None, None) for el in built]
     log: Record = {}
-    if pen is not None and not line_plans.roof_floor_conflict(page_cache.text(page)):
+    if pen is not None:
         # До приёма плиты на листе не было, и движок искал её толщину в пустом контуре.
         base = [e for e in [*kept, *built_rows] if e["class"] not in _PARTS]
         parts = zone_beams.extract(ctx, [_solid(e) for e in base], pen, k)
@@ -169,11 +213,15 @@ def review(
     params: Params,
     pages: Mapping[int, Record],
     *,
-    accepted: bool = False,
+    accepted: bool | None = None,
     sheets: Sequence[Sheet] | None = None,
     volume: str = "",
 ) -> list[Record]:
-    """Опора спорных краёв и догадки для листов без плиты. Возвращает строки отчёта."""
+    """По умолчанию строить только существующие края с подтверждённым масштабом.
+
+    accepted=False — только отчёт и основание. True — прежний явный режим, включая
+    подтверждённые догадки. В отчёте accepted означает построение маски, не приёмку листа.
+    """
     from cad_monolith import line_plans
     from shapely.errors import ShapelyError
 
@@ -181,14 +229,22 @@ def review(
     from monolith_sheet_places import load_volume, to_page
 
     # Основание — справка: из-за неё том не должен остаться без масок.
-    broken = (ArithmeticError, LookupError, RuntimeError, ValueError, ShapelyError)
+    broken = (
+        ArithmeticError,
+        AttributeError,
+        LookupError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        ShapelyError,
+    )
     lost: Record = {"volume": volume, "accepted": False, "failed": ["review_error"]}
     try:
         known = list(sheets) if sheets is not None else load_volume(volume, list(pages.values()))
     except broken:
         return [{**lost, "page": None}]
     rows: list[Record] = []
-    ready: list[tuple[int, Polygon, Record, Record]] = []
+    ready: list[tuple[Sheet, Polygon, Record, Record]] = []
 
     def add(sheet: Sheet, source: str, shape: Polygon, result: Check) -> Record:
         details = as_details(result, sheet.place)
@@ -201,13 +257,19 @@ def review(
             **details,
         }
         rows.append(row)
-        if result.confirmed:
-            ready.append((sheet.page, to_page(shape, sheet.place), row, details))
+        build = bool(sheet.disputed) if accepted is None else accepted
+        if build and result.confirmed:
+            ready.append((sheet, shape, row, details))
         return details
 
     def inspect(sheet: Sheet, record: Record) -> None:
         line_plan = line_plans.is_line_plan(pdf[sheet.page - 1])
-        if not sheet.disputed and (sheet.plates or not line_plan):
+        # Повреждённая полоса может не дать контура. Подменять её догадкой нельзя.
+        if not sheet.disputed and (
+            sheet.plates
+            or not line_plan
+            or any(e["details"].get("reason") in _EDGE_REASONS for e in record["elements"])
+        ):
             return
         pen = hatch_pen(record, pages) if line_plan else None
         ink = read_ink(pdf[sheet.page - 1], params, record, sheet, pen) if pen else None
@@ -221,6 +283,24 @@ def review(
                 guess = add(sheet, name, shape, result)
                 record["diagnostics"]["edge_guess"] = {"source": name, **guess}
 
+    def build_plate(sheet: Sheet, shape: Polygon, source: str, details: Record) -> str | None:
+        record = pages[sheet.page]
+        if sheet.disputed:
+            problem = _edge_problem(sheet, record, source, automatic=accepted is None)
+            if problem:
+                return problem
+        if not _valid_area(shape):
+            return "invalid_geometry"
+        ground = {"source": source, "auto_parsed": True, **details}
+        return accept(
+            pdf[sheet.page - 1],
+            params,
+            record,
+            [to_page(shape, sheet.place)],
+            ground,
+            pen=hatch_pen(record, pages),
+        )
+
     for sheet in known:
         if sheet.volume != volume or sheet.page not in pages:
             continue
@@ -228,18 +308,14 @@ def review(
             inspect(sheet, pages[sheet.page])
         except broken:
             rows.append({**lost, "page": sheet.page})
-    if accepted:
-        for number, shape, row, details in ready:
-            ground = {"source": row["source"], **details}
-            try:
-                record = pages[number]
-                pen = hatch_pen(record, pages)
-                problem = accept(pdf[number - 1], params, record, [shape], ground, pen=pen)
-            except broken:
-                problem = "review_error"
-            row["accepted"] = problem is None
-            if problem:
-                row["failed"] = [*row["failed"], problem]
+    for sheet, shape, row, details in ready:
+        try:
+            problem = build_plate(sheet, shape, row["source"], details)
+        except broken:
+            problem = "review_error"
+        row["accepted"] = problem is None
+        if problem:
+            row["failed"] = [*row["failed"], problem]
     return rows
 
 
@@ -255,7 +331,12 @@ def main() -> None:
         metavar=("NAME", "PDF", "MASKS"),
     )
     parser.add_argument("--site", type=Path, help="Сетка и отметки листов по томам")
-    parser.add_argument("--accept-supported-edges", action="store_true")
+    parser.add_argument(
+        "--accept-supported-edges",
+        action=argparse.BooleanOptionalAction,
+        help="С --masks-out по умолчанию строятся только подтверждённые существующие края. "
+        "Явное включение разрешает также догадки, отключение оставляет только проверку.",
+    )
     parser.add_argument(
         "--neighbour-masks",
         type=Path,
@@ -292,7 +373,7 @@ def main() -> None:
                 pdf,
                 params,
                 pages,
-                accepted=args.accept_supported_edges,
+                accepted=args.accept_supported_edges if args.masks_out else False,
                 sheets=sheets,
                 volume=name,
             )
@@ -304,7 +385,7 @@ def main() -> None:
                     params,
                     pages,
                     read_neighbours(args.neighbour_masks),
-                    accepted=args.accept_supported_edges,
+                    accepted=args.accept_supported_edges is True,
                     pdf_sha256=documents[name].get("source", {}).get("pdf_sha256"),
                     volume=name,
                 )
