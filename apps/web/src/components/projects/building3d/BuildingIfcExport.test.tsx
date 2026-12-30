@@ -1,6 +1,6 @@
 import type { CadModelIfcRead, CadModelIfcVerificationRead } from '@quantor/api-client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MODEL_IFC_POLL_MS } from '@/lib/cad/model-ifc-queries';
@@ -88,6 +88,38 @@ describe('BuildingIfcExport', () => {
     expect(await screen.findByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
     expect(screen.getByText('Этажей в файле: 1 из 3, элементов: 5')).toBeInTheDocument();
     expect(screen.getByText('Корпус 1, План 2 этажа: вид не одобрен')).toBeInTheDocument();
+  });
+
+  it('показывает сводку до раскрытия и сохраняет все строки с корпусом и этажом', async () => {
+    const view = { building: 'Корпус 1', floor: 'План 2 этажа' };
+    const skipped = [
+      { ...view, reason: 'Вид не одобрен' },
+      { ...view, reason: 'Проём не вырезан', count: 4 },
+      { ...view, reason: 'Нет высоты стены и толщины плиты', count: 2 },
+      { ...view, reason: 'Проем не подтверждён' },
+    ];
+    show({ ...READY, file: { ...READY.file, report: { ...READY.file.report, skipped } } });
+
+    const summary = await screen.findByRole('list', { name: 'Сводка не вошедших' });
+    expect(summary).toBeVisible();
+    const rows = within(summary).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Проёмы: 5',
+      'Высоты стен/колонн: 2',
+      'Прочее: 1',
+    ]);
+
+    fireEvent.click(screen.getByText(`Не вошло: ${skipped.length}`));
+    const details = within(screen.getByRole('list', { name: 'Не вошло в IFC' }));
+    expect(details.getAllByRole('listitem')).toHaveLength(skipped.length);
+    expect(details.getByText('Корпус 1, План 2 этажа: Проём не вырезан (4)')).toBeVisible();
+  });
+
+  it('без пропусков не показывает сводку и раскрываемый список', async () => {
+    show({ ...READY, file: { ...READY.file, report: { ...READY.file.report, skipped: [] } } });
+    expect(await screen.findByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.queryByRole('list', { name: 'Сводка не вошедших' })).toBeNull();
+    expect(screen.queryByText(/Не вошло:/)).toBeNull();
   });
 
   it('показывает причину отказа и оставляет прежний файл', async () => {
