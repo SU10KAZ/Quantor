@@ -50,6 +50,14 @@ async def _check_revision(session: SessionDep, project: Project, revision_id: uu
         raise not_found("Ревизия")
 
 
+async def _view_definition(session: SessionDep, settings: SettingsDep, project: Project) -> str:
+    """Профиль файла, действующий сейчас в пространстве проекта."""
+    reference = await cad_model_ifc_job.reference_view_enabled(
+        session, settings, project.workspace_id
+    )
+    return cad_model_ifc_job.VIEW_REFERENCE_12 if reference else cad_model_ifc_job.VIEW_COORDINATION
+
+
 async def _file_size(storage: StorageDep, key: str) -> int:
     # До ответа: после заголовков об отсутствии файла уже не сказать.
     try:
@@ -85,16 +93,12 @@ async def create_cad_mask_ifc(
 ) -> CadMaskIfcRead:
     project = await _project(session, context, project_id)
     await _check_revision(session, project, body.revision_id)
-    reference = await cad_model_ifc_job.reference_view_enabled(
-        session, settings, project.workspace_id
-    )
-    view = cad_model_ifc_job.VIEW_REFERENCE_12 if reference else cad_model_ifc_job.VIEW_COORDINATION
     job = await export_service.schedule(
         session,
         project=project,
         revision_id=body.revision_id,
         frame=body.frame,
-        view_definition=view,
+        view_definition=await _view_definition(session, settings, project),
     )
     verify = await cad_model_ifc_job.verify_enabled(session, settings, project.workspace_id)
     result = await export_service.read(
@@ -120,7 +124,13 @@ async def read_cad_mask_ifc(
 ) -> CadMaskIfcRead | None:
     project = await _project(session, context, project_id)
     await _check_revision(session, project, revision_id)
-    job = await export_service.latest(session, project, revision_id, frame)
+    job = await export_service.latest(
+        session,
+        project,
+        revision_id,
+        frame,
+        view_definition=await _view_definition(session, settings, project),
+    )
     if job is None:
         return None
     verify = await cad_model_ifc_job.verify_enabled(session, settings, project.workspace_id)

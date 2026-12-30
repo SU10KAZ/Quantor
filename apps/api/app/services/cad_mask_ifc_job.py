@@ -101,7 +101,9 @@ async def latest(
     frame: SheetFrame,
     *,
     status: JobStatus | None = None,
+    view_definition: str | None = None,
 ) -> Job | None:
+    """Последняя выгрузка тома в системе координат; без профиля - среди файлов всех профилей."""
     query = select(Job).where(
         Job.workspace_id == project.workspace_id,
         Job.project_id == project.id,
@@ -111,6 +113,14 @@ async def latest(
     )
     if status is not None:
         query = query.where(Job.status == status)
+    if view_definition is not None:
+        # Как в `schedule`: задание без ключа профиля - CoordinationView.
+        query = query.where(
+            func.coalesce(
+                Job.payload["view_definition"].astext, cad_model_ifc_job.VIEW_COORDINATION
+            )
+            == view_definition
+        )
     job: Job | None = await session.scalar(
         query.order_by(Job.created_at.desc(), Job.id.desc()).limit(1)
     )
@@ -166,8 +176,17 @@ async def read(
     *,
     include_verification: bool = False,
 ) -> CadMaskIfcRead:
-    """Состояние последней выгрузки тома и последний готовый файл: отказ повтора его не прячет."""
-    ready = await latest(session, project, revision_id, frame, status=JobStatus.SUCCEEDED)
+    """Состояние выгрузки тома и последний готовый файл её профиля: отказ повтора его не прячет."""
+    ready = await latest(
+        session,
+        project,
+        revision_id,
+        frame,
+        status=JobStatus.SUCCEEDED,
+        view_definition=str(
+            job.payload.get("view_definition") or cad_model_ifc_job.VIEW_COORDINATION
+        ),
+    )
     return CadMaskIfcRead(
         job_id=job.id,
         status=job.status,
