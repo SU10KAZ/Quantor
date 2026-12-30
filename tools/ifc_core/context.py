@@ -73,7 +73,11 @@ class GridAxis:
 
 @dataclass(frozen=True, slots=True)
 class SlabRegionMask:
-    """Контур плиты в мм; неизвестные отметка и толщина остаются `None`."""
+    """Контур плиты в мм; неизвестные отметка и толщина остаются `None`.
+
+    `confirmed` разрешает построение, `source` говорит, кто определил данные:
+    человек или однозначный автоматический разбор.
+    """
 
     mask_id: str
     kind: Literal["floor_slab", "foundation_slab"]
@@ -86,6 +90,7 @@ class SlabRegionMask:
     confirmed: bool = False
     issue_reason: str | None = None
     evidence_ids: tuple[str, ...] = ()
+    source: Literal["confirmed", "auto_parsed"] = "confirmed"
 
     def __post_init__(self) -> None:
         profiles = ((self.outer_mm, self.holes_mm), *self.extra_profiles_mm)
@@ -312,6 +317,7 @@ class ContextCandidateBuilder:
                 Polygon2D(outer, holes, ev_ids)
                 for outer, holes in slab.extra_profiles_mm
             ),
+            resolution_source=slab.source,
         )
 
     def _elevations(

@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from html import escape
 from typing import Final, Literal
 
-from .contracts import EvidenceRef, QuantityLine, ResolvedElement, ReviewStatus
+from .contracts import (
+    EvidenceRef,
+    QuantityLine,
+    ResolutionSource,
+    ResolvedElement,
+    ReviewStatus,
+)
 from .moscow_profile import MoscowProfileReport
 from .pipeline import PipelineOutput, _net_area_m2, explain_quantity
 
@@ -20,6 +26,11 @@ _REVIEW_STATUS: Final[dict[ReviewStatus, str]] = {
     "missing": "Нет данных",
     "conflict": "Противоречие",
     "error": "Ошибка",
+}
+_SOURCE: Final[dict[ResolutionSource, str]] = {
+    "confirmed": "Подтверждено человеком",
+    "auto_parsed": "Разобрано автоматически",
+    "ai_resolved": "Выбрано ИИ",
 }
 _UNCHECKED_ITEMS: Final[dict[str, str]] = {
     "msk77_georeferencing": "привязка к системе координат МСК-77",
@@ -84,7 +95,13 @@ summary { min-height: 44px; padding: .6rem 0; cursor: pointer; }
 .good { color: var(--good); }
 .bad { color: var(--bad); }
 .warn { color: var(--warn); }
-table { width: 100%; border-collapse: collapse; }
+.triage { display: grid; gap: 1rem; }
+.triage > div {
+  min-width: 0; padding: .75rem; border: 1px solid var(--border); border-radius: 8px;
+}
+.triage h3, .triage p { margin: 0; }
+.count { font-size: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+table{ width: 100%; border-collapse: collapse; }
 th, td { padding: .5rem; text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }
 tr { border-bottom: 1px solid var(--border); }
@@ -100,6 +117,7 @@ tr.main { border-bottom: 0; }
 }
 @media (min-width: 48rem) {
   dl > div { display: grid; grid-template-columns: 16rem 1fr; gap: 1rem; }
+  .triage { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 """
 
@@ -123,7 +141,8 @@ class RevisionDiff:
     """Разница двух сборок по построенным элементам, в порядке ключей.
 
     `unchanged_global_ids` содержит только сохранившиеся GlobalId; доля потерянных
-    видна по `unchanged_stability_ratio`.
+    видна по `unchanged_stability_ratio`. Смена `resolution_source` геометрию не
+    меняет, поэтому перечислена отдельно, в `source_changed_keys`.
     """
 
     unchanged_global_ids: tuple[str, ...]
@@ -131,6 +150,7 @@ class RevisionDiff:
     added_keys: tuple[str, ...]
     removed_keys: tuple[str, ...]
     unchanged_stability_ratio: float
+    source_changed_keys: tuple[str, ...] = ()
 
 
 def _elements_by_key(output: PipelineOutput) -> dict[str, ResolvedElement]:
@@ -203,6 +223,11 @@ def diff_revisions(before: PipelineOutput, after: PipelineOutput) -> RevisionDif
         removed_keys=tuple(sorted(old.keys() - new.keys())),
         unchanged_stability_ratio=(
             len(preserved_ids) / unchanged_count if unchanged_count else 1.0
+        ),
+        source_changed_keys=tuple(
+            key
+            for key in sorted(old.keys() & new.keys())
+            if old[key].resolution_source != new[key].resolution_source
         ),
     )
 
@@ -321,6 +346,59 @@ def _summary_section(output: PipelineOutput) -> str:
     return _section("Сводка сборки", _facts(rows))
 
 
+def _triage_column(
+    title: str, tone: _Tone, note: str, items: Sequence[tuple[str, str]]
+) -> str:
+    """Собрать колонку: число и список пар «название - ключ элемента»."""
+    parts = [
+        f'<h3 class="{tone}">{_esc(title)}</h3>',
+        f'<p class="count">{len(items)}</p>',
+        f'<p class="muted">{_esc(note)}</p>',
+    ]
+    if items:
+        rows = [f"{_esc(name)} — {_code(key)}" for name, key in items]
+        parts.append(f"<details><summary>Список</summary>{_list(rows, '')}</details>")
+    return "<div>" + "\n".join(parts) + "</div>"
+
+
+def _triage_section(output: PipelineOutput) -> str:
+    """Показать, что готово, а что ждёт решения инженера."""
+    confirmed: list[tuple[str, str]] = []
+    automatic: list[tuple[str, str]] = []
+    for element in output.build.elements:
+        if element.resolution_source == "confirmed":
+            confirmed.append((element.mark, element.element_key))
+        elif element.resolution_source == "auto_parsed":
+            automatic.append((element.mark, element.element_key))
+        else:
+            # Выбор модели виден отдельно от однозначного разбора.
+            name = f"{element.mark} ({_SOURCE[element.resolution_source]})"
+            automatic.append((name, element.element_key))
+    pending = [
+        (_REVIEW_STATUS[item.status], item.element_key)
+        for item in output.build.review_queue
+    ]
+    note = "Чёткие данные без конфликта"
+    by_model = len(automatic) - output.build.auto_parsed_count
+    if by_model:
+        note += f"; из них выбрано ИИ: {by_model}"
+    columns = (
+        _triage_column(
+            _SOURCE["confirmed"], "good", "Данные приняты инженером", confirmed
+        ),
+        _triage_column(_SOURCE["auto_parsed"], "good", note, automatic),
+        _triage_column(
+            "Требует решения инженера",
+            "warn" if pending else "good",
+            "Только конфликты и пропуски",
+            pending,
+        ),
+    )
+    return _section(
+        "Что готово и что решить", f'<div class="triage">{"".join(columns)}</div>'
+    )
+
+
 def _ledger_rows(
     line: QuantityLine, element: ResolvedElement, output: PipelineOutput
 ) -> str:
@@ -341,6 +419,7 @@ def _ledger_rows(
     details = "\n".join(
         (
             "<details><summary>Обоснование и источники</summary>",
+            f"<h3>Основание</h3><p>{_esc(_SOURCE[element.resolution_source])}</p>",
             f"<h3>Выбор отметок</h3><p>{_esc(element.decision.reason)}</p>",
             f"<h3>Варианты</h3>{_alternatives(element.decision.alternatives)}",
             f"<h3>Источники</h3>{_evidence_list(line.evidence_ids, output.evidences)}",
@@ -470,11 +549,21 @@ def _revision_section(diff: RevisionDiff, output: PipelineOutput) -> str:
         _code(key) + (" — ждёт ответа инженера" if key in in_review else "")
         for key in diff.removed_keys
     ]
+    sources = {
+        item.element_key: _SOURCE[item.resolution_source]
+        for item in output.build.elements
+    }
+    source_changed = [
+        f"{_code(key)} — теперь: {_esc(sources.get(key, 'нет данных'))}"
+        for key in diff.source_changed_keys
+    ]
     return _section(
         "Сравнение ревизий",
         _facts((("Сохранность GlobalId неизменённых", ratio),)),
         "<h3>Изменённые элементы</h3>",
         modified,
+        "<h3>Изменилось основание данных</h3>",
+        _list(source_changed, "Основание данных не менялось"),
         "<h3>Добавленные элементы</h3>",
         _list([_code(key) for key in diff.added_keys], "Добавленных элементов нет"),
         "<h3>Удалённые элементы</h3>",
@@ -501,6 +590,7 @@ def render_engineer_report(
     """
     sections = [
         _summary_section(output),
+        _triage_section(output),
         _ledger_section(output),
         _review_section(output),
     ]

@@ -17,13 +17,14 @@ from tools.ifc_core import GridAxis, ScaleEvidence, SheetContext, stable_global_
 _Data = dict[str, object]
 _SCHEMA = "cad_monolith.pages.v1"
 _PLATE: _Data = {"confirmed": True, "mm": 250, "top_mm": 3000, "labels_mm": [250, 250]}
+_CLEAR: _Data = {"confirmed": False, "mm": 200, "top_mm": 3000}
 # 4 × 1 + 2 × 2 = 8 м². Верхняя перекладина длиннее нижней.
 _L = [[10, 20], [410, 20], [410, 120], [210, 120], [210, 320], [10, 320], [10, 20]]
 _SLAB: _Data = {"id": "test-slab", "class": "slab", "polygons_pt": [[_L]]}
 
 
 def _rect(x: int, y: int, side: int) -> list[list[int]]:
-    return [[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+    return [[x, y], [x + side, y], [x + side, y + side], [x, y + side], [x, y]]
 
 
 # (3 × 3 − 1) + (2 × 2 − 1) = 11 м², оба отверстия сквозные.
@@ -71,10 +72,11 @@ def _page(
 
 
 def _two_slabs(*, mixed: bool) -> _Data:
-    base = {**_PLATE, "top_mm": 0, "confirmed": not mixed}
     if mixed:
+        base = {**_PLATE, "confirmed": False}
         views = [{**_view(), "plates": {"test-slab": _PLATE, "test-base": base}}]
     else:
+        base = {**_PLATE, "top_mm": 0}
         views = [_view(), {"key": "v2", "tops_mm": [0], "plates": {"test-base": base}}]
     return _page(views=views, elements=[_SLAB, _FOUNDATION, {"class": "beam"}])
 
@@ -99,11 +101,19 @@ def _context(page: _Data) -> SheetContext:
     return sheet
 
 
-def _assert_blocked(tmp_path: Path, page: _Data) -> MonolithPilotReport:
+def _assert_blocked(
+    tmp_path: Path, page: _Data, *, allow_unconfirmed_clear: bool = True
+) -> MonolithPilotReport:
     out = tmp_path / "out"
-    report = run_monolith_pilot(_write(tmp_path, _payload(page)), out)
+    report = run_monolith_pilot(
+        _write(tmp_path, _payload(page)),
+        out,
+        allow_unconfirmed_clear=allow_unconfirmed_clear,
+    )
     assert not report.complete and report.resolved_count == 0
+    assert report.auto_parsed_plates == report.confirmed_plates == 0
     assert report.slabs_total == 1
+    assert report.true_review_items == report.review_queue_count
     assert report.review_queue_count == sum(report.review_statuses.values()) > 0
     assert report.verification_ok is report.moscow_content_verified is None
     assert report.disallowed_entities == () and report.schema_issues_count == 0
@@ -213,24 +223,30 @@ def test_verified_monolith_pilot(tmp_path: Path, mixed: bool) -> None:
     out = tmp_path / "out"
     report = run_monolith_pilot(path, out, alias="pilot-2")
     assert report.pages_total == 1 and report.views_total == (1 if mixed else 2)
-    assert report.slabs_total == 2 and report.resolved_count == (1 if mixed else 2)
-    assert report.review_queue_count == int(mixed)
-    assert report.review_statuses == ({"missing": 1} if mixed else {})
-    assert report.complete is not mixed
+    assert report.slabs_total == report.resolved_count == 2
+    assert report.confirmed_plates == (1 if mixed else 2)
+    assert report.auto_parsed_plates == int(mixed)
+    assert report.true_review_items == report.review_queue_count == 0
+    assert report.review_statuses == {}
+    assert report.complete
     assert report.verification_ok is True and report.moscow_content_verified is True
     assert report.disallowed_entities == () and report.schema_issues_count == 0
-    assert report.total_volume_m3 == pytest.approx(2.0 if mixed else 4.75, abs=1e-9)
+    assert report.total_volume_m3 == pytest.approx(4.75, abs=1e-9)
     assert "Профиль IFC Москвы" in (out / "pilot-2_report.html").read_text(
         encoding="utf-8"
     )
 
 
-def test_mixed_sheet_exports_only_confirmed_and_summary_is_anonymous(
+def test_strict_mode_exports_only_confirmed_and_summary_is_anonymous(
     tmp_path: Path,
 ) -> None:
     path = _write(tmp_path, _payload(_two_slabs(mixed=True)))
-    report = run_monolith_pilot(path, tmp_path, write_html_report=False)
+    report = run_monolith_pilot(
+        path, tmp_path, write_html_report=False, allow_unconfirmed_clear=False
+    )
     assert report.resolved_count == 1 and report.review_statuses == {"missing": 1}
+    assert report.confirmed_plates == 1 and report.auto_parsed_plates == 0
+    assert report.true_review_items == 1
     assert not report.complete
     assert not (tmp_path / "mono-1_report.html").exists()
     ifc = (tmp_path / "mono-1.ifc").read_text(encoding="ascii")
@@ -243,6 +259,88 @@ def test_mixed_sheet_exports_only_confirmed_and_summary_is_anonymous(
         "review_statuses": {"missing": 1},
         "disallowed_entities": [],
     }
+
+
+def test_clear_unconfirmed_plate_enters_model_with_provenance(tmp_path: Path) -> None:
+    page = _page(views=[_view(_CLEAR)])
+    (slab,) = _context(page).views[0].slabs
+    assert slab.confirmed and slab.issue_reason is None
+    assert (slab.thickness_mm, slab.top_mm) == (200, 3000)
+    assert slab.evidence_ids[0].startswith("auto_parsed:")
+
+    report = run_monolith_pilot(_write(tmp_path, _payload(page)), tmp_path)
+    assert report.resolved_count == report.auto_parsed_plates == 1
+    assert report.confirmed_plates == report.true_review_items == 0
+    assert report.review_queue_count == 0 and not report.review_statuses
+    assert (tmp_path / "mono-1.ifc").read_text(encoding="ascii").count("=IFCSLAB(") == 1
+    summary = json.loads(report.to_json())
+    assert summary["auto_parsed_plates"] == 1
+    assert summary["confirmed_plates"] == summary["true_review_items"] == 0
+    html = (tmp_path / "mono-1_report.html").read_text(encoding="utf-8")
+    assert "Принято автоматически</dt><dd>1" in html
+    assert "Подтверждено человеком</dt><dd>0" in html
+    assert "Вопросов инженеру</dt><dd>0" in html
+    assert slab.evidence_ids[0] in html
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [{"top_mm": 0}, {"level_mm": 0}, {"tops_mm": [0, 0]}],
+)
+def test_inherits_only_level_from_view(tmp_path: Path, levels: _Data) -> None:
+    view = {**_view({**_CLEAR, "top_mm": None}), "tops_mm": [], **levels}
+    page = _page(views=[view])
+    (slab,) = _context(page).views[0].slabs
+    assert slab.top_mm == 0 and slab.thickness_mm == 200
+    report = run_monolith_pilot(_write(tmp_path, _payload(page)), tmp_path)
+    assert report.resolved_count == report.auto_parsed_plates == 1
+    assert report.true_review_items == 0
+
+
+def test_missing_confirmation_and_sheet_level() -> None:
+    view = {**_view({"mm": 1500}), "tops_mm": []}
+    page = {**_page(views=[view]), "level_mm": -100}
+    (slab,) = _context(page).views[0].slabs
+    assert slab.confirmed and (slab.thickness_mm, slab.top_mm) == (1500, -100)
+    assert slab.evidence_ids[0].startswith("auto_parsed:")
+
+
+def test_explicit_view_thickness_matches_plate_labels() -> None:
+    plate = {**_CLEAR, "mm": None, "labels_mm": [200, 200]}
+    view = {**_view(plate), "mm": 200}
+    (slab,) = _context(_page(views=[view])).views[0].slabs
+    assert slab.confirmed and slab.thickness_mm == 200
+
+
+@pytest.mark.parametrize(
+    ("plate", "view", "reason"),
+    [
+        ({"labels_mm": [200, 250]}, {}, "conflicting_labels"),
+        ({"candidate_mm": 250}, {}, "conflicting_labels"),
+        ({}, {"mm": 250}, "conflicting_labels"),
+        ({"mm": None}, {"mm": 200, "labels_mm": [200, 250]}, "conflicting_labels"),
+        ({"tops_seen": [3000, 4000]}, {}, "conflicting_elevations"),
+        ({}, {"level_mm": 4000}, "conflicting_elevations"),
+        ({"top_mm": None}, {"tops_mm": [0, 3000]}, "conflicting_elevations"),
+        ({"top_mm": None}, {"top_mm": 0, "level_mm": 3000}, "conflicting_elevations"),
+        ({"top_mm": None}, {}, "missing_elevation_or_thickness"),
+        ({"mm": None}, {}, "missing_elevation_or_thickness"),
+        ({"mm": 0}, {}, "invalid_thickness"),
+        ({"mm": -1}, {}, "invalid_thickness"),
+        ({"mm": 1501}, {}, "invalid_thickness"),
+        ({"rejected": True}, {}, "source_refusal"),
+        ({"conflict": True}, {}, "source_refusal"),
+        ({}, {"tops_disputed": True}, "source_refusal"),
+    ],
+)
+def test_real_issue_blocks_auto_parsing(
+    tmp_path: Path, plate: _Data, view: _Data, reason: str
+) -> None:
+    data = {**_view({**_CLEAR, **plate}), "tops_mm": [], **view}
+    page = _page(views=[data])
+    (slab,) = _context(page).views[0].slabs
+    assert not slab.confirmed and slab.issue_reason == reason
+    assert _assert_blocked(tmp_path, page).true_review_items == 1
 
 
 def test_unconfirmed_scale_overrides_status(tmp_path: Path) -> None:
@@ -270,12 +368,10 @@ def test_invalid_scale_skips_geometry(tmp_path: Path, factor: object) -> None:
         ({"unresolved": [2]}, "unresolved_zones"),
         ({"labels_mm": [250, 300]}, "conflicting_labels"),
         ({"labels_mm": [300]}, "conflicting_labels"),
-        ({"top_mm": None}, "missing_elevation_or_thickness"),
         ({"top_mm": True}, "missing_elevation_or_thickness"),
         ({"mm": True}, "missing_elevation_or_thickness"),
-        ({"mm": 0}, "missing_elevation_or_thickness"),
-        ({"confirmed": False}, "unconfirmed_plate"),
-        ({"confirmed": 1}, "unconfirmed_plate"),
+        ({"mm": 0}, "invalid_thickness"),
+        ({"confirmed": 1}, "invalid_confirmation"),
         ({"reason": "test-reason"}, "plate_reason:test-reason"),
     ],
 )
@@ -289,9 +385,16 @@ def test_untrusted_plate(tmp_path: Path, changes: _Data, reason: str) -> None:
 
 
 @pytest.mark.parametrize("missing", ["confirmed", "mm", "top_mm"])
-def test_plate_requires_explicit_fields(tmp_path: Path, missing: str) -> None:
+def test_strict_mode_requires_explicit_fields(tmp_path: Path, missing: str) -> None:
     plate = {k: v for k, v in _PLATE.items() if k != missing}
-    _assert_blocked(tmp_path, _page(views=[_view(plate)]))
+    page = _page(views=[_view(plate)])
+    provider = MonolithPagesContextProvider.from_dict(
+        _payload(page), allow_unconfirmed_clear=False
+    )
+    (slab,) = provider.load_contexts("rev")[0].views[0].slabs
+    if missing == "confirmed":
+        assert slab.issue_reason == "unconfirmed_plate"
+    _assert_blocked(tmp_path, page, allow_unconfirmed_clear=False)
 
 
 def test_unmatched_slab_has_own_fallback_view(tmp_path: Path) -> None:
@@ -337,18 +440,44 @@ def test_page_issues_prevent_export(tmp_path: Path, page: _Data, code: str) -> N
     "polygons",
     [
         [],
+        [[_L[:-1]]],
         [[[[0, 0], [1, 1], [0, 0]]]],
-        [[[[0, 0], [1, 1], [2, 2]]]],
-        [[[[0, 0], [5, 4], [0, 3], [4, 0]]]],
+        [[[[0, 0], [1, 1], [2, 2], [0, 0]]]],
+        [[[[0, 0], [5, 4], [0, 3], [4, 0], [0, 0]]]],
         [[_L, [[0, 0], [1, 2], [1, nan]]]],
+        [[_L, _rect(30, 40, 20)[:-1]]],
+        [[_L, _rect(250, 150, 50)]],
+        [[_L, _rect(30, 40, 40), _rect(40, 50, 40)]],
+        [[_L, _rect(30, 40, 40), _rect(40, 50, 10)]],
+        [[_L], [_rect(30, 40, 20)]],
         [[_L], [[]]],
     ],
 )
 def test_invalid_profile_blocks_whole_slab(tmp_path: Path, polygons: object) -> None:
-    page = _page(elements=[{**_SLAB, "polygons_pt": polygons}])
+    page = _page(views=[_view(_CLEAR)], elements=[{**_SLAB, "polygons_pt": polygons}])
     (view,) = _context(page).views
     assert not view.slabs and view.issues[0].code == "invalid_geometry"
-    _assert_blocked(tmp_path, page)
+    assert _assert_blocked(tmp_path, page).true_review_items == 1
+
+
+def test_bad_contours_do_not_block_clear_neighbour(tmp_path: Path) -> None:
+    plates = {"test-slab": _CLEAR, "broken-1": _CLEAR, "broken-2": _CLEAR}
+    page = _page(
+        views=[{**_view(), "plates": plates}],
+        elements=[
+            _SLAB,
+            {**_SLAB, "id": "broken-1", "polygons_pt": []},
+            {**_SLAB, "id": "broken-2", "polygons_pt": [[_L[:-1]]]},
+        ],
+    )
+    report = run_monolith_pilot(_write(tmp_path, _payload(page)), tmp_path)
+    assert report.views_total == 1 and report.slabs_total == 3
+    assert report.resolved_count == report.auto_parsed_plates == 1
+    assert report.true_review_items == report.review_queue_count == 2
+    assert report.confirmed_plates == 0 and not report.complete
+    html = (tmp_path / "mono-1_report.html").read_text(encoding="utf-8")
+    assert "broken-1" in html and "broken-2" in html
+    assert "Вопросов инженеру</dt><dd>2" in html
 
 
 @pytest.mark.parametrize(

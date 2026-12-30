@@ -1,8 +1,10 @@
 """Сравнение ревизий и отчёт инженера: только синтетика."""
 
+import re
 from dataclasses import replace
 from html import escape
 from html.parser import HTMLParser
+from typing import cast
 
 import pytest
 
@@ -12,6 +14,7 @@ from tools.ifc_core.contracts import (
     Polygon2D,
     QuantityLine,
     ResolutionDecision,
+    ResolutionSource,
     ResolvedElement,
     ReviewItem,
     VerificationReport,
@@ -255,6 +258,21 @@ def test_diff_ignores_evidence_and_decision_changes() -> None:
     assert diff.unchanged_global_ids == (element.global_id,)
 
 
+def test_diff_keeps_change_of_resolution_source() -> None:
+    parsed = replace(slab("one"), resolution_source="auto_parsed")
+    before = make_output(parsed, slab("two"))
+    after = make_output(slab("one"), slab("two"))
+
+    diff = diff_revisions(before, after)
+
+    # Контур и отметки прежние: элемент не изменён, но смена основания видна.
+    assert diff.modified == ()
+    assert len(diff.unchanged_global_ids) == 2
+    assert diff.source_changed_keys == ("one",)
+    document = render_engineer_report(after, revision_diff=diff)
+    assert "<code>one</code> — теперь: Подтверждено человеком" in document
+
+
 def test_diff_rejects_duplicate_keys() -> None:
     duplicated = make_output(slab("one"), slab("one"))
 
@@ -326,6 +344,54 @@ def test_report_shows_review_queue_and_missing_evidence() -> None:
     ):
         assert expected in document
     assert "Открытых вопросов нет" not in document
+
+
+def triage(document: str) -> list[tuple[str, int]]:
+    """Прочитать заголовки и числа трёх колонок сводки."""
+    pattern = r'<h3 class="\w+">([^<]+)</h3>\s*<p class="count">(\d+)</p>'
+    return [(title, int(count)) for title, count in re.findall(pattern, document)]
+
+
+def test_report_splits_elements_by_resolution_source() -> None:
+    parsed = replace(slab("parsed"), resolution_source="auto_parsed")
+    chosen = replace(slab("chosen"), resolution_source="ai_resolved")
+    item = ReviewItem("zone-T", "conflict", "две толщины", ("section-1",))
+    output = make_output(
+        slab("old-1"),
+        slab("old-2"),
+        slab("old-3"),
+        parsed,
+        chosen,
+        volumes={"parsed": 0.3},
+        review_queue=(item,),
+    )
+
+    document = render_engineer_report(output)
+
+    parse(document)
+    # Элемент без явного поля считается подтверждённым.
+    assert triage(document) == [
+        ("Подтверждено человеком", 3),
+        ("Разобрано автоматически", 2),
+        ("Требует решения инженера", 1),
+    ]
+    assert "из них выбрано ИИ: 1" in document
+    assert "Пм1 (Выбрано ИИ) — <code>chosen</code>" in document
+    assert "Противоречие — <code>zone-T</code>" in document
+    assert "<h3>Основание</h3><p>Разобрано автоматически</p>" in document
+    assert (output.build.confirmed_count, output.build.auto_parsed_count) == (3, 1)
+
+
+def test_unknown_resolution_source_is_rejected() -> None:
+    with pytest.raises(ValueError, match="resolution_source"):
+        replace(slab("one"), resolution_source=cast(ResolutionSource, XSS))
+
+
+def test_resolution_source_keeps_repr_for_build_id() -> None:
+    parsed = replace(slab("one"), resolution_source="auto_parsed")
+
+    assert parsed != slab("one")
+    assert repr(parsed) == repr(slab("one"))
 
 
 def test_report_does_not_hide_failed_verification() -> None:
@@ -449,8 +515,14 @@ def test_report_escapes_untrusted_text() -> None:
         decision=replace(element.decision, reason=XSS, alternatives=(XSS,)),
     )
     item = ReviewItem(XSS, "error", f'" onclick="x" {XSS}', ("plan-1", XSS), (XSS,))
+    parsed = replace(slab(f"auto{XSS}"), mark=XSS, resolution_source="auto_parsed")
+    chosen = replace(slab(f"ai{XSS}"), mark=XSS, resolution_source="ai_resolved")
     output = make_output(
-        element, volumes={element.element_key: 0.3}, review_queue=(item,)
+        element,
+        parsed,
+        chosen,
+        volumes={element.element_key: 0.3},
+        review_queue=(item,),
     )
     evil = replace(PLAN, source_text=XSS, kind=XSS, revision_id=XSS)
     output = replace(output, evidences={PLAN.id: evil, SECTION.id: SECTION})
@@ -460,7 +532,7 @@ def test_report_escapes_untrusted_text() -> None:
         schema_issues=(XSS,),
         unchecked_submission_items=(XSS,),
     )
-    diff = RevisionDiff((XSS,), (), (XSS,), (XSS,), 1.0)
+    diff = RevisionDiff((XSS,), (), (XSS,), (XSS,), 1.0, (XSS,))
 
     document = render_engineer_report(
         output, moscow=moscow, revision_diff=diff, title=XSS
@@ -470,6 +542,9 @@ def test_report_escapes_untrusted_text() -> None:
     assert "<script" not in document.lower()
     assert f"<title>{escape(XSS)}</title>" in document
     assert f"«{escape(XSS)}»" in document
+    for prefix, name in (("auto", XSS), ("ai", f"{XSS} (Выбрано ИИ)")):
+        assert f"{escape(name)} — <code>{prefix}{escape(XSS)}</code>" in document
+    assert f"<code>{escape(XSS)}</code> — теперь: нет данных" in document
     assert "&quot; onclick=&quot;x&quot;" in document
 
 

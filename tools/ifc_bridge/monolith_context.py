@@ -20,12 +20,13 @@ from tools.ifc_core.context import (
     SlabRegionMask,
     ViewRegion,
 )
-from tools.ifc_core.extract import _contains, _edges, _intersect
+from tools.ifc_core.extract import _bbox, _contains, _edges, _intersect
 from tools.ifc_core.ifc_io import Ring, _area
 from tools.ifc_core.resolver import normalize_mark
 
 _Record = Mapping[str, object]
 _Profile = tuple[Ring, tuple[Ring, ...]]
+AUTO_PARSED_PREFIX = "auto_parsed:"
 
 
 def _record(value: object) -> _Record:
@@ -91,8 +92,9 @@ def _ring(raw: object, height: float, factor: float) -> Ring:
         if not all(map(isfinite, converted)):
             raise ValueError("invalid_point")
         points.append(converted)
-    if points[0] == points[-1]:
-        points.pop()
+    if points[0] != points[-1]:
+        raise ValueError("open_ring")
+    points.pop()
     ring = tuple(points)
     if len(ring) < 3 or len(set(ring)) != len(ring):
         raise ValueError("degenerate_ring")
@@ -111,6 +113,33 @@ def _ring(raw: object, height: float, factor: float) -> Ring:
     return ring
 
 
+def _overlap(first: _Profile, second: _Profile) -> bool:
+    """Вложенная часть допустима только целиком внутри отверстия."""
+    a, holes_a = first
+    b, holes_b = second
+    if any(_intersect(p, q, r, s) for p, q in _edges(a) for r, s in _edges(b)):
+        return True
+    if _contains(a, b):
+        return not any(_contains(hole, b) for hole in holes_a)
+    if _contains(b, a):
+        return not any(_contains(hole, a) for hole in holes_b)
+    return False
+
+
+def _check_disjoint(profiles: Sequence[_Profile], reason: str) -> None:
+    if len(profiles) < 2:
+        return
+    # У плиты бывают сотни отверстий. Сравниваем рёбра только у близких пар.
+    ordered = sorted((_bbox(p[0]), p) for p in profiles)
+    for i, ((_, low, right, high), first) in enumerate(ordered):
+        for j in range(i + 1, len(ordered)):
+            (x, y, _, top), second = ordered[j]
+            if x > right:
+                break
+            if y <= high and top >= low and _overlap(first, second):
+                raise ValueError(reason)
+
+
 def _profiles(raw: object, height: float, factor: float) -> tuple[_Profile, ...]:
     if not isinstance(raw, list | tuple) or not raw:
         raise ValueError("missing_polygons")
@@ -122,31 +151,96 @@ def _profiles(raw: object, height: float, factor: float) -> tuple[_Profile, ...]
         holes = tuple(_ring(r, height, factor) for r in part[1:])
         if any(not _contains(outer, hole) for hole in holes):
             raise ValueError("invalid_hole")
+        _check_disjoint([(hole, ()) for hole in holes], "overlapping_holes")
         if sum(map(_area, holes)) >= _area(outer):
             raise ValueError("nonpositive_area")
         profiles.append((outer, holes))
+    _check_disjoint(profiles, "overlapping_profiles")
     return tuple(profiles)
 
 
-def _binding(plate: _Record | None) -> tuple[int | None, int | None, str | None]:
-    """Верх и толщина неделимы. Отметки всего вида их не подменяют."""
+def _refused(data: _Record) -> bool:
+    flags = ("rejected", "refused", "conflict", "conflicts", "tops_disputed", "error")
+    statuses = ("rejected", "refused", "conflict", "ambiguous_levels", "failed")
+    return (
+        any(data.get(flag) for flag in flags)
+        or data.get("closed") is False
+        or str(data.get("status", "")).lower() in statuses
+        or data.get("reason") in statuses
+    )
+
+
+def _levels(*sources: _Record) -> set[int] | None:
+    """Различаем отсутствие отметки, повторы одного значения и битые данные."""
+    levels: set[int] = set()
+    for data in sources:
+        tops = data.get("tops_mm")
+        if tops is None:
+            tops = ()
+        if not isinstance(tops, list | tuple):
+            return None
+        for value in (data.get("top_mm"), data.get("level_mm"), *tops):
+            if value is not None:
+                if type(value) is not int or _number(value) is None:
+                    return None
+                levels.add(value)
+    return levels
+
+
+def _agree(labels: object, mm: int) -> bool:
+    return labels is None or (
+        isinstance(labels, list | tuple)
+        and all(type(label) is int and label == mm for label in labels)
+    )
+
+
+def _binding(
+    plate: _Record | None,
+    view: _Record,
+    page: _Record,
+    element: _Record,
+    *,
+    allow_unconfirmed_clear: bool,
+) -> tuple[int | None, int | None, str | None]:
     if plate is None:
         return None, None, "no_plan_view_plate"
-    if plate.get("confirmed") is not True:
+    confirmed = plate.get("confirmed")
+    if not allow_unconfirmed_clear and confirmed is not True:
         return None, None, "unconfirmed_plate"
+    if confirmed is not None and type(confirmed) is not bool:
+        return None, None, "invalid_confirmation"
     if plate.get("zones") or plate.get("unresolved"):
         return None, None, "unresolved_zones"
     if plate.get("reason"):
         return None, None, f"plate_reason:{plate['reason']}"
-    mm, top = plate.get("mm"), plate.get("top_mm")
-    if type(mm) is not int or mm <= 0 or type(top) is not int:
+    details = _record(element.get("details"))
+    sheet = _record(page.get("sheet"))
+    if any(_refused(s) for s in (plate, view, page, sheet, element, details)):
+        return None, None, "source_refusal"
+
+    mm = plate.get("mm")
+    if mm is None and allow_unconfirmed_clear:
+        mm = view.get("mm")
+    if type(mm) is not int:
         return None, None, "missing_elevation_or_thickness"
-    labels = plate.get("labels_mm")
-    if labels and (
-        not isinstance(labels, list | tuple)
-        or any(type(label) is not int or label != mm for label in labels)
-    ):
+    if not 0 < mm <= 1500:
+        return None, None, "invalid_thickness"
+    for other in (view.get("mm"), plate.get("candidate_mm")):
+        if other is not None and (type(other) is not int or other != mm):
+            return None, None, "conflicting_labels"
+    if not all(_agree(src.get("labels_mm"), mm) for src in (plate, view)):
         return None, None, "conflicting_labels"
+
+    if not allow_unconfirmed_clear and plate.get("top_mm") is None:
+        return None, None, "missing_elevation_or_thickness"
+    levels = _levels(plate, view, page, sheet)
+    if not levels:
+        return None, None, "missing_elevation_or_thickness"
+    if len(levels) != 1:
+        return None, None, "conflicting_elevations"
+    (top,) = levels
+    if not all(_agree(src.get("tops_seen"), top) for src in (plate, view)):
+        return None, None, "conflicting_elevations"
     return top, mm, None
 
 
@@ -168,11 +262,15 @@ class _View:
 
 def _views(
     page: int,
+    page_data: _Record,
+    digest: str,
     plans: _Record,
     elements: Sequence[_Record],
     height: float,
     scale: ScaleEvidence | None,
     axes: tuple[GridAxis, ...],
+    *,
+    allow_unconfirmed_clear: bool,
 ) -> tuple[ViewRegion, ...]:
     views: list[_View] = []
     plates: dict[str, tuple[_View, _Record] | None] = {}
@@ -201,7 +299,13 @@ def _views(
         except (ValueError, OverflowError) as exc:
             view.issues.append(SheetIssue("invalid_geometry", page, f"{el_id}: {exc}"))
             continue
-        top, mm, reason = _binding(binding)
+        top, mm, reason = _binding(
+            binding,
+            view.data,
+            page_data,
+            element,
+            allow_unconfirmed_clear=allow_unconfirmed_clear,
+        )
         if match is None and el_id in plates:
             reason = "ambiguous_plan_view_plate"
         # Резолвер не различает регистр. Повтор того же ID оставляем конфликтом.
@@ -210,6 +314,14 @@ def _views(
         while marks.setdefault(normalize_mark(mark), el_id) != el_id:
             suffix += 1
             mark = f"p{page}:{el_id}:{suffix}"
+        # Ядро требует confirmed для построения. Источник проходит в IFC отдельно.
+        evidence_ids: tuple[str, ...] = ()
+        if (
+            reason is None
+            and binding is not None
+            and binding.get("confirmed") is not True
+        ):
+            evidence_ids = (f"{AUTO_PARSED_PREFIX}{digest[:12]}:{view.key}:{mark}",)
         view.slabs.append(
             SlabRegionMask(
                 mask_id=el_id,
@@ -222,6 +334,7 @@ def _views(
                 thickness_mm=mm,
                 confirmed=reason is None,
                 issue_reason=reason,
+                evidence_ids=evidence_ids,
             )
         )
     return tuple(
@@ -239,7 +352,13 @@ def _views(
     )
 
 
-def _sheet(data: _Record, digest: str, elements: Sequence[_Record]) -> SheetContext:
+def _sheet(
+    data: _Record,
+    digest: str,
+    elements: Sequence[_Record],
+    *,
+    allow_unconfirmed_clear: bool,
+) -> SheetContext:
     page = data.get("page")
     if type(page) is not int or page < 1:
         raise ValueError("page: требуется целое число от 1")
@@ -269,9 +388,34 @@ def _sheet(data: _Record, digest: str, elements: Sequence[_Record]) -> SheetCont
         page=page,
         width_pt=size[0],
         height_pt=size[1],
-        views=_views(page, plans, elements, size[1], scale, axes),
+        views=_views(
+            page,
+            data,
+            digest,
+            plans,
+            elements,
+            size[1],
+            scale,
+            axes,
+            allow_unconfirmed_clear=allow_unconfirmed_clear,
+        ),
         issues=tuple(issues),
     )
+
+
+def _isolate_geometry_issues(sheet: SheetContext) -> SheetContext:
+    """Ядро блокирует весь вид с замечанием. Каждой битой маске нужен свой вопрос."""
+    views: list[ViewRegion] = []
+    for view in sheet.views:
+        if not view.issues or (not view.slabs and len(view.issues) == 1):
+            views.append(view)
+            continue
+        if view.slabs:
+            views.append(replace(view, issues=()))
+        for index, issue in enumerate(view.issues, 1):
+            key = f"{view.view_key}:invalid_geometry:{index}"
+            views.append(replace(view, view_key=key, slabs=(), issues=(issue,)))
+    return replace(sheet, views=tuple(views))
 
 
 class MonolithPagesContextProvider(ContextProvider):
@@ -282,6 +426,7 @@ class MonolithPagesContextProvider(ContextProvider):
         monolith_json_path: Path | None = None,
         *,
         payload: Mapping[str, object] | None = None,
+        allow_unconfirmed_clear: bool = True,
     ) -> None:
         if (monolith_json_path is None) == (payload is None):
             raise ValueError("Требуется ровно один источник monolith_pages")
@@ -311,18 +456,30 @@ class MonolithPagesContextProvider(ContextProvider):
                 if el.get("class") in ("slab", "foundation")
             ]
             self.slabs_total += len(elements)
-            sheets.append(_sheet(page, digest.lower(), elements))
+            sheets.append(
+                _sheet(
+                    page,
+                    digest.lower(),
+                    elements,
+                    allow_unconfirmed_clear=allow_unconfirmed_clear,
+                )
+            )
         if len({s.page for s in sheets}) != len(sheets):
             raise ValueError("page: повтор номера листа")
-        self._sheets = tuple(sheets)
+        self.views_total = sum(len(s.views) for s in sheets)
+        self._sheets = tuple(_isolate_geometry_issues(s) for s in sheets)
 
     @classmethod
-    def from_path(cls, path: Path) -> MonolithPagesContextProvider:
-        return cls(path)
+    def from_path(
+        cls, path: Path, *, allow_unconfirmed_clear: bool = True
+    ) -> MonolithPagesContextProvider:
+        return cls(path, allow_unconfirmed_clear=allow_unconfirmed_clear)
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, object]) -> MonolithPagesContextProvider:
-        return cls(payload=data)
+    def from_dict(
+        cls, data: Mapping[str, object], *, allow_unconfirmed_clear: bool = True
+    ) -> MonolithPagesContextProvider:
+        return cls(payload=data, allow_unconfirmed_clear=allow_unconfirmed_clear)
 
     def load_contexts(self, revision_id: str) -> tuple[SheetContext, ...]:
         return tuple(replace(s, revision_id=revision_id) for s in self._sheets)
