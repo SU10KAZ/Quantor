@@ -35,6 +35,11 @@ class SkipError(ValueError):
 class AmbiguousError(SkipError):
     """Два места подходят одинаково: такой вид не ставится никуда."""
 
+    def __init__(self, message: str, *, details: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        # Чем места отличаются — для диагностики; на выбор места не влияет.
+        self.details = details
+
 
 @dataclass(frozen=True)
 class Line:
@@ -357,7 +362,23 @@ def fit(view: SheetView, target: Lines) -> Seat:
         for other in best
         for p in view.corners
     ):
-        raise AmbiguousError(f"Место неоднозначно: {top} марок осей сходятся в двух местах")
+        # Кандидат — решение, а не место: одно место находят несколько пар осей. Углы и невязки
+        # стоят в одном порядке, по кандидатам.
+        ranked = sorted((round(s.angle, 3) % 360, round(s.residual, 3)) for s in best)
+        apart = max(math.dist(seat.point(p), s.point(p)) for s in best for p in view.corners)
+        details: dict[str, object] = {
+            "top": top,
+            "common_total": len(common),
+            "candidate_count": len(best),
+            "angles_deg": [angle for angle, _ in ranked],
+            "residuals_mm": [residual for _, residual in ranked],
+            "max_corner_distance_mm": round(apart, 3),
+            # Марки как на листе, отброшенные хотя бы одним кандидатом.
+            "dropped_labels": sorted({name for s in best for name in s.dropped}),
+        }
+        raise AmbiguousError(
+            f"Место неоднозначно: {top} марок осей сходятся в двух местах", details=details
+        )
     return _torn(seat, pairs)
 
 

@@ -538,6 +538,42 @@ def _contours(elements: Sequence[Record]) -> list[El]:
     return found
 
 
+def _needs_label(row: Record) -> bool:
+    return (
+        row.get("mm") is None
+        and row.get("reason") == "no_label"
+        and not row.get("zones")
+        and not row.get("unresolved")
+        and not row.get("labels_mm")
+    )
+
+
+def _recover_labels(
+    page: pymupdf.Page, lines: Sequence[Line], elements: Sequence[Record], plates: dict[str, Record]
+) -> None:
+    """Дополнить пропуски движка только собственной однозначной подписью плиты."""
+    missing = {key: row for key, row in plates.items() if _needs_label(row)}
+    if not missing:
+        return
+    # Владельца подписи определяем среди всех плит вида, включая уже подписанные.
+    printed = _printed(page, lines, elements)
+    for key, row in missing.items():
+        label = printed.get(key, {})
+        mm = label.get("mm")
+        if (
+            label.get("source") != "label"
+            or type(mm) is not int
+            or mm <= 0
+            or not label.get("label_pt")
+            or "tops_seen" in label
+            or row.get("candidate_mm") not in (None, mm)
+            or row.get("top_mm") not in (None, label.get("top_mm"))
+        ):
+            continue
+        row.update(mm=mm, source="label", label_pt=label["label_pt"], labels_mm=[mm])
+        del row["reason"]
+
+
 def _share_fill(plates: dict[str, Record], elements: Sequence[Record]) -> None:
     """Место за стеной, залитое тем же путём PDF: толщина — по подписи соседней заливки.
 
@@ -553,12 +589,18 @@ def _share_fill(plates: dict[str, Record], elements: Sequence[Record]) -> None:
         signed = [row for row in rows if row.get("reason") != "no_label"]
         found = {(row.get("mm"), row.get("top_mm")) for row in signed}
         clear = all(row.get("source") == "label" and "tops_seen" not in row for row in signed)
-        if len(found) != 1 or not clear:
+        if len(found) != 1 or not clear or signed[0].get("mm") is None:
             continue
-        for key in keys:
-            if plates[key].get("reason") == "no_label":
-                near = {k: signed[0][k] for k in ("mm", "top_mm", "label_pt")}
-                plates[key] = {**near, "labels_mm": [], "source": "same_fill"}
+        near = signed[0]
+        for row in rows:
+            if not _needs_label(row) or row.get("candidate_mm") not in (None, near["mm"]):
+                continue
+            for field in ("mm", "top_mm", "label_pt"):
+                if row.get(field) is None:
+                    row[field] = near.get(field)
+            row.setdefault("labels_mm", [])
+            row["source"] = "same_fill"
+            del row["reason"]
 
 
 def _view(
@@ -570,11 +612,12 @@ def _view(
     heads: Sequence[Heading],
 ) -> Record:
     contours = _contours(elements)
-    evidence = _evidence(record, roi, elements) or _printed(page, lines, elements)
+    evidence = _evidence(record, roi, elements)
+    rows = evidence or _printed(page, lines, elements)
     labels = slab_labels(page, lines, contours)
     plates: dict[str, Record] = {}
     for contour in contours:
-        row = {k: v for k, v in (evidence.get(contour.id) or {}).items() if k != "labels"}
+        row = {k: v for k, v in (rows.get(contour.id) or {}).items() if k != "labels"}
         if contour.cls == "review":
             # Край не подтверждён: плиту в объём не берём, но толщина нужна вертикалям под ней.
             own = [t for t in labels if t["slab"] == contour.id]
@@ -590,10 +633,12 @@ def _view(
             "top_mm": None,
             "reason": "no_evidence",
         }
+    if evidence:
+        _recover_labels(page, lines, elements, plates)
     _share_fill(plates, elements)
     built = [c for c in contours if c.cls != "review"] or contours
     main = max(built, key=lambda c: c.geom.area).id if built else None
-    mm = plates[main]["mm"] if main else None
+    mm = plates[main].get("mm") if main else None
     named = {tuple(t["bounds_pt"]) for t in labels if t["slab"] == main and t["thickness_mm"] == mm}
     stacks = [(line, depth, level_column(lines, line)) for line, depth, _ in depth_labels(lines)]
     text = heads[0].text if len(heads) == 1 else None
@@ -606,7 +651,8 @@ def _view(
     if text is None:
         reason = "ambiguous_title" if heads else "no_title"
         return {**view, "floors": [], "tops_mm": [], "source": None, "reason": reason}
-    levels, why = _tops(text, plates[main]["top_mm"] if main else None, columns)
+    main_top = plates[main].get("top_mm") if main else None
+    levels, why = _tops(text, main_top, columns)
     floors = title_floors(text)
     if main is None and levels["source"] == "title" and pack < 2:
         # Плита не построена, но подписана: её отметка важнее отметки заголовка. Отметка дальше
@@ -622,7 +668,7 @@ def _view(
         or _covered(contours, plates, levels["tops_mm"][0], elements)
     ):
         levels, why = {"tops_mm": [], "source": None}, "ambiguous_levels"
-    own_top = {plates[main]["top_mm"]} - {None} if main else set()
+    own_top = {main_top} - {None}
     seen = {key: row.pop("tops_seen", None) for key, row in plates.items()}.get(main)
     proved = _proved(record, roi, floors)
     # Подпись своей плиты с отметкой, которой нет в таблице, — спор двух записей листа.
@@ -654,27 +700,26 @@ def _view(
     ):
         # Уступ той же плиты или другая плита — по листу не видно: посчитана одна, это названо.
         view["note"] = "title_levels_left"
-    if main and mm is None:
-        # Подпись на отметке заголовка стоит не внутри плиты или спорит с другой: только справка.
-        # Залитый участок внутри плиты своей подписью о ней не говорит — даже справочно.
+    if (
+        main
+        and mm is None
+        and plates[main].get("reason") == "no_label"
+        and plates[main].get("candidate_mm") is None
+    ):
+        # Подпись на отметке заголовка без доказанного владельца — только справка.
         tops = levels["tops_mm"]
-        zoned = plates[main].get("reason") == "zone_labels"
-        aside = {tuple(t["bounds_pt"]) for t in labels if zoned and t["slab"] == main}
-        near = {
-            depth
-            for line, depth, column in stacks
-            if len(column) > 1 and column == tops and line.bounds not in aside
-        }
-        near |= {
-            depth
-            for line, depth, top in depth_labels(lines)
-            if top is not None and top in tops and line.bounds not in aside
-        }
+        near = {depth for _, depth, column in stacks if len(column) > 1 and column == tops}
+        near |= {depth for _, depth, top in depth_labels(lines) if top is not None and top in tops}
         if len(near) == 1:
-            plates[main].setdefault("candidate_mm", near.pop())
+            plates[main]["candidate_mm"] = near.pop()
     for row in plates.values():
         # Плита без своей подписи рядом с подписанной: толщина соседки — только справка.
-        if mm is not None and row.get("reason") == "no_label":
+        if (
+            mm is not None
+            and row.get("mm") is None
+            and row.get("reason") == "no_label"
+            and row.get("candidate_mm") in (None, mm)
+        ):
             row["candidate_mm"] = mm
     return view
 
