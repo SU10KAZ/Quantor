@@ -229,6 +229,59 @@ describe('SheetBuildingIfc', () => {
     expect(screen.queryByText(/обновил/)).toBeNull();
   });
 
+  it('показывает покрытие видов и число этажей в одной строке', async () => {
+    show(ready({ views_exported: 8, views_total: 12, storeys: 4 }));
+    expect(await screen.findByText(/Видов в файле: 8 из 12/)).toHaveTextContent(
+      'Видов в файле: 8 из 12, элементов: 6, этажей: 4',
+    );
+  });
+
+  it('суммирует пропуски по причинам в постоянном порядке и сохраняет все строки', async () => {
+    const view = { building: '', floor: 'Вид 2' };
+    const skipped = [
+      { ...view, reason: 'Край плиты не подтверждён' },
+      { ...view, reason: 'Нет тел плит и вертикалей' },
+      { ...view, reason: 'Плита без подтверждённой толщины', count: 3 },
+      { ...view, reason: 'Проем не подтверждён' },
+      {
+        ...view,
+        reason: 'Стена или колонна без подтверждённой высоты. Не определена толщина плиты',
+        count: 5,
+      },
+      { ...view, reason: 'На проверке у человека', count: 2 },
+      { ...view, reason: 'Место неоднозначно' },
+      { ...view, reason: 'Отметка не определена' },
+      { ...view, reason: 'Не удалось выделить план' },
+      { ...view, reason: 'Проём не вырезан', count: 4 },
+    ];
+    show(ready({ skipped }));
+    const summary = await screen.findByRole('list', { name: 'Сводка не вошедших' });
+    expect(summary).toBeVisible();
+    const rows = within(summary).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Проёмы: 5',
+      'Высоты стен/колонн: 5',
+      'Толщины плит: 3',
+      'Сетка осей: 1',
+      'Отметки: 1',
+      'На проверке у человека: 2',
+      'Пустые виды / нет плана: 2',
+      'Прочее: 1',
+    ]);
+
+    fireEvent.click(screen.getByText(`Не вошло: ${skipped.length}`));
+    const details = within(screen.getByRole('list', { name: 'Не вошло в IFC' }));
+    expect(details.getAllByRole('listitem')).toHaveLength(skipped.length);
+    expect(details.getByText('Вид 2: Проём не вырезан (4)')).toBeVisible();
+  });
+
+  it('без пропусков не показывает сводку и раскрываемый список', async () => {
+    show(ready({ skipped: [] }));
+    expect(await screen.findByRole('button', { name: 'Скачать IFC' })).toBeEnabled();
+    expect(screen.queryByRole('list', { name: 'Сводка не вошедших' })).toBeNull();
+    expect(screen.queryByText(/Не вошло:/)).toBeNull();
+  });
+
   it('без проверки показывает профиль по умолчанию и только статус выгрузки', async () => {
     show(READY);
     expect(await screen.findByText('Профиль IFC: CoordinationView')).toBeInTheDocument();
