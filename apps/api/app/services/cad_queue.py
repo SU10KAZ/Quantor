@@ -41,6 +41,7 @@ QUEUE_JOB_TYPES: Final = (
     JobType.CAD_EOM_ROUTE,
     JobType.CAD_STYLE_PREVIEW,
     JobType.MODEL_IFC_IMPORT,
+    JobType.CAD_IFC_VERIFY,
 )
 RECENT_FINISHED_WINDOW: Final = timedelta(hours=1)
 RECENT_FINISHED_LIMIT: Final = 10

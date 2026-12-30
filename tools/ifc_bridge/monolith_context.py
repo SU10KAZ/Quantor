@@ -1,0 +1,328 @@
+"""Контексты листов из cad_monolith.pages.v1 без повторного чтения PDF."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from hashlib import sha256
+from math import isfinite
+from pathlib import Path
+from typing import Literal
+
+from tools.ifc_core.context import (
+    ContextProvider,
+    GridAxis,
+    ScaleEvidence,
+    SheetContext,
+    SheetIssue,
+    SlabRegionMask,
+    ViewRegion,
+)
+from tools.ifc_core.extract import _contains, _edges, _intersect
+from tools.ifc_core.ifc_io import Ring, _area
+from tools.ifc_core.resolver import normalize_mark
+
+_Record = Mapping[str, object]
+_Profile = tuple[Ring, tuple[Ring, ...]]
+
+
+def _record(value: object) -> _Record:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _records(value: object, name: str) -> list[_Record]:
+    if not isinstance(value, list) or not all(isinstance(v, Mapping) for v in value):
+        raise ValueError(f"{name}: ожидается список объектов")
+    return value
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        return float(value) if isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _pair(value: object) -> tuple[float, float] | None:
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        return None
+    x, y = map(_number, value)
+    return None if x is None or y is None else (x, y)
+
+
+def _scale(data: _Record) -> ScaleEvidence | None:
+    factor = _number(data.get("mm_per_pt"))
+    if factor is None or factor <= 0:
+        return None
+    # Явный отказ имеет приоритет над старым полем status.
+    confirmed = data.get("confirmed", data.get("status") == "confirmed") is True
+    return ScaleEvidence(factor, _text(data.get("source")) or "unknown", confirmed)
+
+
+def _axes(data: _Record) -> tuple[GridAxis, ...]:
+    axes: list[GridAxis] = []
+    families: tuple[Literal["x", "y"], ...] = ("x", "y")
+    for family in families:
+        for label, raw in _record(data.get(f"{family}_mm")).items():
+            coord = _number(raw)
+            if _text(label) and coord is not None:
+                axes.append(GridAxis(label, family, coord))
+    return tuple(axes)
+
+
+def _ring(raw: object, height: float, factor: float) -> Ring:
+    if not isinstance(raw, list | tuple) or not raw:
+        raise ValueError("invalid_ring")
+    points: list[tuple[float, float]] = []
+    for value in raw:
+        point = _pair(value)
+        if point is None:
+            raise ValueError("invalid_point")
+        x, y = point
+        converted = (x * factor, (height - y) * factor)
+        if not all(map(isfinite, converted)):
+            raise ValueError("invalid_point")
+        points.append(converted)
+    if points[0] == points[-1]:
+        points.pop()
+    ring = tuple(points)
+    if len(ring) < 3 or len(set(ring)) != len(ring):
+        raise ValueError("degenerate_ring")
+    area = _area(ring)
+    if not isfinite(area) or area <= 0:
+        raise ValueError("degenerate_ring")
+    # У соседних рёбер общая вершина допустима. Остальные касания запрещены.
+    edges = sorted((min(a, b), max(a, b)) for a, b in _edges(ring))
+    for i, (a, b) in enumerate(edges):
+        for j in range(i + 1, len(edges)):
+            c, d = edges[j]
+            if c[0] > b[0]:
+                break
+            if a not in (c, d) and b not in (c, d) and _intersect(a, b, c, d):
+                raise ValueError("self_intersection")
+    return ring
+
+
+def _profiles(raw: object, height: float, factor: float) -> tuple[_Profile, ...]:
+    if not isinstance(raw, list | tuple) or not raw:
+        raise ValueError("missing_polygons")
+    profiles: list[_Profile] = []
+    for part in raw:
+        if not isinstance(part, list | tuple) or not part:
+            raise ValueError("missing_outer")
+        outer = _ring(part[0], height, factor)
+        holes = tuple(_ring(r, height, factor) for r in part[1:])
+        if any(not _contains(outer, hole) for hole in holes):
+            raise ValueError("invalid_hole")
+        if sum(map(_area, holes)) >= _area(outer):
+            raise ValueError("nonpositive_area")
+        profiles.append((outer, holes))
+    return tuple(profiles)
+
+
+def _binding(plate: _Record | None) -> tuple[int | None, int | None, str | None]:
+    """Верх и толщина неделимы. Отметки всего вида их не подменяют."""
+    if plate is None:
+        return None, None, "no_plan_view_plate"
+    if plate.get("confirmed") is not True:
+        return None, None, "unconfirmed_plate"
+    if plate.get("zones") or plate.get("unresolved"):
+        return None, None, "unresolved_zones"
+    if plate.get("reason"):
+        return None, None, f"plate_reason:{plate['reason']}"
+    mm, top = plate.get("mm"), plate.get("top_mm")
+    if type(mm) is not int or mm <= 0 or type(top) is not int:
+        return None, None, "missing_elevation_or_thickness"
+    labels = plate.get("labels_mm")
+    if labels and (
+        not isinstance(labels, list | tuple)
+        or any(type(label) is not int or label != mm for label in labels)
+    ):
+        return None, None, "conflicting_labels"
+    return top, mm, None
+
+
+def _storey(view: _Record) -> str | None:
+    for name, prefix in (("floors", "L"), ("tops_mm", "Z")):
+        values = view.get(name)
+        if isinstance(values, list) and values and all(type(n) is int for n in values):
+            return ",".join(f"{prefix}{n}" for n in values)
+    return None
+
+
+@dataclass
+class _View:
+    key: str
+    data: _Record
+    slabs: list[SlabRegionMask] = field(default_factory=list)
+    issues: list[SheetIssue] = field(default_factory=list)
+
+
+def _views(
+    page: int,
+    plans: _Record,
+    elements: Sequence[_Record],
+    height: float,
+    scale: ScaleEvidence | None,
+    axes: tuple[GridAxis, ...],
+) -> tuple[ViewRegion, ...]:
+    views: list[_View] = []
+    plates: dict[str, tuple[_View, _Record] | None] = {}
+    for index, data in enumerate(_records(plans.get("views", []), "views"), 1):
+        key = _text(data.get("view")) or _text(data.get("key")) or f"p{page}:v{index}"
+        view = _View(key, data)
+        views.append(view)
+        for plate_id, plate in _record(data.get("plates")).items():
+            # Повторная привязка не должна молча заменить первую.
+            plates[plate_id] = None if plate_id in plates else (view, _record(plate))
+
+    fallback = _View(f"p{page}", {})
+    marks: dict[str, str] = {}
+    for element in elements:
+        el_id = _text(element.get("id"))
+        if el_id is None:
+            raise ValueError("elements.id: требуется непустая строка")
+        match = plates.get(el_id)
+        view, binding = match if match else (fallback, None)
+        if view is fallback and (not views or views[-1] is not fallback):
+            views.append(fallback)
+        if scale is None:
+            continue
+        try:
+            profiles = _profiles(element.get("polygons_pt"), height, scale.mm_per_pt)
+        except (ValueError, OverflowError) as exc:
+            view.issues.append(SheetIssue("invalid_geometry", page, f"{el_id}: {exc}"))
+            continue
+        top, mm, reason = _binding(binding)
+        if match is None and el_id in plates:
+            reason = "ambiguous_plan_view_plate"
+        # Резолвер не различает регистр. Повтор того же ID оставляем конфликтом.
+        mark = f"p{page}:{el_id}"
+        suffix = 1
+        while marks.setdefault(normalize_mark(mark), el_id) != el_id:
+            suffix += 1
+            mark = f"p{page}:{el_id}:{suffix}"
+        view.slabs.append(
+            SlabRegionMask(
+                mask_id=el_id,
+                kind="floor_slab" if element["class"] == "slab" else "foundation_slab",
+                mark=mark,
+                outer_mm=profiles[0][0],
+                holes_mm=profiles[0][1],
+                extra_profiles_mm=profiles[1:],
+                top_mm=top,
+                thickness_mm=mm,
+                confirmed=reason is None,
+                issue_reason=reason,
+            )
+        )
+    return tuple(
+        ViewRegion(
+            view_key=v.key,
+            page=page,
+            title=_text(v.data.get("title")),
+            storey=_storey(v.data),
+            scale=scale,
+            axes=axes,
+            slabs=tuple(v.slabs),
+            issues=tuple(v.issues),
+        )
+        for v in views
+    )
+
+
+def _sheet(data: _Record, digest: str, elements: Sequence[_Record]) -> SheetContext:
+    page = data.get("page")
+    if type(page) is not int or page < 1:
+        raise ValueError("page: требуется целое число от 1")
+    issues: list[SheetIssue] = []
+    diagnostics = _record(data.get("diagnostics"))
+    size = _pair(diagnostics.get("page_size_pt"))
+    if size is None or min(size) <= 0:
+        size = (841.0, 594.0)
+        issues.append(SheetIssue("missing_page_size", page, "Неизвестен размер листа"))
+    scale = _scale(_record(data.get("scale")))
+    if scale is None or not scale.confirmed:
+        issues.append(SheetIssue("unconfirmed_scale", page, "Масштаб не подтверждён"))
+    status = str(data.get("status", "")).lower()
+    if "raster" in status:
+        issues.append(SheetIssue("raster_only", page, "Растровый лист"))
+    elif "error" in status or "failed" in status:
+        issues.append(SheetIssue("page_error", page, "Ошибка обработки листа"))
+    plans = _record(diagnostics.get("plan_views"))
+    if plans.get("failed"):
+        issues.append(SheetIssue("plan_views_failed", page, "Ошибка разбора видов"))
+    if plans.get("unscaled"):
+        issues.append(SheetIssue("plan_views_unscaled", page, "Виды без масштаба"))
+    axes = _axes(_record(data.get("axes")))
+    return SheetContext(
+        document_sha256=digest,
+        revision_id=digest,
+        page=page,
+        width_pt=size[0],
+        height_pt=size[1],
+        views=_views(page, plans, elements, size[1], scale, axes),
+        issues=tuple(issues),
+    )
+
+
+class MonolithPagesContextProvider(ContextProvider):
+    """Один раз разобрать снимок масок для обоих этапов конвейера."""
+
+    def __init__(
+        self,
+        monolith_json_path: Path | None = None,
+        *,
+        payload: Mapping[str, object] | None = None,
+    ) -> None:
+        if (monolith_json_path is None) == (payload is None):
+            raise ValueError("Требуется ровно один источник monolith_pages")
+        if monolith_json_path is not None:
+            raw = monolith_json_path.read_bytes()
+            payload = _record(json.loads(raw))
+        else:
+            raw = None
+        if payload is None or payload.get("schema") != "cad_monolith.pages.v1":
+            raise ValueError("schema: ожидается cad_monolith.pages.v1")
+        digest = _record(payload.get("source")).get("pdf_sha256")
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-fA-F]{64}", digest):
+            if raw is None:
+                raw = json.dumps(
+                    dict(payload),
+                    sort_keys=True,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode()
+            digest = sha256(raw).hexdigest()
+        sheets: list[SheetContext] = []
+        self.slabs_total = 0
+        for page in _records(payload.get("pages"), "pages"):
+            elements = [
+                el
+                for el in _records(page.get("elements", []), "elements")
+                if el.get("class") in ("slab", "foundation")
+            ]
+            self.slabs_total += len(elements)
+            sheets.append(_sheet(page, digest.lower(), elements))
+        if len({s.page for s in sheets}) != len(sheets):
+            raise ValueError("page: повтор номера листа")
+        self._sheets = tuple(sheets)
+
+    @classmethod
+    def from_path(cls, path: Path) -> MonolithPagesContextProvider:
+        return cls(path)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> MonolithPagesContextProvider:
+        return cls(payload=data)
+
+    def load_contexts(self, revision_id: str) -> tuple[SheetContext, ...]:
+        return tuple(replace(s, revision_id=revision_id) for s in self._sheets)

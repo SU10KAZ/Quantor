@@ -19,7 +19,7 @@ from typing import IO, Final
 
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
 from app.services.ifc_grid import add_grid
-from app.services.ifc_step import StepWriter, ifc_guid, real, step_text
+from app.services.ifc_step import IFC_GUID_CHARS, StepWriter, ifc_guid, real, step_text
 
 # Версия таблицы соответствия видов конструкций классам IFC: попадает в свойства элемента.
 CLASS_MAP_VERSION: Final = "quantor.ifc_classes.v1"
@@ -79,6 +79,8 @@ class ModelSolid:
     report_shape_volume: bool = False
     # Только проверенные в CAD отверстия из масок с точностью 0,001 мм.
     precise_voids: bool = False
+    # Стабильный идентификатор источника, если он уже назначен элементу.
+    global_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,8 +144,32 @@ def _curve(step: StepWriter, ring: Sequence[Point], *, clockwise: bool) -> str:
     points = list(ring)
     if (_signed_area(points) < 0) != clockwise:
         points.reverse()
+    if step.view_definition == "ReferenceView_V1.2":
+        return step.indexed_curve(points, closed=True)
     refs = [step.point2(x, y) for x, y in points]
     return step.add(f"IFCPOLYLINE(({','.join([*refs, refs[0]])}))")
+
+
+def _product_shape(
+    step: StepWriter,
+    profiles: Sequence[tuple[Ring, Sequence[Ring]]],
+    body: str,
+    world: str,
+    up: str,
+    depth: float,
+) -> str:
+    shapes = []
+    for contour, rings in profiles:
+        outer = _curve(step, contour, clockwise=False)
+        inner = [_curve(step, hole, clockwise=True) for hole in rings]
+        profile = step.add(
+            f"IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,{outer},({','.join(inner)}))"
+            if inner
+            else f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"
+        )
+        shapes.append(step.add(f"IFCEXTRUDEDAREASOLID({profile},{world},{up},{real(depth)})"))
+    shape = step.add(f"IFCSHAPEREPRESENTATION({body},'Body','SweptSolid',({','.join(shapes)}))")
+    return step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
 
 
 def _property(step: StepWriter, name: str, value: str | bool) -> str:
@@ -167,17 +193,22 @@ def model_ifc(
     moment: datetime,
     description: str = DEFAULT_DESCRIPTION,
     file_name: str = IFC_NAME,
+    view_definition: str = "CoordinationView",
 ) -> ModelIfc:
     """IFC4 модели в `out`. GlobalId - из проекта и ключей: повторная выгрузка даёт те же id."""
-    step = StepWriter(out, name=file_name, moment=moment)
-    used: set[str] = set()
+    step = StepWriter(out, name=file_name, moment=moment, view_definition=view_definition)
+    generated_ids: set[str] = set()
+    supplied_ids: set[str] = set()
 
     def guid(*parts: str) -> str:
         path = "/".join(("model-ifc", *parts))
-        if path in used:
+        value = ifc_guid(uuid.uuid5(project_id, path))
+        if value in generated_ids:
             raise ValueError(f"повтор ключа элемента модели: {path}")
-        used.add(path)
-        return "'" + ifc_guid(uuid.uuid5(project_id, path)) + "'"
+        if value in supplied_ids:
+            raise ValueError("invalid_or_duplicate_global_id")
+        generated_ids.add(value)
+        return f"'{value}'"
 
     length = step.add("IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)")
     angle = step.add("IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)")
@@ -237,6 +268,14 @@ def model_ifc(
             elements: list[str] = []
             keys: set[str] = set()
             for solid in storey.solids:
+                if solid.global_id is not None and (
+                    not isinstance(solid.global_id, str)
+                    or len(solid.global_id) != 22
+                    or any(char not in IFC_GUID_CHARS for char in solid.global_id)
+                    or solid.global_id in generated_ids
+                    or solid.global_id in supplied_ids
+                ):
+                    raise ValueError("invalid_or_duplicate_global_id")
                 name = f"{building.label} / {storey.label} / {solid.key}"
                 if solid.key in keys:
                     # Второй такой GlobalId испортил бы файл, а отказ - всю выгрузку из-за одного.
@@ -278,27 +317,18 @@ def model_ifc(
                 if len(profiles) != len(pieces) or (solid.report_shape_volume and area <= 0):
                     skipped.append((name, "Проверьте контур и отверстия профиля"))
                     continue
-                shapes = []
-                for contour, rings in profiles:
-                    outer = _curve(step, contour, clockwise=False)
-                    inner = [_curve(step, hole, clockwise=True) for hole in rings]
-                    profile = step.add(
-                        f"IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,{outer},({','.join(inner)}))"
-                        if inner
-                        else f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"
-                    )
-                    shapes.append(
-                        step.add(f"IFCEXTRUDEDAREASOLID({profile},{world},{up},{real(depth)})")
-                    )
-                shape = step.add(
-                    f"IFCSHAPEREPRESENTATION({body},'Body','SweptSolid',({','.join(shapes)}))"
-                )
-                product_shape = step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
+                # Отверстия принадлежат профилю. Вычитание отдельных тел теряет точность.
+                product_shape = _product_shape(step, profiles, body, world, up, depth)
                 # Низ тела - от отметки этажа: этаж в файле можно двигать вместе с конструкциями.
                 place = step.placement(solid.z_bottom - storey.elevation_mm, storey_place)
                 element_path = (*path, "element", solid.key)
+                if solid.global_id is None:
+                    element_guid = guid(*element_path)
+                else:
+                    supplied_ids.add(solid.global_id)
+                    element_guid = f"'{solid.global_id}'"
                 element = step.add(
-                    f"{ifc_class.entity}({guid(*element_path)},$,"
+                    f"{ifc_class.entity}({element_guid},$,"
                     f"{step_text(f'{ifc_class.label} {solid.key}')},$,{step_text(solid.kind)},"
                     f"{place},{product_shape},{step_text(solid.key)},{ifc_class.predefined})"
                 )

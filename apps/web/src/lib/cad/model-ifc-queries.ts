@@ -3,6 +3,7 @@
 import {
   createCadModelIfc,
   downloadCadModelIfc,
+  downloadCadModelIfcReport,
   readCadModelIfc,
   type CadModelIfcRead,
 } from '@quantor/api-client';
@@ -19,6 +20,9 @@ const modelIfcKey = (projectId: string) => ['cad-model-ifc', projectId] as const
 export const isModelIfcActive = (data: CadModelIfcRead | null | undefined): boolean =>
   data?.status === 'queued' || data?.status === 'running';
 
+export const isModelIfcVerificationActive = (data: CadModelIfcRead | null | undefined): boolean =>
+  data?.file?.verification?.status === 'queued' || data?.file?.verification?.status === 'running';
+
 /** Выгрузка закрыта своим выключателем поверх «PDF → CAD»; сервер проверяет оба. */
 export const useModelIfcEnabled = (): boolean => {
   const features = useFeatures();
@@ -30,7 +34,10 @@ export const useModelIfc = (projectId: string) =>
     queryKey: modelIfcKey(projectId),
     queryFn: async () =>
       unwrap(await readCadModelIfc({ throwOnError: true, path: { project_id: projectId } })),
-    refetchInterval: ({ state }) => (isModelIfcActive(state.data) ? MODEL_IFC_POLL_MS : false),
+    refetchInterval: ({ state }) =>
+      isModelIfcActive(state.data) || isModelIfcVerificationActive(state.data)
+        ? MODEL_IFC_POLL_MS
+        : false,
   });
 
 export const useCreateModelIfc = (projectId: string) => {
@@ -47,6 +54,14 @@ export const useCreateModelIfc = (projectId: string) => {
   });
 };
 
+const downloadBlob = (data: Blob, filename: string): void => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(data);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
 export const useDownloadModelIfc = (projectId: string) =>
   useMutation({
     mutationFn: async (jobId: string) => {
@@ -57,10 +72,20 @@ export const useDownloadModelIfc = (projectId: string) =>
           path: { project_id: projectId, job_id: jobId },
         }),
       );
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(data);
-      link.download = `quantor-model-${projectId.slice(0, 8)}.ifc`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      downloadBlob(data, `quantor-model-${projectId.slice(0, 8)}.ifc`);
+    },
+  });
+
+export const useDownloadModelIfcReport = (projectId: string) =>
+  useMutation({
+    mutationFn: async (jobId: string) => {
+      const data = unwrap(
+        await downloadCadModelIfcReport({
+          throwOnError: true,
+          parseAs: 'blob',
+          path: { project_id: projectId, job_id: jobId },
+        }),
+      );
+      downloadBlob(data, `quantor-ifc-report-${projectId.slice(0, 8)}.html`);
     },
   });

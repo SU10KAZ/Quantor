@@ -5,8 +5,8 @@
 `cad_ai_vor_map` (сопоставление ВОР), `cad_sections`, `cad_facades` (виды фасадов, ADR-0048),
 `cad_eom_route` (ЭОМ и СС этажа,
 генератор `cad_eom`) и `cad_style_preview` (предпросмотр профиля оформления по образцам, ADR-0049,
-runner `style`) и `model_ifc_import`
-(модель здания из IFC, генератор `cad_model`):
+runner `style`), `model_ifc_import` (модель здания из IFC, генератор `cad_model`)
+и `cad_ifc_verify` (проверка выгрузки IFC):
 свой реестр передаётся общему `Worker`, захват фильтруется по нему, и основной
 `python -m app.worker` эти типы не трогает.
 Движок, генератор трасс, скрипт конструкций и выгрузка 3D DXF - подпроцессы в своём окружении
@@ -27,6 +27,7 @@ from app.cad_worker.eom_handler import execute_cad_eom_route
 from app.cad_worker.facades_handler import execute_cad_facades
 from app.cad_worker.floor3d_dxf_handler import execute_cad_floor3d_dxf
 from app.cad_worker.handler import execute_cad_pdf_convert
+from app.cad_worker.ifc_verify_handler import execute_cad_ifc_verify
 from app.cad_worker.mep_handler import execute_cad_mep_route
 from app.cad_worker.model_handler import execute_model_ifc_import
 from app.cad_worker.monolith_handler import execute_cad_monolith
@@ -54,5 +55,6 @@ HANDLERS: Final[MappingProxyType[JobType, JobHandler]] = MappingProxyType(
         JobType.CAD_EOM_ROUTE: execute_cad_eom_route,
         JobType.CAD_STYLE_PREVIEW: execute_cad_style_preview,
         JobType.MODEL_IFC_IMPORT: execute_model_ifc_import,
+        JobType.CAD_IFC_VERIFY: execute_cad_ifc_verify,
     }
 )
