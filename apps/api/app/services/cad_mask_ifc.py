@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from app.contracts.cad_slab_preview import (
@@ -17,7 +17,7 @@ from app.contracts.cad_slab_preview import (
     CadSheetViewRead,
     SheetFrame,
 )
-from app.services.model_ifc import ModelBuilding, ModelSolid, ModelStorey
+from app.services.model_ifc import ModelBuilding, ModelSolid, ModelStorey, prepare_solid
 
 PRELIMINARY: Final = "Предварительно, не принято"
 MARK: Final = PRELIMINARY.lower()
@@ -123,7 +123,7 @@ def _solids(
             ModelSolid(
                 key=f"{key}:{number}",
                 kind=kind,
-                shell=rings[0],
+                shell=rings[0] if rings else (),
                 holes=rings[1:],
                 z_bottom=z_bottom,
                 z_top=z_top,
@@ -138,6 +138,7 @@ def _floor_solids(
     floor: CadSheetFloorRead,
     view: CadSheetViewRead | None,
     coordinates: str,
+    errors: list[str],
 ) -> list[ModelSolid]:
     props: dict[str, str | bool] = {
         "Статус": PRELIMINARY,
@@ -151,19 +152,32 @@ def _floor_solids(
     }
     solids: list[ModelSolid] = []
     for slab in floor.slabs:
+        parts = model.shapes_m.get(slab.shape)
+        if not parts or any(not part for part in parts):
+            errors.append(f"Плита {slab.shape}: отсутствует контур")
+            continue
+        if sum(len(part) - 1 for part in parts) != slab.holes:
+            errors.append(f"Плита {slab.shape}: число отверстий не совпадает с маской")
+            continue
         own = dict(props)
         if slab.repeated_m2 is not None:
             own["Площадь посчитана на другом листе, м²"] = f"{slab.repeated_m2:.1f}".replace(
                 ".", ","
             )
-        solids += _solids(
+        for solid in _solids(
             slab.shape,
             _SLAB_KINDS[slab.kind],
-            model.shapes_m[slab.shape],
+            parts,
             slab.top_mm - slab.thickness_mm,
             slab.top_mm,
             own,
-        )
+        ):
+            try:
+                prepare_solid(solid, floor.top_mm)
+            except ValueError as error:
+                errors.append(f"Плита {solid.key}: {error}")
+                continue
+            solids.append(solid)
     for beam in floor.beams:
         own = dict(props)
         own.update(
@@ -200,6 +214,20 @@ def _floor_solids(
             own,
         )
     return solids
+
+
+def _storey_solids(solids: list[ModelSolid]) -> tuple[ModelSolid, ...]:
+    """У одной части маски геометрия общая. Различаем только реальные варианты на этаже."""
+    variants: dict[str, set[tuple[str, float, float]]] = defaultdict(set)
+    for solid in solids:
+        if solid.kind in _SLAB_KINDS.values():
+            variants[solid.key].add((solid.kind, solid.z_bottom, solid.z_top))
+    return tuple(
+        replace(s, key=f"{s.key}:{s.kind}:z{s.z_bottom}:z{s.z_top}")
+        if s.kind in _SLAB_KINDS.values() and len(variants[s.key]) > 1
+        else s
+        for s in solids
+    )
 
 
 def _notes(model: CadSheetBuildingRead, partial_frame: bool) -> list[str]:
@@ -264,6 +292,7 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
     solids: dict[int, list[ModelSolid]] = defaultdict(list)
     numbers: dict[int, set[int | None]] = defaultdict(set)
     exported: set[str] = set()
+    invalid: set[str] = set()
     for floor in model.floors:
         if floor.frame != frame:
             continue
@@ -276,7 +305,11 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
                     volume = "менее 0,1"
                 reason = f"{reason}. Не поставлено {volume} м³"
             skipped.append(SkippedItem(where, reason, gap.count))
-        found = _floor_solids(model, floor, views.get(floor.view), coordinates)
+        errors: list[str] = []
+        found = _floor_solids(model, floor, views.get(floor.view), coordinates, errors)
+        if errors:
+            invalid.add(floor.view)
+            skipped.extend(SkippedItem(where, reason) for reason in errors)
         if not found:
             continue
         solids[floor.top_mm] += found
@@ -287,6 +320,7 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
         if (
             view.frame == frame
             and view.view not in exported
+            and view.view not in invalid
             and not any(reason.startswith(_BODY_REASONS) for reason in reasons)
         ):
             skipped.append(SkippedItem(_view_name(view.view), REASON_NO_SOLIDS))
@@ -298,7 +332,7 @@ def plan_masks(model: CadSheetBuildingRead, frame: SheetFrame) -> MaskPlan:
             f"Отметка {_elevation(top)}" if number is None else f"Этаж {number}, {_elevation(top)}"
         )
         storeys.append(
-            ModelStorey(key=f"z{top}", label=label, elevation_mm=top, solids=tuple(found))
+            ModelStorey(key=f"z{top}", label=label, elevation_mm=top, solids=_storey_solids(found))
         )
     buildings: tuple[ModelBuilding, ...] = ()
     if storeys:
