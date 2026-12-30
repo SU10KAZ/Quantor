@@ -571,19 +571,42 @@ def _plate_parts(
     plates: Sequence[Plate], rest: BaseGeometry, whole: BaseGeometry
 ) -> list[tuple[BaseGeometry, list[Plate]]]:
     """Разбить стену по границам плит одного уровня, сохранив все опоры над каждой частью."""
-    parts: list[tuple[BaseGeometry, list[Plate]]] = [(rest, [])]
-    for plate in sorted(plates, key=lambda p: (p.sheet, p.key)):
+    # Кромку оцениваем у каждой плиты на одной и той же стене. После разреза
+    # даже узкий нахлёст двух опор должен дойти до проверки подписей в _support.
+    full: list[Plate] = []
+    cuts: list[tuple[bool, BaseGeometry, Plate]] = []
+    for plate in plates:
         if not plate.shape.intersects(rest):
             continue
+        piece = _piece(plate.shape, rest, whole)
+        if piece is rest:
+            full.append(plate)
+        elif piece is not None:
+            cuts.append((False, piece, plate))
+        elif (edge := rest.intersection(plate.shape)).area:
+            cuts.append((True, edge, plate))
+
+    parts: list[tuple[BaseGeometry, list[Plate]]] = [(rest, full)]
+    # Сначала делим по опорам, затем проверяем кромки. Порядок задаёт геометрия.
+    for is_edge, shape, plate in sorted(cuts, key=lambda cut: (cut[0], cut[1].bounds, cut[1].wkb)):
         split: list[tuple[BaseGeometry, list[Plate]]] = []
         for area, candidates in parts:
-            piece = _piece(plate.shape, area, whole)
-            if piece is None:
+            piece = shape if area is rest else area.intersection(shape)
+            if is_edge and piece.area:
+                # Кромка может оспорить высоту лишь на реальном нахлёсте.
+                # Сама по себе она не даёт опоры и не отменяет отказ.
+                support = _support(candidates, area)
+                if support is None or support[1] is None:
+                    split.append((area, candidates))
+                    continue
+                piece = union_all([piece.intersection(p.shape) for p in candidates])
+            if not piece.area:
                 split.append((area, candidates))
                 continue
             split.append((piece, [*candidates, plate]))
-            if piece is not area:
-                split.append((area.difference(piece), candidates))
+            outside = area.difference(piece)
+            if outside.area:
+                split.append((outside, candidates))
         parts = split
     return parts
 
@@ -664,7 +687,7 @@ def _above(
             proof: Record = {"above": plate.sheet}
             if not plate.confirmed:
                 proof["above_unconfirmed"] = True
-            if mm is not None and plate.assumed(piece):
+            if plate.assumed(piece):
                 proof["above_same_fill"] = True
             if mm is None:
                 guess = {"candidate": top - plate.candidate_mm} if plate.candidate_mm else {}
@@ -799,47 +822,50 @@ def _climb(
     low = None if node.disputed else _base(group, node, area)
     if low is None:
         return whole({"reason": node.view.get("reason") or DISPUTED_LEVEL})
+    disputed = bool(node.view.get("tops_disputed"))
+    why: Record = {"reason": "above_thickness_unknown", "above": node.name}
+    if disputed:
+        # Подписи плиты спорят: отметка заголовка — справка, у пачки не хватит и её.
+        why = {"reason": DISPUTED_LEVEL}
+        if len(node.view["floors"]) > 1:
+            return whole(why)
     climb = inner = 0
-    guessed = False
+    guessed = disputed
     assumed: Record = {}
     last = len(node.tops) - 1
     if last > 0:
         # Внутри пачки над вертикалью каждый раз та же плита этого листа.
         plates = [p for p in node.plates if p.level == node.tops[0] and covers(p.shape, area)]
-        if not plates and not node.built:
-            return whole({"reason": "own_plate_missing"})
-        own = None
-        mm: int | None = 0
-        if plates:
-            support = _support(plates, area)
-            if support is None:
-                return whole({"reason": DISPUTED_LEVEL})
-            own, mm, _ = support
-        if mm is None and own:
+        if not plates:
+            return whole(why if node.built else {"reason": "own_plate_missing"})
+        support = _support(plates, area)
+        if support is None:
+            return whole({"reason": DISPUTED_LEVEL})
+        own, mm, _ = support
+        if own.assumed(area):
+            assumed = {"above_same_fill": True}
+        if mm is None:
             mm, guessed = own.candidate_mm, True
         if mm is None:
-            return whole({"reason": "above_thickness_unknown", "above": node.name})
+            return whole({**why, **assumed})
         climb = node.tops[-1] - node.tops[0]
         steps = enumerate(pairwise(node.tops))
         inner = sum(b - a - mm for i, (a, b) in steps if i not in gone)
-        if own and inner and own.assumed(area):
-            assumed = {"above_same_fill": True}
-    why = {"reason": "above_thickness_unknown", "above": node.name}
-    if node.view.get("tops_disputed"):
-        # Подписи плиты спорят: отметка заголовка — справка, у пачки не хватит и её.
-        why, guessed = {"reason": "ambiguous_levels"}, True
-        if len(node.view["floors"]) > 1:
-            return whole(why)
+        if not inner:
+            assumed = {}
     if last > 0 and last in gone:
-        row: Record = {"above": node.name, **assumed}
-        return whole({**why, "candidate_mm": inner} if guessed else {"height_mm": inner, **row})
+        if guessed:
+            return whole({**why, "candidate_mm": inner, **assumed})
+        return whole({"height_mm": inner, "above": node.name, **assumed})
     # Приямок ниже своей плиты: сама плита следующим перекрытием не считается.
     start = max([low + climb, *(node.tops or node.view.get("title_mm") or [])])
     found: list[tuple[float, Record]] = []
     for piece, top, proof, passed in _above(group, start, area, node):
         row = _height(group, node, start, low + climb, inner, top, proof)
+        if disputed and row.get("reason") == "above_thickness_unknown":
+            row["reason"] = DISPUTED_LEVEL
         if guessed and "height_mm" in row:
-            row = {**why, "candidate_mm": row["height_mm"]}
+            row = {**why, "candidate_mm": row["height_mm"], **assumed}
         elif "height_mm" in row:
             row |= assumed
         gap = None
