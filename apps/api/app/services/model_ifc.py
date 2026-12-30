@@ -9,19 +9,37 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
+import sys
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
-from typing import IO, Final
+from pathlib import Path
+from typing import IO, Any, Final
 
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
-from app.services.geometry.validity import validate_polygon
 from app.services.ifc_grid import _segment, add_grid
 from app.services.ifc_step import IFC_GUID_CHARS, StepWriter, ifc_guid, real, step_text
+
+
+def _load_validate_polygon() -> Any:
+    """Загрузить geometry/validity.py напрямую без импорта sqlalchemy из geometry/__init__.py."""
+    name = "_quantor_geometry_validity"
+    mod = sys.modules.get(name)
+    if mod is None:
+        path = Path(__file__).resolve().parent / "geometry" / "validity.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Не удалось загрузить модуль проверки геометрии")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return mod.validate_polygon
+
 
 # Версия таблицы соответствия видов конструкций классам IFC: попадает в свойства элемента.
 CLASS_MAP_VERSION: Final = "quantor.ifc_classes.v1"
@@ -194,7 +212,7 @@ def prepare_solid(solid: ModelSolid, elevation: float) -> _SolidGeometry:
         rings = [ring for hole in voids if (ring := _usable(hole, min_area=minimum)) is not None]
         if len(rings) != len(voids):
             raise ValueError("отверстие вырождено или слишком мало после округления")
-        issue = validate_polygon(contour.microns, [ring.microns for ring in rings])
+        issue = _load_validate_polygon()(contour.microns, [ring.microns for ring in rings])
         if issue is not None:
             raise ValueError(issue.message)
         net = contour.area - sum(ring.area for ring in rings)
