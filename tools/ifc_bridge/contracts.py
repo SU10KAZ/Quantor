@@ -70,6 +70,9 @@ class WorkerReport:
     moscow_disallowed_entities: tuple[str, ...]
     moscow_schema_issues: tuple[str, ...]
     submission_ready: Literal[False] = False
+    # Пары «класс IFC - количество», только ненулевые. Пусто - файл повреждён,
+    # учитываемых классов в нём нет или отчёт записан до появления поля.
+    model_inventory: tuple[tuple[str, int], ...] = ()
 
 
 class ReviewArgs(TypedDict):

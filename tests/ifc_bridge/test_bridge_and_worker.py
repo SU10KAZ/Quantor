@@ -33,7 +33,7 @@ from tools.ifc_core.contracts import (
     stable_global_id,
 )
 from tools.ifc_core.ifc_io import SlabSpec, ViewDefinition, write_slabs_ifc
-from tools.ifc_core.moscow_profile import MAX_MOSCOW_IFC_BYTES
+from tools.ifc_core.moscow_profile import MAX_MOSCOW_IFC_BYTES, check_moscow_ifc
 
 ROOT = Path(__file__).resolve().parents[2]
 API = ROOT / "apps" / "api"
@@ -418,11 +418,91 @@ def test_worker_accepts_reference_view(tmp_path: Path) -> None:
     assert report["schema_version"] == 1
     assert report["ifc_sha256"] == digest
     assert report["size_bytes"] == path.stat().st_size
+    assert "ifc_size_bytes" not in report
+    assert report["model_inventory"] == [
+        ["IfcBuildingStorey", 1],
+        ["IfcSlab", 1],
+        ["IfcOpeningElement", 1],
+    ]
     assert report["moscow_content_verified"] is True
     assert report["verification_ok"] is None
     assert report["checked_elements"] == 0
     assert report["issues"] == []
     assert report["submission_ready"] is False
+
+
+def test_worker_inventory_merges_standard_case(tmp_path: Path) -> None:
+    path = tmp_path / "model.ifc"
+    other = replace(
+        SLAB,
+        element_key="slab-2",
+        global_id=stable_global_id("slab-2"),
+        storey="Этаж 3",
+        bottom_mm=6400.0,
+        top_mm=6600.0,
+    )
+    write_slabs_ifc([SLAB, other], path)
+    step = path.read_bytes()
+    assert step.count(b"IFCSLAB(") == 2
+    step = step.replace(b"IFCSLAB(", b"IFCSLABSTANDARDCASE(", 1)
+    path.write_bytes(step)
+
+    report = verify_worker._verify(path, sha256(step).hexdigest(), None)
+
+    assert report.model_inventory == (
+        ("IfcBuildingStorey", 2),
+        ("IfcSlab", 2),
+        ("IfcOpeningElement", 2),
+    )
+    assert report.size_bytes == len(step)
+    # Подсчёт не делает тип допустимым для ReferenceView.
+    assert report.moscow_disallowed_entities == ("IFCSLABSTANDARDCASE",)
+    assert report.submission_ready is False
+
+
+def test_worker_inventory_covers_all_classes(tmp_path: Path) -> None:
+    path, _ = write_ifc(tmp_path)
+    profile = check_moscow_ifc(path, run_ifcopenshell_validate=False)
+    step_types = (
+        "IFCBEAM",
+        "IFCBEAMSTANDARDCASE",
+        "IFCBEAMTYPE",
+        "IFCBUILDINGSTOREY",
+        "IFCCOLUMN",
+        "IFCCOLUMNSTANDARDCASE",
+        "IFCGRID",
+        "IFCGRIDAXIS",
+        "IFCOPENINGELEMENT",
+        "IFCSLAB",
+        "IFCSLABELEMENTEDCASE",
+        "IFCSLABSTANDARDCASE",
+        "IFCWALL",
+        "IFCWALLELEMENTEDCASE",
+        "IFCWALLSTANDARDCASE",
+    )
+    profile = replace(profile, entity_counts=tuple((name, 1) for name in step_types))
+
+    assert verify_worker._model_inventory(profile) == (
+        ("IfcBuildingStorey", 1),
+        ("IfcSlab", 3),
+        ("IfcWall", 3),
+        ("IfcColumn", 2),
+        ("IfcBeam", 2),
+        ("IfcOpeningElement", 1),
+        ("IfcGrid", 1),
+    )
+    assert verify_worker._model_inventory(replace(profile, entity_counts=())) == ()
+
+
+def test_worker_has_no_inventory_for_damaged_file(tmp_path: Path) -> None:
+    path, _ = write_ifc(tmp_path)
+    step = path.read_bytes().replace(b"END-ISO-10303-21;", b"")
+    path.write_bytes(step)
+
+    report = verify_worker._verify(path, sha256(step).hexdigest(), None)
+
+    assert "moscow:spf" in report.issues
+    assert report.model_inventory == ()
 
 
 def test_worker_checks_expected_slabs(tmp_path: Path) -> None:

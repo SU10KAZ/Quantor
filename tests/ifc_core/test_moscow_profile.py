@@ -7,6 +7,7 @@ from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
+from typing import BinaryIO
 
 import pytest
 
@@ -168,6 +169,35 @@ def test_disallowed_entities_are_listed(
     assert report.disallowed_entities == ("IFCFAKECUSTOMENTITY", "IFCPOLYLINE")
     assert report.entity_count == len(RECORDS) + 3
     assert report.content_verified is False
+
+
+def test_entity_counts_come_from_single_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slab = "IFCSLABSTANDARDCASE('000000000000000000000A',$,'S-2',$,$,#24,#23,$,.FLOOR.)"
+    # Имя типа внутри строки записью не считается.
+    path = save(tmp_path, make_ifc(slab, slab).replace("'S-1'", "'#1=IFCSLAB();'"))
+    opened: list[Path] = []
+    original = Path.open
+
+    def spy(target: Path, mode: str) -> BinaryIO:
+        assert mode == "rb"
+        opened.append(target)
+        return original(target, "rb")
+
+    monkeypatch.setattr(Path, "open", spy)
+    report = check_moscow_ifc(path, run_ifcopenshell_validate=False)
+
+    assert opened == [path]
+    assert report.spf_ok
+    counts = dict(report.entity_counts)
+    assert counts["IFCSLAB"] == 1
+    assert counts["IFCSLABSTANDARDCASE"] == 2
+    assert counts["IFCLOCALPLACEMENT"] == 4
+    assert "IFCWALL" not in counts
+    assert report.entity_counts == tuple(sorted(counts.items()))
+    assert sum(counts.values()) == report.entity_count == len(RECORDS) + 2
+    assert report.disallowed_entities == ("IFCSLABSTANDARDCASE",)
 
 
 def test_size_limit_is_inclusive(

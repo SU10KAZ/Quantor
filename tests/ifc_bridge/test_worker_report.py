@@ -1,7 +1,7 @@
 """Эталон из нескольких профилей и отчёт HTML воркера на синтетических данных."""
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -249,6 +249,81 @@ def test_report_escapes_dynamic_text() -> None:
     # Заголовок выводится дважды, остальные пять строк - по одному разу.
     assert html.count("&lt;script&gt;alert(1)&lt;/script&gt;") == 7
     assert html.count("&quot;&#x27;&lt;script&gt;") == 2
+
+
+@pytest.mark.parametrize(
+    ("size_bytes", "text"),
+    [
+        (0, "0 Б"),
+        (1023, "1023 Б"),
+        (1024, "1.0 КБ"),
+        (1536, "1.5 КБ"),
+        (1024**2, "1.0 МБ"),
+        (5 * 1024**2 // 2, "2.5 МБ"),
+    ],
+)
+def test_report_formats_file_size(size_bytes: int, text: str) -> None:
+    html = render_verification_report(replace(REPORT, size_bytes=size_bytes))
+
+    assert "<h2>Состав модели IFC</h2>" in html
+    assert f"<dt>Размер файла</dt><dd>{text}</dd>" in html
+    assert "Данных о составе по классам нет" in html
+    assert "submission_ready = False" in html
+
+
+def test_report_shows_model_inventory() -> None:
+    inventory = (
+        ("IfcBuildingStorey", 2),
+        ("IfcSlab", 12),
+        ("IfcWall", 34),
+        ("IfcColumn", 5),
+        ("IfcBeam", 6),
+        ("IfcOpeningElement", 7),
+        ("IfcGrid", 1),
+    )
+    html = render_verification_report(
+        replace(REPORT, size_bytes=2048, model_inventory=inventory)
+    )
+
+    assert html.count("<h2>Состав модели IFC</h2>") == 1
+    assert "<dt>Размер файла</dt><dd>2.0 КБ</dd>" in html
+    assert "Данных о составе по классам нет" not in html
+    assert "submission_ready = False" in html
+    for name, count in (
+        ("Этажи", 2),
+        ("Плиты", 12),
+        ("Стены", 34),
+        ("Колонны", 5),
+        ("Балки", 6),
+        ("Проёмы и отверстия", 7),
+        ("Сетки осей", 1),
+    ):
+        assert (
+            f'<td data-label="Класс элементов">{name}</td>'
+            f'<td data-label="Количество">{count}</td>'
+        ) in html
+
+
+def test_report_escapes_unknown_class() -> None:
+    inventory = ((SCRIPT, 1), ("IfcRoof", 2))
+    html = render_verification_report(replace(REPORT, model_inventory=inventory))
+
+    assert "<script" not in html
+    assert html.count("&lt;script&gt;alert(1)&lt;/script&gt;") == 1
+    assert '<td data-label="Класс элементов">IfcRoof</td>' in html
+
+
+def test_report_accepts_data_without_inventory() -> None:
+    data = asdict(REPORT)
+    del data["model_inventory"]
+
+    report = WorkerReport(**data)
+
+    assert report == REPORT
+    assert report.model_inventory == ()
+    html = render_verification_report(report)
+    assert "<dt>Размер файла</dt><dd>10 Б</dd>" in html
+    assert "Данных о составе по классам нет" in html
 
 
 @pytest.mark.parametrize("report", [REPORT, LEGACY_REPORT], ids=["clean", "legacy"])

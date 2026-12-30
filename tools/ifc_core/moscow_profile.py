@@ -85,6 +85,8 @@ class MoscowProfileReport:
     unchecked_submission_items: tuple[str, ...]
     content_verified: bool
     submission_ready: Literal[False] = False
+    # Пары «тип STEP - количество» по имени типа. При `spf_ok = False` счёт неполный.
+    entity_counts: tuple[tuple[str, int], ...] = ()
 
 
 def _balanced(code: bytes) -> bool:
@@ -337,4 +339,5 @@ def check_moscow_ifc(
             and schema_validated
             and not schema_issues
         ),
+        entity_counts=tuple(sorted(scanner.entity_types.items())),
     )
