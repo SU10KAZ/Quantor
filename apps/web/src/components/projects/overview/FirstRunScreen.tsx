@@ -12,8 +12,16 @@ import { useStartPassportExtract } from '@/lib/consistency/sheet-passport-querie
 import { errorMessage, extractCode } from '@/lib/errors';
 import { firstRunAction, firstRunHeading, firstRunSteps } from '@/lib/overview/first-run';
 import { firstRunKey } from '@/lib/overview/queries';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { overviewReview, reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useOverviewDocuments } from '@/lib/overview/use-overview-documents';
+import {
+  ifcCheckHref,
+  ifcExportHref,
+  isIfcEnabled,
+  PROJECT_SECTION_LABELS,
+} from '@/lib/project-sections';
 import { useHasPermission } from '@/lib/session';
 
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
@@ -44,7 +52,7 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
   onOverview,
 }) => {
   const client = useQueryClient();
-  const ifcEnabled = useFeatures()['cad.ifc_export'] === true;
+  const ifcEnabled = isIfcEnabled(useFeatures());
   const [openId, setOpenId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const canUpload = useHasPermission('document.upload');
@@ -55,7 +63,11 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
   const refresh = (): void => {
     void client.invalidateQueries({ queryKey: firstRunKey(projectId) });
   };
-  const next = floors.next_review;
+  const sources = useBuildingMasks(projectId, ifcEnabled && !!floors.next_review);
+  const { sheet: next, guide } = overviewReview(
+    floors,
+    ifcEnabled ? reviewSheets(sources.data?.sources ?? []) : [],
+  );
   const heading = firstRunHeading(run);
   const action = firstRunAction(run, { canReview: next !== null, canUpload });
   const selected = documents.items.find((document) => document.id === openId) ?? null;
@@ -76,7 +88,7 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
               variant={selected ? 'default' : 'primary'}
               disabled={findPlans.isPending || sheet.pending !== null}
               onClick={() => {
-                if (action.kind === 'review' && next) sheet.open(next);
+                if (action.kind === 'review' && next) sheet.open(next, guide);
                 if (action.kind === 'find-plans')
                   findPlans.mutate(undefined, { onSuccess: refresh });
                 if (action.kind === 'compute') setOpenId(action.documentId);
@@ -94,9 +106,14 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
             </Button>
           )}
           {ifcEnabled && (
-            <Link prefetch={false} className="q-ifc-go" href={'/projects/' + projectId + '/ifc'}>
-              Получить IFC
-            </Link>
+            <div className="q-ifc-links">
+              <Link prefetch={false} className="q-ifc-go" href={ifcCheckHref(projectId)}>
+                {PROJECT_SECTION_LABELS.ifc}
+              </Link>
+              <Link prefetch={false} className="q-ifc-go q-ifc-get" href={ifcExportHref(projectId)}>
+                Получить IFC
+              </Link>
+            </div>
           )}
         </header>
 

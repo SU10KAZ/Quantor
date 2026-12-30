@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -463,3 +465,78 @@ def test_plate_with_unconfirmed_edge_is_named_with_its_area(seated: bool) -> Non
     assert "Край плиты не подтверждён, в модель не вошла: 1 шт., 1.0 м²" in model.excluded["2"]
     assert not any(key.startswith("2") for key in model.shapes_m)
     assert [f.view for f in model.floors] == ["1"]
+
+
+def test_beams_use_one_net_model_in_quantities_and_ifc(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.services import cad_beam_model, cad_mask_ifc, cad_sheet_volumes
+
+    page = _reference(
+        elements=[
+            _element("s1", "slab"),
+            _element("b1", "beam", volume_below_slab_m3=8),
+            _element("b2", "beam"),
+        ]
+    )
+    data = MonolithPagesFile.model_validate({"generator_version": "test", "pages": [page]})
+    revision = DocumentRevision(
+        id=uuid.uuid4(), document_id=uuid.uuid4(), source_filename="Том.pdf", source_sha256="b" * 64
+    )
+
+    def generate(payload: bytes, pdf: Path, sha: str) -> cad_beam_model._Output:
+        own = json.loads(payload)["frames"][0]["floors"][0]
+        assert own["transform"] == pytest.approx([0.1, 0, 0, -0.1, 0, 0])
+        assert sha == revision.source_sha256
+        return cad_beam_model._Output.model_validate(
+            {
+                "schema": "cad_beams.output.v1",
+                "version": "cad_beams.v1",
+                "floors": [
+                    {
+                        "view": "1",
+                        "top": 0,
+                        "deduction": 0.06,
+                        "slab": [[[[11, -21.3], [12, -21.3], [12, -22], [11, -22], [11, -21.3]]]],
+                        "beams": [
+                            {
+                                "id": "b1",
+                                "width_mm": 300,
+                                "height_mm": 600,
+                                "top_mm": 100,
+                                "bottom_mm": -500,
+                                "source": "разрез 1–1",
+                                "volume_m3": 0.18,
+                                "polygons_m": [
+                                    [[[11, -21], [12, -21], [12, -21.3], [11, -21.3], [11, -21]]]
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(cad_beam_model, "_generate", generate)
+    model = cad_sheet_building.assemble(
+        data,
+        {1},
+        revision=revision,
+        job_id=uuid.uuid4(),
+        masks_sha256="a" * 64,
+        pdf_path=tmp_path / "source.pdf",
+    )
+    assert model.slabs_m3 == pytest.approx(0.14)
+    assert model.beams_m3 == pytest.approx(0.18)
+    assert model.split and model.split.beams_review_m3 == pytest.approx(0.18)
+    assert model.omitted_beams.count == model.omitted_beams.without_volume == 1
+    vs = cad_sheet_volumes.calculate(data, "a" * 64, {1}, model=model)
+    assert vs.volumes_m3 == pytest.approx({"slab": 0.14, "beam": 0.18})
+    assert vs.total_m3 == pytest.approx(0.32)
+    assert [g.elements for g in vs.not_counted if g.kind == "beam"] == [["b2"]]
+    with pytest.raises(ValueError, match="другой публикации"):
+        cad_sheet_volumes.calculate(data, "c" * 64, {1}, model=model)
+    plan = cad_mask_ifc.plan_masks(model, "volume")
+    (beam,) = [s for s in plan.buildings[0].storeys[0].solids if s.kind == "beam"]
+    assert (beam.z_bottom, beam.z_top) == (-500, 100)
+    assert beam.props["Балка"] == "b1"

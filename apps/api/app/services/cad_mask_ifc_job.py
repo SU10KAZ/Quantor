@@ -196,6 +196,7 @@ async def _export(
         notes=list(plan.notes),
         slabs_m3=model.slabs_m3,
         verticals_m3=model.verticals_m3,
+        beams_m3=model.beams_m3,
         size=stored.size,
         sha256=stored.sha256,
     )

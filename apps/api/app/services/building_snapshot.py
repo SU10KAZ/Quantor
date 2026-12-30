@@ -71,10 +71,12 @@ async def receive(
     return BuildingSnapshot(data, actual)
 
 
-async def write(storage: ObjectStorage, project: Project, snapshot: BuildingSnapshot) -> None:
+async def write(
+    storage: ObjectStorage, project: Project, snapshot: BuildingSnapshot, *, kr: bool = False
+) -> None:
     try:
         await storage.put_bytes(
-            building_snapshot_key(project.id),
+            building_snapshot_key(project.id, kr=kr),
             snapshot.data,
             content_type=snapshot.media_type,
             metadata={"project-id": str(project.id)},
@@ -83,10 +85,10 @@ async def write(storage: ObjectStorage, project: Project, snapshot: BuildingSnap
         raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from error
 
 
-async def read(storage: ObjectStorage, project: Project) -> BuildingSnapshot:
+async def read(storage: ObjectStorage, project: Project, *, kr: bool = False) -> BuildingSnapshot:
     buffer = bytearray()
     try:
-        async for chunk in storage.iter_stream(building_snapshot_key(project.id)):
+        async for chunk in storage.iter_stream(building_snapshot_key(project.id, kr=kr)):
             buffer.extend(chunk)
     except ObjectNotFoundError as error:
         raise DomainError(ErrorCode.BUILDING_SNAPSHOT_NOT_FOUND) from error

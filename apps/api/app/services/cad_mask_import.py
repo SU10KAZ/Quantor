@@ -367,50 +367,22 @@ async def building(
     projections: dict[str, cad_mask_site.Projection] | None = None,
     plans: dict[str, cad_mask_site.PlanCheck] | None = None,
 ) -> CadBuildingMasksRead:
-    snapshots = await session.scalars(
-        select(Job)
-        .where(
-            Job.workspace_id == project.workspace_id,
-            Job.project_id == project.id,
-            Job.job_type == JobType.CAD_MONOLITH,
-            Job.status == JobStatus.SUCCEEDED,
-            Job.payload["stage_mode"].astext.in_(["mask_snapshot", "auto_masks"]),
-        )
-        .order_by(Job.created_at.desc(), Job.id.desc())
-    )
     sources: list[CadMaskSourceRead] = []
     drafts = []
-    seen: set[UUID] = set()
     preview = None
     site = None
     automatic: list[tuple[Job, DocumentRevision, CadMaskSourceRead]] = []
-    for job in snapshots:
-        revision_id = UUID(job.payload["revision_id"])
-        if revision_id in seen:
-            continue
-        seen.add(revision_id)
-        try:
-            revision = await cad_slab_preview.current_revision(session, project, revision_id)
-        except ValueError:
-            continue
+    async for job, revision, sheets in cad_monolith.project_mask_sheets(session, project):
         result = cad.current_result(job)
-        sheets = await cad_monolith.list_revision_sheets(
-            session,
-            workspace_id=project.workspace_id,
-            project_id=project.id,
-            revision_id=revision_id,
-        )
         auto = job.payload.get("stage_mode") == "auto_masks"
-        if (
-            sheets.published_job_id != job.id
-            or result.get("input_sha256") != revision.source_sha256
-            or [s.page_index for s in sheets.sheets] != result.get("processed_pages")
-        ):
+        if result.get("input_sha256") != revision.source_sha256 or [
+            s.page_index for s in sheets.sheets
+        ] != result.get("processed_pages"):
             raise DomainError(ErrorCode.CAD_RESULT_NOT_READY)
         sources.append(
             CadMaskSourceRead(
                 job_id=job.id,
-                revision_id=revision_id,
+                revision_id=revision.id,
                 filename=revision.source_filename,
                 sha256=result["monolith_pages_sha256" if auto else "mask_inputs_sha256"],
                 sheets=sheets.sheets,

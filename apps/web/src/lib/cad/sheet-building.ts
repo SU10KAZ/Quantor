@@ -39,6 +39,7 @@ export type ISheetBuildingWire = Pick<
   | 'excluded'
   | 'slabs_m3'
   | 'verticals_m3'
+  | 'beams_m3'
   | 'volume_gap_m3'
   | 'omitted_zones'
   | 'omitted_beams'
@@ -73,6 +74,18 @@ export interface ISheetVertical {
   readonly heightMm: number;
 }
 
+/** Часть расчётного тела. У нескольких частей с одним id могут различаться обе отметки. */
+export interface ISheetBeam {
+  readonly id: string;
+  readonly parts: readonly Rings[];
+  readonly topMm: number;
+  readonly bottomMm: number;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly volumeM3: number;
+  readonly source: string;
+}
+
 /** Вертикали этажа, поставленные ниже, чем на чертеже; объём `null` - высоты нет, сколько не хватает, неизвестно. */
 export interface ISheetGap {
   readonly count: number;
@@ -80,7 +93,7 @@ export interface ISheetGap {
   readonly reason: string;
 }
 
-/** Этаж одного вида: плиты и вертикали от его отметки вверх. */
+/** Этаж одного вида. Отметки балок заданы относительно общего нуля. */
 export interface ISheetStorey {
   readonly key: string;
   readonly revisionId: string;
@@ -94,6 +107,7 @@ export interface ISheetStorey {
   readonly topMm: number;
   readonly slabs: readonly ISheetSlab[];
   readonly verticals: readonly ISheetVertical[];
+  readonly beams: readonly ISheetBeam[];
   readonly gaps: readonly ISheetGap[];
 }
 
@@ -115,10 +129,16 @@ export interface ISheetOmission {
   readonly withoutVolume: number;
 }
 
+interface ISheetAmounts {
+  readonly slabsM3: number | null;
+  readonly verticalsM3: number | null;
+  readonly beamsM3?: number | null;
+}
+
 /** Объёмы тома по решению человека о листах, м³. */
 export interface ISheetSplit {
-  readonly accepted: { readonly slabsM3: number | null; readonly verticalsM3: number | null };
-  readonly review: { readonly slabsM3: number | null; readonly verticalsM3: number | null };
+  readonly accepted: ISheetAmounts;
+  readonly review: ISheetAmounts;
 }
 
 export interface ISheetVolume {
@@ -130,6 +150,7 @@ export interface ISheetVolume {
   readonly viewsSeated: number;
   readonly slabsM3: number;
   readonly verticalsM3: number;
+  readonly beamsM3?: number;
   /** Сервер не разделил объёмы - `null`. */
   readonly split: ISheetSplit | null;
   /** Недостающий объём вертикалей, где он известен. */
@@ -164,6 +185,9 @@ const cleanParts = (parts: readonly Rings[]): readonly Rings[] =>
     const [shell, ...holes] = part.map(cleanRing);
     return shell && shell.length >= 3 ? [[shell, ...holes.filter((ring) => ring.length >= 3)]] : [];
   });
+
+const isPoint = (point: readonly number[]): point is [number, number] =>
+  point.length === 2 && point.every(Number.isFinite);
 
 const natural = new Intl.Collator('ru', { numeric: true });
 
@@ -201,6 +225,16 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
         repeatedM2: slab.repeated_m2 ?? null,
       })),
       verticals: floor.verticals === null ? [] : (verticals.get(floor.verticals) ?? []),
+      beams: (floor.beams ?? []).map((beam) => ({
+        id: beam.id,
+        parts: cleanParts(beam.polygons_m.map((part) => part.map((ring) => ring.filter(isPoint)))),
+        topMm: beam.top_mm,
+        bottomMm: beam.bottom_mm,
+        widthMm: beam.width_mm,
+        heightMm: beam.height_mm,
+        volumeM3: beam.volume_m3,
+        source: beam.source,
+      })),
       gaps: floor.vertical_gaps.map((gap) => ({
         count: gap.count,
         volumeM3: gap.volume_gap_m3,
@@ -222,15 +256,18 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
     viewsSeated: wire.views_seated,
     slabsM3: wire.slabs_m3,
     verticalsM3: wire.verticals_m3,
+    beamsM3: wire.beams_m3,
     split: wire.split
       ? {
           accepted: {
             slabsM3: wire.split.slabs_accepted_m3,
             verticalsM3: wire.split.verticals_accepted_m3,
+            beamsM3: wire.split.beams_accepted_m3,
           },
           review: {
             slabsM3: wire.split.slabs_review_m3,
             verticalsM3: wire.split.verticals_review_m3,
+            beamsM3: wire.split.beams_review_m3,
           },
         }
       : null,

@@ -69,6 +69,16 @@ describe('разделы проекта', () => {
     expect(within(nav()).getAllByRole('link')).toHaveLength(5);
   });
 
+  it('все режимы IFC используют один раздел здания', () => {
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
+    mount({ sheetsHref: '/sheet', current: 'building' });
+    expect(within(nav()).queryByRole('link', { name: 'Проверка IFC' })).toBeNull();
+    const link = within(nav()).getByRole('link', { name: 'Здание' });
+    expect(link).toHaveAttribute('href', '/projects/p1/building3d');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(within(nav()).getByRole('link', { name: 'Обзор' })).not.toHaveAttribute('aria-current');
+  });
+
   it('переданный адрес «Листов» сильнее: документы не запрашиваются', () => {
     mount({ sheetsHref: '/sheet' });
     expect(within(nav()).getByRole('link', { name: 'Листы' })).toHaveAttribute('href', '/sheet');

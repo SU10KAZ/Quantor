@@ -7,6 +7,7 @@ import { useState, type FC } from 'react';
 import { Skeleton, StatusBadge } from '@/components/ui';
 import { DOCUMENTS_FORMS, SHEETS_FORMS, countOf, formatWhen, projectStatus } from '@/lib/format';
 import { progressSegments, progressTitle } from '@/lib/project-progress';
+import { ifcCheckHref, ifcExportHref, PROJECT_SECTION_LABELS } from '@/lib/project-sections';
 import { useShown } from '@/lib/use-shown';
 
 import { HouseThumbnail } from './overview/HouseThumbnail';
@@ -92,14 +93,24 @@ export const ProjectCard: FC<IProjectCardProps> = ({
         </span>
       </Link>
       {ifcEnabled && (
-        <Link
-          className="q-ifc-go"
-          prefetch={false}
-          href={'/projects/' + project.id + '/ifc'}
-          aria-label={'Получить IFC · ' + project.name}
-        >
-          Получить IFC
-        </Link>
+        <div className="q-ifc-links">
+          <Link
+            className="q-ifc-go"
+            prefetch={false}
+            href={ifcCheckHref(project.id)}
+            aria-label={`${PROJECT_SECTION_LABELS.ifc} · ${project.name}`}
+          >
+            {PROJECT_SECTION_LABELS.ifc}
+          </Link>
+          <Link
+            className="q-ifc-go q-ifc-get"
+            prefetch={false}
+            href={ifcExportHref(project.id)}
+            aria-label={'Получить IFC · ' + project.name}
+          >
+            Получить IFC
+          </Link>
+        </div>
       )}
     </li>
   );

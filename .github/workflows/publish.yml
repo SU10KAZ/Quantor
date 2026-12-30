@@ -184,11 +184,23 @@ jobs:
         if: steps.reuse.outputs.reused != 'true'
         run: |
           pins=tools/cad_engine/pins.json
+          echo "beams_ref=$(jq -er '.cad_beams.repo_ref' "$pins")" >> "$GITHUB_OUTPUT"
           for key in repo repo_ref archive_path archive_sha256; do
             value="$(jq -r --arg k "$key" '.engine[$k] // empty' "$pins")"
             [ -n "$value" ] || { echo "::error::В $pins нет engine.$key"; exit 1; }
             echo "$key=$value" >> "$GITHUB_OUTPUT"
           done
+
+      - name: Расчёт сечений балок по закреплённому коммиту
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pins.outputs.repo }}
+          ref: ${{ steps.pins.outputs.beams_ref }}
+          ssh-key: ${{ secrets.CAD_ENGINE_DEPLOY_KEY }}
+          path: .beam-src
+          sparse-checkout: generators/cad_beams
+          persist-credentials: false
 
       - name: Движок CAD по закреплённому коммиту
         if: steps.reuse.outputs.reused != 'true'
@@ -221,7 +233,12 @@ jobs:
         run: |
           pins=tools/cad_engine/pins.json
           rm -rf deploy/cad-engine/generators
-          mkdir -p deploy/cad-engine/generators
+          mkdir -p deploy/cad-engine/generators/cad_beams/params
+          beam_src=.beam-src/generators/cad_beams
+          beam_dst=deploy/cad-engine/generators/cad_beams
+          cp "$beam_src"/{run.py,sections.py,version.py} "$beam_dst/"
+          cp "$beam_src/params/v1.json" "$beam_dst/params/"
+          echo "$(jq -er '.cad_beams.params_sha256' tools/cad_engine/pins.json)  $beam_dst/params/v1.json" | sha256sum -c -
           for name in cad_mep cad_walls cad_eom cad_facades cad_monolith cad_model; do
             src=".cad-engine-src/generators/$name"
             [ -d "$src" ] || { echo "::error::В движке нет generators/$name"; exit 1; }

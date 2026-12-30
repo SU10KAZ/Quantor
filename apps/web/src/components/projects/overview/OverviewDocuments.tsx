@@ -14,7 +14,7 @@ interface IOverviewDocumentsProps {
   /** Идущий или упавший импорт файлов. */
   readonly status: ReactNode;
   readonly onToggle: (documentId: string) => void;
-  readonly onAdd: () => void;
+  readonly onAdd?: (() => void) | undefined;
   readonly onShowAll: () => void;
   /** Обработка открытого документа под его строкой; `null` - она открыта сбоку. */
   readonly details: ReactNode;
@@ -52,7 +52,7 @@ export const OverviewDocuments: FC<IOverviewDocumentsProps> = ({
           <h2 className="m-0 text-lg font-semibold">Документы</h2>
           {status}
         </div>
-        {items.length > 0 && (
+        {onAdd && items.length > 0 && (
           <button type="button" onClick={onAdd} className={LINK}>
             + Добавить файлы
           </button>

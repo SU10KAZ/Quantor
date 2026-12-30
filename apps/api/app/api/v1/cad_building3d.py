@@ -52,6 +52,7 @@ from app.services import (
     cad_floor_sections,
     cad_floor_text,
     cad_floor_trial,
+    cad_geometry_cache,
     cad_mask_import,
     cad_mask_site,
     cad_monolith_estimates,
@@ -80,12 +81,21 @@ async def read_cad_building3d(
         bool,
         Query(description="Добавить контуры конструкций этажей (по умолчанию ответ лёгкий)"),
     ] = False,
-) -> CadBuilding3dRead:
+) -> CadBuilding3dRead | Response:
     project = await projects_service.get_project(
         session, workspace_id=context.tenant, project_id=project_id
     )
     if project is None:
         raise not_found("Проект")
+    if cad_geometry_cache.enabled():
+        data = await cad_building3d_assembly.prepared_json(
+            session,
+            storage,
+            workspace_id=context.tenant,
+            project_id=project_id,
+            include_walls=walls,
+        )
+        return Response(data, media_type="application/json")
     return await cad_building3d_assembly.build_building3d(
         session, storage, workspace_id=context.tenant, project_id=project_id, include_walls=walls
     )

@@ -68,6 +68,7 @@ export const resolveSheetPosition = async (
   client: QueryClient,
   revisionId: string,
   pageIndex: number,
+  strict = false,
 ): Promise<number> => {
   try {
     const sheets = await client.fetchQuery({
@@ -82,8 +83,11 @@ export const resolveSheetPosition = async (
         ),
       staleTime: Number.POSITIVE_INFINITY,
     });
-    return sheetPosition(sheets.items, pageIndex) ?? pageIndex + 1;
-  } catch {
+    const position = sheetPosition(sheets.items, pageIndex);
+    if (strict && position === null) throw new Error('В ревизии нет этой страницы');
+    return position ?? pageIndex + 1;
+  } catch (error) {
+    if (strict) throw error;
     return pageIndex + 1;
   }
 };

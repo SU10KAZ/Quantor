@@ -320,6 +320,22 @@ describe('«Обзор» проекта', () => {
     );
   });
 
+  it('этапы: проверка листов, проверка IFC и выгрузка - разные пункты', async () => {
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
+    await mount();
+    await progress();
+    const steps = within(screen.getByRole('group', { name: 'Этапы проекта' }));
+    expect(steps.getByRole('button', { name: /Проверка листов/ })).toBeEnabled();
+    expect(steps.getByRole('link', { name: 'Проверка IFC' })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d?check=1',
+    );
+    expect(steps.getByRole('link', { name: 'Получить IFC' })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d?download=ifc',
+    );
+  });
+
   it('разделы на месте, этажи - в «Ещё»', async () => {
     await mount();
     expect(screen.getByRole('navigation', { name: 'Разделы проекта' })).toBeInTheDocument();

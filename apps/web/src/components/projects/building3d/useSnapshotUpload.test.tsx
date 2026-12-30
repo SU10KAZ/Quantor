@@ -62,7 +62,7 @@ describe('отправка снимка модели', () => {
       expect.objectContaining({
         path: { project_id: 'p1' },
         body: image,
-        headers: { 'Content-Type': 'image/webp' },
+        headers: { 'X-Quantor-Snapshot': 'kr-v1', 'Content-Type': 'image/webp' },
       }),
     );
     run('p1', { version: 'ar:2' });
@@ -139,7 +139,7 @@ describe('отправка снимка модели', () => {
     run('p1', AR);
     await settle();
     expect(client.writeCadBuildingSnapshot).toHaveBeenCalledTimes(1);
-    expect(window.localStorage.getItem('quantor.building-snapshot.p1')).toBeNull();
+    expect(window.localStorage.getItem('quantor.building-snapshot.kr-v1.p1')).toBeNull();
     run('p1', AR);
     await settle();
     expect(client.writeCadBuildingSnapshot).toHaveBeenCalledTimes(2);

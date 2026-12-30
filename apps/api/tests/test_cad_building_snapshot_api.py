@@ -142,3 +142,24 @@ async def test_flag_rights_and_workspace_boundary(
         written = await foreign.put(_url(project_id), content=PNG, headers=_type("image/png"))
         assert written.status_code == 404
     assert fake_storage.objects == stored
+
+
+async def test_kr_snapshot_is_isolated_from_legacy_tabs(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+) -> None:
+    project_id = await _project(db_session)
+    url = _url(project_id)
+    kr = {"X-Quantor-Snapshot": "kr-v1"}
+    async with build_api(make_context(), settings=_on()) as api:
+        assert (await api.put(url, content=PNG, headers=_type("image/png"))).status_code == 204
+        assert (await api.get(url, headers=kr)).status_code == 404
+        assert (
+            await api.put(url, content=WEBP, headers={**kr, **_type("image/webp")})
+        ).status_code == 204
+        assert (await api.put(url, content=PNG, headers=_type("image/png"))).status_code == 204
+        result = await api.get(url, headers=kr)
+        assert result.content == WEBP
+        assert "X-Quantor-Snapshot" in result.headers["vary"]
+        assert (await api.get(url)).content == PNG

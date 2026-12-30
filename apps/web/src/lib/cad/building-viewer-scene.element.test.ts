@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readBuildingViewerColors } from './building-viewer-colors';
 import { extrudeLevels, wallIdAtFace, type ScenePlan } from './building-viewer-geometry';
 import { createBuildingViewer, type IBuildingViewer } from './building-viewer-scene';
+import { schematicPlan } from './mask-sheet-plan';
+import { DEFAULT_MONOLITH_VISIBLE_LAYERS, MONOLITH_LAYERS } from './monolith-painter';
 import { slabPlan } from './slab-preview';
 
 // WebGL в jsdom нет: подменяется только renderer, он же отдаёт нарисованную сцену.
@@ -179,6 +181,76 @@ describe('сцена: выбор элемента', () => {
     click(2, 2);
     expect(onSelectElement).toHaveBeenLastCalledWith(null);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('выбор сквозь плиту попадает в балку, рядом в плиту, скрытие удаляет меш и подсветку', () => {
+    const masks = {
+      revision_id: 'r',
+      page_index: 1,
+      sheet_kind: 'horizontal',
+      mask_status: 'needs_review',
+      rotation: 0,
+      page_size_pt: [20, 20],
+      window_pt: null,
+      elements: [
+        {
+          id: 's',
+          element_class: 'slab',
+          details: { view: '1.1' },
+          polygons_pt: [[rect(0, 0, 20, 20)]],
+        },
+        {
+          id: 'b',
+          element_class: 'beam',
+          details: { view: '1.1' },
+          polygons_pt: [[rect(8, 2, 12, 18)]],
+        },
+      ],
+    };
+    const planFor = (beam: boolean): ScenePlan => ({
+      ...schematicPlan(masks, '1.1', { ...DEFAULT_MONOLITH_VISIBLE_LAYERS, beam })!,
+      startDirection: [0, 1, 0.001],
+    });
+    const colors = { ...readBuildingViewerColors(), picked: '#ff00ff' };
+    viewer.setPlan(planFor(true), colors);
+    const floorMeshes = () =>
+      meshes().base.filter(
+        (mesh): mesh is THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial> =>
+          mesh.userData.floorKey === '1.1' && mesh.material instanceof THREE.MeshLambertMaterial,
+      );
+    const base = floorMeshes();
+    expect(base).toHaveLength(2);
+    const swatch = MONOLITH_LAYERS.find((item) => item.key === 'beam')!.swatch;
+    const beam = base.find((mesh) => mesh.material.color.equals(new THREE.Color(swatch)));
+    const slab = base.find((mesh) => mesh !== beam);
+    expect(beam).toBeDefined();
+    expect(slab?.material.opacity).toBeLessThan(1);
+    expect(slab?.material.depthWrite).toBe(false);
+    click(400, 300);
+    expect(onSelectElement).toHaveBeenLastCalledWith('b');
+    click(250, 300);
+    expect(onSelectElement).toHaveBeenLastCalledWith('s');
+    viewer.setElement('s');
+    const fill = meshes().marks.find((mark) => mark instanceof THREE.Mesh);
+    expect(fill?.parent).toBe(slab);
+    expect(fill?.material.opacity).toBeLessThan(0.5);
+    click(400, 300);
+    expect(onSelectElement).toHaveBeenLastCalledWith('b');
+    viewer.setElement('b');
+    const { marks } = meshes();
+    expect(marks).toHaveLength(2);
+    expect(marks.every((mark) => mark.parent === beam)).toBe(true);
+    for (const mark of marks) {
+      const material = (mark as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material;
+      expect(material.color.getHex()).toBe(0xff00ff);
+      expect(material.depthTest).toBe(false);
+    }
+    viewer.setPlan(planFor(false), colors);
+    expect(meshes().marks).toHaveLength(0);
+    expect(floorMeshes()).toHaveLength(1);
+    expect(floorMeshes()[0]?.material.opacity).toBe(1);
+    click(400, 300);
+    expect(onSelectElement).toHaveBeenLastCalledWith('s');
   });
 
   it('подсветка не пересобирает модель, снимается и освобождает ресурсы', () => {

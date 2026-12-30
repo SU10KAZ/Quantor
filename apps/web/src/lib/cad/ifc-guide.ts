@@ -7,7 +7,7 @@ import { maskLayer, viewGrids, type MonolithLayerKey } from './monolith-painter'
 export interface IGuideStep {
   title: string;
   hint: string;
-  targets: { id: string; cause: string; detail: string }[];
+  targets: { index: number; id: string; cause: string; detail: string }[];
 }
 
 type Layers = ReadonlySet<MonolithLayerKey>;
@@ -126,11 +126,11 @@ function instruction(el: CadMonolithMaskElementRead) {
         ? 'Проверьте, ведёт ли выноска' + label + ' именно к этой балке.'
         : 'Найдите выноску с шириной и высотой этой балки.';
     case 'labels_conflict':
-      return 'Проследите обе выноски. Какая высота указана для выделенного пролёта?';
+      return 'Проследите обе выноски и сверьте высоту выделенного пролёта.';
     case 'opening_mark':
     case 'opening_unconfirmed':
     case 'missing_opening':
-      return 'Есть ли на чертеже сквозной проём в этом месте?';
+      return 'Проверьте границы сквозного проёма на чертеже.';
     case 'edge_cut':
     case 'sheet_cut':
       return 'Проверьте, продолжается ли элемент за границей плана.';
@@ -158,13 +158,24 @@ const stepOf = (el: CadMonolithMaskElementRead) => {
 /** Шаги сверки PDF с 3D. Замечания людей (review_frames) сюда не входят. */
 export function ifcGuide(masks: CadMonolithSheetMasksRead): IGuideStep[] {
   const targets = reviewSteps.map((): IGuideStep['targets'] => []);
+  // Номер в исходном массиве стабилен внутри публикации, даже при сортировке очереди.
+  const indexes = new Map(masks.elements.map((el, i) => [el, i]));
   const seen = new Set<string>();
   for (const { typical, exceptions } of maskReviewGroups(masks)) {
     for (const { item, priority, cause } of [...typical, ...exceptions]) {
       const { el, place, detail } = item;
-      if (priority >= 6 || seen.has(el.id)) continue;
-      seen.add(el.id);
+      if (priority >= 6) continue;
+      const signature = JSON.stringify(
+        [el.id, el.element_class, el.polygons_pt, el.details],
+        (_, v: unknown) =>
+          typeof v === 'object' && v !== null && !Array.isArray(v)
+            ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+            : v,
+      );
+      if (seen.has(signature)) continue;
+      seen.add(signature);
       targets[stepOf(el)]?.push({
+        index: indexes.get(el)!,
         id: el.id,
         cause,
         detail:

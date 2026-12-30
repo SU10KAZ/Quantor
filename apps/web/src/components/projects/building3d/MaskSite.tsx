@@ -7,6 +7,7 @@ import type {
   CadSiteLevelRead,
   CadVolumeViewRead,
 } from '@quantor/api-client';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui';
@@ -24,6 +25,7 @@ import {
   withDraftHeights,
   type SiteZone,
 } from '@/lib/cad/mask-site';
+import { ifcExportHref } from '@/lib/project-sections';
 import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
 import { floorState, sheetRefOfPage } from '@/lib/cad/sheet-places';
 import type { MaskLayer } from '@/lib/cad/slab-preview';
@@ -31,7 +33,6 @@ import { siteReviewGroups, type LevelSelection } from '@/lib/cad/site-review-gro
 import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 
-import { BuildingIfcExport } from './BuildingIfcExport';
 import { DraftHeightEditor } from './DraftHeightEditor';
 import { MaskPlan } from './MaskPlan';
 import { planTones } from './ModelColors';
@@ -405,7 +406,14 @@ export const MaskSite = ({
           }
         />
       }
-      download={ifcEnabled && projectId && <BuildingIfcExport projectId={projectId} />}
+      download={
+        ifcEnabled &&
+        projectId && (
+          <Link className="block p-5 text-accent" href={ifcExportHref(projectId)}>
+            Выгрузка IFC по томам КР →
+          </Link>
+        )
+      }
       setupDirty={heightsDirty}
       setup={
         draft &&

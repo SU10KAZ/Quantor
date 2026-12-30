@@ -7,9 +7,35 @@ import { Button, Dialog } from '@/components/ui';
 import { cadErrorText } from '@/lib/cad/errors';
 import { unwrap } from '@/lib/queries';
 
-interface IIfcPreviewProps {
-  model?: { projectId: string; jobId: string; preliminary?: boolean };
+interface IIfcModel {
+  projectId: string;
+  jobId: string;
+  preliminary?: boolean;
 }
+
+interface IIfcPreviewProps {
+  model?: IIfcModel;
+}
+
+/** Портал запрещает встраивание страниц. Загружаем автономный модуль только с нашего статического пути. */
+const loadViewer = async (signal: AbortSignal): Promise<string> => {
+  const response = await fetch('/ifc.html', { mode: 'same-origin', redirect: 'error', signal });
+  if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'text/html')
+    throw new Error('Просмотрщик недоступен');
+  const html = await response.text();
+  if (!html.includes('<title>Quantor IFC</title>')) throw new Error('Это не просмотрщик IFC');
+  return html;
+};
+
+const loadModel = async (model: IIfcModel, signal: AbortSignal): Promise<Blob> =>
+  unwrap(
+    await (model.preliminary ? downloadCadMaskIfc : downloadCadModelIfc)({
+      throwOnError: true,
+      parseAs: 'blob',
+      signal,
+      path: { project_id: model.projectId, job_id: model.jobId },
+    }),
+  );
 
 /** Локальный IFC не уходит на сервер. Готовая выгрузка читается по тому же маршруту, что и скачивание. */
 export const IfcPreview = ({ model }: IIfcPreviewProps) => {
@@ -43,53 +69,44 @@ export const IfcPreview = ({ model }: IIfcPreviewProps) => {
         close();
     };
     window.addEventListener('message', listener);
-    return () => {
-      window.removeEventListener('message', listener);
-      request.current?.abort();
-    };
+    return () => window.removeEventListener('message', listener);
   }, [open]);
 
+  // Уход со страницы. Отдельно от эффекта `open`: его уборка при быстром повторном открытии
+  // срабатывает уже после launch и отменила бы новую загрузку вместо прежней.
+  useEffect(() => () => request.current?.abort(), []);
+
   const launch = async () => {
-    setOpen(true);
+    request.current?.abort();
     const controller = new AbortController();
+    const { signal } = controller;
     request.current = controller;
+    blob.current = null;
+    setViewer(null);
+    setFailure(null);
     setBusy(true);
-    try {
-      // Портал запрещает встраивание страниц. Загружаем автономный модуль только с нашего статического пути.
-      const response = await fetch('/ifc.html', {
-        mode: 'same-origin',
-        redirect: 'error',
-        signal: controller.signal,
-      });
-      if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'text/html')
-        throw new Error();
-      const html = await response.text();
-      if (!html.includes('<title>Quantor IFC</title>')) throw new Error();
-      if (controller.signal.aborted) return;
-      setViewer(html);
-    } catch {
-      if (!controller.signal.aborted) {
-        setFailure('Не удалось загрузить просмотрщик. Обновите страницу и повторите попытку.');
-        setBusy(false);
-      }
-      return;
-    }
-    try {
-      if (!model) return;
-      const file = unwrap(
-        await (model.preliminary ? downloadCadMaskIfc : downloadCadModelIfc)({
-          throwOnError: true,
-          parseAs: 'blob',
-          signal: controller.signal,
-          path: { project_id: model.projectId, job_id: model.jobId },
-        }),
-      );
-      if (!controller.signal.aborted) blob.current = file;
-    } catch (error) {
-      if (!controller.signal.aborted) setFailure(cadErrorText(error));
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
+    setOpen(true);
+
+    // Показываем первый отказ и снимаем второй запрос: его результат уже не нужен.
+    const fail = (text: string): undefined => {
+      if (signal.aborted) return undefined;
+      setFailure(text);
+      setBusy(false);
+      controller.abort();
+      return undefined;
+    };
+
+    const [html, file] = await Promise.all([
+      loadViewer(signal).catch(() =>
+        fail('Не удалось загрузить просмотрщик. Обновите страницу и повторите попытку.'),
+      ),
+      model ? loadModel(model, signal).catch((error: unknown) => fail(cadErrorText(error))) : null,
+    ]);
+    // Окно закрыли, открыли заново или один из запросов отказал.
+    if (signal.aborted || html === undefined) return;
+    blob.current = file ?? null;
+    setViewer(html);
+    setBusy(false);
   };
 
   return (

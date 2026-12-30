@@ -1,12 +1,14 @@
 'use client';
 
 import type { CadSlabFloorRead, CadSlabPreviewRead } from '@quantor/api-client';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui';
 import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
 import { elevationText } from '@/lib/cad/floor-names';
+import { ifcExportHref } from '@/lib/project-sections';
 import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
 import { sheetName } from '@/lib/cad/sheet-building-text';
 import { floorState, sheetRefOfPage } from '@/lib/cad/sheet-places';
@@ -14,7 +16,6 @@ import { slabCsv, slabPlan, type MaskLayer } from '@/lib/cad/slab-preview';
 import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
 
-import { BuildingIfcExport } from './BuildingIfcExport';
 import { MaskPlan } from './MaskPlan';
 import { planTones } from './ModelColors';
 import { modelSelect } from './model-select';
@@ -268,7 +269,11 @@ export const SlabPreview = ({
       }
       download={
         <div className="divide-y divide-border">
-          {projectId !== undefined && ifcEnabled && <BuildingIfcExport projectId={projectId} />}
+          {projectId !== undefined && ifcEnabled && (
+            <Link className="block p-5 text-accent" href={ifcExportHref(projectId)}>
+              Выгрузка IFC по томам КР →
+            </Link>
+          )}
           <section className="flex flex-col items-start gap-[var(--s-2)] p-[var(--s-5)] text-xs text-muted">
             <h3 className="text-sm font-medium text-text">Плиты в таблице</h3>
             <p>CSV по всем корпусам и этажам</p>

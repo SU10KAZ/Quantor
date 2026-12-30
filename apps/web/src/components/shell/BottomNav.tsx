@@ -8,6 +8,7 @@ import { useProjectSections } from '@/components/projects/useProjectSections';
 import { cx } from '@/components/ui';
 import {
   IconBim,
+  IconEye,
   IconHome,
   IconProjects,
   IconQueue,
@@ -22,7 +23,7 @@ import { useHasPermission } from '@/lib/session';
 import { isWorkspacePath } from '@/lib/workspace-path';
 
 /**
- * Навигация на телефоне (<768px): туда дотягивается большой палец. В проекте - его пять разделов,
+ * Навигация на телефоне (<768px): туда дотягивается большой палец. В проекте - его разделы,
  * вне проекта - страницы портала.
  */
 
@@ -32,6 +33,7 @@ const SECTION_ICONS: Readonly<Record<ProjectSectionKey, Icon>> = {
   summary: IconHome,
   sheets: IconSheet,
   building: IconBim,
+  ifc: IconEye,
   volumes: IconVolumes,
   remarks: IconRemarks,
 };
@@ -39,6 +41,8 @@ const SECTION_ICONS: Readonly<Record<ProjectSectionKey, Icon>> = {
 interface ITab {
   readonly href: string;
   readonly label: string;
+  /** Полное имя, когда подпись сокращена. */
+  readonly name?: string;
   readonly Icon: Icon;
   readonly active: boolean;
   readonly count?: number;
@@ -55,10 +59,11 @@ const TabBar: FC<ITabBarProps> = ({ label, tabs }) => (
     style={{ viewTransitionName: 'shell-bottomnav' }}
     className="safe-bottom sticky bottom-0 z-30 flex flex-none border-t border-border bg-surface md:hidden"
   >
-    {tabs.map(({ href, label: text, Icon, active, count = 0 }) => (
+    {tabs.map(({ href, label: text, name, Icon, active, count = 0 }) => (
       <Link
         key={href}
         href={href}
+        aria-label={name}
         aria-current={active ? 'page' : undefined}
         className={cx(
           'press relative flex min-h-[var(--h-bottom-nav)] min-w-0 flex-1 touch-manipulation flex-col items-center justify-center gap-[var(--s-2)] focus-visible:-outline-offset-2',
@@ -82,9 +87,10 @@ const ProjectTabs: FC<IProjectRoute> = ({ projectId, section }) => {
   return (
     <TabBar
       label="Разделы проекта"
-      tabs={sections.map(({ key, label, href }) => ({
+      tabs={sections.map(({ key, label, shortLabel, href }) => ({
         href,
-        label,
+        label: shortLabel ?? label,
+        name: shortLabel && label,
         Icon: SECTION_ICONS[key],
         active: key === section,
         count: key === 'remarks' ? remarks : 0,

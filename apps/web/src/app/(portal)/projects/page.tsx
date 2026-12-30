@@ -20,6 +20,7 @@ import {
   SegmentedControl,
 } from '@/components/ui';
 import { DOCUMENTS_FORMS, PROJECTS_FORMS, countOf } from '@/lib/format';
+import { useHasPermission } from '@/lib/session';
 import { useFeatures, useProjects, type ProjectsParams } from '@/lib/queries';
 
 /**
@@ -34,9 +35,12 @@ const ProjectsPage = () => {
   const router = useRouter();
   // Открытый диалог живёт в адресе: на него можно дать ссылку, и /projects/new ведёт сюда же.
   const searchParams = useSearchParams();
-  const creating = searchParams.get('create') === '1';
+  const create = useHasPermission('project.create');
+  const upload = useHasPermission('document.upload');
+  const tender = useHasPermission('tender_import.create_project');
+  const creating = create && searchParams.get('create') === '1';
   // Источник тоже в адресе: на окно выбора тендера можно дать ссылку.
-  const picking = searchParams.get('tenderhub') === '1';
+  const picking = tender && searchParams.get('tenderhub') === '1';
 
   const features = useFeatures();
 
@@ -147,18 +151,25 @@ const ProjectsPage = () => {
               {tabs.find((t) => t.key === tab)?.label}
             </h1>
             <div className="q-flex">
-              {features['integrations.tenderhub'] === true && (
+              {tender && features['integrations.tenderhub'] === true && (
                 <Button onClick={() => router.push('/projects?tenderhub=1')}>Из TenderHUB</Button>
               )}
-              <Button
-                variant={tab === 'all' && !search ? 'default' : 'primary'}
-                onClick={() => start([])}
-              >
-                + Создать проект
-              </Button>
+              {create && (
+                <Button
+                  variant={tab === 'all' && !search ? 'default' : 'primary'}
+                  onClick={() => start([])}
+                >
+                  + Создать проект
+                </Button>
+              )}
             </div>
           </div>
-          {tab === 'all' && !search && offset === 0 && (
+          {!create && searchParams.get('create') === '1' && (
+            <p role="status">
+              Для создания проекта нужны права инженера. Вы можете открыть доступный проект ниже.
+            </p>
+          )}
+          {create && upload && tab === 'all' && !search && offset === 0 && (
             <section
               aria-label="Новый проект из PDF"
               className={'q-hero' + (drag ? ' q-over' : '')}
@@ -288,7 +299,9 @@ const ProjectsPage = () => {
               description={
                 search
                   ? 'Попробуйте изменить запрос — поиск идёт по названию проекта.'
-                  : 'Создайте проект и загрузите распознанный пакет или PDF проектной документации.'
+                  : !create
+                    ? 'В этом рабочем пространстве пока нет доступных проектов.'
+                    : 'Создайте проект и загрузите распознанный пакет или PDF проектной документации.'
               }
             />
           )}

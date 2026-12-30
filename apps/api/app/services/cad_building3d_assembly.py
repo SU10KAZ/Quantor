@@ -67,6 +67,8 @@ from app.services import cad as cad_service
 from app.services import cad_building3d as b3d
 from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_building3d_windows as b3d_windows
+from app.services import cad_geometry_cache as cache
+from app.services.cad_constructions import ProjectSlab
 from app.services.cad_floor_title import floors_text, format_floor_title
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
@@ -904,6 +906,7 @@ async def _with_windows(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     loaded: list[b3d._SheetFloor],
+    prepared_views: cad_facade_windows.LoadedViews | None = None,
 ) -> tuple[list[b3d._SheetFloor], list[b3d_windows.FloorWindows | None], bool]:
     """Окна этажей с высотами по фасадам и ручному вводу (ADR-0048 п. 6).
 
@@ -914,9 +917,9 @@ async def _with_windows(
     `views_failed` (последнее значение), ответ здания не падает.
     """
     has_sources = any(item.floor is not None and item.windows is not None for item in loaded)
-    views = cad_facade_windows.LoadedViews([])
+    views = prepared_views or cad_facade_windows.LoadedViews([])
     views_failed = False
-    if has_sources:
+    if has_sources and prepared_views is None:
         try:
             views = await cad_facade_windows.load_views(
                 session, workspace_id=workspace_id, project_id=project_id
@@ -1067,6 +1070,97 @@ async def assemble_building3d(
     all_sections: bool = False,
 ) -> Assembly:
     """То же, что `build_building3d`, вместе с листами: их оси нужны сверке с КР."""
+    inputs = await _collect(session, storage, workspace_id, project_id, include_walls, all_sections)
+    return await _assemble(session, storage, inputs)
+
+
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    workspace_id: uuid.UUID
+    project_id: uuid.UUID
+    include_walls: bool
+    sheets: list[b3d.SheetRef]
+    excluded: list[calc_sheets.ExcludedSheet]
+    warnings: list[CadBuilding3dWarningRead]
+    missing: list[CadBuilding3dWarningRead]
+    project_slab: ProjectSlab | None
+    reference: cad_building3d_grid.ModelReference | None
+    project_levels: dict[tuple[str, int], cad_project_levels.ProjectLevel]
+    hints: dict[b3d.ViewKey, tuple[cad_axis_coordination_jobs.StoredCoordination, ...]]
+    pins: list[SitePin]
+
+    def version(self, views: cad_facade_windows.LoadedViews) -> str:
+        # Не используем repr ORM-объектов из wall_inputs: ключ листа уже учитывает
+        # контуры помещений, решения и ручные высоты. Остальные поля, включая
+        # порядок, паспорт и предупреждения, тоже влияют на совмещение или JSON.
+        sheets = [
+            (
+                dataclasses.replace(s, wall_inputs=None),
+                b3d._sheet_key(s, self.project_slab, self.include_walls),
+            )
+            for s in self.sheets
+        ]
+        return cache.fingerprint((dataclasses.replace(self, sheets=[]), sheets, views))
+
+
+async def prepared_json(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    include_walls: bool = True,
+) -> bytes:
+    """Тот же расчёт, что для сверки и IFC, с кешем готового ответа портала."""
+    inputs = await _collect(session, storage, workspace_id, project_id, include_walls, False)
+    views = cad_facade_windows.LoadedViews([])
+    if include_walls and inputs.sheets:
+        try:
+            views = await cad_facade_windows.load_views(
+                session, workspace_id=workspace_id, project_id=project_id
+            )
+        except Exception as error:
+            log.warning("building_cache_views_failed", error=type(error).__name__)
+            if isinstance(error, SQLAlchemyError):
+                with contextlib.suppress(Exception):
+                    await session.rollback()
+            # Штатный путь повторит чтение, только если в этажах действительно есть окна.
+            assembly = await _assemble(session, storage, inputs)
+            return await asyncio.to_thread(_encode, assembly)
+    key = await asyncio.to_thread(inputs.version, views)
+    raw = await cache.read("building", key)
+    if raw is not None:
+        return raw
+    async with cache.lock("building", key):
+        raw = await cache.read("building", key)
+        if raw is not None:
+            return raw
+        assembly = await _assemble(session, storage, inputs, views)
+        raw = await asyncio.to_thread(_encode, assembly)
+        if all(
+            not item.storage_failed
+            and (item.floor is not None or item.service is not None or sheet.walls_key is None)
+            for sheet, item in assembly.sheets.values()
+        ) and not any(
+            w.code in (b3d_windows.CODE_FAILED, b3d_windows.CODE_VIEWS_FAILED)
+            for w in assembly.building.warnings
+        ):
+            await cache.write("building", key, raw)
+        return raw
+
+
+def _encode(assembly: Assembly) -> bytes:
+    return assembly.building.model_dump_json(by_alias=True).encode()
+
+
+async def _collect(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    include_walls: bool,
+    all_sections: bool,
+) -> _Inputs:
     sheets, warnings, project_slab = await b3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
@@ -1093,6 +1187,48 @@ async def assemble_building3d(
             dataclasses.replace(s, wall_inputs=inputs.get((s.revision_id, s.page_index, s.view)))
             for s in sheets
         ]
+    # Отметки этажей по паспортам (заголовок листа, схемы КР) - до окон: окна ставятся от базы.
+    # Утверждённая модель здания добавляет отметки этажей, которых в КР нет, и сетку осей.
+    reference = await cad_building3d_grid.load_model_reference(
+        session, storage, workspace_id=workspace_id, project_id=project_id
+    )
+    project_levels = await cad_project_levels.load_project_levels(session, project_id=project_id)
+    # Смещения из координации ИИ - один запрос на сборку, по заданию конструкций цели.
+    hints = await cad_axis_coordination_jobs.load_hints(
+        session, workspace_id=workspace_id, project_id=project_id
+    )
+    pins = await cad_site_pins.active_site_pins(session, project_id=project_id)
+    return _Inputs(
+        workspace_id,
+        project_id,
+        include_walls,
+        sheets,
+        selection.excluded,
+        warnings,
+        missing,
+        project_slab,
+        reference,
+        project_levels,
+        hints,
+        pins,
+    )
+
+
+async def _assemble(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    inputs: _Inputs,
+    views: cad_facade_windows.LoadedViews | None = None,
+) -> Assembly:
+    workspace_id, project_id = inputs.workspace_id, inputs.project_id
+    include_walls, sheets, project_slab = inputs.include_walls, inputs.sheets, inputs.project_slab
+    reference, project_levels, hints, pins = (
+        inputs.reference,
+        inputs.project_levels,
+        inputs.hints,
+        inputs.pins,
+    )
+    warnings, missing = list(inputs.warnings), inputs.missing
     gate = asyncio.Semaphore(b3d.READ_CONCURRENCY)
     generation = b3d.floor_cache.begin()
     loaded = await asyncio.gather(
@@ -1101,12 +1237,6 @@ async def assemble_building3d(
             for sheet in sheets
         )
     )
-    # Отметки этажей по паспортам (заголовок листа, схемы КР) - до окон: окна ставятся от базы.
-    # Утверждённая модель здания добавляет отметки этажей, которых в КР нет, и сетку осей.
-    reference = await cad_building3d_grid.load_model_reference(
-        session, storage, workspace_id=workspace_id, project_id=project_id
-    )
-    project_levels = await cad_project_levels.load_project_levels(session, project_id=project_id)
     loaded = apply_project_levels(
         sheets, loaded, cad_building3d_grid.merged_levels(project_levels, reference)
     )
@@ -1114,18 +1244,18 @@ async def assemble_building3d(
     views_failed = False
     if include_walls:
         loaded, window_results, views_failed = await _with_windows(
-            session, workspace_id=workspace_id, project_id=project_id, loaded=loaded
+            session,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            loaded=loaded,
+            prepared_views=views,
         )
-    # Смещения из координации ИИ - один запрос на сборку, по заданию конструкций цели.
-    hints = await cad_axis_coordination_jobs.load_hints(
-        session, workspace_id=workspace_id, project_id=project_id
-    )
     built: list[b3d.BuiltFloor] = []
     sources: list[tuple[b3d.SheetRef, tuple[CadBuilding3dWarningRead, ...]]] = []
     built_windows: list[b3d_windows.FloorWindows | None] = []
     service: list[CadBuilding3dServiceSheetRead] = [
         _service_sheet(item.sheet, item.reason, f"{item.message}.")
-        for item in selection.excluded
+        for item in inputs.excluded
         if item.sheet.walls_key is not None
     ]
     for position, (sheet, item) in enumerate(zip(sheets, loaded, strict=True)):
@@ -1156,7 +1286,6 @@ async def assemble_building3d(
     # Сохранённые пары координации ИИ - к текущим осям, смещение пересчитывает код.
     built = cad_axis_coordination_jobs.apply_hints(built, hints)
     # Совмещение, дубли и постановка по ядрам - чистый расчёт на тысячах точек: в потоке.
-    pins = await cad_site_pins.active_site_pins(session, project_id=project_id)
     grid_version = reference.number if reference is not None and reference.axes else None
     stack = await asyncio.to_thread(build_stack, built, pins, grid_version)
     for index, floor in zip(stack.kept, stack.real, strict=True):
@@ -1282,5 +1411,5 @@ async def assemble_building3d(
             (sheet.revision_id, sheet.page_index, sheet.view): (sheet, item)
             for sheet, item in zip(sheets, loaded, strict=True)
         },
-        tuple(selection.excluded),
+        tuple(inputs.excluded),
     )

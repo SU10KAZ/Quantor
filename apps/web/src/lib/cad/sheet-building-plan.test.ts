@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ISheetStorey } from './sheet-building';
+import { explodeOffsets, viewerBounds } from './building-viewer-geometry';
+import type { ISheetBeam, ISheetStorey } from './sheet-building';
 import { createSheetPlanner, storeyRange, type ISheetFilter } from './sheet-building-plan';
 
 const ring = (x: number, y: number, size: number) =>
@@ -33,13 +34,14 @@ const storey = (key: string, patch: Partial<ISheetStorey> = {}): ISheetStorey =>
     },
   ],
   verticals: [{ parts: [[ring(1, 1, 1)]], heightMm: 3000 }],
+  beams: [],
   gaps: [],
   ...patch,
 });
 
 const all: ISheetFilter = {
   volumes: new Set(['a', 'b']),
-  kinds: new Set(['slab', 'foundation', 'vertical']),
+  kinds: new Set(['slab', 'foundation', 'vertical', 'beam']),
   cutMm: null,
 };
 const nameOf = (id: string) => `Том ${id}`;
@@ -55,6 +57,71 @@ describe('план сцены черновика', () => {
     revisionId: 'b',
     slabs: [{ ...low.slabs[0]!, parts: [[ring(90, 0, 10)]] }],
     verticals: [],
+  });
+  const beam: ISheetBeam = {
+    id: 'b1',
+    parts: [[ring(20, 4, 2), ring(20.5, 4.5, 1)], [ring(23, 4, 1)]],
+    topMm: 2800,
+    bottomMm: 2400,
+    widthMm: 300,
+    heightMm: 600,
+    volumeM3: 1.6,
+    source: 'section',
+  };
+  const withBeams = {
+    ...high,
+    beams: [beam, { ...beam, parts: [[ring(20, 4, 1)]], topMm: 6400, bottomMm: 6000 }],
+  };
+
+  it('балки стоят в осях тома по отметкам каждой части, входят в габариты и разнесение', () => {
+    const plan = createSheetPlanner()([low, withBeams], all, nameOf)!;
+    const floor = plan.floors[1]!;
+    expect(floor.maskBeams).toEqual([
+      { id: 'b1', shell: ring(20, 4, 2), holes: [ring(20.5, 4.5, 1)], top: 2.8, depth: 0.4 },
+      { id: 'b1', shell: ring(23, 4, 1), holes: [], top: 2.8, depth: 0.4 },
+      { id: 'b1', shell: ring(20, 4, 1), holes: [], top: 6.4, depth: 0.4 },
+    ]);
+    expect(storeyRange(withBeams)).toEqual([2400, 6400]);
+    expect(plan.center).toEqual([12, 5]);
+    expect(plan.size.height).toBeCloseTo(6.6);
+    expect(plan.labels[0]).toMatchObject({ floorKey: 'high', y: 8.4 });
+    expect(explodeOffsets(plan).get('high')).toBe(4.5);
+    expect(viewerBounds(plan, true).center[1]).toBeCloseTo(5.35);
+  });
+
+  it('слой балок изолируется, режется по высоте и выключается без потери остальных тел', () => {
+    const planner = createSheetPlanner();
+    const storeys = [low, withBeams];
+    const only: ISheetFilter = { ...all, floor: 2, kinds: new Set(['beam']), cutMm: 2600 };
+    const plan = planner(storeys, only, nameOf)!;
+    expect(plan.hidden?.get('low')).toBe('all');
+    expect(plan.center).toEqual([22, 5]);
+    expect(plan.size.height).toBeCloseTo(0.2);
+    expect(plan.floors[1]).toMatchObject({ hideSlab: true, levels: [], maskVerticals: [] });
+    expect(plan.floors[1]?.maskBeams).toHaveLength(2);
+    expect(plan.floors[1]?.maskBeams?.[0]).toMatchObject({ top: 2.6, depth: 0.2 });
+    expect(planner(storeys, { ...only, cutMm: 2400 }, nameOf)?.labels).toEqual([]);
+    const off = planner(storeys, { ...all, kinds: new Set(['slab', 'vertical']) }, nameOf)!;
+    expect(off.floors[1]?.maskBeams).toEqual([]);
+    expect(off.floors[1]?.levels).toHaveLength(1);
+    expect(off.floors[1]?.maskVerticals).toHaveLength(1);
+    expect(off.center).toEqual([5, 5]);
+    expect(planner(storeys, all, nameOf)?.floors[1]?.maskBeams).toHaveLength(3);
+  });
+
+  it('этаж только с балками виден и скрывается вместе с томом', () => {
+    const item = { ...high, slabs: [], verticals: [], beams: [beam] };
+    const planner = createSheetPlanner();
+    const plan = planner([item], all, nameOf)!;
+    expect(storeyRange(item)).toEqual([2400, 2800]);
+    expect(plan.size.height).toBeCloseTo(0.4);
+    expect(viewerBounds(plan, false).center[1]).toBeCloseTo(2.6);
+    const hidden = planner([item], { ...all, volumes: new Set() }, nameOf);
+    expect(hidden?.hidden?.get('high')).toBe('all');
+    expect(hidden?.labels).toEqual([]);
+    const off = planner([item], { ...all, kinds: new Set(['slab']) }, nameOf);
+    expect(off?.hidden?.get('high')).toBe('all');
+    expect(off?.labels).toEqual([]);
   });
 
   it('тела стоят в метрах от общего нуля: пришедший том не сдвигает построенные', () => {

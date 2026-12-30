@@ -169,6 +169,7 @@ export interface IWorkspaceCad {
   monolithSheetsByPageIndex: ReadonlyMap<number, CadMonolithSheetRead>;
   /** Задание тома КР в очереди или идёт. */
   monolithJobActive: boolean;
+  monolithStatus?: 'pending' | 'error' | 'success';
   /** Действующая публикация тома КР. */
   monolithPublication?: string;
 }
@@ -1051,7 +1052,25 @@ export const useWorkspaceCad = ({
     sections: sectionsState.side,
     facades: enabled ? facadesState.side : null,
     style: enabled ? styleState.side : null,
-    monolith: enabled ? monolithState.side : null,
+    monolith:
+      enabled && monolithState.side
+        ? {
+            ...monolithState.side,
+            onOpenGuide:
+              !guided && !editing && monolithState.side.review?.snapshotId
+                ? () => {
+                    const open = () =>
+                      navigate({
+                        guide: 'ifc',
+                        screen: 'cad',
+                        from: location.pathname + location.search + location.hash,
+                      });
+                    if (guardDrafts) guardDrafts(open);
+                    else open();
+                  }
+                : undefined,
+          }
+        : null,
     monolithVolume: enabled ? monolithState.volume : null,
     finishes: {
       projectId,
@@ -1163,6 +1182,7 @@ export const useWorkspaceCad = ({
       canvasMode === 'split' && (mask3d !== null || floor3d !== null || floor3dPending !== null),
     monolithSheetsByPageIndex: enabled ? monolithState.sheetsByPageIndex : EMPTY_MONOLITH_SHEETS,
     monolithJobActive: enabled && monolithState.jobActive,
+    monolithStatus: enabled ? monolithState.sheetsStatus : undefined,
     monolithPublication: enabled ? monolithState.publication : undefined,
   };
 };
