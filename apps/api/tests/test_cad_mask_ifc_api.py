@@ -463,7 +463,9 @@ async def test_verification_publishes_report_of_the_draft(
     second_id = second_workspace.id
     async with (
         build_api(make_context(), settings=settings) as api,
-        build_api(make_context(), settings=plain) as plain_api,
+        build_api(
+            make_context(), settings=_with_flags(plain, "cad.ifc_reference_view")
+        ) as plain_api,
     ):
         project_id, _, volume = await _auto_volume(
             db_session, fake_storage, api, settings, monolith_tools
