@@ -152,6 +152,27 @@ jobs:
       - name: Время по файлам
         run: python ../../scripts/ci_test_shard.py times junit.xml
 
+  ifc:
+    name: Ядро IFC и интеграция с порталом
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: .:tools:apps/api
+      MYPYPATH: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Установка зависимостей
+        run: |
+          pip install pytest==9.1.1 ruff==0.16.6 mypy==2.3.1
+          pip install pydantic==2.13.5 ifcopenshell==0.8.5 pymupdf==1.28.2
+      - run: ruff check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge
+      - run: ruff format --check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge
+      - run: mypy --strict --explicit-package-bases tools/ifc_core tools/ifc_bridge
+      - run: pytest -q tests/ifc_core tests/ifc_bridge
+
   vision:
     name: ML-контур, датасет и лицензии
     # torch — CPU-сборка той же версии, что на GPU-машине: mypy видит типы, обучение проверяется
