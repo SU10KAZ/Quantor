@@ -42,6 +42,8 @@ export const useMaskIfc = (projectId: string, revisionId: string, frame: SheetFr
           query: { revision_id: revisionId, frame },
         }),
       ),
+    // Возврат на экран не перечитывает свежий ответ; ход задания обновляет опрос ниже.
+    staleTime: 30_000,
     refetchInterval: ({ state }) =>
       isMaskIfcActive(state.data) || isMaskIfcVerificationActive(state.data)
         ? MASK_IFC_POLL_MS

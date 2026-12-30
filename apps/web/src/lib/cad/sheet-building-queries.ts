@@ -9,8 +9,8 @@ import { readSheetVolume, type ISheetSource, type ISheetVolume } from './sheet-b
 
 /** Том собирается на сервере до 2 с: больше трёх сразу лишь задержат остальные запросы портала. */
 const VOLUME_GATE = createLimiter(3);
-/** Уйти на лист и вернуться можно без повторной загрузки; дольше минуты модель в памяти не держим. */
-const KEEP_MS = 60_000;
+/** Уйти на лист и вернуться можно без повторной загрузки; дольше 5 минут модель в памяти не держим. */
+const KEEP_MS = 5 * 60_000;
 
 export const sheetBuildingKey = (projectId: string) =>
   ['cad-building3d', projectId, 'sheet-building'] as const;

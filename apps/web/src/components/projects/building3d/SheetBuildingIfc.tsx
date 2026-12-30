@@ -2,7 +2,7 @@ import type { CadMaskIfcReport, CadModelIfcVerificationRead } from '@quantor/api
 import { useState, type FC } from 'react';
 
 import { IfcPreview } from '@/components/projects/IfcPreview';
-import { Button } from '@/components/ui';
+import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   isMaskIfcActive,
@@ -15,7 +15,12 @@ import type { ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
 import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
 import { formatWhen } from '@/lib/format';
 
-import { SkippedSummaryList } from './ifc-report-summary';
+import {
+  countIssues,
+  IfcMetrics,
+  SkippedSummaryList,
+  VerificationIssuesDetails,
+} from './ifc-report-summary';
 import { modelSelect } from './model-select';
 
 const FRAME_NAMES: Readonly<Record<SheetFrame, string>> = {
@@ -29,15 +34,24 @@ const viewDefinition = (report: CadMaskIfcReport): string =>
 
 const Report: FC<{ readonly report: CadMaskIfcReport }> = ({ report }) => {
   const elements = Object.values(report.elements).reduce((sum, count) => sum + count, 0);
-  const coverage =
-    Number.isFinite(report.views_exported) && Number.isFinite(report.views_total)
-      ? `Видов в файле: ${report.views_exported} из ${report.views_total}, элементов: ${elements}`
-      : `Элементов: ${elements}`;
+  const hasViews = Number.isFinite(report.views_exported) && Number.isFinite(report.views_total);
+  const coverage = hasViews
+    ? `Видов в файле: ${report.views_exported} из ${report.views_total}, элементов: ${elements}`
+    : `Элементов: ${elements}`;
   const skipped = report.skipped ?? [];
   const profile = viewDefinition(report);
+  const metrics = [
+    ...(hasViews
+      ? [{ label: 'Виды', value: `${report.views_exported} из ${report.views_total}` }]
+      : []),
+    ...(Number.isFinite(report.storeys) ? [{ label: 'Этажи', value: report.storeys }] : []),
+    { label: 'Элементы', value: elements },
+    { label: 'Профиль IFC', value: profile },
+  ];
   return (
     <>
       <p className="font-medium text-warning">Предварительно, не принято</p>
+      <IfcMetrics items={metrics} />
       <p>
         {coverage}
         {Number.isFinite(report.storeys) && <span>, этажей: {report.storeys}</span>}
@@ -75,36 +89,43 @@ const Verification: FC<{
   readonly verification: CadModelIfcVerificationRead;
   readonly report: CadMaskIfcReport;
 }> = ({ verification, report }) => {
-  if (verification.status === 'queued') return <p role="status">Проверка IFC в очереди…</p>;
-  if (verification.status === 'running') return <p role="status">Проверка IFC выполняется…</p>;
-  if (verification.status === 'failed') {
-    return (
-      <p role="status" className="text-warning [overflow-wrap:anywhere]">
-        Проверка IFC не выполнена: {verification.error_message ?? 'ошибка проверки'}
-      </p>
-    );
-  }
-  if (verification.status === 'cancelled') return <p role="status">Проверка IFC отменена</p>;
-  if (verification.moscow_content_verified === true) {
-    return <p role="status">Проверка RV 1.2 пройдена</p>;
-  }
-
-  const totalIssues =
-    (verification.issues?.length ?? 0) +
-    (verification.disallowed_entities?.length ?? 0) +
-    (verification.schema_issues?.length ?? 0);
-  if (
+  const busy = verification.status === 'queued' || verification.status === 'running';
+  const totalIssues = countIssues(verification);
+  let tone: BadgeTone = 'warning';
+  let text = `Проверка выявила замечания (${totalIssues})`;
+  if (busy) {
+    tone = 'neutral';
+    text =
+      verification.status === 'queued' ? 'Проверка IFC в очереди…' : 'Проверка IFC выполняется…';
+  } else if (verification.status === 'failed') {
+    tone = 'danger';
+    text = `Проверка IFC не выполнена: ${verification.error_message ?? 'ошибка проверки'}`;
+  } else if (verification.status === 'cancelled') {
+    tone = 'neutral';
+    text = 'Проверка IFC отменена';
+  } else if (verification.moscow_content_verified === true) {
+    tone = 'success';
+    text = 'Проверка RV 1.2 пройдена';
+  } else if (
     viewDefinition(report) === 'CoordinationView' ||
     verification.moscow_reference_view_ok === false
   ) {
-    return (
-      <p role="status">
-        Проверка завершена: профиль не ReferenceView_V1.2
-        {totalIssues > 0 ? ` · замечаний: ${totalIssues}` : ''}
-      </p>
-    );
+    text = 'Проверка завершена: профиль не ReferenceView_V1.2';
+    if (totalIssues > 0) text += ` · замечаний: ${totalIssues}`;
   }
-  return <p role="status">Проверка выявила замечания ({totalIssues})</p>;
+
+  return (
+    <>
+      <p role="status" className="[overflow-wrap:anywhere]">
+        <StatusBadge tone={tone} busy={busy} wrap>
+          {text}
+        </StatusBadge>
+      </p>
+      {verification.status === 'succeeded' && (
+        <VerificationIssuesDetails verification={verification} />
+      )}
+    </>
+  );
 };
 
 interface IVolumeExportProps {
@@ -136,7 +157,27 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
     file.report.masks_job_id === source.jobId &&
     file.report.beams_m3 != null;
   const jobId = data?.job_id ?? null;
-  const reportJobId = file?.verification?.report_ready === true ? file.job_id : null;
+  const staleReasons: string[] = [];
+  if (wrongSource) {
+    staleReasons.push(
+      'Файл относится к другому тому или системе координат. Подготовьте IFC заново.',
+    );
+  }
+  if (file !== null && file.report.masks_job_id !== source.jobId) {
+    staleReasons.push('Контуры обновились после выгрузки, подготовьте файл заново');
+  }
+  if (file !== null && file.report.beams_m3 == null) {
+    staleReasons.push(
+      'Этот файл подготовлен до добавления балок. Подготовьте IFC заново, чтобы включить их.',
+    );
+  }
+  if (gridChanged) {
+    staleReasons.push(
+      'Сетка здания у файла и у модели на экране разная: обновите модель и подготовьте файл заново',
+    );
+  }
+  // Отчёт устаревшего файла не предлагаем: он описывает не то, что на экране.
+  const reportJobId = current && file?.verification?.report_ready === true ? file.job_id : null;
   const [before, setBefore] = useState<string | null>(null);
   // Ответ мог потеряться, а задание на сервере появиться: тогда ошибка постановки уже неверна.
   const createError = jobId === before ? create.error : null;
@@ -154,6 +195,10 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
   else if (data?.status === 'failed') failure = data.error_message ?? 'Выгрузка не удалась';
   else if (data?.status === 'cancelled') failure = 'Выгрузка отменена';
 
+  let createLabel = 'Подготовить IFC';
+  if (active) createLabel = 'Готовим файл…';
+  else if (file !== null) createLabel = current ? 'Подготовить заново' : 'Обновить IFC';
+
   return (
     <>
       <div className="flex flex-wrap gap-[var(--s-2)]">
@@ -166,7 +211,7 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
             create.mutate();
           }}
         >
-          {active ? 'Готовим файл…' : file === null ? 'Подготовить IFC' : 'Подготовить заново'}
+          {createLabel}
         </Button>
         {current && <IfcPreview model={{ projectId, jobId: file.job_id, preliminary: true }} />}
         {current && (
@@ -209,32 +254,25 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
           <p className="[overflow-wrap:anywhere]">
             Файл от {formatWhen(file.created_at)}, том {file.report.filename}
           </p>
-          {wrongSource && (
-            <p className="text-warning">
-              Файл относится к другому тому или системе координат. Подготовьте IFC заново.
-            </p>
-          )}
-          {file.report.masks_job_id !== source.jobId && (
-            <p className="text-warning">
-              Контуры обновились после выгрузки, подготовьте файл заново
-            </p>
-          )}
-          {file.report.beams_m3 == null && (
-            <p className="text-warning">
-              Этот файл подготовлен до добавления балок. Подготовьте IFC заново, чтобы включить их.
-            </p>
-          )}
-          {gridChanged && (
-            <p className="text-warning">
-              Сетка здания у файла и у модели на экране разная: обновите модель и подготовьте файл
-              заново
-            </p>
+          {staleReasons.length > 0 && (
+            <div className="grid gap-1 rounded-md border border-warning/40 bg-warning/5 p-2.5 text-warning">
+              <strong className="font-medium">Файл устарел</strong>
+              <ul aria-label="Почему файл устарел" className="grid gap-1">
+                {staleReasons.map((reason) => (
+                  <li key={reason} className="[overflow-wrap:anywhere]">
+                    {reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {current && <Report report={file.report} />}
-          {file.verification != null && (
+          {current && file.verification != null && (
             <>
               <Verification verification={file.verification} report={file.report} />
-              <p>Внешние проверки не пройдены. Файл не готов к сдаче.</p>
+              <div className="rounded-md border border-warning/40 bg-warning/5 p-2.5 font-medium text-warning">
+                Внешние проверки не пройдены. Файл не готов к сдаче.
+              </div>
             </>
           )}
         </>
@@ -274,6 +312,8 @@ const VolumeFrames: FC<IVolumeFramesProps> = ({ projectId, state, alone, picked,
       </>
     );
   }
+  const storeyCount = (item: SheetFrame): number =>
+    volume.storeys.filter((storey) => storey.frame === item).length;
   return (
     <>
       {frames.length > 1 ? (
@@ -286,13 +326,16 @@ const VolumeFrames: FC<IVolumeFramesProps> = ({ projectId, state, alone, picked,
           >
             {frames.map((item) => (
               <option key={item} value={item}>
-                {FRAME_NAMES[item]}
+                {`${FRAME_NAMES[item]} · ${storeyCount(item)} эт.`}
               </option>
             ))}
           </select>
         </label>
       ) : (
-        <p>Система координат: {FRAME_NAMES[frame]}</p>
+        <p>
+          Система координат: {FRAME_NAMES[frame]}
+          <span>{` · ${storeyCount(frame)} эт.`}</span>
+        </p>
       )}
       <VolumeExport
         key={frame}

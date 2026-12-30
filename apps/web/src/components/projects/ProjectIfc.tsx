@@ -172,6 +172,36 @@ function rememberQueue(state: Record<string, string>) {
   );
 }
 
+const STEP_TONES = { done: 'text-success', wait: 'text-muted', check: 'text-warning' };
+
+interface IStep {
+  readonly title: string;
+  readonly note: string;
+  readonly tone: keyof typeof STEP_TONES;
+}
+
+const Steps = ({ steps }: { steps: readonly IStep[] }) => (
+  <ol aria-label="Этапы подготовки IFC" className="col-span-full grid gap-2 text-xs sm:grid-cols-3">
+    {steps.map(({ title, note, tone }, index) => (
+      <li
+        key={title}
+        className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-surface px-3 py-2"
+      >
+        <span
+          aria-hidden="true"
+          className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border border-current tabular-nums ${STEP_TONES[tone]}`}
+        >
+          {index + 1}
+        </span>
+        <span className="min-w-0">
+          <strong className="block font-medium text-text">{title}</strong>
+          <span className={STEP_TONES[tone]}>{note}</span>
+        </span>
+      </li>
+    ))}
+  </ol>
+);
+
 export const ProjectIfc = ({
   projectId,
   checking = false,
@@ -253,8 +283,30 @@ const IfcExport = ({
   );
   const todo = reviewable.filter((r) => r.state !== 'approved');
   const first = todo.find((r) => r.state !== 'returned') ?? todo[0];
+  const built = !state?.error && volume ? volume : null;
+  let masksStep: IStep = { title: 'Контуры КР', note: 'В процессе', tone: 'wait' };
+  if (state?.error) masksStep = { ...masksStep, note: 'Требуется проверка', tone: 'check' };
+  else if (built) masksStep = { ...masksStep, note: 'Готово', tone: 'done' };
+  const exportable = built !== null && built.storeys.length > 0;
+  const steps: readonly IStep[] = [
+    masksStep,
+    {
+      title: 'Проверка листов',
+      note:
+        reviewable.length > 0
+          ? `Принято ${reviewable.length - todo.length} из ${reviewable.length}`
+          : 'По списку',
+      tone: reviewable.length > 0 && todo.length === 0 ? 'done' : 'wait',
+    },
+    {
+      title: 'Выгрузка IFC',
+      note: exportable ? 'Доступна в панели тома' : 'Пока недоступна',
+      tone: 'wait',
+    },
+  ];
   return (
     <div className="q-ifc-grid">
+      <Steps steps={steps} />
       <aside>
         {sources.length > 1 ? (
           <select

@@ -4,7 +4,7 @@ import type { CadModelIfcReport, CadModelIfcVerificationRead } from '@quantor/ap
 import type { FC } from 'react';
 
 import { IfcPreview } from '@/components/projects/IfcPreview';
-import { Button } from '@/components/ui';
+import { Button, StatusBadge, type BadgeTone } from '@/components/ui';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   isModelIfcActive,
@@ -15,15 +15,26 @@ import {
 } from '@/lib/cad/model-ifc-queries';
 import { formatWhen } from '@/lib/format';
 
-import { SkippedSummaryList } from './ifc-report-summary';
+import {
+  countIssues,
+  IfcMetrics,
+  SkippedSummaryList,
+  VerificationIssuesDetails,
+} from './ifc-report-summary';
 
 const BUTTON = 'min-h-[44px]';
 
 const Report: FC<{ readonly report: CadModelIfcReport }> = ({ report }) => {
   const elements = Object.values(report.elements).reduce((sum, count) => sum + count, 0);
   const skipped = report.skipped ?? [];
+  const metrics = [
+    { label: 'Этажи', value: `${report.floors_exported} из ${report.floors_total}` },
+    { label: 'Элементы', value: elements },
+    ...(report.view_definition ? [{ label: 'Профиль IFC', value: report.view_definition }] : []),
+  ];
   return (
     <>
+      <IfcMetrics items={metrics} />
       <p>
         Этажей в файле: {report.floors_exported} из {report.floors_total}, элементов: {elements}
       </p>
@@ -62,37 +73,41 @@ const Verification: FC<{
   readonly verification: CadModelIfcVerificationRead;
   readonly report: CadModelIfcReport;
 }> = ({ verification, report }) => {
-  if (verification.status === 'queued' || verification.status === 'running') {
-    return <p role="status">Проверка IFC выполняется…</p>;
-  }
-  if (verification.status === 'failed') {
-    return (
-      <p role="status" className="text-warning [overflow-wrap:anywhere]">
-        Проверка IFC не выполнена: {verification.error_message ?? 'ошибка проверки'}
-      </p>
-    );
-  }
-  if (verification.status !== 'succeeded') return null;
-  if (verification.moscow_content_verified === true) {
-    return <p role="status">Проверка RV 1.2 пройдена (требуются внешние проверки для сдачи)</p>;
-  }
+  if (verification.status === 'cancelled') return null;
 
-  const totalIssues =
-    (verification.issues?.length ?? 0) +
-    (verification.disallowed_entities?.length ?? 0) +
-    (verification.schema_issues?.length ?? 0);
-  if (
+  const busy = verification.status === 'queued' || verification.status === 'running';
+  const totalIssues = countIssues(verification);
+  let tone: BadgeTone = 'warning';
+  let text = `Проверка выявила замечания (${totalIssues})`;
+  if (busy) {
+    tone = 'neutral';
+    text = 'Проверка IFC выполняется…';
+  } else if (verification.status === 'failed') {
+    tone = 'danger';
+    text = `Проверка IFC не выполнена: ${verification.error_message ?? 'ошибка проверки'}`;
+  } else if (verification.moscow_content_verified === true) {
+    tone = 'success';
+    text = 'Проверка RV 1.2 пройдена (требуются внешние проверки для сдачи)';
+  } else if (
     report.view_definition === 'CoordinationView' ||
     verification.moscow_reference_view_ok === false
   ) {
-    return (
-      <p role="status">
-        Проверка завершена: профиль не ReferenceView_V1.2
-        {totalIssues > 0 ? ` · замечаний: ${totalIssues}` : ''}
-      </p>
-    );
+    text = 'Проверка завершена: профиль не ReferenceView_V1.2';
+    if (totalIssues > 0) text += ` · замечаний: ${totalIssues}`;
   }
-  return <p role="status">Проверка выявила замечания ({totalIssues})</p>;
+
+  return (
+    <>
+      <p role="status" className="[overflow-wrap:anywhere]">
+        <StatusBadge tone={tone} busy={busy} wrap>
+          {text}
+        </StatusBadge>
+      </p>
+      {verification.status === 'succeeded' && (
+        <VerificationIssuesDetails verification={verification} />
+      )}
+    </>
+  );
 };
 
 /**

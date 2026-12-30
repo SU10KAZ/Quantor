@@ -34,6 +34,8 @@ export const useModelIfc = (projectId: string) =>
     queryKey: modelIfcKey(projectId),
     queryFn: async () =>
       unwrap(await readCadModelIfc({ throwOnError: true, path: { project_id: projectId } })),
+    // Возврат на экран не перечитывает свежий ответ; ход задания обновляет опрос ниже.
+    staleTime: 30_000,
     refetchInterval: ({ state }) =>
       isModelIfcActive(state.data) || isModelIfcVerificationActive(state.data)
         ? MODEL_IFC_POLL_MS

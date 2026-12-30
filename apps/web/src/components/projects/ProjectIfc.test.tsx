@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ISheetSource } from '@/lib/cad/sheet-building';
@@ -100,6 +100,27 @@ async function visit(query: string) {
     render(<ProjectIfc projectId="p" checking={new URLSearchParams(query).get('check') === '1'} />);
   });
 }
+
+it.each([
+  [false, 'Готово', 'Доступна в панели тома'],
+  [true, 'Требуется проверка', 'Пока недоступна'],
+] as const)(
+  'показывает три этапа подготовки IFC (ошибка сборки — %s)',
+  (failed, contours, availability) => {
+    mocks.failed = failed;
+    render(<ProjectIfc projectId="p" />);
+    const steps = screen.getByRole('list', { name: 'Этапы подготовки IFC' });
+    expect(steps).toBeVisible();
+    const items = within(steps).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent('Контуры КР');
+    expect(items[0]).toHaveTextContent(contours);
+    expect(items[1]).toHaveTextContent('Проверка листов');
+    expect(items[1]).toHaveTextContent('Принято 0 из 1');
+    expect(items[2]).toHaveTextContent('Выгрузка IFC');
+    expect(items[2]).toHaveTextContent(availability);
+  },
+);
 
 it('старая ссылка mode=model открывает выбранный том КР и его систему координат', async () => {
   await visit('mode=model&volume=kr2&frame=volume');
