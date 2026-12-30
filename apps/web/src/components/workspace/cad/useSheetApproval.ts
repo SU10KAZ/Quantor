@@ -153,12 +153,12 @@ export const useSheetApproval = ({
       canSkip: !drafting && reviewState(maskSheet, publication) === 'returned',
       pending: mask.updating,
       error: problem?.key === currentKey ? mask.updateError : null,
-      onApprove: () => {
+      onApprove: (afterMask) => {
         if (mask.updating || block !== null) return;
         // Текст отказа живёт у листа, здесь - только то, что решали отсюда.
         setProblem({ key: currentKey, text: '' });
         setDone(null);
-        const after = () => advance(`Лист ${label}`, { ...current, named: false });
+        const after = afterMask ?? (() => advance(`Лист ${label}`, { ...current, named: false }));
         if (mask.review) mask.review.accept(after);
         else mask.onSetStatus('approved', after);
       },

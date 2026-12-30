@@ -803,7 +803,8 @@ def plan_views(page: pymupdf.Page, lines: Sequence[Line], record: Record) -> Rec
         return {"views": []}
     whole = whole_lines(page, lines)
     heads = headings(whole)
-    sewn = [s for s in whole if s not in lines]
+    original = set(lines)
+    sewn = [s for s in whole if s not in original]
     cut = [h for h in heads if _cut(h, whole, sewn)]
     title = str(record["sheet"].get("title") or "")
     if not heads and _HEAD.search(title):

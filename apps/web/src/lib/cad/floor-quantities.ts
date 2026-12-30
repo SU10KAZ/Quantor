@@ -6,8 +6,8 @@ import type { ISheetSplit, ISheetStorey, ISheetVolume } from './sheet-building';
 import type { SheetState } from './sheet-state';
 
 /**
- * Строки количеств карточки этажа. Числа - как их отдал сервер, по одной строке на его группу: здесь
- * ничего не складывается. Не посчитано - `null`, а не 0.
+ * Количества карточки этажа берём с сервера. У балок объединяем объёмы расчётных частей этажа.
+ * Не посчитано - `null`, а не 0.
  */
 
 export interface IQuantityRow {
@@ -66,7 +66,15 @@ export const sheetQuantities = ({
     : rows;
 };
 
-/** Этаж тома КР: плиты с объёмом сервера, стены и колонны - числом: объёма по этажу сервер не даёт. */
+const beamRow = (value: number): IQuantityRow => ({
+  key: 'beams',
+  label: 'Балки',
+  value,
+  unit: 'м³',
+  token: null,
+});
+
+/** Каждую строку балки учитываем один раз, независимо от числа полигонов и повторения id. */
 export const storeyQuantities = (storey: ISheetStorey): readonly IQuantityRow[] => [
   ...storey.slabs.map((slab, index): IQuantityRow => ({
     key: `slab-${index}`,
@@ -86,6 +94,9 @@ export const storeyQuantities = (storey: ISheetStorey): readonly IQuantityRow[] 
         } as const,
       ]
     : []),
+  ...(storey.beams.length
+    ? [beamRow(storey.beams.reduce((sum, beam) => sum + beam.volumeM3, 0))]
+    : []),
 ];
 
 interface IVolumePart {
@@ -97,7 +108,7 @@ interface IVolumePart {
 export const volumeQuantities = (volume: ISheetVolume): readonly IVolumePart[] => {
   const part = (
     state: SheetState | null,
-    { slabsM3, verticalsM3 }: ISheetSplit['accepted'],
+    { slabsM3, verticalsM3, beamsM3 }: ISheetSplit['accepted'],
   ): IVolumePart => ({
     state,
     // Ноль здесь - не объём, а отсутствие тел: ни одной конструкции этого вида том не поставил.
@@ -111,11 +122,21 @@ export const volumeQuantities = (volume: ISheetVolume): readonly IVolumePart[] =
         unit: 'м³',
         token: siteTokens.monolith,
       } as const,
+      ...(beamsM3 == null ? [] : [beamRow(beamsM3)]),
     ].filter(({ value }) => value !== 0),
   });
   const parts =
     volume.split === null
       ? [part(null, volume)]
       : [part('done', volume.split.accepted), part('review', volume.split.review)];
+  // Если сервер разделил только плиты и вертикали, не приписываем балкам статус листа.
+  if (
+    volume.split &&
+    volume.beamsM3 &&
+    volume.split.accepted.beamsM3 == null &&
+    volume.split.review.beamsM3 == null
+  ) {
+    parts.push({ state: null, rows: [beamRow(volume.beamsM3)] });
+  }
   return parts.filter(({ rows }) => rows.length > 0);
 };

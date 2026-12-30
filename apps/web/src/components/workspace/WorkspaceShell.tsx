@@ -30,6 +30,7 @@ interface IWorkspaceShellProps {
   /** Шапка, вкладки листов, строка листа и пояснения к ней. */
   header: ReactNode;
   guided?: boolean;
+  guideHeader?: ReactNode;
   /** Подпись над левой панелью: сколько листов или разделы панели. */
   leftTitle: ReactNode;
   left: ReactNode;
@@ -51,6 +52,7 @@ const COLLAPSED_WIDTH = 30;
 export const WorkspaceShell = ({
   header,
   guided,
+  guideHeader,
   leftTitle,
   left,
   center,
@@ -90,30 +92,25 @@ export const WorkspaceShell = ({
       )}
       style={style}
     >
-      <div className={guided ? 'hidden' : 'relative z-30 flex min-w-0 flex-none flex-col'}>
-        {header}
-      </div>
+      {guideHeader}
+      {!guided && <div className="relative z-30 flex min-w-0 flex-none flex-col">{header}</div>}
 
-      <div
-        className={cx(
-          'flex min-h-0 min-w-0 flex-1',
-          compact && 'relative max-md:flex-col',
-          guided && '[&>aside]:hidden [&>[role=separator]]:hidden',
+      <div className={cx('flex min-h-0 min-w-0 flex-1', compact && 'relative max-md:flex-col')}>
+        {!guided && (
+          <Pane
+            side="left"
+            collapsed={leftCollapsed}
+            onToggle={compact ? closeList : toggleLeft}
+            compact={compact ? (compactPane === 'left' ? 'open' : 'closed') : null}
+            label="Список листов"
+            title={leftTitle}
+            width={leftWidth ?? undefined}
+            variable="--pane-left"
+            fallback="var(--w-pane-left)"
+          >
+            {left}
+          </Pane>
         )}
-      >
-        <Pane
-          side="left"
-          collapsed={leftCollapsed}
-          onToggle={compact ? closeList : toggleLeft}
-          compact={compact ? (compactPane === 'left' ? 'open' : 'closed') : null}
-          label="Список листов"
-          title={leftTitle}
-          width={leftWidth ?? undefined}
-          variable="--pane-left"
-          fallback="var(--w-pane-left)"
-        >
-          {left}
-        </Pane>
 
         {!guided && !compact && !leftCollapsed && (
           <Splitter
@@ -143,19 +140,21 @@ export const WorkspaceShell = ({
           />
         )}
 
-        <Pane
-          side="right"
-          collapsed={rightCollapsed}
-          onToggle={onCloseRight}
-          compact={compact ? (compactPane === 'right' ? 'open' : 'closed') : null}
-          label="Панель листа"
-          title={rightTitle}
-          width={rightWidth ?? undefined}
-          variable="--pane-right"
-          fallback="var(--w-pane-right)"
-        >
-          {right}
-        </Pane>
+        {!guided && (
+          <Pane
+            side="right"
+            collapsed={rightCollapsed}
+            onToggle={onCloseRight}
+            compact={compact ? (compactPane === 'right' ? 'open' : 'closed') : null}
+            label="Панель листа"
+            title={rightTitle}
+            width={rightWidth ?? undefined}
+            variable="--pane-right"
+            fallback="var(--w-pane-right)"
+          >
+            {right}
+          </Pane>
+        )}
       </div>
 
       {footer !== null && (

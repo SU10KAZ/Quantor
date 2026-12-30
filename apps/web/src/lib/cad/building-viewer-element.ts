@@ -14,12 +14,25 @@ const COPLANAR_M = 0.005;
 const rangesOf = (geometry: THREE.BufferGeometry): readonly IWallRange[] =>
   (geometry.userData.ranges as readonly IWallRange[] | undefined) ?? [];
 
+const elementOf = (hit: THREE.Intersection) =>
+  wallIdAtFace(rangesOf((hit.object as THREE.Mesh).geometry), hit.faceIndex);
+
 /** Элемент под лучом (пересечения от ближнего); пустота или геометрия без id - `null`. */
-export const elementAtHits = (hits: readonly THREE.Intersection[]): string | null => {
-  const nearest = hits[0]?.distance ?? 0;
+export const elementAtHits = (
+  hits: readonly THREE.Intersection[],
+  entries: readonly IFloorEntry[] = [],
+): string | null => {
+  const first = hits[0];
+  if (!first) return null;
+  // Сквозь прозрачную плиту выбирается балка того же вида. В стороне от балки доступна плита.
+  const floor = entries.find((entry) => entry.meshes.get('slab') === first.object);
+  const beam = floor?.meshes.get('beam');
+  const throughSlab = beam && hits.find((hit) => hit.object === beam);
+  if (throughSlab) return elementOf(throughSlab);
+  const nearest = first.distance;
   for (const hit of hits) {
     if (hit.distance - nearest > COPLANAR_M) break;
-    const id = wallIdAtFace(rangesOf((hit.object as THREE.Mesh).geometry), hit.faceIndex);
+    const id = elementOf(hit);
     if (id) return id;
   }
   return null;
@@ -38,10 +51,8 @@ export const createElementHighlight = () => {
       (mark.material as THREE.Material).dispose();
     }
   };
-  const draw = (entries: readonly IFloorEntry[], id: string | null, color: string): void => {
-    clear();
-    if (id === null) return;
-    for (const mesh of entries.flatMap((entry) => [...entry.meshes.values()])) {
+  const drawFloor = (entry: IFloorEntry, id: string, color: string): void => {
+    for (const [part, mesh] of entry.meshes) {
       const ranges = rangesOf(mesh.geometry).filter((range) => range.id === id);
       if (!ranges.length) continue;
       const source = mesh.geometry.getAttribute('position').array;
@@ -60,23 +71,32 @@ export const createElementHighlight = () => {
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.85,
+          // Заливка выбранной плиты тоже должна пропускать балки.
+          opacity: part === 'slab' && entry.meshes.has('beam') ? 0.3 : 0.85,
           side: mesh.material.side,
           depthWrite: false,
+          depthTest: part !== 'beam',
           polygonOffset: true,
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         }),
       );
+      // Балка видна при выборе на PDF даже за стеной и полупрозрачной плитой.
+      if (part === 'beam') fill.renderOrder = 9;
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geometry, 30),
-        new THREE.LineBasicMaterial({ color, depthTest: false }),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: part === 'beam' }),
       );
       edges.renderOrder = 10;
       // Дочерние мешу: высота этажа и разнесение достаются им сами.
       mesh.add(fill, edges);
       marks.push(fill, edges);
     }
+  };
+  const draw = (entries: readonly IFloorEntry[], id: string | null, color: string): void => {
+    clear();
+    if (id === null) return;
+    for (const entry of entries) drawFloor(entry, id, color);
   };
   return { draw, clear };
 };

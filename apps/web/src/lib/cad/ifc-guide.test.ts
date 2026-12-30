@@ -1,6 +1,11 @@
-import type { CadMonolithMaskElementRead, CadMonolithSheetMasksRead } from '@quantor/api-client';
+import type {
+  CadMonolithFrameRead,
+  CadMonolithMaskElementRead,
+  CadMonolithSheetMasksRead,
+} from '@quantor/api-client';
 import { describe, expect, it } from 'vitest';
 
+import { answersOf, questions, unanswered, targetBox } from './ifc-questions';
 import { ifcGuide } from './ifc-guide';
 import { reviewSteps } from './manual-mask-review';
 
@@ -85,10 +90,29 @@ describe('Пошаговая проверка IFC', () => {
     });
     expect(ids(masks)).toEqual([[], [], [], ['b', 'c', 'a']]);
     expect(ifcGuide(masks)[3]?.targets[0]).toEqual({
+      index: 1,
       id: 'b',
       cause: 'Малая часть контура',
       detail: 'A–B / 1–2 · 200 мм',
     });
+  });
+
+  it('одинаковый id не склеивает разные причины, виды и участки', () => {
+    const a = element('same', 'beam', { reason: 'no_height' });
+    const masks = sheet({
+      elements: [
+        a,
+        { ...a },
+        element('same', 'beam', { reason: 'open_end' }),
+        element('same', 'beam', { reason: 'no_height', view: '1.2' }),
+        element('same', 'beam', { reason: 'no_height' }, 9),
+      ],
+    });
+    expect(
+      ifcGuide(masks)
+        .flatMap((s) => s.targets.map((t) => t.index))
+        .sort(),
+    ).toEqual([0, 2, 3, 4]);
   });
 
   it('прямо говорит, что место по осям не определено', () => {
@@ -137,4 +161,39 @@ describe('Пошаговая проверка IFC', () => {
     expect(hint(filled, 2)).not.toContain('концы стен');
     expect(hint(filled, 3)).toContain('Лестницы может не быть в 3D');
   });
+});
+
+it('исключает повтор рамки и новый комментарий-ответ до смены публикации', () => {
+  const frame: CadMonolithFrameRead = {
+    comment: 'Торец',
+    snapshot_id: 'p',
+    bbox_norm: [0, 0, 0.2, 0.3],
+    edge_ids: [],
+  };
+  const row = {
+    page_index: 1,
+    revision_id: 'r',
+    review_frames: [
+      frame,
+      { ...frame },
+      { ...frame, comment: 'Высота' },
+      { ...frame, resolved: true },
+      { ...frame, comment: 'Другая балка', bbox_norm: [0, 0, 0.5, 0.5] },
+    ],
+    guide_progress: { snapshot_id: 'p', version: 2, answers: { 'mask:0': 1, 'step:0': 0 } },
+  } satisfies Parameters<typeof questions>[1];
+  const data = sheet({ elements: [element('B1', 'beam', { reason: 'no_height' })] });
+  const stops = questions(data, row, 'p');
+  expect(stops.filter((s) => s.frame !== undefined).map((s) => s.frame)).toEqual([2, 4]);
+  expect(unanswered(stops, answersOf(row, 'p'))?.key).toBe('frame:2');
+  expect(questions(data, row, 'p2')[0]?.key).toBe('frame:0');
+  expect(answersOf(row, 'p2')).toEqual({});
+  expect(questions(data, { ...row, revision_id: 'other' }, 'p')).toEqual([]);
+  expect(questions(data, { ...row, page_index: 2 }, 'p')).toEqual([]);
+});
+
+it('не выделяет произвольный контур при совпадении идентификатора на разных участках', () => {
+  const first = element('B1', 'beam');
+  expect(targetBox(sheet({ elements: [first, element('B1', 'beam', {}, 44)] }), 'B1')).toBeNull();
+  expect(targetBox(sheet({ elements: [first, { ...first }] }), 'B1')).not.toBeNull();
 });

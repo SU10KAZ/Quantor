@@ -42,7 +42,7 @@ it('отличает открытые рамки от закрытых и диа
           page_index: 2,
           review_frames: sheet.review_frames?.map((f) => ({ ...f, resolved: true })),
         },
-        { ...sheet, id: 'three', page_index: 3, review_frames: [] },
+        { ...sheet, id: 'three', page_index: 3, counts: { beam: 2 }, review_frames: [] },
       ],
     },
   ];
@@ -50,6 +50,12 @@ it('отличает открытые рамки от закрытых и диа
   const { rerender } = render(
     <MaskSheets sources={sources} revision="r" preview={null} onOpen={onOpen} onStairs={vi.fn()} />,
   );
+  fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'beam' } });
+  expect(screen.getByText(/Показано: 1 из 3/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить лист · 3' }));
+  expect(onOpen).toHaveBeenLastCalledWith('r', 3, 'plan');
+  expect(location.search).toContain('filter=beam');
+  expect(location.hash).toBe('#sheet-r-3');
   fireEvent.click(screen.getByRole('button', { name: 'На доработке · 1' }));
   expect(screen.getByText(/Показано: 1 из 3/)).toBeVisible();
   fireEvent.click(screen.getByText('Перепроверить лист 1 →'));

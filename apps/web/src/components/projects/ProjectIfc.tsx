@@ -1,23 +1,26 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 
-import { reviewState } from '@/lib/cad/manual-mask-review';
-import { useCadPipeline } from '@/lib/cad/pipeline-queries';
 import { cadCodeText } from '@/lib/cad/errors';
-import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { reviewSheets } from '@/lib/cad/ifc-review-queue';
+import { useCadPipeline } from '@/lib/cad/pipeline-queries';
 import { sheetSources } from '@/lib/cad/sheet-building';
 import { useSheetBuilding } from '@/lib/cad/sheet-building-queries';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { extractCode } from '@/lib/errors';
 import { allSheets } from '@/lib/overview/document-counts';
 import { sheetKey } from '@/lib/overview/floor-groups';
 import { ifcIssues, labels, type IIfcIssue } from '@/lib/overview/ifc-issues';
 import { useProjectFloors } from '@/lib/overview/queries';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
-import { useProjectDocuments } from '@/lib/queries';
+import { useHasPermission } from '@/lib/session';
 
-import { BuildingIfcExport } from './building3d/BuildingIfcExport';
-import { NO_IFC_CHOICE, SheetBuildingIfc } from './building3d/SheetBuildingIfc';
+import { useBuildingFrame } from './building3d/useBuildingFrame';
+import { IfcQueue } from './IfcQueue';
+import { SheetBuildingIfc, type IIfcChoice } from './building3d/SheetBuildingIfc';
 
 const PAGE_SIZE = 8;
 const omissions = { zones: 'Участки другой толщины', beams: 'Балки', capitals: 'Капители' };
@@ -55,11 +58,20 @@ const Failure = ({ projectId, row }: { projectId: string; row: IIfcIssue }) => {
   return <p className="q-ifc-tip">{pipeline.isPending ? 'Уточняем причину…' : row.action}</p>;
 };
 
-const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }) => {
-  const [filter, setFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  const { open, pending } = useOpenSheet(projectId, true);
+const SheetList = ({
+  rows,
+  projectId,
+  available,
+}: {
+  rows: IIfcIssue[];
+  projectId: string;
+  available: ReadonlySet<string>;
+}) => {
+  const params = useSearchParams();
+  const [filter, setFilter] = useState(params.get('filter') ?? '');
+  const [search, setSearch] = useState(params.get('q') ?? '');
+  const [limit, setLimit] = useState(Math.max(PAGE_SIZE, Number(params.get('limit')) || 0));
+  const { open, pending, error } = useOpenSheet(projectId, true);
   const needle = search.trim().toLowerCase();
   const found = rows.filter(
     (r) =>
@@ -105,6 +117,7 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
           }}
         />
       </div>
+      {error && <p role="alert">{error}</p>}
       {!found.length && <p role="status">Ничего не найдено. Измените запрос или фильтр.</p>}
       <ol>
         {found.slice(0, limit).map((r) => (
@@ -116,7 +129,10 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
                 type="button"
                 className="q-ifc-go"
                 disabled={pending !== null}
-                onClick={() => open(r)}
+                onClick={() => {
+                  rememberQueue({ volume: r.revision_id, filter, q: search, limit: String(limit) });
+                  open(r, available.has(sheetKey(r)));
+                }}
               >
                 {pending === sheetKey(r) ? 'Открываем…' : 'Открыть лист'}
               </button>
@@ -143,106 +159,161 @@ const SheetList = ({ rows, projectId }: { rows: IIfcIssue[]; projectId: string }
   );
 };
 
-export const ProjectIfc = ({ projectId }: { projectId: string }) => {
+function rememberQueue(state: Record<string, string>) {
+  const params = new URLSearchParams(location.search);
+  params.delete('mode');
+  for (const [k, v] of Object.entries(state))
+    if (v) params.set(k, v);
+    else params.delete(k);
+  window.history.replaceState(
+    null,
+    '',
+    location.pathname + '?' + params.toString() + location.hash,
+  );
+}
+
+export const ProjectIfc = ({
+  projectId,
+  checking = false,
+}: {
+  projectId: string;
+  checking?: boolean;
+}) => {
   const masks = useBuildingMasks(projectId, true);
-  const floors = useProjectFloors(projectId, true);
-  const documents = useProjectDocuments(projectId);
-  const [mode, setMode] = useState<'draft' | 'model' | null>(null);
-  const [choice, setChoice] = useState(NO_IFC_CHOICE);
+  return checking ? (
+    <IfcQueue projectId={projectId} masks={masks} />
+  ) : (
+    <IfcExport projectId={projectId} masks={masks} />
+  );
+};
+const IfcExport = ({
+  projectId,
+  masks,
+}: {
+  projectId: string;
+  masks: ReturnType<typeof useBuildingMasks>;
+}) => {
+  const params = useSearchParams();
+  const [choice, setChoice] = useState<IIfcChoice>(() => {
+    const frame = params.get('frame');
+    return {
+      volume: params.get('volume'),
+      frame: frame === 'building' || frame === 'volume' ? frame : null,
+    };
+  });
   const sources = useMemo(() => sheetSources(masks.data?.sources ?? []), [masks.data]);
-  const selected = sources.find((s) => s.revisionId === choice.volume) ?? sources[0];
-  const draft =
-    !!selected && (mode === 'draft' || (mode === null && floors.data?.sheets_done === 0));
-  const source = draft ? selected : undefined;
-  const active = useMemo(() => (source ? [source] : []), [source]);
+  const source = choice.volume ? sources.find((s) => s.revisionId === choice.volume) : sources[0];
+  const active = useMemo(() => (source && !masks.isError ? [source] : []), [source, masks.isError]);
   const volumes = useSheetBuilding(projectId, active);
   const state = volumes[0];
   const volume = state?.volume;
-  const path = '/projects/' + projectId + '/building3d';
+  const frame = useBuildingFrame(!state?.error ? volume : null, choice.frame ?? 'building');
+  const floors = useProjectFloors(projectId, active.length > 0);
   const rows = useMemo(
     () =>
-      ifcIssues(
-        floors.data ? allSheets(floors.data) : [],
-        new Map(documents.data?.items?.map((d) => [d.id, d.display_name])),
-        volume,
-        source?.filename,
-      ),
-    [floors.data, documents.data, volume, source],
+      volume && source
+        ? ifcIssues(floors.data ? allSheets(floors.data) : [], new Map(), volume, source.filename)
+        : [],
+    [floors.data, volume, source],
   );
+  const canWrite = useHasPermission('document.upload');
   const guide = useOpenSheet(projectId, true);
-  const reviewable = (masks.data?.sources ?? [])
-    .filter((s) => !source || source.revisionId === s.revision_id)
-    .flatMap((s) =>
-      (s.sheets ?? []).map((sheet) => ({
-        sheet,
-        state: reviewState(sheet, s.job_id),
-        revision_id: s.revision_id,
-        page_index: sheet.page_index - 1,
-      })),
-    )
-    .filter((r) => r.state !== 'blocked');
+  const path = '/projects/' + projectId + '/building3d?source=masks';
+  if (masks.isPending) return <p role="status">Загружаем тома КР…</p>;
+  if (masks.isError)
+    return (
+      <div role="alert">
+        <p>Не удалось загрузить тома КР.</p>
+        <button type="button" className="q-ifc-go" onClick={() => void masks.refetch()}>
+          Повторить
+        </button>
+      </div>
+    );
+  if (!source && choice.volume && sources.length > 0)
+    return (
+      <div role="alert">
+        Том КР больше недоступен.{' '}
+        <Link href={'/projects/' + projectId + '/building3d?download=ifc'}>Выбрать другой том</Link>
+      </div>
+    );
+  if (!source)
+    return (
+      <div role="status">
+        <p>Пока нет томов КР для выгрузки IFC. Проверьте обработку листов в разделе «Здание».</p>
+        <Link href={path + '&list=1'}>Здание и тома</Link>
+        <button type="button" className="q-ifc-go" onClick={() => void masks.refetch()}>
+          Обновить список томов
+        </button>
+      </div>
+    );
+
+  const revision = source.revisionId;
+  const reviewable = reviewSheets(
+    (masks.data?.sources ?? []).filter((s) => s.revision_id === revision),
+  );
   const todo = reviewable.filter((r) => r.state !== 'approved');
   const first = todo.find((r) => r.state !== 'returned') ?? todo[0];
-  const pending = mode === null && (masks.isPending || floors.isPending);
-  if (pending) return <p role="status">Проверяем листы и доступные модели…</p>;
   return (
     <div className="q-ifc-grid">
       <aside>
-        {sources.length > 0 && (
-          <div className="q-ifc-switch">
-            <button type="button" aria-pressed={!draft} onClick={() => setMode('model')}>
-              Модель здания
-            </button>
-            <button type="button" aria-pressed={draft} onClick={() => setMode('draft')}>
-              Черновик КР
+        {sources.length > 1 ? (
+          <select
+            aria-label="Том КР"
+            value={revision}
+            onChange={(e) => {
+              const volume = e.target.value;
+              setChoice({ volume, frame: null });
+              rememberQueue({ volume, frame: '', filter: '', q: '', limit: '' });
+            }}
+          >
+            {sources.map((s) => (
+              <option key={s.revisionId} value={s.revisionId}>
+                {s.filename}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <p>{source.filename}</p>
+        )}
+        {state?.error ? (
+          <div role="alert">
+            <p>Не удалось собрать том КР.</p>
+            {extractCode(state.error) === 'CAD_RESULT_NOT_READY' && (
+              <>
+                <p>
+                  Для сборки нужны готовые контуры. Проверьте обработку тома в разделе «Здание».
+                </p>
+                <Link href={path + '&list=1&revision=' + encodeURIComponent(revision)}>
+                  Открыть том КР
+                </Link>
+              </>
+            )}
+            <button className="q-ifc-go" type="button" onClick={() => state.retry()}>
+              Повторить
             </button>
           </div>
-        )}
-        {masks.isError && (
-          <button type="button" className="q-ifc-go" onClick={() => void masks.refetch()}>
-            Не удалось загрузить тома · Повторить
-          </button>
-        )}
-        {source ? (
-          <>
-            {sources.length > 1 ? (
-              <select
-                aria-label="Том КР"
-                value={source.revisionId}
-                onChange={(e) => setChoice({ volume: e.target.value, frame: null })}
-              >
-                {sources.map((s) => (
-                  <option key={s.revisionId} value={s.revisionId}>
-                    {s.filename}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <p>{source.filename}</p>
-            )}
-            <div className="q-ifc-panel">
-              <SheetBuildingIfc
-                projectId={projectId}
-                volumes={volumes}
-                solo={null}
-                choice={choice}
-                onChoice={setChoice}
-              />
-            </div>
-            <Link href={path + '?source=masks&volume=' + source.revisionId}>
-              Проверить том в 3D →
-            </Link>
-          </>
         ) : (
-          <>
-            <div className="q-ifc-panel">
-              <BuildingIfcExport projectId={projectId} />
-            </div>
-            <Link href={path + '?source=sheets'}>Проверить модель в 3D →</Link>
-          </>
+          <div className="q-ifc-panel">
+            <SheetBuildingIfc
+              projectId={projectId}
+              volumes={volumes}
+              solo={null}
+              choice={{ volume: revision, frame }}
+              onChoice={(next) => {
+                setChoice(next);
+                rememberQueue({ volume: revision, frame: next.frame ?? '' });
+              }}
+            />
+          </div>
+        )}
+        {volume && (
+          <Link href={path + '&volume=' + encodeURIComponent(revision) + '&frame=' + frame}>
+            Проверить том в 3D →
+          </Link>
         )}
       </aside>
       <section className="q-ifc-check">
+        {guide.error && <p role="alert">{guide.error}</p>}
         {reviewable.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-3">
             <div>
@@ -256,67 +327,54 @@ export const ProjectIfc = ({ projectId }: { projectId: string }) => {
                 type="button"
                 className="q-ifc-go"
                 disabled={guide.pending !== null}
-                onClick={() => guide.open(first)}
+                onClick={() => {
+                  rememberQueue({ volume: revision, frame });
+                  guide.open(first);
+                }}
               >
-                {guide.pending ? 'Открываем…' : 'Проверить лист ' + first.sheet.page_index + ' →'}
+                {guide.pending
+                  ? 'Открываем…'
+                  : (canWrite ? 'Проверить лист ' : 'Открыть лист ') +
+                    first.sheet.page_index +
+                    ' →'}
               </button>
             )}
           </div>
         )}
-        <h2>{draft ? 'Что проверить в томе КР' : 'Что проверить в проекте'}</h2>
-        {draft ? (
-          <>
+        <h2>Что проверить в томе КР</h2>
+        <p>
+          Сначала показаны пропуски в текущей геометрии тома. Остальные листы могут требовать
+          проверки. Состав готового файла указан в его отчёте.
+        </p>
+        {volume && volume.omitted.some((o) => o.count > 0) && (
+          <div className="q-ifc-note">
+            <strong>Вне 3D-модели тома</strong>
             <p>
-              Сначала показаны пропуски в текущей геометрии тома. Остальные листы могут требовать
-              проверки. Состав готового файла указан в его отчёте.
+              {volume.omitted
+                .filter((o) => o.count > 0)
+                .map((o) => omissions[o.kind] + ' · ' + o.count)
+                .join(' / ')}
             </p>
-            {volume && volume.omitted.some((o) => o.count > 0) && (
-              <div className="q-ifc-note">
-                <strong>Вне 3D-модели тома</strong>
-                <p>
-                  {volume.omitted
-                    .filter((o) => o.count > 0)
-                    .map((o) => omissions[o.kind] + ' · ' + o.count)
-                    .join(' / ')}
-                </p>
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <p>
-              Для IFC нужны одобренные виды с высотной отметкой и привязкой к осям. Проверьте
-              геометрию и закройте замечания. Справочные листы можно пропустить.
-            </p>
-            {floors.data && (
-              <div className="q-ifc-note">
-                <strong>
-                  Принято листов · {floors.data.sheets_done} из {floors.data.sheets_total}
-                </strong>
-                <p>
-                  Ошибки · {floors.data.sheets_failed ?? 0}　На проверке ·{' '}
-                  {floors.data.sheets_review ?? 0}　Без расчёта · {floors.data.sheets_idle ?? 0}
-                </p>
-              </div>
-            )}
-          </>
+          </div>
         )}
         {floors.isError && (
           <button className="q-ifc-go" type="button" onClick={() => void floors.refetch()}>
             Листы не загружены · Повторить
           </button>
         )}
-        {state?.error && (
-          <button className="q-ifc-go" type="button" onClick={() => state.retry()}>
-            Не удалось собрать том · Повторить
-          </button>
-        )}
         {state?.loading && !volume ? (
           <p role="status">Проверяем геометрию…</p>
+        ) : floors.isPending ? (
+          <p role="status">Загружаем список листов…</p>
         ) : (
-          (!draft || volume) &&
+          volume &&
           (!floors.isError || rows.length > 0) && (
-            <SheetList key={source?.revisionId ?? 'model'} projectId={projectId} rows={rows} />
+            <SheetList
+              available={new Set(reviewable.map(sheetKey))}
+              key={revision}
+              projectId={projectId}
+              rows={rows}
+            />
           )
         )}
       </section>

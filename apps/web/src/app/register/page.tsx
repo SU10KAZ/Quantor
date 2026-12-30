@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 
-import { AuthLayout } from '@/components/auth/AuthLayout';
+import { accessHref, AccessPanel } from '@/components/auth/AccessPanel';
 import { RegisterForm } from '@/components/auth/RegisterForm';
+import { safeNextPath } from '@/lib/safe-next';
 import { fetchServerSession } from '@/lib/server-session';
 
 /**
@@ -16,20 +17,21 @@ export const metadata: Metadata = {
   title: 'Заявка на доступ — Quantor',
 };
 
-const RegisterPage = async () => {
+const RegisterPage = async ({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) => {
+  const next = safeNextPath((await searchParams).next);
   const session = await fetchServerSession();
 
-  if (session?.authenticated) redirect('/projects');
-  if (session && session.auth_mode !== 'local') redirect('/signed-out');
+  if (session?.authenticated) redirect(next);
+  if (session && session.auth_mode !== 'local') redirect(accessHref('/signed-out', next));
 
   return (
-    <AuthLayout
-      title="Заявка на доступ"
-      description="Администратор рассмотрит заявку и назначит рабочее пространство."
-    >
-      <RegisterForm />
-    </AuthLayout>
+    <AccessPanel mode="register" next={next}>
+      <RegisterForm next={next} />
+    </AccessPanel>
   );
 };
-
 export default RegisterPage;

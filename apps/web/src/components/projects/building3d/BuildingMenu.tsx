@@ -4,13 +4,13 @@ import { MENU_ITEM } from '@/components/shell/HeaderMenu';
 import { cx } from '@/components/ui';
 
 export interface IBuildingModel {
-  readonly key: 'masks' | 'floors' | 'sheets';
+  readonly key: 'masks' | 'floors';
   readonly label: string;
   readonly query: string;
 }
 
 interface IBuildingMenuProps {
-  /** Модели, которые есть у проекта: одна - выбирать нечего. */
+  /** Представления КР: одна - выбирать нечего. */
   readonly models: readonly IBuildingModel[];
   readonly active: IBuildingModel['key'] | null;
   /** Есть листы КР с контурами. */
@@ -23,7 +23,7 @@ interface IBuildingMenuProps {
 const SEPARATOR =
   'mt-[var(--s-3)] border-t border-border pt-[var(--s-3)] first:mt-0 first:border-0';
 
-/** «Ещё» на «Здании»: какую модель показать, таблицы монолита, сверка АР и КР, листы КР и обновление данных. */
+/** «Ещё» на «Здании»: какой вид КР показать, таблицы монолита, сверка АР и КР, листы КР и обновление данных. */
 export const BuildingMenu: FC<IBuildingMenuProps> = ({
   models,
   active,

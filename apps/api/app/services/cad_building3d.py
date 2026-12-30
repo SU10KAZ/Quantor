@@ -28,16 +28,20 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import math
 import re
 import statistics
+import sys
 import uuid
+from array import array
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Annotated, Any, Final
 
-from pydantic import ValidationError
+from pydantic import PlainSerializer, TypeAdapter, ValidateAs, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,7 +69,14 @@ from app.contracts.cad_floor3d import (
 )
 from app.domain import JobStatus, JobType
 from app.models import Document, DocumentRevision, Job, Sheet, SheetPassport
-from app.services import axes_proof, cad_construction_store, cad_site_cores, cad_views, cad_walls
+from app.services import (
+    axes_proof,
+    cad_construction_store,
+    cad_geometry_cache,
+    cad_site_cores,
+    cad_views,
+    cad_walls,
+)
 from app.services import cad as cad_service
 from app.services import cad_building3d_heights as wall_heights
 from app.services import cad_site_pins_math as pins_math
@@ -73,7 +84,7 @@ from app.services import documents as documents_service
 from app.services.cad_constructions import EffectiveLevels, ProjectSlab, effective_levels
 from app.services.cad_facade_windows import SheetLevel
 from app.services.cad_floor_title import floors_text, format_floor_title
-from app.services.cad_plan_parts import PackedFootprints, PlanSheet, footprints, pack
+from app.services.cad_plan_parts import FootprintKind, PackedFootprints, PlanSheet, footprints, pack
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
 from app.services.document_sections import SectionId, document_section
@@ -3189,22 +3200,36 @@ def _revision_of(job: Job) -> uuid.UUID | None:
         return None
 
 
-def _view_numbers(job: Job, page_index: int) -> list[int]:
-    """Виды страницы текущего итога, у которых есть DXF."""
-    views: list[int] = []
-    for page in cad_service.current_result(job).get("pages", []):
-        if not isinstance(page, dict) or page.get("index") != page_index:
+type _ViewIndex = dict[uuid.UUID, dict[int, list[int]]]
+
+
+def _views_by_page(job: Job, index: _ViewIndex) -> dict[int, list[int]]:
+    """Один обход текущей попытки на задание, включая прежние прогоны той же ревизии."""
+    if job.id in index:
+        return index[job.id]
+    result = cad_service.current_result(job)
+    artifacts = result.get("artifacts")
+    names = {
+        file["name"]
+        for file in (artifacts if isinstance(artifacts, list) else [])
+        if isinstance(file, dict) and isinstance(file.get("name"), str)
+    }
+    by_page: dict[int, list[int]] = {}
+    for page in result.get("pages", []):
+        if not isinstance(page, dict) or type(number := page.get("index")) is not int:
             continue
         for row in page.get("views", []):
             view = row.get("view") if isinstance(row, dict) else None
-            if type(view) is int and cad_walls.view_has_dxf(job, page_index, view) is not None:
-                views.append(view)
-    return views
-
-
-def _pages_of(job: Job) -> list[int]:
-    pages = cad_service.current_result(job).get("pages", [])
-    return [p["index"] for p in pages if isinstance(p, dict) and type(p.get("index")) is int]
+            if type(view) is not int:
+                continue
+            try:
+                folder = cad_service.view_folder(number, view)
+            except ValueError:
+                continue
+            if f"{folder}/plan_candidates.dxf" in names:
+                by_page.setdefault(number, []).append(view)
+    index[job.id] = by_page
+    return by_page
 
 
 def _walls_key(job: Job | None, revision_id: uuid.UUID, page_index: int, view: int) -> str | None:
@@ -3329,13 +3354,11 @@ async def collect_sheets(
         older_by_revision.setdefault(rid, []).append(job)
     taken: set[tuple[uuid.UUID, int]] = set()
     sheets: list[SheetRef] = []
+    view_index: _ViewIndex = {}
     for job, revision_id in ordered:
         revision, document = revisions[revision_id]
-        for page_index in _pages_of(job):
+        for page_index, views in _views_by_page(job, view_index).items():
             if (document.id, page_index) in taken:
-                continue
-            views = _view_numbers(job, page_index)
-            if not views:
                 continue
             taken.add((document.id, page_index))
             passport = passports.get((revision_id, page_index))
@@ -3356,6 +3379,7 @@ async def collect_sheets(
                     view,
                     walls_by_view,
                     walls_latest,
+                    view_index,
                     label,
                 )
                 folder = cad_service.view_folder(page_index, view)
@@ -3425,6 +3449,7 @@ def _pick_run(
     view: int,
     walls_by_view: dict[tuple[str, int, int], Job],
     walls_latest: dict[tuple[str, int, int], Job],
+    view_index: _ViewIndex,
     label: str,
 ) -> tuple[Job, str | None, str | None]:
     """Прогон вида для сборки: самый новый с успешными конструкциями, иначе самый новый.
@@ -3440,7 +3465,7 @@ def _pick_run(
     for older in revision_jobs:
         if older.id == head.id or older.created_at >= head.created_at:
             continue
-        if view not in _view_numbers(older, page_index):
+        if view not in _views_by_page(older, view_index).get(page_index, []):
             continue
         key = _walls_key(
             walls_by_view.get((str(older.id), page_index, view)), revision_id, page_index, view
@@ -3522,6 +3547,15 @@ async def _read_frame(
 # --------------------------------------------------------------------------- кеш этажей
 
 
+# В JSON идут только описания колец. Координаты array("i") дописываем одним блоком,
+# без распаковки большого плана в отдельные объекты Python на каждое число.
+_FootprintItems = tuple[tuple[str, FootprintKind, tuple[int, ...], bool, tuple[str, ...]], ...]
+
+
+def _footprint_items(value: PackedFootprints) -> _FootprintItems:
+    return value.items
+
+
 @dataclass(frozen=True, slots=True)
 class _SheetFloor:
     """Этаж листа до совмещения: этаж, его предупреждения и оси; `floor = None` - лист пропущен.
@@ -3546,7 +3580,11 @@ class _SheetFloor:
     # Оси с идентификаторами для координации ИИ (по кадру вида; нет кадра - пусто).
     coord_axes: tuple[CoordAxis, ...] = ()
     # Отпечатки конструкций (только у листа с `SheetRef.plan_parts`).
-    footprints: PackedFootprints = field(default_factory=PackedFootprints)
+    footprints: Annotated[
+        PackedFootprints,
+        ValidateAs(_FootprintItems, PackedFootprints),
+        PlainSerializer(_footprint_items),
+    ] = field(default_factory=PackedFootprints)
     # Толщина плиты прочитана в документации или введена человеком, а не принята по умолчанию.
     slab_read: bool = False
     # Хранилище не ответило при чтении листа: этаж пропущен или без кадра только сейчас, в кеш не
@@ -3562,6 +3600,17 @@ _SheetKey = tuple[object, ...]
 # 300 тыс. точек - ~45 МБ на процесс (в бою 4 процесса uvicorn в общем лимите памяти).
 FLOOR_CACHE_MAX_ENTRIES: Final = 512
 FLOOR_CACHE_MAX_POINTS: Final = 300_000
+
+
+@dataclass(slots=True)
+class _PendingFloor:
+    task: asyncio.Task[_SheetFloor]
+    waiters: int = 0
+
+
+# Только в текущем цикле событий и у одного хранилища. Сам ключ содержит UUID задания,
+# ревизии и документа, артефакты попытки, высоты и режим выдачи. Сессии БД сюда не попадают.
+_pending_floors: dict[tuple[asyncio.AbstractEventLoop, int, _SheetKey], _PendingFloor] = {}
 
 
 class _FloorCache:
@@ -3640,6 +3689,54 @@ def _sheet_key(sheet: SheetRef, project_slab: ProjectSlab | None, include_walls:
         sheet.plan_parts,
         sheet.wall_inputs.cache_key() if include_walls and sheet.wall_inputs else None,
     )
+
+
+_FLOOR_NAMESPACE: Final = "floor"
+_FLOOR_FORMAT: Final = ("sheet-floor-v1", sys.byteorder, array("i").itemsize)
+
+
+_FLOOR_CODEC: Final = TypeAdapter(_SheetFloor)
+
+
+def _encode_floor(item: _SheetFloor, disk_key: str) -> bytes:
+    header = _FLOOR_CODEC.dump_json(item, warnings="error")
+    coords = memoryview(item.footprints.coords).cast("B")
+    digest = hashlib.sha256(disk_key.encode("ascii"))
+    digest.update(header)
+    digest.update(coords)
+    return b"".join((digest.digest(), header, b"\n", coords))
+
+
+def _decode_floor(data: bytes, disk_key: str) -> _SheetFloor:
+    # Контрольная сумма связывает оба блока с версией и всеми входами именно этого листа.
+    digest = hashlib.sha256(disk_key.encode("ascii"))
+    start = digest.digest_size
+    end = data.index(b"\n", start)
+    header = data[start:end]
+    coords = memoryview(data)[end + 1 :]
+    digest.update(header)
+    digest.update(coords)
+    if digest.digest() != data[:start]:
+        raise ValueError("Повреждена запись кеша этажа")
+    item = _FLOOR_CODEC.validate_json(header, strict=True)
+    if item.storage_failed or item.cost < 1 or (item.floor is None and item.service is None):
+        raise ValueError("Неполный этаж в кеше")
+    prints = item.footprints
+    prints.coords.frombytes(coords)
+    if len(prints.coords) != 2 * sum(sum(row[2]) for row in prints.items):
+        raise ValueError("Неверное число координат отпечатков")
+    return item
+
+
+async def _disk_floor(disk_key: str, gate: asyncio.Semaphore) -> _SheetFloor | None:
+    try:
+        async with gate:
+            data = await cad_geometry_cache.read(_FLOOR_NAMESPACE, disk_key)
+            if data is not None:
+                return await asyncio.to_thread(_decode_floor, data, disk_key)
+    except Exception:
+        return None
+    return None
 
 
 def _sheet_floor(
@@ -3798,6 +3895,89 @@ async def _load_sheet_floor_cached(
     cached = floor_cache.get(key, generation)
     if cached is not None:
         return cached
+    request_key = (asyncio.get_running_loop(), id(storage), key)
+    pending = _pending_floors.get(request_key)
+    if pending is None:
+        pending = _PendingFloor(
+            asyncio.create_task(
+                _read_sheet_floor(
+                    storage, sheet, project_slab, include_walls, gate, key, generation
+                )
+            )
+        )
+        _pending_floors[request_key] = pending
+    pending.waiters += 1
+    try:
+        # Закрытие одной вкладки не прерывает расчёт для остальных.
+        return await asyncio.shield(pending.task)
+    finally:
+        pending.waiters -= 1
+        if not pending.waiters:
+            del _pending_floors[request_key]
+            if not pending.task.done():
+                pending.task.cancel()
+            elif not pending.task.cancelled():
+                # Последний клиент мог уйти одновременно с ошибкой задачи.
+                pending.task.exception()
+
+
+async def _read_sheet_floor(
+    storage: ObjectStorage,
+    sheet: SheetRef,
+    project_slab: ProjectSlab | None,
+    include_walls: bool,
+    gate: asyncio.Semaphore,
+    key: _SheetKey,
+    generation: int,
+) -> _SheetFloor:
+    disk_key: str | None = None
+    if sheet.walls_key is not None:
+        with suppress(Exception):
+            if cad_geometry_cache.enabled():
+                disk_key = cad_geometry_cache.fingerprint((_FLOOR_FORMAT, key))
+    if disk_key is None:
+        return await _build_sheet_floor(
+            storage, sheet, project_slab, include_walls, gate, key, generation
+        )
+
+    cached = await _disk_floor(disk_key, gate)
+    if cached is not None:
+        floor_cache.put(key, cached, generation)
+        return cached
+
+    # Ошибки захвата и освобождения блокировки не должны скрывать ошибку самой сборки
+    # или запускать её второй раз. Семафор чтения на время ожидания не занимаем.
+    stack = AsyncExitStack()
+    try:
+        with suppress(Exception):
+            await stack.enter_async_context(cad_geometry_cache.lock(_FLOOR_NAMESPACE, disk_key))
+        cached = await _disk_floor(disk_key, gate)
+        if cached is not None:
+            floor_cache.put(key, cached, generation)
+            return cached
+        item = await _build_sheet_floor(
+            storage, sheet, project_slab, include_walls, gate, key, generation
+        )
+        if not item.storage_failed and (item.floor is not None or item.service is not None):
+            with suppress(Exception):
+                async with gate:
+                    data = await asyncio.to_thread(_encode_floor, item, disk_key)
+                    await cad_geometry_cache.write(_FLOOR_NAMESPACE, disk_key, data)
+        return item
+    finally:
+        with suppress(Exception):
+            await stack.aclose()
+
+
+async def _build_sheet_floor(
+    storage: ObjectStorage,
+    sheet: SheetRef,
+    project_slab: ProjectSlab | None,
+    include_walls: bool,
+    gate: asyncio.Semaphore,
+    key: _SheetKey,
+    generation: int,
+) -> _SheetFloor:
     try:
         raw, problem = await read_walls(storage, sheet, gate)
     except StorageUnavailableError:

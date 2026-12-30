@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -265,8 +266,15 @@ const inputs = (patch: Partial<Inputs> = {}): Inputs => ({
   ...patch,
 });
 
-const mount = (patch: Partial<Inputs> = {}) =>
-  renderHook((props: Inputs) => useWorkspaceCad(props), { initialProps: inputs(patch) });
+const mount = (patch: Partial<Inputs> = {}) => {
+  const client = new QueryClient();
+  return renderHook((props: Inputs) => useWorkspaceCad(props), {
+    initialProps: inputs(patch),
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+};
 
 const recognized = () => {
   mocks.jobsData.current = { items: [summary()] };

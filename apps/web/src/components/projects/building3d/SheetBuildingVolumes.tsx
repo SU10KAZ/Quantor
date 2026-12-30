@@ -22,7 +22,10 @@ const NOTE = 'text-xs text-muted';
 /** Ноль здесь - не объём, а отсутствие тел: ни одной конструкции этого вида том не поставил. */
 const builtText = (value: number): string => (value > 0 ? cubicMetres(value) : 'не построены');
 
-const Row: FC<Omit<ISheetBuildingVolumesProps, 'volumes'> & { state: ISheetVolumeState }> = ({
+const Row: FC<
+  Omit<ISheetBuildingVolumesProps, 'volumes'> & { state: ISheetVolumeState; single: boolean }
+> = ({
+  single,
   state: { source, volume, loading, error, retry },
   off,
   solo,
@@ -74,7 +77,11 @@ const Row: FC<Omit<ISheetBuildingVolumesProps, 'volumes'> & { state: ISheetVolum
             </p>
             <p className="text-xs tabular">
               Плиты {builtText(volume.slabsM3)} · стены и колонны {builtText(volume.verticalsM3)}
+              {volume.beamsM3 !== undefined && ` · балки ${builtText(volume.beamsM3)}`}
             </p>
+            {Boolean(volume.beamsM3) && (
+              <p className={NOTE}>Включено полное сечение балок. Общий бетон вычтен из плит.</p>
+            )}
           </>
         )}
         {onGrid && !shared && (
@@ -86,20 +93,24 @@ const Row: FC<Omit<ISheetBuildingVolumesProps, 'volumes'> & { state: ISheetVolum
         {own > 0 && (
           <>
             <p className={NOTE}>
-              Не привязано к сетке здания видов: {own}. В общую сцену они не ставятся.
+              {single && !onGrid
+                ? `В осях тома показано видов: ${own}.`
+                : `Не привязано к сетке здания видов: ${own}. В общую сцену они не ставятся.`}
             </p>
             {ownReasons.map((reason) => (
               <p key={reason} className="text-xs text-muted [overflow-wrap:anywhere]">
                 {reason}
               </p>
             ))}
-            <Button
-              className="justify-self-start"
-              aria-pressed={solo === id}
-              onClick={() => onSolo(solo === id ? null : id)}
-            >
-              {solo === id ? 'Назад к зданию' : 'Открыть отдельно'}
-            </Button>
+            {(!single || onGrid) && (
+              <Button
+                className="justify-self-start"
+                aria-pressed={solo === id}
+                onClick={() => onSolo(solo === id ? null : id)}
+              >
+                {solo === id ? 'Назад к зданию' : 'Открыть отдельно'}
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -135,7 +146,12 @@ export const SheetBuildingVolumes: FC<ISheetBuildingVolumesProps> = ({ volumes, 
       )}
       <ul aria-label="Тома">
         {volumes.map((state) => (
-          <Row key={state.source.revisionId} state={state} {...rest} />
+          <Row
+            key={state.source.revisionId}
+            single={volumes.length === 1}
+            state={state}
+            {...rest}
+          />
         ))}
       </ul>
       <div className="grid gap-2 border-t border-border px-[var(--s-5)] py-3 text-xs text-muted">
@@ -145,8 +161,8 @@ export const SheetBuildingVolumes: FC<ISheetBuildingVolumesProps> = ({ volumes, 
           </p>
         ))}
         <p>
-          Чего нет в модели и в объёмах — в строке «Не построено» под карточкой. Схема без контуров
-          и непостроенная рамка одного листа могут считаться в «из» дважды.
+          Чего нет в модели и в объёмах — в строке «Не построено видов» под карточкой. Схема без
+          контуров и непостроенная рамка одного листа могут считаться в «из» дважды.
         </p>
       </div>
     </>

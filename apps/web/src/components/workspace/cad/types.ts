@@ -236,6 +236,7 @@ export interface IWorkspaceCadConstructionCard {
 
 /** Блок масок для 3D листа: выбор элемента из сцены (`null` - щелчок в пустоту). */
 export type IWorkspaceCadMask3d = IWorkspaceCadMonolith & {
+  readonly guideTools?: HTMLElement | null;
   readonly onPickElement: (id: string | null) => void;
 };
 
@@ -276,7 +277,7 @@ export interface IWorkspaceSheetApproval {
   readonly error: string | null;
   /** Что одобрено перед переходом сюда («Лист 6»); `null` - пометки нет. */
   readonly justApproved: string | null;
-  readonly onApprove: () => void;
+  readonly onApprove: (afterMask?: () => void) => void;
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onOpenRemarks: () => void;
@@ -547,6 +548,7 @@ export interface IWorkspaceMonolithVolume {
 
 /** Блок управления маской монолита КР текущего листа в боковой панели CAD. */
 export interface IWorkspaceCadMonolith {
+  readonly onOpenGuide?: () => void;
   readonly sheet: CadMonolithSheetRead;
   /** Том для кнопки построения масок и метки версии; нет — блок не показывается. */
   readonly launch?: IWorkspaceMonolithVolume | null;
@@ -590,6 +592,11 @@ export interface IWorkspaceCadMonolith {
     readonly startFrameAt?: (rect: NormalizedRect | null) => void;
     readonly cancelFrame: () => void;
     readonly drawFrame: (rect: NormalizedRect) => void;
+    readonly recovered?: { rect: NormalizedRect; question: string; text: string };
+    readonly rememberText?: (text: string) => void;
+    readonly startAnswerFrame?: (question: string, rect: NormalizedRect | null) => void;
+    readonly answer?: (key: string, after: () => void) => void;
+    readonly retryLoad?: () => void;
     readonly saveFrame: (comment: string) => void;
     readonly selectedFrame?: number;
     readonly comparison?: FrameTrialControls;

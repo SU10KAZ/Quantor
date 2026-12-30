@@ -8,15 +8,25 @@ import { PROJECT_MORE_LABELS, PROJECT_SECTION_LABELS } from '@/lib/project-secti
 
 interface IRemarkTabsProps {
   readonly projectId: string;
-  readonly current: 'list' | 'questions';
+  readonly current: 'list' | 'questions' | 'ifc';
+  readonly ifc?: boolean;
+  readonly canAsk?: boolean;
 }
 
 /** Замечания к построению и вопросы к документации - в одном разделе. */
-export const RemarkTabs: FC<IRemarkTabsProps> = ({ projectId, current }) => {
+export const RemarkTabs: FC<IRemarkTabsProps> = ({
+  projectId,
+  current,
+  ifc = false,
+  canAsk = true,
+}) => {
   const base = `/projects/${projectId}/remarks`;
   const tabs = [
-    { key: 'list', label: PROJECT_SECTION_LABELS.remarks, href: base },
-    { key: 'questions', label: PROJECT_MORE_LABELS.questions, href: `${base}?tab=questions` },
+    { key: 'list', label: ifc ? 'Обсуждения' : PROJECT_SECTION_LABELS.remarks, href: base },
+    ...(ifc ? [{ key: 'ifc', label: 'Рамки КР', href: base + '?tab=ifc' }] : []),
+    ...(canAsk
+      ? [{ key: 'questions', label: PROJECT_MORE_LABELS.questions, href: `${base}?tab=questions` }]
+      : []),
   ] as const;
   return (
     <nav aria-label="Что показать" className="flex min-w-0 flex-wrap gap-x-[var(--s-4)]">

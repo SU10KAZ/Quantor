@@ -668,17 +668,41 @@
   color: var(--accent-contrast);
   background: var(--accent);
 }
+/* Выгрузка рядом с проверкой - второстепенная: контур вместо заливки. */
+.q-ifc-go.q-ifc-get:not(:hover) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.q-ifc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .q-ifc-item {
   position: relative;
 }
 .q-projects:not(.q-rows) .q-ifc-item .q-card {
   padding-bottom: 54px;
 }
-.q-projects:not(.q-rows) .q-ifc-go {
+.q-projects:not(.q-rows) .q-ifc-links {
   position: absolute;
   bottom: 13px;
   right: 15px;
   left: 15px;
+  flex-wrap: nowrap;
+}
+.q-projects .q-ifc-links .q-ifc-go {
+  flex: 1 1 0;
+  padding-inline: 6px;
+}
+/* Строка списка: ссылки столбиком, иначе имени проекта не остаётся места. */
+.q-rows .q-ifc-links {
+  flex-flow: column nowrap;
+  gap: 5px;
+  min-width: 116px;
+}
+.q-rows .q-ifc-links .q-ifc-go {
+  flex: none;
 }
 .q-rows .q-ifc-item {
   display: grid;
@@ -690,6 +714,24 @@
 .q-rows .q-ifc-item .q-card {
   border: 0;
   min-width: 0;
+}
+/* Телефон: ссылки под именем проекта, на всю ширину строки. */
+@media (max-width: 620px) {
+  .q-rows .q-ifc-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-bottom: 11px;
+  }
+  .q-rows .q-ifc-links {
+    flex-direction: row;
+    gap: 8px;
+  }
+  .q-rows .q-ifc-links .q-ifc-go {
+    flex: 1 1 0;
+  }
+  .q-file > a.q-ifc-go {
+    flex-basis: auto;
+  }
 }
 .q-ifc-page {
   margin-inline: auto;

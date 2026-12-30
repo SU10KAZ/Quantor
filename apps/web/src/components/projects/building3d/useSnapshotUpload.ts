@@ -19,7 +19,7 @@ const IDLE_WAIT_MS = 3_000;
 /** Модель ещё движется или потерян WebGL: снимок просят снова, но не бесконечно. */
 const TRIES = 3;
 
-const storageKey = (projectId: string) => `quantor.building-snapshot.${projectId}`;
+const storageKey = (projectId: string) => `quantor.building-snapshot.kr-v1.${projectId}`;
 
 /** Хранилище бывает закрыто настройками браузера: тогда снимок просто отправится ещё раз. */
 const sentImage = (projectId: string): string | null => {
@@ -99,7 +99,7 @@ export const useSnapshotUpload = (
           throwOnError: true,
           path: { project_id: projectId },
           body: image,
-          headers: { 'Content-Type': image.type },
+          headers: { 'X-Quantor-Snapshot': 'kr-v1', 'Content-Type': image.type },
         });
         await client.invalidateQueries({ queryKey: buildingSnapshotKey(projectId) });
         window.localStorage.setItem(storageKey(projectId), digest);

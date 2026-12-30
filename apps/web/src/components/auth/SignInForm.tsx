@@ -1,9 +1,9 @@
 'use client';
 
 import { loginWithPassword } from '@quantor/api-client';
-import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 
+import { SubmitArrow } from './SubmitArrow';
 import { TextField } from '@/components/auth/TextField';
 import { Button, ErrorState } from '@/components/ui';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
@@ -28,6 +28,7 @@ export const SignInForm = ({ next }: ISignInFormProps) => {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pending || !email.trim() || !password) return;
     setFailure(null);
     setPending(true);
 
@@ -52,19 +53,22 @@ export const SignInForm = ({ next }: ISignInFormProps) => {
         name="email"
         autoComplete="username"
         inputMode="email"
-        autoFocus
+        placeholder="name@company.ru"
         required
         value={email}
+        onClear={() => setEmail('')}
         disabled={pending}
         onChange={(event) => setEmail(event.target.value)}
       />
       <TextField
         label="Пароль"
         type="password"
+        placeholder="Введите пароль"
         name="password"
         autoComplete="current-password"
         required
         value={password}
+        onClear={() => setPassword('')}
         disabled={pending}
         onChange={(event) => setPassword(event.target.value)}
       />
@@ -82,14 +86,8 @@ export const SignInForm = ({ next }: ISignInFormProps) => {
         className="max-md:h-[44px]"
       >
         Войти
+        <SubmitArrow />
       </Button>
-
-      <p className="text-center text-sm text-muted">
-        Нет доступа?{' '}
-        <Link href="/register" className="text-text underline underline-offset-4">
-          Подать заявку
-        </Link>
-      </p>
     </form>
   );
 };

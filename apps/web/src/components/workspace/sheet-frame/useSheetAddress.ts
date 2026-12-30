@@ -1,15 +1,12 @@
 'use client';
 
-import type { CadBuilding3dFloorRead, SheetRead } from '@quantor/api-client';
-import { useQueryClient } from '@tanstack/react-query';
+import type { SheetRead } from '@quantor/api-client';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { GuardDrafts } from '@/components/workspace/cad/cad-drafts';
 import { leavesSheet } from '@/components/workspace/cad/cad-edit-mode';
 import { NEW_PARAM } from '@/components/workspace/useNewRemarkLink';
-import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
-import { sheetPosition } from '@/lib/cad/workspace-url';
 import {
   addSheetTab,
   closeSheetTab,
@@ -61,9 +58,14 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
         if (value === null) next.delete(key);
         else next.set(key, value);
       }
-      router.replace(`/projects/${projectId}/workspace?${next.toString()}`, { scroll: false });
+      const href = `/projects/${projectId}/workspace?${next.toString()}`;
+      // Соседний вопрос и лист той же ревизии используют уже открытый просмотрщик.
+      // Синхронно меняем адрес, чтобы готовая приёмка не ждала повторного ответа страницы.
+      if (searchParams.get('guide') === 'ifc' && next.get('revision') === revisionId) {
+        window.history.replaceState(null, '', href);
+      } else router.replace(href, { scroll: false });
     },
-    [searchParams, router, projectId],
+    [searchParams, router, projectId, revisionId],
   );
 
   // Уход с листа (другая страница или ревизия) при несохранённом сначала спрашивает.
@@ -87,9 +89,12 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
   // Режим - в адресе: обновление страницы и ссылка открывают тот же экран. `mode` в адресе занят
   // видом CAD (план или 3D), поэтому параметр - `screen`. Хранилище читается напрямую: значение из
   // рендера устарело бы сразу после восстановления режима.
+  const guided = searchParams.get('guide') === 'ifc';
   const screenParam = searchParams.get('screen');
   const screenRestored = useRef(false);
   useEffect(() => {
+    // Проверка сама задаёт режим. Не переписываем её адрес из настроек обычного листа.
+    if (guided) return;
     if (!screenRestored.current) {
       screenRestored.current = true;
       if (screenParam === 'cad' || screenParam === 'sheets') setMode(screenParam);
@@ -101,7 +106,7 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
     if (screenParam !== wanted) {
       setQuery(wanted === 'sheets' ? { screen: wanted, tab: null } : { screen: wanted });
     }
-  }, [storedMode, screenParam, setMode, setLeftTab, setQuery]);
+  }, [guided, storedMode, screenParam, setMode, setLeftTab, setQuery]);
 
   // Обычный переход заменяет активную вкладку, `newTab` (Ctrl + щелчок, средняя кнопка) - открывает
   // лист рядом с ней. Уже открытый лист только становится активным.
@@ -119,8 +124,6 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
 
   // В CAD смена листа сбрасывает выбранное задание и вид: задание принадлежит листу.
   const reset = (): QueryChanges => (mode === 'cad' ? { job: null, view: null } : {});
-
-  const queryClient = useQueryClient();
 
   return {
     searchParams,
@@ -150,23 +153,6 @@ export const useSheetAddress = ({ projectId, pages, mode, guardDrafts }: ISheetA
         page: String(next.active),
         tabs: serializeSheetTabs(next.tabs),
         ...(changed ? { region: null, ...reset() } : {}),
-      });
-    },
-    // Этаж из колонки «Здание»: открывается лист этажа (ревизия, позиция листа, задание, вид).
-    // Страница в адресе - позиция листа в ревизии; у чужой ревизии она берётся из её списка листов.
-    openBuildingFloor: async (floor: CadBuilding3dFloorRead) => {
-      const position =
-        floor.revision_id === revisionId
-          ? (sheetPosition(pages, floor.page_index) ?? floor.page_index + 1)
-          : await resolveSheetPosition(queryClient, floor.revision_id, floor.page_index);
-      setQuery({
-        revision: floor.revision_id,
-        // Вкладки - позиции листов своей ревизии: на чужой ревизии они значили бы другие листы.
-        ...(floor.revision_id === revisionId ? {} : { tabs: null }),
-        page: String(position),
-        job: floor.job_id,
-        view: String(floor.view),
-        region: null,
       });
     },
   };

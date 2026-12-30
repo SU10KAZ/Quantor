@@ -93,7 +93,7 @@ const mount = async () => {
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <CadFloor3dOverlay projectId="p1" params={params} onSelectFloor={vi.fn()} onExit={vi.fn()} />
+      <CadFloor3dOverlay projectId="p1" params={params} onExit={vi.fn()} />
     </QueryClientProvider>,
   );
   return screen.findByTestId('canvas');
@@ -147,8 +147,11 @@ describe('3D этажа на узком экране', () => {
     expect(inside.getByRole('list', { name: 'Условные обозначения' })).toBeVisible();
     expect(inside.getByTestId('floor3d-heights')).toBeVisible();
 
-    fireEvent.click(tool('Здание'));
-    expect(inside.getByRole('complementary', { name: 'Здание' })).toBeVisible();
+    expect(inside.getByRole('link', { name: /Здание КР/ })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d',
+    );
+    expect(canvas.building).not.toHaveBeenCalled();
     fireEvent.click(toggle());
     expect(panel()).not.toBeVisible();
   });
@@ -211,8 +214,8 @@ describe('3D этажа на узком экране', () => {
     resize(false);
     expect(screen.queryByRole('button', { name: /^Вид 3D/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Сверху' })).toBeVisible();
-    // Широкий экран прежний: «Здание» - колонкой, высоты - за кнопкой (i).
-    expect(screen.getByRole('complementary', { name: 'Здание' })).toBeVisible();
+    expect(screen.getByRole('link', { name: /Здание КР/ })).toHaveAttribute('target', '_blank');
+    expect(canvas.building).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Высоты и отверстия плиты' }));
     expect(field()).toHaveValue('220');
     expect(screen.getByTestId('canvas')).toBe(model);

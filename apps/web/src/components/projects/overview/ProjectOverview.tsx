@@ -15,12 +15,21 @@ import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useOverviewDocuments } from '@/lib/overview/use-overview-documents';
 import { useOverviewPanel } from '@/lib/overview/use-overview-panel';
 import { projectOpenTarget, revisionWorkspaceHref } from '@/lib/project-open-target';
+import {
+  ifcCheckHref,
+  ifcExportHref,
+  isIfcEnabled,
+  PROJECT_SECTION_LABELS,
+} from '@/lib/project-sections';
 import { useFeatures, useMeta } from '@/lib/queries';
 import { useCompact } from '@/lib/use-compact';
 
 import { useCadScaleNeeded } from '../CadScaleNeededCard';
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
 import { ProjectVolumes } from '../ProjectVolumes';
+import { useHasPermission } from '@/lib/session';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { overviewReview, reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { UploadFilesDialog } from '../UploadFilesDialog';
 import { OverviewDocuments } from './OverviewDocuments';
 import { OverviewHouse } from './OverviewHouse';
@@ -46,6 +55,7 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
   undecided = false,
 }) => {
   const [uploading, setUploading] = useState(false);
+  const canUpload = useHasPermission('document.upload');
   const review = useOpenSheet(projectId);
   const compact = useCompact();
   const { panel, show } = useOverviewPanel();
@@ -65,13 +75,22 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
 
   // Флаг закрыт - листов расчёта нет; ответ о флагах ещё не пришёл - это не «закрыт».
   const known = undecided ? undefined : cadOn ? floors.data : meta.isPending ? undefined : null;
-  const step = nextStep({
+  const planned = nextStep({
     documents: documents.pending || documents.failed ? null : documents.items.length,
     floors: known,
     sheetsHref: target ? revisionWorkspaceHref(projectId, target.revision.id) : null,
     blockedReason: noTargetReason(states),
   });
-  const ifcEnabled = cadOn && features['cad.ifc_export'] === true;
+  const ifcEnabled = isIfcEnabled(features);
+  const sources = useBuildingMasks(projectId, ifcEnabled && planned.kind === 'review');
+  const targetReview =
+    planned.kind === 'review' && known && ifcEnabled
+      ? overviewReview(known, reviewSheets(sources.data?.sources ?? []))
+      : null;
+  const step = targetReview?.sheet
+    ? { kind: 'review' as const, sheet: targetReview.sheet }
+    : planned;
+  const reviewGuide = targetReview?.guide ?? false;
   const current =
     step.kind === 'volumes'
       ? 4
@@ -169,13 +188,15 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
         >
           {cadOn && !undecided && step.kind !== 'wait' && (
             <div role="group" aria-label="Этапы проекта" className="q-journey">
-              <button
-                type="button"
-                aria-current={current === 1 ? 'step' : undefined}
-                onClick={() => setUploading(true)}
-              >
-                <b>1</b>Загрузка
-              </button>
+              {canUpload && (
+                <button
+                  type="button"
+                  aria-current={current === 1 ? 'step' : undefined}
+                  onClick={() => setUploading(true)}
+                >
+                  <b>1</b>Загрузка
+                </button>
+              )}
               <button
                 type="button"
                 aria-expanded={projectOpen}
@@ -184,23 +205,23 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
               >
                 <b>2</b>Обработка
               </button>
-              {reviewSheet || !target ? (
+              {(reviewSheet && !reviewGuide) || !target ? (
                 <button
                   type="button"
                   aria-current={current === 3 ? 'step' : undefined}
                   disabled={!reviewSheet || review.pending !== null}
                   onClick={() => {
-                    if (reviewSheet) review.open(reviewSheet);
+                    if (reviewSheet) review.open(reviewSheet, reviewGuide);
                   }}
                 >
-                  <b>3</b>Проверка
+                  <b>3</b>Проверка листов
                 </button>
               ) : (
                 <Link
                   aria-current={current === 3 ? 'step' : undefined}
                   href={revisionWorkspaceHref(projectId, target.revision.id)}
                 >
-                  <b>3</b>Проверка
+                  <b>3</b>Листы
                 </Link>
               )}
               <Link
@@ -210,13 +231,19 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
                 <b>4</b>3D
               </Link>
               {ifcEnabled && (
-                <Link
-                  className="q-ifc-go"
-                  href={'/projects/' + projectId + '/ifc'}
-                  prefetch={false}
-                >
-                  <b aria-hidden="true">5</b>Получить IFC
-                </Link>
+                <>
+                  <Link className="q-ifc-go" href={ifcCheckHref(projectId)} prefetch={false}>
+                    <b aria-hidden="true">5</b>
+                    {PROJECT_SECTION_LABELS.ifc}
+                  </Link>
+                  <Link
+                    className="q-ifc-go q-ifc-get"
+                    href={ifcExportHref(projectId)}
+                    prefetch={false}
+                  >
+                    <b aria-hidden="true">6</b>Получить IFC
+                  </Link>
+                </>
               )}
             </div>
           )}
@@ -235,7 +262,8 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
                 counts={counts}
                 step={step}
                 quiet={panelOpen}
-                onUpload={() => setUploading(true)}
+                guide={reviewGuide}
+                onUpload={canUpload ? () => setUploading(true) : undefined}
                 onCompute={(id) => show({ kind: 'document', id })}
               />
             )}
@@ -249,12 +277,13 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
           <div className={undecided ? 'hidden' : 'contents'}>
             {cadOn && step.kind !== 'upload' && <ProjectVolumes projectId={projectId} />}
 
+            {review.error && <p role="alert">{review.error}</p>}
             <OverviewDocuments
               documents={documents}
               openId={selected?.id ?? null}
               status={status && <StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
               onToggle={(id) => show(selected?.id === id ? null : { kind: 'document', id })}
-              onAdd={() => setUploading(true)}
+              onAdd={canUpload ? () => setUploading(true) : undefined}
               onShowAll={() => show({ kind: 'project' })}
               details={aside ? null : documentPanel}
             />
@@ -276,7 +305,7 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
 
       <UploadFilesDialog
         projectId={projectId}
-        open={uploading}
+        open={canUpload && uploading}
         onClose={() => setUploading(false)}
       />
     </>

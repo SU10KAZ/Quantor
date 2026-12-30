@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_SELECTION } from './selection';
 import {
   cadRedirectHref,
+  guideReturn,
   jobCoversPage,
   pageForJob,
   parseWorkspaceJob,
@@ -124,5 +125,31 @@ describe('задание и лист', () => {
     expect(pageForJob({ requested_pages: [5, 2] }, 3)).toBe(2);
     expect(pageForJob({ requested_pages: null }, 3)).toBe(3);
     expect(pageForJob({ requested_pages: [5, 2] }, null)).toBe(2);
+  });
+});
+
+describe('Возврат из проверки IFC', () => {
+  it('восстанавливает лист, вкладки, фильтры очереди или режим здания', () => {
+    for (const url of [
+      '/projects/p/workspace?view=3&page=8&tabs=1,8',
+      '/projects/p/ifc?check=1&status=returned#sheet-x',
+      '/projects/p/building3d?source=masks&list=1',
+    ])
+      expect(guideReturn('p', url)).toBe(url);
+  });
+  it('прямая ссылка, другой проект, внешний адрес и вложенная проверка остаются на листе', () => {
+    for (const url of [
+      null,
+      '',
+      '//other.example',
+      'https://other.example',
+      '/projects/p/../x',
+      '/projects/p/ifc\\evil',
+      '/projects/p/workspace?guide=ifc',
+      '/projects/p/ifc?from=//evil',
+      '/projects/x/ifc',
+      'javascript:alert(1)',
+    ])
+      expect(guideReturn('p', url)).toBeNull();
   });
 });

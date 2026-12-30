@@ -62,7 +62,9 @@ async def write_cad_building_snapshot(
         declared_type=request.headers.get("content-type", ""),
         declared_size=int(length) if length.isdigit() else None,
     )
-    await building_snapshot.write(storage, project, snapshot)
+    await building_snapshot.write(
+        storage, project, snapshot, kr=request.headers.get("X-Quantor-Snapshot") == "kr-v1"
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -86,9 +88,12 @@ async def read_cad_building_snapshot(
 ) -> Response:
     """Иллюстрация «Здания»: ни в расчёт, ни в итоги не входит."""
     project = await _project(session, context, project_id)
-    snapshot = await building_snapshot.read(storage, project)
+    snapshot = await building_snapshot.read(
+        storage, project, kr=request.headers.get("X-Quantor-Snapshot") == "kr-v1"
+    )
     headers = {
         "ETag": snapshot.etag,
+        "Vary": "X-Quantor-Snapshot",
         "Cache-Control": "private, no-cache",
         "X-Content-Type-Options": "nosniff",
     }

@@ -300,6 +300,11 @@ class CadSheetViewRead(BaseModel):
 
 class CadSheetSlabRead(BaseModel):
     shape: str = Field(description="Ключ `shapes_m`")
+    beam_deduction_m3: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Часть бетона плиты, уже отнесённая к полному сечению балок",
+    )
     kind: Literal["slab", "foundation"]
     top_mm: int
     thickness_mm: int
@@ -322,6 +327,19 @@ class CadSheetVerticalGapRead(BaseModel):
     )
 
 
+class CadSheetBeamRead(BaseModel):
+    """Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия."""
+
+    id: str
+    polygons_m: list[list[list[tuple[float, float]]]]
+    top_mm: int
+    bottom_mm: int
+    width_mm: int = Field(gt=0)
+    height_mm: int = Field(gt=0)
+    volume_m3: float = Field(gt=0, allow_inf_nan=False)
+    source: str
+
+
 class CadSheetFloorRead(BaseModel):
     """Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх."""
 
@@ -330,6 +348,7 @@ class CadSheetFloorRead(BaseModel):
     floor: int | None = Field(description="Номер из заголовка; нет однозначного — null")
     top_mm: int
     slabs: list[CadSheetSlabRead]
+    beams: list[CadSheetBeamRead] = Field(default_factory=list)
     verticals: str | None = Field(description="Ключ `verticals_m`")
     vertical_gaps: list[CadSheetVerticalGapRead]
 
@@ -353,6 +372,8 @@ class CadSheetBuildingSplitRead(BaseModel):
     slabs_review_m3: float | None
     verticals_accepted_m3: float | None
     verticals_review_m3: float | None
+    beams_accepted_m3: float | None = None
+    beams_review_m3: float | None = None
 
 
 class CadSheetBuildingRead(BaseModel):
@@ -389,6 +410,7 @@ class CadSheetBuildingRead(BaseModel):
     excluded: dict[str, list[str]]
     slabs_m3: float
     verticals_m3: float
+    beams_m3: float = 0.0
     split: CadSheetBuildingSplitRead | None = Field(
         default=None, description="`slabs_m3` и `verticals_m3`: принято и на проверке"
     )

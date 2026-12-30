@@ -5280,6 +5280,48 @@ export type CadGapAxesRead = {
 };
 
 /**
+ * CadGuideAnswer
+ *
+ * Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой.
+ */
+export type CadGuideAnswer = {
+    /**
+     * Expected Version
+     */
+    expected_version: number;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+};
+
+/**
+ * CadGuideProgress
+ *
+ * Ноль — сверено, положительное число — номер сохранённой рамки.
+ */
+export type CadGuideProgress = {
+    /**
+     * Answers
+     */
+    answers: {
+        [key: string]: number;
+    };
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
  * CadHeightsRead
  *
  * Высоты листа с источниками. Не определилось — `None` («требует ввода»), не 0.
@@ -5781,6 +5823,10 @@ export type CadMaskIfcRead = {
  * Отчёт выгрузки одного тома: по нему видно, насколько файл полон.
  */
 export type CadMaskIfcReport = {
+    /**
+     * Beams M3
+     */
+    beams_m3?: number | null;
     /**
      * Elements
      */
@@ -6962,6 +7008,7 @@ export type CadMonolithSheetRead = {
      * Extraction Mode
      */
     extraction_mode: string;
+    guide_progress?: CadGuideProgress | null;
     /**
      * Has Axes
      */
@@ -7043,6 +7090,7 @@ export type CadMonolithSheetUpdate = {
      * Expected Updated At
      */
     expected_updated_at?: string | null;
+    guide_answer?: CadGuideAnswer | null;
     /**
      * Mask Status
      */
@@ -9870,6 +9918,49 @@ export type CadSectionCheckRead = {
 };
 
 /**
+ * CadSheetBeamRead
+ *
+ * Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия.
+ */
+export type CadSheetBeamRead = {
+    /**
+     * Bottom Mm
+     */
+    bottom_mm: number;
+    /**
+     * Height Mm
+     */
+    height_mm: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Polygons M
+     */
+    polygons_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+};
+
+/**
  * CadSheetBuildingRead
  *
  * Черновая 3D-модель одного тома по маскам КР. Корпус не назначается.
@@ -9879,6 +9970,10 @@ export type CadSheetBuildingRead = {
      * Accepted
      */
     accepted?: false;
+    /**
+     * Beams M3
+     */
+    beams_m3?: number;
     /**
      * Document Id
      */
@@ -10001,6 +10096,14 @@ export type CadSheetBuildingRead = {
  */
 export type CadSheetBuildingSplitRead = {
     /**
+     * Beams Accepted M3
+     */
+    beams_accepted_m3?: number | null;
+    /**
+     * Beams Review M3
+     */
+    beams_review_m3?: number | null;
+    /**
      * Slabs Accepted M3
      */
     slabs_accepted_m3: number | null;
@@ -10024,6 +10127,10 @@ export type CadSheetBuildingSplitRead = {
  * Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх.
  */
 export type CadSheetFloorRead = {
+    /**
+     * Beams
+     */
+    beams?: Array<CadSheetBeamRead>;
     /**
      * Floor
      *
@@ -10240,6 +10347,12 @@ export type CadSheetSlabRead = {
      * Area M2
      */
     area_m2: number;
+    /**
+     * Beam Deduction M3
+     *
+     * Часть бетона плиты, уже отнесённая к полному сечению балок
+     */
+    beam_deduction_m3?: number;
     /**
      * Holes
      */

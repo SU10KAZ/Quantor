@@ -36,6 +36,7 @@ x-api-env: &api-env
   PORTAL_BASE_URL: ${PUBLIC_ORIGIN}
   AUTH_MODE: local
   AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:?требуется AUTH_COOKIE_DOMAIN}
+  CAD_BEAMS_SOCKET: /app/cad-ipc/beams.sock
   JOB_EXECUTOR: worker
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
   TENDERHUB_API_TOKEN: ${TENDERHUB_API_TOKEN:-}
@@ -137,9 +138,12 @@ services:
       # Процессов uvicorn — по числу vCPU; один занимает ~175–250 МиБ. Четыре — с запасом в mem_limit 2g;
       # пул БД 3+4 на процесс (max_connections базы — 80).
       API_WORKERS: ${API_WORKERS:-4}
+      QUANTOR_GEOMETRY_CACHE_DIR: /tmp/quantor-geometry
+      QUANTOR_GEOMETRY_CACHE_VERSION: ${IMAGE_TAG:?укажите тег выпуска}
     volumes:
       # Загрузки до гигабайта идут через временный файл: на диск, а не в память.
       - api_tmp:/tmp
+      - cad_ipc:/app/cad-ipc:ro
     depends_on:
       db:
         condition: service_healthy
@@ -170,6 +174,7 @@ services:
     stop_grace_period: 60s
     volumes:
       - worker_tmp:/tmp
+      - cad_ipc:/app/cad-ipc:ro
     depends_on:
       db:
         condition: service_healthy
@@ -198,6 +203,8 @@ services:
       CAD_GENERATORS_ROOT: /opt/cad-engine/generators
       CAD_WORK_ROOT: /var/tmp/quantor-cad
       CAD_MAX_MEMORY_MB: ${CAD_MAX_MEMORY_MB:-6144}
+    volumes:
+      - cad_ipc:/app/cad-ipc
     command: ['python', '-m', 'app.cad_worker']
     stop_grace_period: 60s
     depends_on:
@@ -244,6 +251,7 @@ volumes:
   minio_data:
   api_tmp:
   worker_tmp:
+  cad_ipc:
 
 networks:
   internal:

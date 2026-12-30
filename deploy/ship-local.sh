@@ -94,6 +94,16 @@ for name in cad_mep cad_walls cad_eom cad_facades cad_monolith cad_model; do
   [ "$actual" = "$expected" ] || { echo "Параметры $name ($actual) не совпали с pins.json ($expected)"; exit 1; }
 done
 
+# Независимое закрепление балок оставляет основной выпуск генераторов неизменным.
+if jq -e '.cad_beams' "$PINS" >/dev/null; then
+  BEAMS_REF="$(pin .cad_beams.repo_ref)"
+  git -C "$ENGINE_REPO" cat-file -e "${BEAMS_REF}^{commit}" 2>/dev/null \
+    || git -C "$ENGINE_REPO" fetch -q origin "$BEAMS_REF"
+  git -C "$ENGINE_REPO" archive "$BEAMS_REF" generators/cad_beams/{run.py,sections.py,version.py,params/v1.json} \
+    | tar -xf - -C "$WT/deploy/cad-engine"
+  echo "$(pin .cad_beams.params_sha256)  $WT/deploy/cad-engine/generators/cad_beams/params/v1.json" | sha256sum -c --quiet -
+fi
+
 next_args=(
   --build-arg "NEXT_PUBLIC_API_BASE_URL=$PUBLIC_ORIGIN"
   --build-arg "NEXT_PUBLIC_PORTAL_URL=$PUBLIC_ORIGIN"

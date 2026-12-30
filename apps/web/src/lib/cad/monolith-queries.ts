@@ -198,7 +198,27 @@ export const useUpdateCadMonolithSheet = (
           body,
         }),
       ),
-    onSuccess: async (_updated, variables) => {
+    retry: false,
+    networkMode: 'always',
+    onSuccess: async (updated, variables) => {
+      if (variables.body.guide_answer && !variables.body.add_frame) {
+        // Ответ не меняет ни контуры, ни приёмку. Не запрашиваем заново весь том и 3D.
+        const key = cadMonolithSheetsKey(projectId, revisionId);
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        queryClient.setQueryData<CadMonolithRevisionRead>(
+          key,
+          (previous) =>
+            previous && {
+              ...previous,
+              sheets: previous.sheets.map((row) =>
+                row.id === updated.id && row.updated_at === updated.updated_at
+                  ? { ...row, guide_progress: updated.guide_progress }
+                  : row,
+              ),
+            },
+        );
+        return;
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['cad-building3d', projectId, 'masks'] }),
         queryClient.invalidateQueries({ queryKey: cadMonolithSheetsKey(projectId, revisionId) }),

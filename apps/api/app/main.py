@@ -54,6 +54,7 @@ from app.core.logging import configure_logging, get_logger
 from app.core.middleware import JsonBodyLimitMiddleware, RequestContextMiddleware
 from app.db.session import dispose_engine
 from app.errors import MESSAGES, DomainError, ErrorCode
+from app.services import cad_building_prebuild
 from app.storage.base import StorageUnavailableError
 
 DESCRIPTION = (
@@ -81,6 +82,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await cad_building_prebuild.stop()
         await dispose_engine()
         log.info("api_shutdown")
 

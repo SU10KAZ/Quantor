@@ -2,7 +2,8 @@ import type { CadMonolithSheetMasksRead, CadSlabPreviewRead } from '@quantor/api
 import { expect, it } from 'vitest';
 
 import { buildFloor } from './building-viewer-floor';
-import { schematicPlan, sheetViews } from './mask-sheet-plan';
+import { viewerBounds } from './building-viewer-geometry';
+import { schematicPlan, sheetViews, SHEET_WITH_BEAMS, UNASSIGNED_BEAMS } from './mask-sheet-plan';
 import { DEFAULT_MONOLITH_VISIBLE_LAYERS as layers } from './monolith-painter';
 import { slabPlan } from './slab-preview';
 
@@ -146,4 +147,116 @@ it('не берёт в 3D листа вертикаль вне сетки осе
   expect(floor.maskVerticals).toHaveLength(1);
   const onlyOutside = { ...masks, elements: [column('b', 40, { outside_grid: true })] };
   expect(schematicPlan(onlyOutside, '1.1', layers)).toBeNull();
+});
+
+const beamSheet: CadMonolithSheetMasksRead = {
+  revision_id: 'r',
+  page_index: 2,
+  sheet_kind: 'horizontal',
+  mask_status: 'needs_review',
+  rotation: 90,
+  page_size_pt: [100, 50],
+  window_pt: null,
+  elements: [
+    {
+      id: 'beam',
+      element_class: 'beam',
+      details: { view: '2.1', reason: 'no_own_label', volume_below_slab_m3: null },
+      polygons_pt: [[rect(4, 20), opening], [rect(4, 5).map(([x, y]) => [x + 5, y])]],
+    },
+  ],
+};
+
+it('лист только с балкой без высоты сохраняет поворот, обе части, вырез и общий id', () => {
+  expect(sheetViews(beamSheet)).toEqual(['2.1']);
+  const plan = schematicPlan(beamSheet, '2.1', layers)!;
+  const floor = plan.floors[0]!;
+  expect(floor.hideSlab).toBe(true);
+  expect(floor.maskVerticals).toEqual([]);
+  expect(floor.maskBeams?.map((b) => b.id)).toEqual(['beam', 'beam']);
+  expect(floor.maskBeams?.[0]?.holes).toHaveLength(1);
+  expect(plan.size.width / plan.size.depth).toBeCloseTo(20 / 9);
+  const meshes = buildFloor(floor, 0)!.meshes;
+  expect([...meshes.keys()]).toEqual(['beam']);
+  const geometry = meshes.get('beam')!.geometry;
+  geometry.computeBoundingBox();
+  expect(geometry.boundingBox!.min.y).toBeCloseTo(-plan.size.height);
+  expect(geometry.boundingBox!.max.y).toBeCloseTo(0);
+  expect(geometry.userData.ranges).toMatchObject([{ id: 'beam' }, { id: 'beam' }]);
+  expect(schematicPlan(beamSheet, '2.1', { ...layers, beam: false })).toBeNull();
+  expect(schematicPlan(beamSheet, '2.2', layers)).toBeNull();
+});
+
+it('условная балка лежит под плитой и не получает высоту из объёма или толщины плиты', () => {
+  const beam = beamSheet.elements[0]!;
+  const slab = { ...beam, element_class: 'slab', id: 's', polygons_pt: [[rect(20, 40)]] };
+  const make = (details: Record<string, unknown>) =>
+    schematicPlan(
+      { ...beamSheet, elements: [slab, { ...beam, details: { ...beam.details, ...details } }] },
+      '2.1',
+      layers,
+    )!;
+  const plan = make({});
+  expect(make({ volume_below_slab_m3: 10, plate_mm: 300, reason: 'labels_conflict' })).toEqual(
+    plan,
+  );
+  const floor = plan.floors[0]!;
+  const built = buildFloor(floor, 0)!;
+  const shape = built.meshes.get('beam')!.geometry;
+  shape.computeBoundingBox();
+  expect(shape.boundingBox!.max.y).toBeCloseTo(floor.slabBottom);
+  expect(shape.boundingBox!.min.y).toBeLessThan(floor.slabBottom);
+  expect(shape.boundingBox!.min.y).toBeCloseTo(-plan.size.height);
+  expect(viewerBounds(plan, false).center[1]).toBeCloseTo(-plan.size.height / 2);
+  expect(floor.levels.map(({ id }) => id)).toEqual(['s']);
+});
+
+it('отдельно показывает балки без вида, не смешивает с другими видами и листами', () => {
+  const beam = beamSheet.elements[0]!;
+  const masks = {
+    ...beamSheet,
+    elements: [
+      beam,
+      { ...beam, id: 'foreign', details: { view: '3.1' } },
+      { ...beam, id: 'loose', details: {} },
+      {
+        ...beam,
+        id: 'bad',
+        polygons_pt: [
+          [
+            [
+              [0, 0],
+              [1, 1],
+              [2, 2],
+            ],
+          ],
+        ],
+      },
+      { ...beam, id: 'open', polygons_pt: [[rect(3, 5).slice(0, -1)]] },
+      { ...beam, id: 'other', details: { view: '2.2' } },
+    ],
+  };
+  expect(sheetViews(masks)).toEqual(['2.1', UNASSIGNED_BEAMS, '2.2']);
+  const ids = (view: string) =>
+    schematicPlan(masks, view, layers)?.floors[0]?.maskBeams?.map(({ id }) => id);
+  expect(ids('2.1')).toEqual(['beam', 'beam', 'open']);
+  expect(ids(UNASSIGNED_BEAMS)).toEqual(['loose', 'loose']);
+  expect(ids('2.2')).toEqual(['other', 'other']);
+  expect(ids('3.1')).toBeUndefined();
+});
+
+it('показывает балки без вида вместе с единственной плитой PDF, сам вид остаётся без этих балок', () => {
+  const beam = beamSheet.elements[0]!;
+  const masks = {
+    ...beamSheet,
+    elements: [
+      { ...beam, id: 'slab', element_class: 'slab' },
+      { ...beam, details: {} },
+    ],
+  };
+  expect(sheetViews(masks)[0]).toBe(SHEET_WITH_BEAMS);
+  const floor = schematicPlan(masks, SHEET_WITH_BEAMS, layers)?.floors[0];
+  expect(floor?.maskBeams).toHaveLength(2);
+  expect(floor?.levels.length).toBeGreaterThan(0);
+  expect(schematicPlan(masks, '2.1', layers)?.floors[0]?.maskBeams?.length ?? 0).toBe(0);
 });

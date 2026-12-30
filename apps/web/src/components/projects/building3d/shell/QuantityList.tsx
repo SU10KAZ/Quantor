@@ -1,5 +1,6 @@
 import type { FC } from 'react';
 
+import { MASK_BEAM_COLOR } from '@/lib/cad/building-viewer-colors';
 import type { IQuantityRow } from '@/lib/cad/floor-quantities';
 import type { SheetState } from '@/lib/cad/sheet-state';
 import { formatNumber } from '@/lib/cad/view-format';
@@ -26,7 +27,13 @@ export const QuantityList: FC<IQuantityListProps> = ({ rows, state }) => (
             <span
               aria-hidden="true"
               // Цвет материала тот же, что на модели, - динамическое значение.
-              style={token === null ? undefined : { backgroundColor: `var(${token})` }}
+              style={
+                key === 'beams'
+                  ? { backgroundColor: MASK_BEAM_COLOR }
+                  : token === null
+                    ? undefined
+                    : { backgroundColor: `var(${token})` }
+              }
               className="size-3 flex-none rounded-[var(--radius-xs)]"
             />
             {label}

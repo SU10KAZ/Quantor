@@ -148,6 +148,25 @@ def _floor_solids(
             slab.top_mm,
             own,
         )
+    for beam in floor.beams:
+        own = dict(props)
+        own.update(
+            {
+                "Балка": beam.id,
+                "Сечение, мм": f"{beam.width_mm}×{beam.height_mm}",
+                "Верх, мм": str(beam.top_mm),
+                "Низ, мм": str(beam.bottom_mm),
+                "Источник": beam.source,
+            }
+        )
+        solids += _solids(
+            f"{floor.view}:beam:{beam.id}:{beam.bottom_mm}:{beam.top_mm}",
+            "beam",
+            beam.polygons_m,
+            beam.bottom_mm,
+            beam.top_mm,
+            own,
+        )
     for upright in model.verticals_m[floor.verticals] if floor.verticals else []:
         own = dict(props)
         if upright.kind == "core_candidate":
@@ -180,9 +199,10 @@ def _notes(model: CadSheetBuildingRead, partial_frame: bool) -> list[str]:
         notes.append(note.rstrip(".") + ".")
     slabs = f"{model.slabs_m3:.1f}".replace(".", ",")
     verticals = f"{model.verticals_m3:.1f}".replace(".", ",")
+    beams = f", балки {model.beams_m3:.3f} м³".replace(".", ",") if model.beams_m3 else ""
     scope = " всего тома, включая виды вне файла" if partial_frame else ""
     notes.append(
-        f"Объём по контурам{scope}: плиты {slabs} м³, вертикали {verticals} м³. Контуры "
+        f"Объём по контурам{scope}: плиты {slabs} м³, вертикали {verticals} м³{beams}. Контуры "
         "повторённых участков целые, поэтому объём тел в файле может быть больше."
     )
     notes.append(NOTE_NO_GRID)
