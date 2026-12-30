@@ -5,6 +5,7 @@
 """
 
 import importlib
+import json
 import logging
 import re
 from collections import Counter
@@ -16,6 +17,26 @@ from typing import Any, Final, Literal, override
 from ._rv12_entities import RV12_ENTITIES
 
 MAX_MOSCOW_IFC_BYTES: Final[int] = 500_000_000
+MAX_ENTITY_NAME_LENGTH: Final = 128
+MAX_DISALLOWED_TYPES: Final = 256
+MAX_ENTITY_COUNTS: Final = 1024
+MAX_ISSUE_LENGTH: Final = 512
+MAX_SCHEMA_ISSUE_BYTES: Final = 32 * 1024
+DIAGNOSTICS_TRUNCATED: Final = "diagnostics_truncated"
+# Класс состава модели и типы STEP, которые в него входят. Порядок - как в отчёте.
+INVENTORY_TYPES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("IfcBuildingStorey", ("IFCBUILDINGSTOREY",)),
+    ("IfcSlab", ("IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE")),
+    ("IfcWall", ("IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE")),
+    ("IfcColumn", ("IFCCOLUMN", "IFCCOLUMNSTANDARDCASE")),
+    ("IfcBeam", ("IFCBEAM", "IFCBEAMSTANDARDCASE")),
+    ("IfcOpeningElement", ("IFCOPENINGELEMENT",)),
+    ("IfcGrid", ("IFCGRID",)),
+)
+# Резервируем счётчики даже для классов состава вне Reference View.
+_KNOWN_TYPES: Final = RV12_ENTITIES.union(*(types for _, types in INVENTORY_TYPES))
+_MAX_UNKNOWN_TYPES: Final = MAX_ENTITY_COUNTS - len(_KNOWN_TYPES)
+
 UNCHECKED_SUBMISSION_ITEMS: Final[tuple[str, ...]] = (
     "msk77_georeferencing",
     "moscow_psets_and_classification",
@@ -85,8 +106,10 @@ class MoscowProfileReport:
     unchecked_submission_items: tuple[str, ...]
     content_verified: bool
     submission_ready: Literal[False] = False
-    # Пары «тип STEP - количество» по имени типа. При `spf_ok = False` счёт неполный.
+    # Счёт по типам неполный при повреждении STEP или усечении сводки.
+    # Общий entity_count учитывает каждую разобранную запись.
     entity_counts: tuple[tuple[str, int], ...] = ()
+    entity_counts_truncated: bool = False
 
 
 def _balanced(code: bytes) -> bool:
@@ -104,6 +127,9 @@ class _SpfScanner:
     def __init__(self) -> None:
         self.header: dict[bytes, tuple[str, ...]] = {}
         self.entity_types: Counter[str] = Counter()
+        self.entity_count = 0
+        self.entity_counts_truncated = False
+        self._unknown_types = 0
         self._stage = 0
         self._broken = False
         self._in_string = False
@@ -217,7 +243,24 @@ class _SpfScanner:
         if seen >> bit & 1:
             return False
         self._ids[group] = seen | 1 << bit
-        self.entity_types[match[2].decode("ascii")] += 1
+        self.entity_count += 1
+        start, end = match.span(2)
+        if end - start > MAX_ENTITY_NAME_LENGTH:
+            # Не декодируем целиком многомегабайтное имя. Точки невозможны в типе STEP.
+            suffix = (
+                "..." + sha256(memoryview(match.string)[start:end]).hexdigest()[:16]
+            )
+            prefix = match.string[start : start + MAX_ENTITY_NAME_LENGTH - len(suffix)]
+            name = prefix.decode("ascii") + suffix
+            self.entity_counts_truncated = True
+        else:
+            name = match[2].decode("ascii")
+        if name not in _KNOWN_TYPES and name not in self.entity_types:
+            if self._unknown_types >= _MAX_UNKNOWN_TYPES:
+                self.entity_counts_truncated = True
+                return True
+            self._unknown_types += 1
+        self.entity_types[name] += 1
         return True
 
 
@@ -226,7 +269,17 @@ class _IssueLogger(logging.Logger):
 
     def __init__(self) -> None:
         super().__init__("quantor.moscow_profile")
-        self.issues: list[str] = []
+        self._issues: list[str] = []
+        self._truncated = False
+        self._remaining = MAX_SCHEMA_ISSUE_BYTES - len(
+            json.dumps([DIAGNOSTICS_TRUNCATED])
+        )
+
+    @property
+    def issues(self) -> tuple[str, ...]:
+        if self._truncated:
+            return (*self._issues[: _MAX_SCHEMA_ISSUES - 1], DIAGNOSTICS_TRUNCATED)
+        return tuple(self._issues)
 
     @override
     def isEnabledFor(self, level: int) -> bool:
@@ -234,8 +287,19 @@ class _IssueLogger(logging.Logger):
 
     @override
     def handle(self, record: logging.LogRecord) -> None:
-        if len(self.issues) < _MAX_SCHEMA_ISSUES:
-            self.issues.append(record.getMessage().strip())
+        if len(self._issues) >= _MAX_SCHEMA_ISSUES or self._remaining <= 0:
+            self._truncated = True
+            return
+        message = record.getMessage().strip()
+        if len(message) > MAX_ISSUE_LENGTH:
+            message = message[: MAX_ISSUE_LENGTH - 3] + "..."
+            self._truncated = True
+        # json.dumps по умолчанию выдаёт ASCII. Два байта на запятую и пробел.
+        self._remaining -= len(json.dumps(message)) + 2
+        if self._remaining < 0:
+            self._truncated = True
+            return
+        self._issues.append(message)
 
 
 def _schema_issues(ifc_path: Path, project_count: int) -> tuple[str, ...]:
@@ -262,10 +326,10 @@ def _schema_issues(ifc_path: Path, project_count: int) -> tuple[str, ...]:
         TypeError,
         ValueError,
     ) as exc:
-        logger.issues.append(f"проверка схемы прервана: {type(exc).__name__}: {exc}")
+        logger.error("проверка схемы прервана: %s: %s", type(exc).__name__, exc)
     if project_count != 1:
-        logger.issues.append(f"ожидался один IfcProject, найдено: {project_count}")
-    return tuple(logger.issues)
+        logger.error("ожидался один IfcProject, найдено: %s", project_count)
+    return logger.issues
 
 
 def _is_reference_view(descriptions: tuple[str, ...]) -> bool:
@@ -287,8 +351,8 @@ def check_moscow_ifc(
     """Проверить файл IFC по профилю Москвы.
 
     Нарушения попадают в отчёт. Исключения - только недоступный файл (`OSError`) и
-    несовпадение хеша (`ValueError`). Замечаний схемы в отчёте не более 100 и ещё
-    до двух итоговых; правила WHERE валидатор не проверяет.
+    несовпадение хеша (`ValueError`). Замечаний схемы в отчёте не более 100,
+    включая отметку об усечении. Правила WHERE валидатор не проверяет.
     """
     digest = sha256()
     size_bytes = 0
@@ -307,7 +371,9 @@ def check_moscow_ifc(
     ifc4_ok = scanner.header.get(b"FILE_SCHEMA") == ("IFC4",)
     reference_view_ok = _is_reference_view(scanner.header.get(b"FILE_DESCRIPTION", ()))
     disallowed = tuple(sorted(scanner.entity_types.keys() - RV12_ENTITIES))
-    entities_ok = spf_ok and not disallowed
+    entities_ok = spf_ok and not disallowed and not scanner.entity_counts_truncated
+    if scanner.entity_counts_truncated or len(disallowed) > MAX_DISALLOWED_TYPES:
+        disallowed = (*disallowed[: MAX_DISALLOWED_TYPES - 1], DIAGNOSTICS_TRUNCATED)
 
     if not run_ifcopenshell_validate:
         schema_issues: tuple[str, ...] = ("validation_skipped",)
@@ -326,7 +392,7 @@ def check_moscow_ifc(
         reference_view_ok=reference_view_ok,
         entities_ok=entities_ok,
         disallowed_entities=disallowed,
-        entity_count=scanner.entity_types.total(),
+        entity_count=scanner.entity_count,
         schema_validated=schema_validated,
         schema_issues=schema_issues,
         unchecked_submission_items=UNCHECKED_SUBMISSION_ITEMS,
@@ -340,4 +406,5 @@ def check_moscow_ifc(
             and not schema_issues
         ),
         entity_counts=tuple(sorted(scanner.entity_types.items())),
+        entity_counts_truncated=scanner.entity_counts_truncated,
     )

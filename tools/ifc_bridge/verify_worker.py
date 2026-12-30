@@ -7,18 +7,26 @@
 
 import argparse
 import json
+import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import redirect_stdout
 from dataclasses import asdict
+from itertools import chain
 from math import isfinite
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Final
 
 from tools.ifc_bridge.contracts import WorkerReport
+from tools.ifc_bridge.worker_report import _is_clean
 from tools.ifc_core.ifc_io import Ring, SlabSpec, verify_ifc
 from tools.ifc_core.moscow_profile import (
+    DIAGNOSTICS_TRUNCATED,
+    INVENTORY_TYPES,
+    MAX_ENTITY_NAME_LENGTH,
+    MAX_ISSUE_LENGTH,
     MAX_MOSCOW_IFC_BYTES,
     MoscowProfileReport,
     check_moscow_ifc,
@@ -44,16 +52,7 @@ _SLAB_FIELDS: Final = frozenset(
 )
 _OPTIONAL_SLAB_FIELDS: Final = frozenset({"storey", "extra_profiles_mm"})
 _PROFILE_FIELDS: Final = frozenset({"outer_mm", "holes_mm"})
-# Класс состава модели и типы STEP, которые в него входят. Порядок - как в отчёте.
-_INVENTORY_TYPES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
-    ("IfcBuildingStorey", ("IFCBUILDINGSTOREY",)),
-    ("IfcSlab", ("IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE")),
-    ("IfcWall", ("IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE")),
-    ("IfcColumn", ("IFCCOLUMN", "IFCCOLUMNSTANDARDCASE")),
-    ("IfcBeam", ("IFCBEAM", "IFCBEAMSTANDARDCASE")),
-    ("IfcOpeningElement", ("IFCOPENINGELEMENT",)),
-    ("IfcGrid", ("IFCGRID",)),
-)
+_MAX_DIAGNOSTIC_BYTES: Final = 64 * 1024
 
 
 def _text(value: object) -> str:
@@ -151,9 +150,37 @@ def _model_inventory(profile: MoscowProfileReport) -> tuple[tuple[str, int], ...
     counts = dict(profile.entity_counts)
     totals = (
         (name, sum(counts.get(step_type, 0) for step_type in step_types))
-        for name, step_types in _INVENTORY_TYPES
+        for name, step_types in INVENTORY_TYPES
     )
     return tuple((name, total) for name, total in totals if total)
+
+
+class _Diagnostics:
+    """Один бюджет на три списка с резервом под ключи, флаги и маркеры."""
+
+    def __init__(self) -> None:
+        self.remaining = _MAX_DIAGNOSTIC_BYTES - 1024
+        self.truncated = False
+
+    def limit(
+        self, messages: Iterable[str], max_length: int = MAX_ISSUE_LENGTH
+    ) -> tuple[str, ...]:
+        result: list[str] = []
+        truncated = False
+        for message in messages:
+            if len(message) > max_length:
+                message = message[: max_length - 3] + "..."
+                truncated = True
+            size = len(json.dumps(message)) + 2
+            if size > self.remaining:
+                truncated = True
+                break
+            self.remaining -= size
+            result.append(message)
+        if truncated:
+            result.append(DIAGNOSTICS_TRUNCATED)
+            self.truncated = True
+        return tuple(result)
 
 
 def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerReport:
@@ -168,7 +195,7 @@ def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerRe
     profile = check_moscow_ifc(ifc_path, expected_sha256=sha256)
     if "ifcopenshell_unavailable" in profile.schema_issues:
         raise ValueError("ifcopenshell_unavailable")
-    issues = _profile_issues(profile)
+    issues: Iterable[str] = _profile_issues(profile)
     verification_ok: bool | None = None
     checked_elements = 0
     volumes: dict[str, float] = {}
@@ -179,23 +206,47 @@ def _verify(ifc_path: Path, sha256: str, expected_path: Path | None) -> WorkerRe
         verification_ok = verification.ok
         checked_elements = verification.checked_elements
         volumes = verification.measured_volumes_m3
-        issues.extend(verification.issues)
+        issues = chain(issues, verification.issues)
 
+    diagnostics = _Diagnostics()
+    schema_issues = diagnostics.limit(profile.schema_issues)
+    disallowed = diagnostics.limit(profile.disallowed_entities, MAX_ENTITY_NAME_LENGTH)
+    limited_issues = diagnostics.limit(issues)
     return WorkerReport(
         schema_version=SCHEMA_VERSION,
         ifc_sha256=profile.ifc_sha256,
         size_bytes=profile.size_bytes,
         verification_ok=verification_ok,
         checked_elements=checked_elements,
-        issues=tuple(issues),
+        issues=limited_issues,
         measured_volumes_m3=volumes,
-        moscow_content_verified=profile.content_verified,
+        moscow_content_verified=profile.content_verified and not diagnostics.truncated,
         moscow_reference_view_ok=profile.reference_view_ok,
         moscow_entities_ok=profile.entities_ok,
-        moscow_disallowed_entities=profile.disallowed_entities,
-        moscow_schema_issues=profile.schema_issues,
+        moscow_disallowed_entities=disallowed,
+        moscow_schema_issues=schema_issues,
         model_inventory=_model_inventory(profile),
     )
+
+
+def _exit_code(report: WorkerReport) -> int:
+    # Согласовано с итогом в HTML, в том числе при противоречивых флагах.
+    if not report.moscow_reference_view_ok or not report.moscow_entities_ok:
+        return EXIT_DEFECTS
+    return EXIT_OK if _is_clean(report) else EXIT_DEFECTS
+
+
+def _write_report(path: Path, text: str) -> None:
+    """Заменить отчёт только после успешной записи и закрытия временного файла."""
+    data = text.encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete_on_close=False
+    ) as temporary:
+        if temporary.write(data) != len(data):
+            raise OSError("Неполная запись отчёта IFC")
+        temporary.close()
+        os.replace(temporary.name, path)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -224,14 +275,13 @@ def verify_worker_cli(argv: Sequence[str] | None = None) -> int:
             report = _verify(ifc_path, sha256.lower(), expected_path)
         text = json.dumps(asdict(report), allow_nan=False)
         if out_path is not None:
-            out_path.write_text(text + "\n", encoding="utf-8")
+            _write_report(out_path, text + "\n")
     except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
         print(f"verify_worker: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
     print(text)
-    verified = report.moscow_content_verified and report.verification_ok is not False
-    return EXIT_OK if verified else EXIT_DEFECTS
+    return _exit_code(report)
 
 
 if __name__ == "__main__":
