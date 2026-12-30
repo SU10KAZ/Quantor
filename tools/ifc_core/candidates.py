@@ -10,11 +10,28 @@ from math import dist
 
 from .contracts import EvidenceRef
 
-_ELEVATION = re.compile(r"(?:([+±−-])\s*|(?<![\w.,+±−-]))(\d+)[,.](\d{3})(?!\d)")
+# Типографское тире - минус, кроме диапазона «3,000–3,200» сразу после отметки.
+_ELEVATION = re.compile(
+    r"(?:([+±−-]|(?<!\d{3})(?<!\d{3}\s)[‐‑–—])\s*"
+    r"|(?<![\w.,+±−-])|(?<=[Оо][Тт][Мм]\.))(\d+)[,.](\d{3})(?!\d)"
+)
+_MINUS = frozenset("-−‐‑–—")
 _MARK = re.compile(r"(?<!\w)Пм?\s*[-‐‑–]?\s*\d+(?!\w)", re.IGNORECASE)
+_THICKNESS_PREFIX = (
+    r"(?<!\w)(?:[htδ]\s*(?:пл\.?\s*)?="
+    r"|толщ(?:\.|ин(?:а|ой|у|ы))?(?:\s+(?:плиты|перекрытия))?"
+    r"(?:\s*[=:]|\s+[-–—](?=\s))?)\s*"
+)
+# Число в сантиметрах или метрах - не толщина в миллиметрах.
 _THICKNESS = re.compile(
-    r"(?<!\w)(?:[ht]\s*=|толщ(?:\.|ина)?\s*=?)\s*(\d+)(?:\s*(?:мм|mm))?(?!\w|[.,]\d)",
+    _THICKNESS_PREFIX + r"(\d+)(?:\s*(?:мм|mm))?(?!\w|[.,]\d|\s*(?:см|cm|м|m)(?!\w))",
     re.IGNORECASE,
+)
+_THICKNESS_LEAD = re.compile(_THICKNESS_PREFIX + r"$", re.IGNORECASE)
+# «Пм-1 (200 мм)»: без «h=» размер принимается только сразу после марки и в конце
+# подписи. Отдельное «200 мм» может быть шагом арматуры или привязкой.
+_MARKED_THICKNESS = re.compile(
+    _MARK.pattern + r"[\s,;:(]+(\d{2,3})\s*(?:мм|mm)\s*\)?\s*$", re.IGNORECASE
 )
 _Page = tuple[str, str, int]
 _Label = tuple[EvidenceRef, str]
@@ -30,9 +47,12 @@ class CandidateLevel:
 def _elevations(text: str) -> Iterator[int]:
     for match in _ELEVATION.finditer(text):
         sign, metres, fraction = match.groups()
+        # «h=0,200» - толщина: лишний уровень сделал бы пару отметок неоднозначной.
+        if sign is None and _THICKNESS_LEAD.search(text, 0, match.start()):
+            continue
         mm = int(metres) * 1000 + int(fraction)
         if sign != "±" or mm == 0:
-            yield -mm if sign in ("-", "−") else mm
+            yield -mm if sign in _MINUS else mm
 
 
 def parse_elevation_mm(text: str) -> int | None:
@@ -48,7 +68,7 @@ def parse_slab_mark(text: str) -> str | None:
 
 def parse_slab_thickness_mm(text: str) -> int | None:
     """Прочитать явно подписанную толщину в целых миллиметрах."""
-    match = _THICKNESS.search(text)
+    match = _THICKNESS.search(text) or _MARKED_THICKNESS.search(text)
     if match is None:
         return None
     value = int(match[1])

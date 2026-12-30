@@ -2,11 +2,13 @@
 
 import math
 import uuid
-from dataclasses import dataclass
-from typing import Final, Literal
+from dataclasses import dataclass, field
+from typing import Final, Literal, get_args
 
 ResolutionStatus = Literal["resolved", "ambiguous", "missing", "conflict", "error"]
 ReviewStatus = Literal["ambiguous", "missing", "conflict", "error"]
+# Кто определил данные элемента: человек, детерминированный разбор или модель.
+ResolutionSource = Literal["confirmed", "auto_parsed", "ai_resolved"]
 
 # Менять нельзя: от пространства имён зависят GlobalId всех уже выпущенных моделей.
 _GLOBAL_ID_NAMESPACE: Final = uuid.UUID("6f1d2c3a-8b4e-5f70-9a1b-2c3d4e5f6071")
@@ -29,6 +31,11 @@ def _require_elevations(bottom_mm: int, top_mm: int) -> None:
     _require_finite("elevations", bottom_mm, top_mm)
     if top_mm <= bottom_mm:
         raise ValueError("top_mm должен быть больше bottom_mm")
+
+
+def _require_source(source: str) -> None:
+    if source not in get_args(ResolutionSource):
+        raise ValueError("resolution_source: недопустимое значение")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +141,10 @@ class ElementCandidate:
     elevation_candidates: tuple[ElevationCandidate, ...]
     evidence_ids: tuple[str, ...]
     extra_polygons: tuple[Polygon2D, ...] = ()
+    resolution_source: ResolutionSource = "confirmed"
+
+    def __post_init__(self) -> None:
+        _require_source(self.resolution_source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +168,7 @@ class ResolutionDecision:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedElement:
-    """Элемент с подтверждёнными отметками, готовый к построению."""
+    """Элемент с выбранными отметками, готовый к построению."""
 
     element_key: str
     global_id: str
@@ -170,9 +181,12 @@ class ResolvedElement:
     evidence_ids: tuple[str, ...]
     decision: ResolutionDecision
     extra_polygons: tuple[Polygon2D, ...] = ()
+    # Вне repr: build_id считается по repr, и прежние сборки должны сохранить его.
+    resolution_source: ResolutionSource = field(default="confirmed", repr=False)
 
     def __post_init__(self) -> None:
         _require_elevations(self.bottom_mm, self.top_mm)
+        _require_source(self.resolution_source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +210,17 @@ class BuildResult:
     elements: tuple[ResolvedElement, ...]
     review_queue: tuple[ReviewItem, ...]
     complete: bool
+
+    @property
+    def confirmed_count(self) -> int:
+        return self._count("confirmed")
+
+    @property
+    def auto_parsed_count(self) -> int:
+        return self._count("auto_parsed")
+
+    def _count(self, source: ResolutionSource) -> int:
+        return sum(item.resolution_source == source for item in self.elements)
 
 
 @dataclass(frozen=True, slots=True)

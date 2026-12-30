@@ -23,7 +23,14 @@ from tools.ifc_core import (
     StepIfcWriter,
     ViewRegion,
 )
+from tools.ifc_core.candidates import (
+    find_elevation_candidates,
+    parse_elevation_mm,
+    parse_slab_thickness_mm,
+)
+from tools.ifc_core.contracts import ExtractedSheet, Polygon2D
 from tools.ifc_core.moscow_profile import check_moscow_ifc
+from tools.ifc_core.standalone import _SlabCandidates
 
 REVISION = "R1"
 DOCUMENT = "a" * 64
@@ -244,6 +251,124 @@ def test_mixed_sheet_builds_only_confirmed_slab(tmp_path: Path) -> None:
     (line,) = output.quantities
     assert line.net_volume_m3 == pytest.approx(4.8)
     assert line.complete is False
+
+
+def test_candidates_keep_slab_source() -> None:
+    parsed = replace(MULTI_SLAB, source="auto_parsed")
+    provider = FakeProvider((sheet(view(SLAB, parsed)),))
+    sheets = ContextSheetExtractor(provider, REVISION).extract()
+    builder = ContextCandidateBuilder(provider, REVISION, project_key="TEST")
+
+    candidates = builder.build_candidates(sheets)
+
+    sources = [candidate.resolution_source for candidate in candidates]
+    assert sources == ["confirmed", "auto_parsed"]
+
+
+def test_auto_parsed_slab_is_built_and_counted(tmp_path: Path) -> None:
+    parsed = replace(MULTI_SLAB, source="auto_parsed")
+    build = run(tmp_path, sheet(view(SLAB, parsed))).build
+
+    assert build.complete is True
+    sources = [element.resolution_source for element in build.elements]
+    assert sources == ["confirmed", "auto_parsed"]
+    assert (build.confirmed_count, build.auto_parsed_count) == (1, 1)
+
+
+def test_auto_parsed_slab_with_issue_still_goes_to_review(tmp_path: Path) -> None:
+    slab = replace(SLAB, source="auto_parsed", issue_reason="две толщины")
+
+    assert_nothing_built(run(tmp_path, sheet(view(slab))))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("h=200", 200),
+        ("t=200", 200),
+        ("δ = 200 мм", 200),
+        ("hпл. = 200", 200),
+        ("толщиной 200 мм", 200),
+        ("толщина плиты: 200 мм", 200),
+        ("толщина - 200 мм", 200),
+        ("Пм-1 200 мм", 200),
+        ("Плита Пм-1 (200 мм)", 200),
+        ("200 мм", None),
+        ("Пм-1 шаг 200 мм", None),
+        ("Пм-1 200 мм от оси", None),
+        ("h=20 см", None),
+        ("толщина -200", None),
+    ],
+)
+def test_thickness_spelling(text: str, expected: int | None) -> None:
+    assert parse_slab_thickness_mm(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("-0,200", -200),
+        ("–0,200", -200),
+        ("отм. – 0,200", -200),
+        ("+3.000", 3000),
+        ("отм.3,000", 3000),
+        ("h=0,200", None),
+        ("толщ. 0,200", None),
+    ],
+)
+def test_elevation_spelling(text: str, expected: int | None) -> None:
+    assert parse_elevation_mm(text) == expected
+
+
+@pytest.mark.parametrize("text", ["3,000–3,200", "3,000 – 3,200"])
+def test_dash_between_levels_is_not_minus(text: str) -> None:
+    levels = find_elevation_candidates([replace(evidence("ev"), source_text=text)])
+
+    assert [level.elevation_mm for level in levels] == [3000, 3200]
+
+
+@pytest.mark.parametrize(
+    ("notes", "status"),
+    [
+        (("–0,200", "0,000"), "resolved"),
+        (("–0,200", "0,000", "толщиной 200 мм"), "resolved"),
+        (("–0,200", "0,000", "h=0,300"), "resolved"),
+        (("–0,200", "0,000", "+0,300", "Пм-1 200 мм"), "resolved"),
+        # Настоящие противоречия остаются человеку.
+        (("–0,200", "0,000", "толщиной 200 мм", "h=250"), "missing"),
+        (("–0,200", "0,000", "толщиной 250 мм"), "missing"),
+        (("–0,200", "0,000", "+0,300"), "ambiguous"),
+    ],
+)
+def test_clear_labels_resolve_and_conflicts_do_not(
+    notes: tuple[str, ...], status: str
+) -> None:
+    texts = ("Пм-1", *notes)
+    evidences = tuple(
+        replace(evidence(f"ev-{index}"), source_text=text)
+        for index, text in enumerate(texts)
+    )
+    extracted = ExtractedSheet(
+        document_sha256=DOCUMENT,
+        revision_id=REVISION,
+        page=1,
+        width_pt=100.0,
+        height_pt=100.0,
+        segments=(),
+        polygons=(Polygon2D(rect(0, 0, 30, 30), (), ("ev-0",)),),
+        evidences=evidences,
+    )
+    builder = _SlabCandidates(scale_mm_per_pt=10, prefix="slab")
+
+    (candidate,) = builder.build_candidates((extracted,))
+    decision = DeterministicResolver().resolve(
+        candidate, {item.id: item for item in evidences}, {candidate.mark: 1}
+    )
+
+    assert decision.status == status
+    if status == "resolved":
+        (pair,) = candidate.elevation_candidates
+        assert (pair.bottom_mm, pair.top_mm) == (-200, 0)
 
 
 def test_duplicate_marks_get_unique_keys(tmp_path: Path) -> None:

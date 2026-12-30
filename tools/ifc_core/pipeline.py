@@ -266,6 +266,7 @@ class CorePipeline:
                         decision.evidence_ids,
                     ),
                     decision=decision,
+                    resolution_source=element.resolution_source,
                 )
             )
         return tuple(resolved), tuple(review_queue)
