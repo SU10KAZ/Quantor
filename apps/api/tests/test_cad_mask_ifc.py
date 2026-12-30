@@ -188,6 +188,50 @@ def test_view_without_solids_is_named() -> None:
     ]
 
 
+def test_repeat_is_a_note_only_when_the_source_is_in_the_file() -> None:
+    repeated = [{"top_mm": 0, "sheet": "1", "area_m2": 1.0}]
+    plan = _plan(uprights={"v1": []}, repeats={"s1": repeated, "v1": repeated})
+    copy = _page(2, axes=_axes(), plan=plan)
+    exported = _plan_masks(_assemble(_page(1, axes=_axes()), copy))
+    assert exported.views_exported == 1 and not exported.skipped
+    assert len(_solids(exported)) == 2
+    assert sum("Лист 2. Повтор:" in note for note in exported.notes) == 2
+    missing = _plan_masks(_assemble(copy))
+    assert not missing.buildings and len(missing.skipped) == 2
+    assert all(item.reason.startswith("Повтор:") for item in missing.skipped)
+
+
+def test_missing_height_is_reported_once_even_if_the_view_is_empty() -> None:
+    plan = _plan(uprights={"v1": [{"reason": "no_plate_above", "candidate_mm": 3200}]})
+    page = _page(1, axes=_axes(), plan=plan, elements=[_element("v1", "wall")])
+    model = _assemble(page)
+    exported = _plan_masks(model)
+    assert not exported.buildings
+    (missing,) = exported.skipped
+    assert missing.where == "Лист 1" and "без подтверждённой высоты" in missing.reason
+    assert not any("без подтверждённой высоты" in note for note in exported.notes)
+
+
+def test_explicit_slab_level_does_not_give_a_base_to_the_column() -> None:
+    plan = _plan(tops_mm=[], plates={"s1": {"mm": 250, "top_mm": -300}})
+    exported = _plan_masks(_assemble(_page(1, axes=_axes(), plan=plan)))
+    (slab,) = _solids(exported)
+    assert (slab.z_bottom, slab.z_top) == (-550, -300)
+    (missing,) = exported.skipped
+    assert "отметка основания" in missing.reason
+    assert _write(exported).written == {"floor_slab": 1}
+
+
+def test_small_real_height_gap_is_not_reported_as_zero() -> None:
+    parts = [{"share": 0.5, "height_mm": 3000}, {"share": 0.5, "height_mm": 3010}]
+    plan = _plan(uprights={"v1": parts})
+    model = _assemble(_page(1, axes=_axes(), plan=plan))
+    (gap,) = _plan_masks(model).skipped
+    assert model.volume_gap_m3 == pytest.approx(0.005)
+    assert "менее 0,1 м³" in gap.reason and "разной высоты" in gap.reason
+    assert gap.where == "Лист 1, отметка +0,000"
+
+
 def test_partly_counted_vertical_is_marked_in_the_file() -> None:
     parts = [
         {"share": 0.3, "height_mm": 6600},

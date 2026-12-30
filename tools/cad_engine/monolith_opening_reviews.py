@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import defaultdict
+from collections.abc import Collection
 from itertools import pairwise
 from typing import NotRequired, TypedDict
 
@@ -18,6 +21,18 @@ class Review(TypedDict):
     strong_sides: int
     witnesses: int
     stair_hold: NotRequired[StairHold]
+
+
+def review_id(review: Review) -> str:
+    """Тот же идентификатор, что у зоны shaft_review в портале и outline_rank."""
+    identity = {
+        "kind": review["kind"],
+        "ring_pt": [[float(x), float(y)] for x, y in review["ring_pt"]],
+        "strong_sides": review["strong_sides"],
+        "witnesses": review["witnesses"],
+    }
+    data = json.dumps(identity, separators=(",", ":"), allow_nan=False).encode()
+    return f"opening-review-{hashlib.sha256(data).hexdigest()[:16]}"
 
 
 def _flights(
@@ -120,7 +135,17 @@ def openings(
     runs: list[Shape],
     scale: float,
     stairs: list[StairPair] | None = None,
+    *,
+    applied_ids: Collection[str] | None = None,
+    split_stairs: bool = False,
 ) -> list[Review]:
+    """Очередь ручной проверки; доказанные пары маршей дополняют `stairs`.
+
+    `applied_ids` — `review_id` проёмов, уже вычтенных из плиты. Без такого
+    подтверждения знак остаётся в очереди: иначе объём плиты будет завышен.
+    `split_stairs` убирает из очереди зону пары, переданной в `stairs`. По
+    умолчанию зона остаётся: по ней портал привязывает и проверяет пару.
+    """
     plate = Polygon(slab[0], slab[1:])
     if plate.is_empty or not plate.is_valid or scale <= 0:
         return []
@@ -130,7 +155,11 @@ def openings(
     lines = opening_lines(page, solid_only=True)
     signs = extra_openings(page, slab, verticals, known, solid_lines=lines)
     blocked = union_all([Polygon(p[0], p[1:]) for p in verticals])
+    applied = frozenset(applied_ids or ())
+    # В found — все объекты: убранный из очереди по-прежнему занимает своё
+    # место в проверке пересечений и в бюджете.
     found: list[Review] = []
+    queue: list[Review] = []
     for sign in signs:
         poly = Polygon(sign["ring"])
         if (
@@ -141,14 +170,15 @@ def openings(
             or poly.intersection(blocked).area > 0.00001 * poly.area
         ):
             continue
-        found.append(
-            Review(
-                kind="partial" if "incomplete_frame" in sign["reasons"] else "symbol",
-                ring_pt=sign["ring"],
-                strong_sides=sign["strong_sides"],
-                witnesses=sign["witnesses"],
-            )
+        mark = Review(
+            kind="partial" if "incomplete_frame" in sign["reasons"] else "symbol",
+            ring_pt=sign["ring"],
+            strong_sides=sign["strong_sides"],
+            witnesses=sign["witnesses"],
         )
+        found.append(mark)
+        if not applied or review_id(mark) not in applied:
+            queue.append(mark)
     for shape, pair in _flights(lines, runs, scale, plate, blocked):
         if (
             not plate.covers(shape)
@@ -162,11 +192,14 @@ def openings(
             strong_sides=0,
             witnesses=2,
         )
+        found.append(review)
         if isinstance(pair, str):
             review["stair_hold"] = pair
         elif stairs is not None:
             stairs.append(pair)
-        found.append(review)
+            if split_stairs:
+                continue
+        queue.append(review)
     if len(found) > 256:
         raise ValueError("opening_budget")
-    return found
+    return queue

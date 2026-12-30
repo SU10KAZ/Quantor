@@ -242,6 +242,70 @@ def test_view_without_a_level_is_not_placed() -> None:
     assert model.excluded["2"] == ["Вид без отметки. Отметка плиты прочитана двояко"]
 
 
+def test_explicit_level_conflict_overrides_the_read_numbers() -> None:
+    model = _assemble(_reference(plan=_plan(reason="ambiguous_levels")))
+    assert not model.floors and not model.views
+    assert model.excluded == {"1": ["Отметка плиты прочитана двояко"]}
+
+
+def test_isolated_view_without_level_cannot_displace_a_usable_plan() -> None:
+    isolated = _reference(plan=_plan(tops_mm=[], reason="ambiguous_levels"))
+    axes = _axes({"11": 100.0, "12": 200.0}, {"Ш": 300.0, "Щ": 200.0})
+    model = _assemble(isolated, _page(2, axes=axes))
+    assert model.reference == "2" and list(model.excluded) == ["1"]
+    _close(_points(model, "2"))
+
+
+def test_duplicate_plan_is_read_once_unless_the_levels_conflict() -> None:
+    page = _page(1, axes=_axes(), plan_views={"views": [_plan(), _plan()]})
+    model = _assemble(page)
+    assert model.views_total == model.views_seated == 1
+    assert (model.slabs_m3, model.verticals_m3) == pytest.approx((0.2, 3.0))
+    page["diagnostics"]["plan_views"]["views"][1]["tops_mm"] = [3000]
+    refused = _assemble(page)
+    assert not refused.floors and "противоречат" in refused.excluded["1"][0]
+
+
+@pytest.mark.parametrize("top", [0, -150])
+def test_only_the_plate_with_its_own_level_is_placed(top: int) -> None:
+    plates = {"s1": {"mm": 200, "top_mm": top}, "s2": {"mm": 250}}
+    plan = _plan(tops_mm=[], reason="no_level", plates=plates)
+    elements = [_element("s1", "slab"), _element("s2", "slab"), _element("v1", "column")]
+    model = _assemble(_reference(plan=plan, elements=elements))
+    (floor,) = model.floors
+    assert floor.top_mm == top and list(model.shapes_m) == ["1:s1"]
+    assert model.verticals_m == {} and floor.verticals is None
+    assert model.slabs_m3 == pytest.approx(0.2)
+    assert len(model.excluded["1"]) == 2
+    assert "отметка основания" in model.excluded["1"][1]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"floors": [1, 2]},
+        {"reason": "stamp_disputed"},
+        {"plates": {"s1": {"mm": 200, "top_mm": 0, "confirmed": False}}},
+        {"plates": {"s1": {"mm": 200, "top_mm": 0}, "s2": {"mm": 200, "top_mm": 3000}}},
+        {"plates": {"s1": {"candidate_mm": 200, "top_mm": 0}}},
+    ],
+)
+def test_local_plate_level_does_not_resolve_conflicts(changes: dict[str, object]) -> None:
+    model = _assemble(_reference(plan=_plan(tops_mm=[], **changes)))
+    assert not model.floors and not model.shapes_m and model.excluded["1"]
+
+
+def test_damaged_mask_does_not_remove_an_independent_body() -> None:
+    broken = _element("v1", "column", SQUARE[:-1])
+    model = _assemble(_reference(elements=[_element("s1", "slab"), broken]))
+    assert model.slabs_m3 == pytest.approx(0.2)
+    assert model.verticals_m == {} and model.verticals_m3 == 0
+    assert model.excluded == {"1": ["Проверьте границы повреждённых контуров: 1 шт."]}
+    empty = _assemble(_reference(elements=[broken]))
+    assert not empty.views and not empty.floors
+    assert empty.excluded == {"1": ["Проверьте границы контуров вида"]}
+
+
 def test_unconfirmed_scale_and_unpublished_masks_are_named() -> None:
     unscaled = _page(2, axes=_axes()) | {"scale": {"confirmed": False, "mm_per_pt": 100.0}}
     model = _assemble(_reference(), unscaled, _page(3, axes=_axes()), masked={1, 2})
@@ -373,6 +437,63 @@ def test_repeated_storey_is_not_placed_twice() -> None:
     assert model.excluded["1"] == ["Повтор: плита этажа показана на листе 9: 1 шт."]
 
 
+@pytest.mark.parametrize("area", [1.0, 0.5])
+def test_vertical_only_pack_needs_no_split_after_a_full_repeat(area: float) -> None:
+    plan = _plan(
+        tops_mm=[0, 3600],
+        floors=[1, 2],
+        plates={},
+        repeats={"v1": [{"top_mm": 0, "sheet": "1", "area_m2": area}]},
+    )
+    model = _assemble(_page(2, axes=_axes(), plan=plan, elements=[_element("v1", "column")]))
+    if area < 1:
+        assert not model.floors and "нельзя разложить" in model.excluded["2"][0]
+        return
+    (floor,) = model.floors
+    assert (floor.floor, floor.top_mm) == (2, 3600)
+    assert model.verticals_m[floor.verticals or ""][0].height_mm == 3000
+    assert not floor.vertical_gaps and not model.excluded
+    assert model.verticals_m3 == pytest.approx(3.0)
+
+
+def test_only_a_whole_labelled_zone_can_replace_a_plate_without_thickness() -> None:
+    plate = {"mm": None, "reason": "zone_labels", "zones": [1]}
+    plan = _plan(plates={"s1": plate}, uprights={})
+    elements = [_element("s1", "slab"), _element("z1", "zone", mm=350, top_mm=0)]
+    model = _assemble(_reference(plan=plan, elements=elements))
+    (slab,) = model.floors[0].slabs
+    assert (slab.shape, slab.thickness_mm) == ("1:s1", 350)
+    assert model.slabs_m3 == pytest.approx(0.35)
+    assert not model.excluded and not model.omitted_zones.count
+    assert model.omitted_zones.volume_m3 == 0
+    # Равенства площадей недостаточно.
+    shifted = [(x + 1, y) for x, y in SQUARE]
+    for zone in (
+        _element("z1", "zone", shifted, mm=350, top_mm=0),
+        _element("z1", "zone", mm=350, top_mm=3000),
+        _element("z1", "zone", mm=350),
+        _element("z2", "zone", mm=350, top_mm=0),
+    ):
+        refused = _assemble(_reference(plan=plan, elements=[elements[0], zone]))
+        assert not refused.floors and refused.excluded["1"] and refused.omitted_zones.count
+
+
+def test_only_a_small_ring_already_cut_from_the_plate_leaves_review() -> None:
+    hole: list[Point] = [(112, 212), (114, 212), (114, 214), (112, 214), (112, 212)]
+    slab = _element("s1", "slab")
+    slab["polygons_pt"][0].append(hole)
+    elements = [
+        slab,
+        _element("r1", "review", hole, reason="small_ring"),
+        _element("r2", "review", reason="small_ring"),
+        _element("r3", "review", reason="covered_opening"),
+        _element("r4", "perimeter_review"),
+    ]
+    model = _assemble(_reference(elements=elements))
+    assert model.floors[0].slabs[0].holes == 1
+    assert model.excluded == {"1": ["На проверке у человека: 2 шт.", "Проём не вырезан: 1 шт."]}
+
+
 def test_partly_repeated_body_is_drawn_whole_and_counted_once() -> None:
     plan = _plan(
         uprights={"v1": [{"share": 0.25, "height_mm": 3000}]},
@@ -413,6 +534,33 @@ def test_skipped_view_is_listed_and_counted() -> None:
 REGION = {"roi": 1, "bounds_norm": [0, 0, 1, 1], "axes": _axes(), "building_axes": {}}
 
 
+def test_elements_bound_by_roi_or_unique_plan_id_are_not_lost() -> None:
+    elements = [
+        _element("s1", "slab", roi=1),
+        _element("v1", "column"),
+        _element("v2", "wall", roi=2),
+    ]
+    plan = _plan(roi=1, uprights={key: [{"height_mm": 3000}] for key in ("v1", "v2")})
+    page = _page(
+        1, elements=elements, plan=plan, region_candidates=[REGION], view_scales={"1": SCALE}
+    )
+    model = _assemble(page)
+    _close(_points(model, "1.1"))
+    assert [v.id for v in model.verticals_m["1.1"]] == ["v1"]
+    assert model.excluded == {"1": ["Не определено, к какому виду относятся элементы: 1 шт."]}
+
+
+def test_unscaled_building_and_skipped_region_are_counted_once() -> None:
+    page = _page(
+        2,
+        elements=[_element("s1", "slab", view="2.1.7")],
+        plan_views={"unscaled": {"1.7": "План"}},
+        view_skipped={"1": "missing_slab", "2": "weak_hatch"},
+    )
+    model = _assemble(page)
+    assert model.views_total == 2 and list(model.excluded) == ["2.1.7", "2.2"]
+
+
 @pytest.mark.parametrize(
     ("scales", "unscaled", "key", "reason"),
     [
@@ -445,6 +593,28 @@ def test_view_of_one_building_out_of_two_is_placed() -> None:
     }
     model = _assemble(_reference(), page)
     _close(_points(model, "2.1"))
+
+
+def test_skipped_building_is_not_reported_for_an_explicitly_bound_mask() -> None:
+    page = _page(
+        2,
+        elements=[_element("s1", "slab", view="2.1.7")],
+        plan=_plan(roi=1),
+        view_scales={"1.7": SCALE},
+        region_candidates=[REGION],
+        view_skipped={"1.7": "missing_slab", "1.8": "weak_hatch"},
+    )
+    model = _assemble(page)
+    assert model.views_total == 2 and list(model.excluded) == ["2.1.8"]
+    _close(_points(model, "2.1"))
+
+
+def test_disputed_plate_is_not_a_body_even_with_a_thickness() -> None:
+    slab = _element("s1", "slab", reason="slab_unconfirmed")
+    model = _assemble(_reference(elements=[slab, _element("v1", "column")]))
+    assert not model.shapes_m and model.slabs_m3 == 0
+    assert model.verticals_m3 == pytest.approx(3.0)
+    assert model.excluded["1"] == ["Край плиты не подтверждён, в модель не вошла: 1 шт., 1.0 м²"]
 
 
 def test_sheet_of_an_old_engine_and_empty_plan_are_counted() -> None:
