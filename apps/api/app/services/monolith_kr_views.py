@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 import re
 import uuid
 from collections import defaultdict
@@ -14,18 +15,25 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from app.contracts.cad_clashes import Beam as Beam
+from app.contracts.cad_clashes import Box
 from app.contracts.cad_monolith import MonolithPageFile, MonolithPagesFile
 from app.models import DocumentRevision, Job
 from app.services import (
     axes_proof,
     cad_monolith_flags,
     cad_sheet_building,
+    monolith_compare,
     monolith_sheet_identity,
     plan_raster,
 )
-from app.services.cad_sheet_axes import SheetView
+from app.services.cad_sheet_axes import Seat, SheetView
+from app.services.cad_sheet_volumes import _PLATES
+from app.services.cad_site_cores import _inside
+from app.services.cad_underground_geometry import cross
 from app.services.monolith_compare import Concrete, concrete
 from app.services.monolith_pairs import Dated, KrView
+from app.services.plan_raster import Point, Ring, Shape
 
 # Строка или скобка объекта: по ним лист вырезается из JSON тома без разбора всего тома.
 _TOKEN: Final = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|[{}]')
@@ -72,9 +80,127 @@ def each_page(raw: bytes) -> Iterator[MonolithPageFile]:
 
 
 def _slim(view: SheetView) -> SheetView:
-    """Вид без элементов и сведений для объёма: сверке от него нужны оси и толщины плит."""
+    """Стенам и плитам хватает Concrete. Только для балок нужны ещё сведения о низе."""
     plan = view.plan.model_copy(update={"uprights": {}, "repeats": {}})
-    return dataclasses.replace(view, plan=plan, elements=[], vertical_classes={})
+    beams = [e for e in view.elements if e.engine_part and e.element_class == "beam"]
+    return dataclasses.replace(view, plan=plan, elements=beams, vertical_classes={})
+
+
+@dataclass(frozen=True, slots=True)
+class ClashGeometry:
+    """В миллиметрах здания. У плиты сохранены внутренние кольца каждого полигона."""
+
+    slabs: tuple[Shape, ...]
+    # Балки вида относятся к опорной плите этого этажа.
+    beams: tuple[Beam, ...]
+    uprights: tuple[Shape, ...]
+
+    def opening_depth(self, opening: Shape, spot: Box | None = None) -> float:
+        """Растр выбирает участок. Глубина — ширина пересечения по исходным граням."""
+        x, y, u, v = spot or shape_bounds(opening)
+        pad = plan_raster.STEP_MM
+        points: set[Point] = set()
+        for shape in self.uprights:
+            left, bottom, right, top = shape_bounds(shape)
+            if right < x - pad or left > u + pad or top < y - pad or bottom > v + pad:
+                continue
+            for a, b in _intersection_vertices(opening, shape):
+                if spot is None or (x - pad <= a <= u + pad and y - pad <= b <= v + pad):
+                    points.add((a, b))
+        return _minimum_width(sorted(points))
+
+
+def shape_bounds(shape: Shape) -> Box:
+    if not shape or len(shape[0]) < 3:
+        raise plan_raster.PlanSizeError("У элемента нет контура")
+    xs, ys = zip(*shape[0], strict=True)
+    box = min(xs), min(ys), max(xs), max(ys)
+    plan_raster.check_size(*box, sum(xs) + sum(ys))
+    return box
+
+
+def _edges(ring: Ring) -> Iterator[tuple[Point, Point]]:
+    for i, end in enumerate(ring):
+        if ring[i - 1] != end:
+            yield ring[i - 1], end
+
+
+def _intersection_vertices(first: Shape, second: Shape) -> Iterator[Point]:
+    """Вершины внутри другого контура и точки пересечения рёбер, включая кромки отверстий."""
+    for own, other in ((first, second), (second, first)):
+        for ring in own:
+            for x, y in ring:
+                if sum(_inside(x, y, boundary) for boundary in other) % 2:
+                    yield x, y
+    for ring in first:
+        for a, b in _edges(ring):
+            for boundary in second:
+                for c, d in _edges(boundary):
+                    p, q = cross(c, d, a), cross(c, d, b)
+                    if p == q or p * q > 0 or cross(a, b, c) * cross(a, b, d) > 0:
+                        continue
+                    t = p / (p - q)
+                    yield a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+
+
+def _minimum_width(points: list[Point]) -> float:
+    """Минимальная ширина достигается на нормали к ребру выпуклой оболочки."""
+
+    def chain(ordered: Iterable[Point]) -> list[Point]:
+        result: list[Point] = []
+        for point in ordered:
+            while len(result) >= 2 and cross(result[-2], result[-1], point) <= 0:
+                result.pop()
+            result.append(point)
+        return result[:-1]
+
+    hull = chain(points) + chain(reversed(points))
+    if len(hull) < 3:
+        return 0.0
+    width = min(max(cross(a, b, p) for p in hull) / math.dist(a, b) for a, b in _edges(hull))
+    return round(width, 8)
+
+
+def edge_shift_mm(first: Shape, second: Shape) -> float:
+    """Сравниваем опорные прямые в направлениях граней обоих сечений."""
+    one, other = first[0], second[0]
+    shift = 0.0
+    for ring in (one, other):
+        for a, b in _edges(ring):
+            left = [cross(a, b, p) for p in one]
+            right = [cross(a, b, p) for p in other]
+            gap = max(abs(min(left) - min(right)), abs(max(left) - max(right)))
+            shift = max(shift, gap / math.dist(a, b))
+    return round(shift, 8)
+
+
+def clash_geometry(view: KrView, seat: Seat) -> ClashGeometry:
+    """Дополнение к seated() для ADR-0080. Участки переменной толщины вырезы не закрывают."""
+    sheet = view.view
+    if sheet is None:
+        raise ValueError("Не прочитан вид КР")
+    slabs: list[Shape] = []
+    uprights: list[Shape] = []
+    for element in view.concrete:
+        shapes = monolith_compare._shapes(seat, sheet, element.element())
+        target = slabs if element.element_class in _PLATES else uprights
+        target.extend(shape for shape in shapes if shape)
+    beams: list[Beam] = []
+    for part in sheet.elements:
+        if part.element_class != "beam":
+            continue
+        bottom = part.details.get("bottom_mm")
+        if (
+            isinstance(bottom, bool)
+            or not isinstance(bottom, int | float)
+            or not math.isfinite(bottom)
+        ):
+            bottom = None
+        guid = part.details.get("global_id")
+        for shape in monolith_compare._shapes(seat, sheet, part):
+            if shape:
+                beams.append(Beam(shape, bottom, guid if isinstance(guid, str) else None))
+    return ClashGeometry(tuple(slabs), tuple(beams), tuple(uprights))
 
 
 def _check_size(view: SheetView, elements: Sequence[Concrete]) -> None:

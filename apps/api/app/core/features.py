@@ -184,6 +184,12 @@ REGISTRY: Final[MappingProxyType[str, FlagDefinition]] = MappingProxyType(
                 "и в выгрузке IFC Reference View 1.2.",
                 stage="Расчёт листов · пилот",
             ),
+            _pilot(
+                "cad.clashes",
+                "Коллизии АР и КР",
+                "Сверка планов по подтверждённым осям и отчёт для проверки проектировщиком.",
+                stage="Расчёт листов · пилот",
+            ),
             FlagDefinition(
                 key="cad.ifc_assumptions_draft",
                 title="Черновик допущений IFC",
