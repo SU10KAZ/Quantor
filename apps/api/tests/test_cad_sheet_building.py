@@ -7,14 +7,17 @@ import math
 import uuid
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_monolith import MonolithPagesFile
 from app.contracts.cad_project_context import CadProjectCoordinationContext
 from app.contracts.cad_slab_preview import CadSheetBuildingRead
-from app.models import DocumentRevision
-from app.services import cad_sheet_building
+from app.models import DocumentRevision, Job, Project
+from app.services import cad_geometry_cache, cad_sheet_building, cad_sheet_grid
+from tests.conftest import FakeObjectStorage
 
 Point = tuple[float, float]
 
@@ -128,6 +131,49 @@ def _moved(dx: float, dy: float) -> dict[str, Any]:
         ),
         elements=[_element("s1", "slab", ring), _element("v1", "column", ring)],
     )
+
+
+async def test_read_json_reuses_cached_bytes_without_parsing_or_serializing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_storage: FakeObjectStorage
+) -> None:
+    monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_DIR", str(tmp_path / "geometry"))
+    monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_VERSION", "test")
+    project = Project(id=uuid.uuid4(), workspace_id=uuid.uuid4())
+    revision = DocumentRevision(
+        id=uuid.uuid4(), document_id=uuid.uuid4(), source_filename="Том.pdf", source_sha256="b" * 64
+    )
+    job = Job(id=uuid.uuid4(), attempt=1)
+    inputs = cad_sheet_building._Inputs(revision, job, "a" * 64, [1], {1}, {1}, set())
+    document = MonolithPagesFile.model_validate(
+        {"generator_version": "test", "pages": [_reference()]}
+    )
+    load = AsyncMock(return_value=document)
+    monkeypatch.setattr(cad_sheet_building, "_prepare_inputs", AsyncMock(return_value=inputs))
+    monkeypatch.setattr(cad_sheet_building, "_document", load)
+    session = Mock(spec=AsyncSession)
+    session.scalar.return_value = None
+
+    data, etag = await cad_sheet_building.read_json(session, fake_storage, project, revision.id)
+    model = CadSheetBuildingRead.model_validate_json(data)
+    assert model.revision_id == revision.id and model.job_id == job.id and model.floors
+    key = cad_sheet_building._cache_key(project, inputs, None, cad_sheet_grid.NO_RELEASE)
+    address = cad_geometry_cache._address(cad_sheet_building._CACHE_NAMESPACE, key)
+    assert etag == f'"{address[:32]}"'
+    assert await cad_geometry_cache.read(cad_sheet_building._CACHE_NAMESPACE, key) == data
+
+    validate = Mock(side_effect=AssertionError("Повторный разбор JSON"))
+    serialize = Mock(side_effect=AssertionError("Повторная сериализация"))
+    monkeypatch.setattr(CadSheetBuildingRead, "model_validate_json", validate)
+    monkeypatch.setattr(CadSheetBuildingRead, "model_dump_json", serialize)
+    repeat = await cad_sheet_building.read_json(session, fake_storage, project, revision.id)
+    assert repeat == (data, etag)
+
+    # Пока ждали блокировку, другой запрос успел сохранить модель.
+    monkeypatch.setattr(cad_geometry_cache, "read", AsyncMock(side_effect=[None, data]))
+    assert await cad_sheet_building.read_json(session, fake_storage, project, revision.id) == repeat
+    load.assert_awaited_once()
+    validate.assert_not_called()
+    serialize.assert_not_called()
 
 
 def test_two_views_with_a_shift_fall_on_the_same_place() -> None:
@@ -348,7 +394,8 @@ def test_vertical_with_parts_of_different_height_takes_the_lowest() -> None:
     )
     # Поставлено 0,75 м² × 2,8 м, не хватает 0,5 м² × 0,2 м; часть без высоты — без объёма.
     assert model.verticals_m3 == pytest.approx(0.75 * 2.8)
-    assert (different.count, different.volume_gap_m3) == (1, pytest.approx(0.1))
+    assert different.count == 1
+    assert different.volume_gap_m3 == pytest.approx(0.1)
     assert (bare.count, bare.volume_gap_m3) == (1, None)
     assert model.volume_gap_m3 == pytest.approx(0.1)
 

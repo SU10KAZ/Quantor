@@ -10,7 +10,8 @@ import asyncio
 import math
 import os
 from collections import Counter, defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
@@ -638,21 +639,34 @@ def _cache_key(
     )
 
 
-async def _cached(key: str) -> CadSheetBuildingRead | None:
-    """Готовая модель из кеша. Любой сбой кеша — промах, а не отказ тома."""
+async def _cached_json(key: str) -> bytes | None:
+    """Сбой кеша считаем промахом, чтобы том оставался доступен."""
     try:
-        data = await cad_geometry_cache.read(_CACHE_NAMESPACE, key)
-        if data is None:
-            return None
+        return await cad_geometry_cache.read(_CACHE_NAMESPACE, key)
+    except Exception as exc:
+        log.warning("cad_sheet_cache_read_failed", kind=type(exc).__name__)
+        return None
+
+
+async def _cached(key: str) -> CadSheetBuildingRead | None:
+    data = await _cached_json(key)
+    if data is None:
+        return None
+    try:
         return await asyncio.to_thread(CadSheetBuildingRead.model_validate_json, data)
     except Exception as exc:
         log.warning("cad_sheet_cache_read_failed", kind=type(exc).__name__)
         return None
 
 
-async def _store(key: str, model: CadSheetBuildingRead) -> None:
+async def _encode(model: CadSheetBuildingRead) -> bytes:
+    return await asyncio.to_thread(lambda: model.model_dump_json().encode())
+
+
+async def _store(key: str, value: CadSheetBuildingRead | bytes) -> None:
     try:
-        data = await asyncio.to_thread(lambda: model.model_dump_json().encode())
+        # Для внутренних потребителей модели сериализация нужна только кешу.
+        data = value if isinstance(value, bytes) else await _encode(value)
         await cad_geometry_cache.write(_CACHE_NAMESPACE, key, data)
     except Exception as exc:
         log.warning("cad_sheet_cache_write_failed", kind=type(exc).__name__)
@@ -706,10 +720,8 @@ async def _through_cache(
         return model
 
 
-async def read(
-    session: AsyncSession, storage: ObjectStorage, project: Project, revision_id: UUID
-) -> CadSheetBuildingRead:
-    """Модель по опубликованному авторазбору актуальной ревизии."""
+async def _prepare_inputs(session: AsyncSession, project: Project, revision_id: UUID) -> _Inputs:
+    """Проверяем актуальность ревизии и публикации до обращения к кешу."""
     revision = await cad.revision_in_project(session, project=project, revision_id=revision_id)
     if revision is None:
         raise not_found("Файл")
@@ -751,13 +763,13 @@ async def read(
         )
         == "done"
     }
-    inputs = _Inputs(revision, job, sha, pages, masked, planned, approved)
+    return _Inputs(revision, job, sha, pages, masked, planned, approved)
+
+
+@contextmanager
+def _model_errors() -> Iterator[None]:
     try:
-        if cad_geometry_cache.enabled():
-            return await _through_cache(session, storage, project, inputs)
-        document = await _document(storage, inputs)
-        grid, grid_note = await cad_sheet_grid.active(session, storage, project)
-        return await _model(storage, inputs, document, grid, grid_note)
+        yield
     except (ValueError, ObjectNotFoundError) as exc:
         raise DomainError(
             ErrorCode.CAD_RESULT_NOT_READY,
@@ -765,3 +777,37 @@ async def read(
         ) from exc
     except StorageUnavailableError as exc:
         raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from exc
+
+
+async def read(
+    session: AsyncSession, storage: ObjectStorage, project: Project, revision_id: UUID
+) -> CadSheetBuildingRead:
+    """Модель по опубликованному авторазбору актуальной ревизии."""
+    inputs = await _prepare_inputs(session, project, revision_id)
+    with _model_errors():
+        if cad_geometry_cache.enabled():
+            return await _through_cache(session, storage, project, inputs)
+        document = await _document(storage, inputs)
+        grid, grid_note = await cad_sheet_grid.active(session, storage, project)
+        return await _model(storage, inputs, document, grid, grid_note)
+
+
+async def read_json(
+    session: AsyncSession, storage: ObjectStorage, project: Project, revision_id: UUID
+) -> tuple[bytes, str]:
+    """Готовый ответ портала и ETag. Повторно разбирать JSON модели не нужно."""
+    inputs = await _prepare_inputs(session, project, revision_id)
+    with _model_errors():
+        grid, grid_note = await cad_sheet_grid.active(session, storage, project)
+        key = _cache_key(project, inputs, grid, grid_note)
+        etag = f'"{cad_geometry_cache._address(_CACHE_NAMESPACE, key)[:32]}"'
+        if (data := await _cached_json(key)) is not None:
+            return data, etag
+        async with cad_geometry_cache.claim(_CACHE_NAMESPACE, key, wait=90):
+            if (data := await _cached_json(key)) is not None:
+                return data, etag
+            document = await _document(storage, inputs)
+            model = await _model(storage, inputs, document, grid, grid_note)
+            data = await _encode(model)
+            await _store(key, data)
+            return data, etag

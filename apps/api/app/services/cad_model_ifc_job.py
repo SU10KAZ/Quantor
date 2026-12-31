@@ -143,6 +143,25 @@ async def enabled(session: AsyncSession, settings: Settings, workspace_id: uuid.
     return await _flags_enabled(session, settings, workspace_id)
 
 
+async def export_flags(
+    session: AsyncSession,
+    settings: Settings,
+    workspace_id: uuid.UUID,
+    *,
+    require_enabled: bool = False,
+) -> tuple[str, bool]:
+    """Доступ, профиль и проверка выгрузки по одному снимку флагов пространства."""
+    flags = await feature_flags.evaluate_all(
+        session, settings, feature_flags.EvaluationContext(workspace_id=workspace_id)
+    )
+    if not all(flags[key].value for key in ("cad.export", FEATURE)):
+        if require_enabled:
+            raise DomainError(ErrorCode.FEATURE_DISABLED)
+        return VIEW_COORDINATION, False
+    view = VIEW_REFERENCE_12 if flags[FEATURE_REFERENCE_VIEW].value else VIEW_COORDINATION
+    return view, flags[FEATURE_VERIFY].value
+
+
 async def reference_view_enabled(
     session: AsyncSession, settings: Settings, workspace_id: uuid.UUID
 ) -> bool:

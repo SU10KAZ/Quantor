@@ -19,15 +19,16 @@ from app.contracts.cad_slab_preview import CadSheetBuildingRead
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.models import Job, Project, Workspace
-from app.services import cad_mask_ifc_job, cad_sheet_building
+from app.services import cad_mask_ifc_job, cad_sheet_building, feature_flags
 from app.services import jobs as jobs_service
 from app.services.ifc_step import step_text
 from app.storage.base import ObjectStorage
 from app.storage.keys import cad_mask_ifc_key, cad_mask_ifc_report_key, model_ifc_key
 from app.worker import registry
-from tests.conftest import FakeObjectStorage, make_context
+from tests.conftest import FakeObjectStorage, clean_settings, make_context
 from tests.test_cad_mask_ifc import _mixed
 from tests.test_cad_model_ifc_api import _FAKE_RUNNER
+from tests.test_cad_monolith_api import _seed_revision
 from tests.test_cad_monolith_refresh import _auto_volume, _settings
 from tests.test_cad_monolith_worker import monolith_tools
 from tests.test_cad_sheet_building import _assemble, _axes, _page
@@ -114,6 +115,29 @@ async def test_both_flags_close_the_routes(
         assert response.json()["detail"]["code"] == "FEATURE_DISABLED"
 
 
+async def test_export_flags_are_evaluated_once_per_request(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, revision = await _seed_revision(db_session)
+    url = _url(project.id)
+    body = {"revision_id": str(revision.id), "frame": "volume"}
+    settings = clean_settings(feature_flags="cad.export=true,cad.ifc_export=true")
+    context = feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    evaluate = AsyncMock(wraps=feature_flags.evaluate_all)
+    monkeypatch.setattr(feature_flags, "evaluate_all", evaluate)
+    async with build_api(make_context(), settings=settings) as api:
+        queued = await api.post(url, json=body)
+        assert queued.status_code == 202, queued.text
+        evaluate.assert_awaited_once_with(db_session, settings, context)
+
+        evaluate.reset_mock()
+        state = await api.get(url, params=body)
+        assert state.status_code == 200 and state.json()["job_id"] == queued.json()["job_id"]
+        evaluate.assert_awaited_once_with(db_session, settings, context)
+
+
 async def test_draft_file_is_marked_and_apart_from_the_accepted_one(
     db_session: AsyncSession,
     build_api: Callable[..., AsyncClient],
@@ -197,6 +221,7 @@ async def test_draft_file_is_marked_and_apart_from_the_accepted_one(
 
         file = await api.get(f"{url}/{ready_id}/file")
         assert file.status_code == 200
+        assert file.headers["cache-control"] == "private, no-store"
         assert file.content.startswith(b"ISO-10303-21;") and len(file.content) == report["size"]
         # Пометка и система координат - в описании проекта и в свойствах каждого тела.
         bodies = sum(report["elements"].values())

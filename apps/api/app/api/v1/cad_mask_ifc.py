@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, status
@@ -27,10 +28,19 @@ from app.services import projects as projects_service
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 from app.storage.keys import cad_mask_ifc_key, cad_mask_ifc_report_key, display_filename
 
-router = APIRouter(
-    tags=["cad-mask-ifc"],
-    dependencies=[require_feature("cad.export"), require_feature(cad_model_ifc_job.FEATURE)],
-)
+
+async def _require_export(
+    session: SessionDep, settings: SettingsDep, context: AuthDep
+) -> tuple[str, bool]:
+    """Оба обязательных флага проверяются до поиска проекта в том же пространстве."""
+    return await cad_model_ifc_job.export_flags(
+        session, settings, context.tenant, require_enabled=True
+    )
+
+
+# FastAPI повторно использует результат зависимости маршрутизатора в пределах запроса.
+ExportFlagsDep = Annotated[tuple[str, bool], Depends(_require_export)]
+router = APIRouter(tags=["cad-mask-ifc"], dependencies=[Depends(_require_export)])
 
 
 async def _project(session: SessionDep, context: AuthDep, project_id: uuid.UUID) -> Project:
@@ -48,14 +58,6 @@ async def _check_revision(session: SessionDep, project: Project, revision_id: uu
     )
     if revision is None:
         raise not_found("Ревизия")
-
-
-async def _view_definition(session: SessionDep, settings: SettingsDep, project: Project) -> str:
-    """Профиль файла, действующий сейчас в пространстве проекта."""
-    reference = await cad_model_ifc_job.reference_view_enabled(
-        session, settings, project.workspace_id
-    )
-    return cad_model_ifc_job.VIEW_REFERENCE_12 if reference else cad_model_ifc_job.VIEW_COORDINATION
 
 
 async def _file_size(storage: StorageDep, key: str) -> int:
@@ -89,18 +91,18 @@ async def create_cad_mask_ifc(
     body: CadMaskIfcRequest,
     session: SessionDep,
     context: AuthDep,
-    settings: SettingsDep,
+    flags: ExportFlagsDep,
 ) -> CadMaskIfcRead:
     project = await _project(session, context, project_id)
     await _check_revision(session, project, body.revision_id)
+    view_definition, verify = flags
     job = await export_service.schedule(
         session,
         project=project,
         revision_id=body.revision_id,
         frame=body.frame,
-        view_definition=await _view_definition(session, settings, project),
+        view_definition=view_definition,
     )
-    verify = await cad_model_ifc_job.verify_enabled(session, settings, project.workspace_id)
     result = await export_service.read(
         session, project, job, body.revision_id, body.frame, include_verification=verify
     )
@@ -120,20 +122,16 @@ async def read_cad_mask_ifc(
     frame: SheetFrame,
     session: SessionDep,
     context: AuthDep,
-    settings: SettingsDep,
+    flags: ExportFlagsDep,
 ) -> CadMaskIfcRead | None:
     project = await _project(session, context, project_id)
     await _check_revision(session, project, revision_id)
+    view_definition, verify = flags
     job = await export_service.latest(
-        session,
-        project,
-        revision_id,
-        frame,
-        view_definition=await _view_definition(session, settings, project),
+        session, project, revision_id, frame, view_definition=view_definition
     )
     if job is None:
         return None
-    verify = await cad_model_ifc_job.verify_enabled(session, settings, project.workspace_id)
     return await export_service.read(
         session, project, job, revision_id, frame, include_verification=verify
     )
