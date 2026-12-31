@@ -18,7 +18,13 @@ import {
   splitFloors,
 } from '@/lib/cad/building3d-geometry';
 import { useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
-import { withoutKinds, type BuildingKind } from '@/lib/cad/building-kinds';
+import {
+  arKindsOf,
+  withLiftShafts,
+  withoutKinds,
+  type BuildingKind,
+  type IArFloor,
+} from '@/lib/cad/building-kinds';
 import { sheetFloorTone } from '@/lib/cad/building-viewer-colors';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
@@ -99,7 +105,10 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   const ifcEnabled = useModelIfcEnabled();
 
   const groups = useMemo(() => query.data?.groups ?? [], [query.data]);
-  const allFloors = query.data?.floors;
+  const allFloors = useMemo(
+    () => query.data && withLiftShafts(query.data.floors, query.data.lift_shafts),
+    [query.data],
+  );
   // Здание выбранного этажа из адреса важнее умолчания, но не ручного выбора.
   const sheetGroup = useMemo(
     () => (allFloors ?? []).find((item) => floorKey(item) === selection.floor)?.group_key ?? null,
@@ -109,7 +118,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   // Одно здание - «всего объекта» не отличить от него: режим только при двух и более группах. Он же
   // вид по умолчанию: без выбора (или с устаревшим корпусом в адресе) открывается весь объект.
   const isAll = groups.length > 1 && !groups.some((group) => group.key === selection.group);
-  const floors = useMemo(
+  const floors = useMemo<readonly IArFloor[]>(
     () => (isAll ? (allFloors ?? []) : filterFloorsByGroup(allFloors ?? [], groupKey)),
     [allFloors, groupKey, isAll],
   );
@@ -119,6 +128,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   );
   const drawn = useMemo(() => withoutKinds(floors, off), [floors, off]);
   const tones = useMemo(() => floorTones(drawn), [drawn]);
+  const arKinds = useMemo(() => arKindsOf(floors), [floors]);
   const hasKnown = useMemo(() => splitFloors(floors).known.length > 0, [floors]);
   const calc = useBuildingCalc(projectId, floors);
   const view = useFloorViewParams(projectId, selected);
@@ -295,6 +305,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
               onExploded={setExploded}
               calc={calc}
               tones={tones}
+              arKinds={arKinds}
             />
           )
         }

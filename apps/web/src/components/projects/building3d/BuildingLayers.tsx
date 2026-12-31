@@ -1,7 +1,7 @@
 import type { FC } from 'react';
 
 import type { SiteTone } from '@/lib/cad/building-viewer-colors';
-import type { BuildingKind } from '@/lib/cad/building-kinds';
+import type { ArKind, BuildingKind } from '@/lib/cad/building-kinds';
 
 import { BuildingCalcRows } from './BuildingCalcRows';
 import { ModelColors } from './ModelColors';
@@ -15,6 +15,16 @@ const KINDS: readonly (readonly [BuildingKind, string])[] = [
   ['windows', 'Окна'],
 ];
 
+const AR_TITLES: Readonly<Record<ArKind, string>> = {
+  doors: 'Двери',
+  lift_doors: 'Двери лифтов',
+  lintels: 'Перемычки',
+  stairs: 'Лестницы',
+  shafts: 'Шахты лифтов',
+};
+
+const NO_AR: readonly ArKind[] = [];
+
 interface IBuildingLayersProps {
   readonly off: ReadonlySet<BuildingKind>;
   readonly onOff: (next: ReadonlySet<BuildingKind>) => void;
@@ -24,7 +34,29 @@ interface IBuildingLayersProps {
   readonly onExploded: (exploded: boolean) => void;
   readonly calc: Pick<IBuildingCalc, 'available' | 'rows' | 'onToggle'>;
   readonly tones: readonly SiteTone[];
+  /** Виды АР, которые есть у показанных этажей; нет ни одного - группы «Элементы АР» нет. */
+  readonly arKinds?: readonly ArKind[];
 }
+
+interface IKindChecksProps extends Pick<IBuildingLayersProps, 'off' | 'onOff'> {
+  readonly kinds: readonly (readonly [BuildingKind, string])[];
+}
+
+const KindChecks: FC<IKindChecksProps> = ({ kinds, off, onOff }) =>
+  kinds.map(([kind, title]) => (
+    <Check
+      key={kind}
+      checked={!off.has(kind)}
+      onChange={(checked) => {
+        const next = new Set(off);
+        if (checked) next.delete(kind);
+        else next.add(kind);
+        onOff(next);
+      }}
+    >
+      {title}
+    </Check>
+  ));
 
 /** «Конструкции»: что видно на модели по листам, разнесение этажей, расчёты TENDER и цвета. */
 export const BuildingLayers: FC<IBuildingLayersProps> = ({
@@ -35,24 +67,21 @@ export const BuildingLayers: FC<IBuildingLayersProps> = ({
   onExploded,
   calc,
   tones,
+  arKinds = NO_AR,
 }) => (
   <div className="divide-y divide-border">
     <PanelGroup title="Показать">
-      {KINDS.map(([kind, title]) => (
-        <Check
-          key={kind}
-          checked={!off.has(kind)}
-          onChange={(checked) => {
-            const next = new Set(off);
-            if (checked) next.delete(kind);
-            else next.add(kind);
-            onOff(next);
-          }}
-        >
-          {title}
-        </Check>
-      ))}
+      <KindChecks kinds={KINDS} off={off} onOff={onOff} />
     </PanelGroup>
+    {arKinds.length > 0 && (
+      <PanelGroup title="Элементы АР">
+        <KindChecks
+          kinds={arKinds.map((kind) => [kind, AR_TITLES[kind]] as const)}
+          off={off}
+          onOff={onOff}
+        />
+      </PanelGroup>
+    )}
     <PanelGroup title="Вид">
       <Check checked={exploded} disabled={explodeDisabled} onChange={onExploded}>
         Разнести этажи

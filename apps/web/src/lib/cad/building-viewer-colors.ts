@@ -29,11 +29,26 @@ export const siteTokens = {
   upper: '--site-upper',
   parking: '--site-parking',
   mezzanine: '--site-mezzanine',
+  /** Элементы АР; дверь и перемычка - те же токены, что в 3D этажа. */
+  door: '--site-opening',
+  liftDoor: '--cad-layer-7',
+  lintel: '--site-assumed',
+  stair: '--site-step',
+  liftShaft: '--site-lower',
 } as const;
 export type SiteTone = keyof typeof siteTokens;
+export type ArTone = 'door' | 'liftDoor' | 'lintel' | 'stair' | 'liftShaft';
 export type SlabTone = Exclude<
   SiteTone,
-  'monolith' | 'masonry' | 'glass' | 'addition' | 'disputed' | 'estimate' | 'edited' | 'stairGap'
+  | 'monolith'
+  | 'masonry'
+  | 'glass'
+  | 'addition'
+  | 'disputed'
+  | 'estimate'
+  | 'edited'
+  | 'stairGap'
+  | ArTone
 >;
 
 export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>> {
@@ -47,6 +62,16 @@ export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>
 /** Доля акцента у выбранного и наведённого этажа: материал остаётся узнаваемым. */
 export const SELECTED_TINT = 0.3;
 export const HOVER_TINT = 0.35;
+
+/** Элемент АР по допущению - бледный, как стекло-кандидат. */
+export const AR_CANDIDATE_OPACITY = 0.22;
+/** Шахта лифта - пустота: сквозь неё видны стены и двери. */
+export const LIFT_SHAFT_OPACITY = 0.35;
+
+export const arOpacity = (tone: ArTone, candidate: boolean): number => {
+  if (candidate) return AR_CANDIDATE_OPACITY;
+  return tone === 'liftShaft' ? LIFT_SHAFT_OPACITY : 1;
+};
 
 /** Цвет слоя «Балки» на плане КР (MONOLITH_LAYERS). */
 export const MASK_BEAM_COLOR = '#4d7c0f';

@@ -1,11 +1,12 @@
 'use client';
 
-import type { CadBuilding3dFloorRead } from '@quantor/api-client';
+import type { CadBuilding3dDoorRead, CadBuilding3dFloorRead } from '@quantor/api-client';
 import type { FC, ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
 import { AlignmentMark } from '@/components/workspace/cad/building3d/AlignmentMark';
 import { alignmentNote, alignmentQuality } from '@/lib/cad/building3d-geometry';
+import { AR_KINDS, arElements, type ArKind, type IArFloor } from '@/lib/cad/building-kinds';
 import { countWalls } from '@/lib/cad/building-viewer-geometry';
 import { elevationText, shortFloorName } from '@/lib/cad/floor-names';
 import type { SheetState } from '@/lib/cad/sheet-state';
@@ -16,7 +17,7 @@ import { FloorCard } from './shell/FloorCard';
 import type { IFloorViewParams } from './useFloorViewParams';
 
 interface IBuildingFloorPanelProps {
-  readonly floor: CadBuilding3dFloorRead;
+  readonly floor: IArFloor;
   readonly state: SheetState | null;
   /** Число листов здания выбранного этажа: здание из одного листа совмещать не с чем. */
   readonly groupSheetCount: number;
@@ -46,6 +47,48 @@ export const windowsSummary = (windows: CadBuilding3dFloorRead['windows']): stri
   return `принятые ${windows.length - candidates}, кандидаты ${candidates}`;
 };
 
+const AR_ROWS: Readonly<Record<ArKind, string>> = {
+  doors: 'Двери',
+  lift_doors: 'Двери лифтов',
+  lintels: 'Перемычки',
+  stairs: 'Лестницы',
+  shafts: 'Шахты лифтов',
+};
+
+const EXCLUDED: Readonly<Record<NonNullable<CadBuilding3dDoorRead['excluded_reason']>, string>> = {
+  marker_row: 'маячный ряд',
+  without_finish: 'квартира без отделки',
+  no_gap: 'нет проёма',
+  height_missing: 'нет высоты',
+};
+
+/** Строки АР карточки: только то, что есть на этаже; ответ без АР - ни одной. */
+export const arSummaryRows = (floor: IArFloor): readonly (readonly [string, string])[] => {
+  const elements = arElements(floor);
+  const rows = AR_KINDS.filter((kind) => elements[kind].length > 0).map((kind) => {
+    const total = elements[kind].length;
+    const assumed = elements[kind].filter(Boolean).length;
+    return [
+      AR_ROWS[kind],
+      assumed > 0 ? `${total}, по допущению ${assumed}` : String(total),
+    ] as const;
+  });
+  const skipped = new Map<string, number>();
+  for (const { excluded_reason: reason } of floor.doors ?? [])
+    if (reason) skipped.set(EXCLUDED[reason], (skipped.get(EXCLUDED[reason]) ?? 0) + 1);
+  if (skipped.size === 0) return rows;
+  const reasons = [...skipped].map(([reason, count]) => `${reason} ${count}`).join(', ');
+  return [...rows, ['Двери не показаны', reasons]];
+};
+
+/** Шахты этажа, у которых не на всех уровнях есть вырез в плите или есть разрыв по высоте. */
+export const shaftWarning = (floor: IArFloor): string | null => {
+  const broken = (floor.lift_shafts ?? []).filter((shaft) => shaft.missing_slab_openings?.length);
+  if (broken.length === 0) return null;
+  const places = new Set(broken.flatMap((shaft) => shaft.missing_slab_openings ?? [])).size;
+  return `Шахт лифтов с разрывами: ${broken.length}. Уровней без выреза в плите или с разрывом по высоте: ${places}. Проверьте отверстия плит на листах.`;
+};
+
 /** Карточка этажа по листу АР: количества листа считает сервер, параметры этажа - в «Подробнее». */
 export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
   floor,
@@ -61,6 +104,7 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
   const heightUnknown = floor.floor_height_source === 'derived_stack' ? BY_STACK : NOT_DEFINED;
   const counts = countWalls(floor.walls);
   const pendingHeights = floor.walls?.filter((wall) => wall.height_pending).length ?? 0;
+  const shafts = shaftWarning(floor);
   const place = [
     floor.corps ? `Корпус ${floor.corps}` : null,
     floor.section ? `секция ${floor.section}` : null,
@@ -119,6 +163,9 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
               <Row label="Окна" value={windowsSummary(floor.windows)} />
             </>
           )}
+          {arSummaryRows(floor).map(([label, value]) => (
+            <Row key={label} label={label} value={value} />
+          ))}
         </dl>
       }
     >
@@ -137,6 +184,7 @@ export const BuildingFloorPanel: FC<IBuildingFloorPanelProps> = ({
           3D. Проверьте помещения и высоты на листе.
         </p>
       )}
+      {shafts !== null && <p className="text-xs text-warning">{shafts}</p>}
     </FloorCard>
   );
 };

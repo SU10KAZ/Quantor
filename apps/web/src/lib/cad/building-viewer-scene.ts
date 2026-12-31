@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+import { createArLayer, lookTint } from './building-kinds';
 import { createElementHighlight, elementAtHits } from './building-viewer-element';
 import { fitDistance, floorBottom, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import { visibleMeshes, type IFloorEntry } from './building-viewer-floor';
@@ -267,6 +268,7 @@ export const createBuildingViewer = (
   };
 
   const reconcile = createFloorReconciler(root);
+  const ar = createArLayer();
 
   let elementId: string | null = null;
   const highlight = createElementHighlight();
@@ -280,6 +282,12 @@ export const createBuildingViewer = (
       const selected = entry.key === selectedKey;
       const hovered = !selected && entry.key === hoverKey;
       const dimmed = dimOthers && !selected;
+      const ghost = entry.ghost && !selected ? GHOST_OPACITY : 1;
+      const limit = Math.min(ghost, dimmed ? 0.3 : 1);
+      ar.style(entry.key, colors, {
+        tint: lookTint(selected, hovered),
+        limit: hovered && limit < 1 ? 0.6 : limit,
+      });
       for (const [part, mesh] of entry.meshes) {
         const base =
           part === 'beam'
@@ -435,7 +443,10 @@ export const createBuildingViewer = (
       if (disposed) return;
       highlight.clear();
       entries = reconcile(nextPlan);
-      pickTargets = entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden));
+      pickTargets = [
+        ...entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden)),
+        ...ar.set(nextPlan, entries),
+      ];
       colors = nextColors;
       plan = nextPlan;
       // Нижние грани доступны на площадке КР и на схеме с балками под плитой.
@@ -573,6 +584,7 @@ export const createBuildingViewer = (
       pivotOrbit.dispose();
       controls.dispose();
       highlight.clear();
+      ar.clear();
       entries = reconcile(null);
       pickTargets = [];
       plan = null;
