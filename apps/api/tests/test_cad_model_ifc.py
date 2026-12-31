@@ -6,7 +6,7 @@ import io
 import json
 import uuid
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_building3d import CadBuilding3dFloorRead, CadBuilding3dRead
+from app.contracts.cad_building3d import (
+    CadBuilding3dFloorRead,
+    CadBuilding3dLiftShaftRead,
+    CadBuilding3dRead,
+    CadBuilding3dStairRead,
+)
 from app.contracts.cad_constructions import CadConstructionProps
 from app.errors import DomainError, ErrorCode
 from app.models import Job, Project
@@ -25,11 +30,13 @@ from app.services import cad_building3d_overviews as overviews
 from app.services import cad_constructions, cad_model_ifc, cad_model_ifc_job, cad_partitions
 from app.services.cad_building3d import NO_AXES, BuiltFloor
 from app.services.cad_plan_parts import Footprint, PlanSheet
+from app.services.cad_stairs_ifc import StairAssemblySpec
 from app.services.model_ifc import model_ifc
 from app.storage.keys import model_ifc_key
 from tests import test_cad_building3d_cache as building_cache
 from tests.conftest import FakeObjectStorage, clean_settings
 from tests.test_cad_floor3d import BASE, LINTEL, NO_LEVELS, raw_document
+from tests.test_cad_stairs import DRAFT, LANDING, LOWER, STAIR, UPPER
 from tests.test_model_ifc import REFERENCE_VIEW, _write
 
 RING = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
@@ -99,6 +106,8 @@ def _plan(
     groups: list[dict[str, Any]] | None = None,
     approval: cad_model_ifc.ViewApproval | None = APPROVED,
     include_ar_elements: bool = False,
+    include_assumptions_draft: bool = False,
+    draft_thickness_mm: float | None = None,
     **changes: Any,
 ) -> cad_model_ifc.ModelPlan:
     building = CadBuilding3dRead.model_validate(
@@ -111,7 +120,13 @@ def _plan(
         }
     )
     approvals = {cad_model_ifc.sheet_key(f): approval for f in building.floors if approval}
-    return cad_model_ifc.plan_model(building, approvals, include_ar_elements=include_ar_elements)
+    return cad_model_ifc.plan_model(
+        building,
+        approvals,
+        include_ar_elements=include_ar_elements,
+        include_assumptions_draft=include_assumptions_draft,
+        draft_thickness_mm=draft_thickness_mm,
+    )
 
 
 def _reasons(plan: cad_model_ifc.ModelPlan) -> list[str]:
@@ -257,6 +272,8 @@ async def test_reference_view_job_from_walls_to_stored_ifc(
     )
     review = Mock(wraps=cad_constructions.review_openings)
     monkeypatch.setattr(cad_constructions, "review_openings", review)
+    shafts = Mock(wraps=assembly.cad_building3d_shafts.build_lift_shafts)
+    monkeypatch.setattr(assembly.cad_building3d_shafts, "build_lift_shafts", shafts)
 
     report = await cad_model_ifc_job._export(session, job, storage, settings)
     data = storage.objects[model_ifc_key(project.id, job.id, job.attempt)]
@@ -264,6 +281,7 @@ async def test_reference_view_job_from_walls_to_stored_ifc(
     building = approvals.await_args.args[1]
     wall = building.floors[0].walls[1]
     if ar:
+        shafts.assert_called_once_with(building.floors)
         assert report.elements["door"] == report.elements["opening"] == 1
         assert "lintel" not in report.elements and b"IFCBEAM(" not in data
         assert "lintel_in_host_body" in {item.reason for item in report.skipped}
@@ -272,6 +290,8 @@ async def test_reference_view_job_from_walls_to_stored_ifc(
         assert report.elements["masonry"] == 1
         assert wall.height_basis == "partition_unresolved" and wall.height_pending
     else:
+        shafts.assert_not_called()
+        assert building.lift_shafts == building.floors[0].stairs == []
         review.assert_not_called()
         assert building.floors[0].doors == building.floors[0].lintels == []
         assert b"IFCDOOR(" not in data and b"IFCOPENINGELEMENT(" not in data
@@ -716,3 +736,204 @@ def test_no_duplicate_or_empty_lintel(monolith: bool) -> None:
         floor["lintels"][0]["z_top_mm"] = 2180
     plan = _plan(floor, include_ar_elements=True)
     assert "lintel" not in {s.kind for s in plan.buildings[0].storeys[0].solids}
+
+
+def _shaft(bottom: int | None = None) -> CadBuilding3dLiftShaftRead:
+    return CadBuilding3dLiftShaftRead(
+        shaft_id="lift-1",
+        zone_shell=[[500, 200], [2500, 200], [2500, 2400], [500, 2400]],
+        storey_keys=["k1:z3000"],
+        z_bottom_mm=bottom,
+        z_top_mm=6000,
+        enclosing_wall_ids=["w1"],
+        lift_door_ids=["d1"],
+        resolution_source="confirmed",
+    )
+
+
+def _stair(spec: StairAssemblySpec = STAIR) -> CadBuilding3dStairRead:
+    return CadBuilding3dStairRead.model_validate(asdict(spec))
+
+
+@pytest.mark.parametrize("view", [REFERENCE_VIEW, "CoordinationView"])
+def test_disabled_shafts_and_stairs_are_byte_identical(view: str) -> None:
+    baseline = _plan(_floor(1))
+    disabled = _plan(
+        _floor(1, stairs=[_stair(), _stair(DRAFT)]),
+        lift_shafts=[_shaft()],
+        include_ar_elements=False,
+        include_assumptions_draft=False,
+        draft_thickness_mm=150,
+    )
+    assert disabled == baseline
+    expected = _write(baseline.buildings, view_definition=view)
+    assert _write(disabled.buildings, view_definition=view) == expected
+    if view == "CoordinationView":
+        enabled = _plan(
+            _floor(1, stairs=[_stair()]), lift_shafts=[_shaft()], include_ar_elements=True
+        )
+        assert _write(enabled.buildings, view_definition=view) == expected
+
+
+@pytest.mark.parametrize("bottom", [None, -1500])
+def test_lift_shaft_uses_own_first_storey_only_when_pit_unknown(bottom: int | None) -> None:
+    shaft = _shaft(bottom)
+    plan = _plan(_floor(), _floor(1), lift_shafts=[shaft], include_ar_elements=True)
+    lower, upper = plan.buildings[0].storeys
+    assert not any(s.kind == "lift_shaft" for s in lower.solids)
+    (space,) = [s for s in upper.solids if s.kind == "lift_shaft"]
+    assert space.z_bottom == (3000 if bottom is None else bottom)
+    assert space.z_top == 6000 and shaft.z_bottom_mm == bottom
+    assert space.material is None and space.resolution_source == "rule_derived"
+    assert space.props["PitElevationKnown"] is (bottom is not None)
+    assert space.props["Высота этажа принята условно"] is False
+    assert space.props["EnclosingWallCount"] == space.props["LiftDoorCount"] == 1
+    written = _write(plan.buildings, view_definition=REFERENCE_VIEW)
+    assert written.report.written["lift_shaft"] == 1 and not written.report.skipped
+    assert b"IFCMATERIAL(" not in written.data
+    assert b"IFCSPACE(" in written.data and b"'LIFT_SHAFT'" in written.data
+    assert b".INTERNAL." in written.data
+    assert b"'HeightResolutionSource',$,IFCTEXT('rule_derived')" in written.data
+
+
+def test_shaft_space_reference_round_trip(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    wall = _wall("w1", [[0, 0], [3000, 0], [3000, 200], [0, 200]], material="brick_solid")
+    plan = _plan(_floor(1, walls=[wall]), lift_shafts=[_shaft()], include_ar_elements=True)
+    data = _write(plan.buildings, view_definition=REFERENCE_VIEW).data
+    model = ifc.open(str(_validated_ifc_path(tmp_path, data)))
+    (space,) = model.by_type("IfcSpace")
+    assert space.ObjectType == "LIFT_SHAFT" and space.PredefinedType == "INTERNAL"
+    assert space.Decomposes[0].RelatingObject.is_a("IfcBuildingStorey")
+    (wall_product,) = model.by_type("IfcWall")
+    (material,) = model.by_type("IfcRelAssociatesMaterial")
+    assert material.RelatedObjects == (wall_product,)
+    sets = {
+        rel.RelatingPropertyDefinition.Name: rel.RelatingPropertyDefinition
+        for rel in space.IsDefinedBy
+    }
+    assert set(sets) == {"Quantor_Source", "Quantor_Model"}
+    (height,) = sets["Quantor_Model"].HasProperties
+    assert height.Name == "Высота этажа принята условно"
+    assert height.NominalValue.wrappedValue is False
+    props = {p.Name: p.NominalValue.wrappedValue for p in sets["Quantor_Source"].HasProperties}
+    assert props["ShaftId"] == "lift-1" and props["Continuous"] is False
+    assert props["PitElevationKnown"] is False and props["HeightResolutionSource"] == "rule_derived"
+    assert json.loads(props["MissingSlabOpenings"]) == []
+    assert int(props["EnclosingWallCount"]) == int(props["LiftDoorCount"]) == 1
+
+
+def test_invalid_or_unapproved_shaft_is_not_exported() -> None:
+    for shaft in (
+        _shaft().model_copy(update={"zone_shell": [[0, 0], [1, 1]]}),
+        _shaft().model_copy(update={"z_top_mm": 3000}),
+    ):
+        plan = _plan(_floor(1), lift_shafts=[shaft], include_ar_elements=True)
+        assert _reasons(plan) == ["shaft_invalid"]
+        assert all(s.kind != "lift_shaft" for s in plan.buildings[0].storeys[0].solids)
+    rejected = _plan(_floor(1), approval=None, lift_shafts=[_shaft()], include_ar_elements=True)
+    assert not rejected.buildings
+
+
+def test_unapproved_view_cannot_supply_a_shaft_through_another_view() -> None:
+    building = CadBuilding3dRead.model_validate(
+        {
+            "units": "mm",
+            "floors": [_floor(1), _floor(2, base_z_mm=3000)],
+            "groups": [_group()],
+            "warnings": [],
+            "lift_shafts": [_shaft()],
+        }
+    )
+    plan = cad_model_ifc.plan_model(building, {(JOB, 1, 1): APPROVED}, include_ar_elements=True)
+    assert _reasons(plan) == [cad_model_ifc.REASON_NOT_APPROVED, "shaft_storey_unavailable"]
+    assert _names(plan) == ["slab", "w1"]
+
+
+def test_accepted_stair_in_reference_view() -> None:
+    plan = _plan(_floor(1, stairs=[_stair()]), include_ar_elements=True)
+    assert plan.complete and not plan.is_draft and not plan.skipped
+    written = _write(plan.buildings, view_definition=REFERENCE_VIEW)
+    assert written.report.written["stair"] == written.report.written["stair_landing"] == 1
+    assert written.report.written["stair_flight"] == 2 and not written.report.skipped
+    assert b"Quantor_Assumption" not in written.data
+    assert b".LANDING." in written.data and b"IFCSTAIRFLIGHT(" in written.data
+
+
+def test_accepted_stair_parts_are_aggregated_once(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    plan = _plan(_floor(1, stairs=[_stair()]), include_ar_elements=True)
+    written = _write(plan.buildings, view_definition=REFERENCE_VIEW)
+    model = ifc.open(str(_validated_ifc_path(tmp_path, written.data)))
+    (stair,) = model.by_type("IfcStair")
+    (landing,) = [s for s in model.by_type("IfcSlab") if s.PredefinedType == "LANDING"]
+    children = {*model.by_type("IfcStairFlight"), landing}
+    (aggregate,) = stair.IsDecomposedBy
+    assert aggregate.is_a("IfcRelAggregates") and set(aggregate.RelatedObjects) == children
+    (contained,) = model.by_type("IfcRelContainedInSpatialStructure")
+    assert stair in contained.RelatedElements and children.isdisjoint(contained.RelatedElements)
+
+
+@pytest.mark.parametrize(
+    ("spec", "reason"),
+    [
+        (replace(STAIR, accepted=False), "stair_not_accepted"),
+        (replace(STAIR, resolution_source="skill_assumption"), "stair_skill_assumption"),
+        (
+            replace(STAIR, flights=(replace(LOWER, thickness_mm=None), UPPER)),
+            "thickness_missing:lower",
+        ),
+        (
+            replace(STAIR, landings=(replace(LANDING, thickness_mm=None),)),
+            "thickness_missing:landing",
+        ),
+        (
+            replace(STAIR, flights=(replace(LOWER, inferred_step_indices=(2,)), UPPER)),
+            "inferred_steps:lower",
+        ),
+        (
+            replace(STAIR, flights=(LOWER, replace(UPPER, resolution_source="skill_assumption"))),
+            "skill_assumption:upper",
+        ),
+    ],
+)
+def test_stair_assumptions_only_in_separate_draft(spec: StairAssemblySpec, reason: str) -> None:
+    floor = _floor(1, stairs=[_stair(spec)])
+    accepted = _plan(
+        floor, include_ar_elements=True, include_assumptions_draft=False, draft_thickness_mm=150
+    )
+    assert _reasons(accepted) == [reason] and not accepted.complete
+    data = _write(accepted.buildings, view_definition=REFERENCE_VIEW).data
+    assert b"IFCSTAIR" not in data and b"Quantor_Assumption" not in data
+    draft = _plan(
+        floor, include_ar_elements=True, include_assumptions_draft=True, draft_thickness_mm=150
+    )
+    assert draft.is_draft and not draft.complete and not draft.skipped
+    with pytest.raises(ValueError, match="allow_assumptions"):
+        _write(draft.buildings, view_definition=REFERENCE_VIEW)
+    stream = io.BytesIO()
+    report = cad_model_ifc.write_assumptions_draft(
+        draft,
+        stream,
+        project_id=JOB,
+        project_name="Корпус",
+        moment=datetime(2026, 12, 31, tzinfo=UTC),
+    )
+    assert report.written["stair"] == 1 and not report.skipped
+    assert b"FILE_NAME('ar-assumptions-draft.ifc'" in stream.getvalue()
+    assert b"'Quantor_Assumption'" in stream.getvalue()
+    if reason.startswith("thickness_missing"):
+        assert b"stair.draft_thickness.v1" in stream.getvalue()
+
+
+def test_stair_draft_never_invents_thickness() -> None:
+    draft = _plan(
+        _floor(1, stairs=[_stair(DRAFT)]), include_ar_elements=True, include_assumptions_draft=True
+    )
+    assert not draft.complete
+    assert _reasons(draft) == [
+        "thickness_missing:lower",
+        "thickness_missing:upper",
+        "thickness_missing:landing",
+    ]
+    assert all(s.kind != "stair" for s in draft.buildings[0].storeys[0].solids)

@@ -5,32 +5,44 @@
 «Здания» (`building-viewer-geometry.ts`): плита вниз от отметки этажа, стена вверх до своей отметки
 или до низа плиты следующего этажа.
 
-Двери и перемычки доступны в Reference View 1.2 за флагом АР. Связанный вырез допустим
+Элементы АР доступны в Reference View 1.2 за флагом. Связанный вырез допустим
 только в теле стены, которая попадёт в файл.
 """
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import cache
-from typing import Final
+from typing import IO, Final
 from uuid import UUID
 
-from app.contracts.cad_building3d import CadBuilding3dFloorRead, CadBuilding3dRead
+from app.contracts.cad_building3d import (
+    CadBuilding3dFloorRead,
+    CadBuilding3dLiftShaftRead,
+    CadBuilding3dRead,
+    CadBuilding3dStairRead,
+)
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
+from app.services import cad_stairs_ifc
 from app.services.cad_building3d_assembly import wall_resolution_source
+from app.services.cad_building3d_shafts import storey_key
 from app.services.cad_constructions import SLAB_ID
 from app.services.cad_waterproofing_geometry import overlap_mm2
 from app.services.model_ifc import (
+    HEIGHT_ASSUMED_PROP,
     ModelBuilding,
+    ModelIfc,
     ModelSolid,
     ModelStorey,
     Point,
     _signed_area,
     prepare_solid,
 )
+from app.services.model_ifc import model_ifc as write_model_ifc
 
 # Вид листа: задание преобразования, страница с нуля, номер вида.
 SheetKey = tuple[UUID, int, int]
@@ -81,6 +93,27 @@ class ModelPlan:
     notes: tuple[str, ...]
     floors_total: int
     floors_exported: int
+    complete: bool = True
+    is_draft: bool = False
+
+
+def write_assumptions_draft(
+    plan: ModelPlan, out: IO[bytes], *, project_id: UUID, project_name: str, moment: datetime
+) -> ModelIfc:
+    """Отдельный файл ADR-0078. Задание принятой модели этот путь не вызывает."""
+    if not plan.is_draft:
+        raise ValueError("Для записи допущений нужен черновой план")
+    return write_model_ifc(
+        plan.buildings,
+        out,
+        project_id=project_id,
+        project_name=project_name,
+        moment=moment,
+        description="Черновик допущений АР для проверки инженером",
+        file_name="ar-assumptions-draft.ifc",
+        view_definition="ReferenceView_V1.2",
+        allow_assumptions=True,
+    )
 
 
 def sheet_key(floor: CadBuilding3dFloorRead) -> SheetKey:
@@ -183,7 +216,7 @@ def _walls(
                 props={
                     **props,
                     "Верх принят по высоте этажа": by_floor,
-                    "Высота этажа принята условно": by_floor and not floor.floor_height_known,
+                    HEIGHT_ASSUMED_PROP: by_floor and not floor.floor_height_known,
                 },
             )
         )
@@ -315,12 +348,127 @@ def _openings(
     return solids
 
 
+def _xy(point: Sequence[float]) -> Point:
+    x, y = point
+    return x, y
+
+
+def _stair_spec(
+    floor: CadBuilding3dFloorRead, stair: CadBuilding3dStairRead
+) -> cad_stairs_ifc.StairAssemblySpec:
+    return cad_stairs_ifc.StairAssemblySpec(
+        stair_id=stair.stair_id,
+        building_key=floor.group_key,
+        storey_key=f"z{floor.base_z_mm}",
+        from_storey_key=stair.from_storey_key,
+        to_storey_key=stair.to_storey_key,
+        z_bottom_mm=stair.z_bottom_mm,
+        z_top_mm=stair.z_top_mm,
+        flights=tuple(
+            cad_stairs_ifc.StairFlightSpec(
+                flight_id=f.flight_id,
+                role=f.role,
+                start_xy_mm=_xy(f.start_xy_mm),
+                end_xy_mm=_xy(f.end_xy_mm),
+                z_bottom_mm=f.z_bottom_mm,
+                z_top_mm=f.z_top_mm,
+                width_mm=f.width_mm,
+                riser_count=f.riser_count,
+                tread_count=f.tread_count,
+                thickness_mm=f.thickness_mm,
+                inferred_step_indices=tuple(f.inferred_step_indices),
+                resolution_source=f.resolution_source,
+            )
+            for f in stair.flights
+        ),
+        landings=tuple(
+            cad_stairs_ifc.StairLandingSpec(
+                landing_id=landing.landing_id,
+                shell_mm=tuple(map(_xy, landing.shell_mm)),
+                z_top_mm=landing.z_top_mm,
+                thickness_mm=landing.thickness_mm,
+                resolution_source=landing.resolution_source,
+            )
+            for landing in stair.landings
+        ),
+        slab_opening_verified=stair.slab_opening_verified,
+        accepted=stair.accepted,
+        resolution_source=stair.resolution_source,
+        assumptions=tuple(stair.assumptions),
+        rule_package_sha256=stair.rule_package_sha256,
+    )
+
+
+def _shaft_solid(shaft: CadBuilding3dLiftShaftRead, elevation: int) -> ModelSolid | None:
+    bottom = elevation if shaft.z_bottom_mm is None else shaft.z_bottom_mm
+    if (
+        len(shaft.zone_shell) < 3
+        or any(len(point) != 2 for point in shaft.zone_shell)
+        or shaft.z_top_mm <= bottom
+    ):
+        return None
+    solid = ModelSolid(
+        key=shaft.shaft_id,
+        kind="lift_shaft",
+        shell=_ring(shaft.zone_shell),
+        z_bottom=bottom,
+        z_top=shaft.z_top_mm,
+        reference_only=True,
+        resolution_source=wall_resolution_source("shaft_enclosure", shaft.resolution_source),
+        props={
+            "ShaftId": shaft.shaft_id,
+            "Continuous": shaft.continuous,
+            "MissingSlabOpenings": json.dumps(shaft.missing_slab_openings, ensure_ascii=False),
+            "PitElevationKnown": shaft.z_bottom_mm is not None,
+            HEIGHT_ASSUMED_PROP: shaft.height_assumed,
+            "EnclosingWallCount": len(shaft.enclosing_wall_ids),
+            "LiftDoorCount": len(shaft.lift_door_ids),
+        },
+    )
+    return solid if _valid_body(solid, elevation) else None
+
+
+def _add_shafts(
+    building: CadBuilding3dRead,
+    storeys: dict[str, dict[int, list[ModelSolid]]],
+    excluded: set[tuple[str, int]],
+    skipped: list[SkippedItem],
+) -> None:
+    """Шахта принадлежит нижнему этажу. Все её этажи должны пройти отбор видов."""
+    floors = building.floors
+    # По ссылке на этаж нельзя отличить неодобренную часть плана от одобренной на том же Z.
+    single_group = len({f.group_key for f in floors}) == 1
+    by_key: dict[str, CadBuilding3dFloorRead] = {}
+    for floor in floors:
+        if not floor.elevation_known or (floor.group_key, floor.base_z_mm) in excluded:
+            continue
+        by_key[storey_key(floor.group_key, floor.base_z_mm)] = floor
+        if single_group:
+            by_key[f"z{floor.base_z_mm}"] = floor
+    for shaft in building.lift_shafts:
+        keys = shaft.storey_keys
+        if not keys and floors:
+            keys = [storey_key(floors[0].group_key, floors[0].base_z_mm)]
+        parts = [by_key[k] for k in keys if k in by_key]
+        if len(parts) != len(keys) or len({f.group_key for f in parts}) != 1:
+            skipped.append(SkippedItem("", shaft.shaft_id, "shaft_storey_unavailable"))
+            continue
+        floor = min(parts, key=lambda f: f.base_z_mm)
+        solid = _shaft_solid(shaft, floor.base_z_mm)
+        if solid is None:
+            skipped.append(SkippedItem(floor.group_label, floor.label, "shaft_invalid"))
+        else:
+            storeys[floor.group_key][floor.base_z_mm].append(solid)
+
+
 def plan_model(
     building: CadBuilding3dRead,
     approvals: Mapping[SheetKey, ViewApproval],
     axes: Mapping[str, Sequence[ObjectBaseCoordinationAxis]] | None = None,
     *,
     include_ar_elements: bool = False,
+    include_assumptions_draft: bool = False,
+    draft_thickness_mm: float | None = None,
 ) -> ModelPlan:
     """Здания и этажи для IFC. `approvals` - действующие одобрения видов человеком.
 
@@ -343,9 +491,12 @@ def plan_model(
     # Планы частей этажа на одной отметке - один этаж здания.
     storeys: dict[str, dict[int, list[ModelSolid]]] = defaultdict(lambda: defaultdict(list))
     labels: dict[tuple[str, int], str] = {}
+    excluded_storeys: set[tuple[str, int]] = set()
     exported = 0
     plain_slab = False
     recalculated = 0
+    stair_notes: list[str] = []
+    complete = not include_assumptions_draft
     for floor in building.floors:
         group = groups.get(floor.group_key)
         approval = approvals.get(sheet_key(floor))
@@ -362,14 +513,36 @@ def plan_model(
             reason = REASON_NOT_PLACED
         if approval is None or reason is not None:
             skipped.append(SkippedItem(floor.group_label, floor.label, reason or ""))
+            if include_ar_elements and building.lift_shafts and floor.elevation_known:
+                excluded_storeys.add((floor.group_key, floor.base_z_mm))
             continue
         props = _props(floor, approval)
         sheet_id = sheet_key(floor)
         slab_shared = sheet_id in shared or (sheet_id in moved and bool(floor.levels))
         slabs = [] if slab_shared else _slabs(floor, props)
-        walls, omissions = _walls(floor, props, include_ar_elements=include_ar_elements)
+        elements, omissions = _walls(floor, props, include_ar_elements=include_ar_elements)
         if include_ar_elements and (floor.doors or floor.lintels):
-            walls.extend(_openings(floor, props, walls, omissions))
+            elements.extend(_openings(floor, props, elements, omissions))
+        if include_ar_elements or include_assumptions_draft:
+            for stair in floor.stairs:
+                try:
+                    result = cad_stairs_ifc.build_stair_solids(
+                        _stair_spec(floor, stair),
+                        draft_mode=include_assumptions_draft,
+                        draft_thickness_mm=(
+                            draft_thickness_mm if include_assumptions_draft else None
+                        ),
+                    )
+                except ValueError as error:
+                    omissions[f"stair_invalid:{stair.stair_id}: {error}"] += 1
+                    continue
+                omissions.update(result.skipped_reasons)
+                complete = complete and result.complete
+                stair_notes.extend(f"{stair.stair_id}: {note}" for note in result.warnings)
+                elements.extend(
+                    replace(solid, props={**props, **solid.props}, reference_only=True)
+                    for solid in result.solids
+                )
         if slab_shared:
             skipped.append(SkippedItem(floor.group_label, floor.label, REASON_SLAB_SHARED))
         elif not slabs and sheet_id not in moved:
@@ -379,10 +552,12 @@ def plan_model(
             for why, count in omissions.items()
         )
         plain_slab = plain_slab or (bool(slabs) and not floor.levels)
-        storeys[floor.group_key][floor.base_z_mm].extend([*slabs, *walls])
+        storeys[floor.group_key][floor.base_z_mm].extend([*slabs, *elements])
         labels.setdefault((floor.group_key, floor.base_z_mm), floor.label)
         exported += 1
         recalculated += approval.walls_newer
+    if include_ar_elements and building.lift_shafts:
+        _add_shafts(building, storeys, excluded_storeys, skipped)
     buildings = tuple(
         ModelBuilding(
             key=key,
@@ -401,6 +576,7 @@ def plan_model(
         for key, levels in storeys.items()
     )
     notes = ["Окна в файл пока не входят." if include_ar_elements else NOTE_OPENINGS]
+    notes.extend(stair_notes)
     if plain_slab:
         notes.insert(0, NOTE_SLAB_HOLES)
     if recalculated:
@@ -414,4 +590,6 @@ def plan_model(
         notes=tuple(notes),
         floors_total=len(building.floors),
         floors_exported=exported,
+        complete=complete and not skipped,
+        is_draft=include_assumptions_draft,
     )

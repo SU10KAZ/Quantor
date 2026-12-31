@@ -3908,6 +3908,13 @@
             "title": "Slab Thickness Mm",
             "type": "integer"
           },
+          "stairs": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairRead"
+            },
+            "title": "Stairs",
+            "type": "array"
+          },
           "typical_of": {
             "anyOf": [
               {
@@ -4179,6 +4186,90 @@
         "title": "CadBuilding3dLevelZoneRead",
         "type": "object"
       },
+      "CadBuilding3dLiftShaftRead": {
+        "description": "Пустота шахты в системе здания. Неизвестная отметка приямка остаётся пустой.",
+        "properties": {
+          "continuous": {
+            "default": false,
+            "title": "Continuous",
+            "type": "boolean"
+          },
+          "enclosing_wall_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enclosing Wall Ids",
+            "type": "array"
+          },
+          "height_assumed": {
+            "default": false,
+            "title": "Height Assumed",
+            "type": "boolean"
+          },
+          "lift_door_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lift Door Ids",
+            "type": "array"
+          },
+          "missing_slab_openings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Slab Openings",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shaft_id": {
+            "title": "Shaft Id",
+            "type": "string"
+          },
+          "storey_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Storey Keys",
+            "type": "array"
+          },
+          "z_bottom_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Bottom Mm"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          },
+          "zone_shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Zone Shell",
+            "type": "array"
+          }
+        },
+        "required": [
+          "shaft_id",
+          "zone_shell",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dLiftShaftRead",
+        "type": "object"
+      },
       "CadBuilding3dLintelRead": {
         "description": "Надпроёмная часть до верха стены. В монолите входит в тело стены.",
         "properties": {
@@ -4249,6 +4340,13 @@
               "$ref": "#/components/schemas/CadBuilding3dGroupRead"
             },
             "title": "Groups",
+            "type": "array"
+          },
+          "lift_shafts": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dLiftShaftRead"
+            },
+            "title": "Lift Shafts",
             "type": "array"
           },
           "reduced_sheets": {
@@ -4410,6 +4508,222 @@
           "message"
         ],
         "title": "CadBuilding3dServiceSheetRead",
+        "type": "object"
+      },
+      "CadBuilding3dStairFlightRead": {
+        "properties": {
+          "end_xy_mm": {
+            "items": {
+              "type": "number"
+            },
+            "title": "End Xy Mm",
+            "type": "array"
+          },
+          "flight_id": {
+            "title": "Flight Id",
+            "type": "string"
+          },
+          "inferred_step_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Inferred Step Indices",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "riser_count": {
+            "title": "Riser Count",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "lower",
+              "upper",
+              "single"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "start_xy_mm": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Start Xy Mm",
+            "type": "array"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "tread_count": {
+            "title": "Tread Count",
+            "type": "integer"
+          },
+          "width_mm": {
+            "title": "Width Mm",
+            "type": "number"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "number"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "flight_id",
+          "role",
+          "start_xy_mm",
+          "end_xy_mm",
+          "z_bottom_mm",
+          "z_top_mm",
+          "width_mm",
+          "riser_count",
+          "tread_count"
+        ],
+        "title": "CadBuilding3dStairFlightRead",
+        "type": "object"
+      },
+      "CadBuilding3dStairLandingRead": {
+        "properties": {
+          "landing_id": {
+            "title": "Landing Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell_mm": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Shell Mm",
+            "type": "array"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "landing_id",
+          "shell_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dStairLandingRead",
+        "type": "object"
+      },
+      "CadBuilding3dStairRead": {
+        "description": "Лестница от нижнего этажа к верхнему, все координаты в системе здания.",
+        "properties": {
+          "accepted": {
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "assumptions": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairFlightRead"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "from_storey_key": {
+            "title": "From Storey Key",
+            "type": "string"
+          },
+          "landings": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairLandingRead"
+            },
+            "title": "Landings",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "rule_package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Package Sha256"
+          },
+          "slab_opening_verified": {
+            "default": false,
+            "title": "Slab Opening Verified",
+            "type": "boolean"
+          },
+          "stair_id": {
+            "title": "Stair Id",
+            "type": "string"
+          },
+          "to_storey_key": {
+            "title": "To Storey Key",
+            "type": "string"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "number"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "stair_id",
+          "from_storey_key",
+          "to_storey_key",
+          "z_bottom_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dStairRead",
         "type": "object"
       },
       "CadBuilding3dWallRead": {

@@ -47,6 +47,7 @@ CLASS_MAP_VERSION: Final = "quantor.ifc_classes.v1"
 IFC_NAME: Final = "model.ifc"
 DEFAULT_DESCRIPTION: Final = "Модель здания Quantor"
 PSET_NAME: Final = "Quantor_Source"
+HEIGHT_ASSUMED_PROP: Final = "Высота этажа принята условно"
 # Тоньше не выдавливаем: нулевое тело сторонние программы считают ошибкой файла.
 MIN_DEPTH_MM: Final = 1.0
 MIN_RING_POINTS: Final = 3
@@ -158,7 +159,7 @@ class ModelSolid:
     z_bottom: float
     z_top: float
     holes: Sequence[Ring] = ()
-    # Свойства набора `Quantor_Source`: источник, допущения. Пустые значения не пишутся.
+    # Свойства Quantor_Source. У шахты флаг условной высоты идёт в Quantor_Model.
     props: Mapping[str, str | bool | int] = field(default_factory=dict)
     # Отдельные части того же профиля после проверки топологии в CAD. Общий GlobalId.
     extra_profiles: Sequence[Profile] = ()
@@ -389,9 +390,12 @@ def _product(
 ) -> str:
     """В IFC4 после семи атрибутов IfcProduct состав полей зависит от класса."""
     name = step_text(f"{ifc_class.label} {solid.key}")
-    object_type = (
-        "LIFT_DOOR" if ifc_class.entity == "IFCDOOR" and solid.kind == "lift_door" else solid.kind
-    )
+    if ifc_class.entity == "IFCSPACE" and solid.kind == "lift_shaft":
+        object_type = "LIFT_SHAFT"
+    elif ifc_class.entity == "IFCDOOR" and solid.kind == "lift_door":
+        object_type = "LIFT_DOOR"
+    else:
+        object_type = solid.kind
     tag = step_text(solid.key)
     predefined = ifc_class.predefined
     match ifc_class.entity:
@@ -729,6 +733,15 @@ def model_ifc(
                         source = "rule_derived"
                     if source is not None:
                         props["HeightResolutionSource"] = source
+                    if solid.kind == "lift_shaft" and HEIGHT_ASSUMED_PROP in props:
+                        _property_set(
+                            step,
+                            element,
+                            guid(*element_path, "model"),
+                            guid(*element_path, "model-rel"),
+                            "Quantor_Model",
+                            {HEIGHT_ASSUMED_PROP: props.pop(HEIGHT_ASSUMED_PROP)},
+                        )
                 _property_set(
                     step,
                     element,

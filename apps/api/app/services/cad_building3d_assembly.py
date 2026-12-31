@@ -55,12 +55,21 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.models import CadConstructionProps as PropsRow
-from app.models import CadZone, DocQuestionAnswer, Job, PageGeometry, Sheet, SheetPassport
+from app.models import (
+    CadSlabHoleDecision,
+    CadZone,
+    DocQuestionAnswer,
+    Job,
+    PageGeometry,
+    Sheet,
+    SheetPassport,
+)
 from app.services import (
     axes_proof,
     cad_axis_coordination_jobs,
     cad_building3d_grid,
     cad_building3d_overviews,
+    cad_building3d_shafts,
     cad_constructions,
     cad_facade_windows,
     cad_floor3d,
@@ -756,6 +765,18 @@ def build_stack(
     placed = b3d.apply_placements(aligned, placements)
     placed = [_placed_walls(item.floor, floor) for item, floor in zip(items, placed, strict=True)]
     for i, floor in enumerate(placed):
+        if floor.slab_holes and (floor.rotation_deg or floor.offset_mm != (0.0, 0.0)):
+            # Как и двери, вырезы из walls.json проходят итоговое преобразование один раз.
+            transform = (floor.rotation_deg, *floor.offset_mm)
+            holes = [
+                [
+                    [b3d._round_mm(v) for v in cad_site_cores.transform_point(x, y, *transform)]
+                    for x, y in ring
+                ]
+                for ring in floor.slab_holes
+            ]
+            floor = floor.model_copy(update={"slab_holes": holes})
+            placed[i] = floor
         if floor.doors:
             maybe_overview = overviews.get(kept[i])
             excluded = maybe_overview.excluded if maybe_overview is not None else frozenset()
@@ -1207,13 +1228,15 @@ class _ArInputs(wall_heights.WallInputs):
 
     opening_answers: str | None = None
     door_zones: tuple[cad_floor3d.DoorZoneNormalized, ...] = ()
+    disabled_holes: frozenset[str] = frozenset()
 
     def cache_key(self) -> tuple[object, ...]:
         return (
-            "ar-walls-v4",
+            "ar-walls-v5",
             wall_heights.WallInputs.cache_key(self),
             self.opening_answers,
             cache.fingerprint(self.door_zones),
+            tuple(sorted(self.disabled_holes)),
             tuple(sorted((key, props.material) for key, (props, _) in self.props.items())),
             tuple(a.height.source if a.height else None for a in self.answers),
         )
@@ -1263,6 +1286,19 @@ async def _ar_inputs(
                 CadConstructionProps.model_validate(row.props),
                 row.accepted,
             )
+    # Одним запросом на здание убираем вырезы, которые человек отметил «Не отверстие».
+    disabled: dict[wall_heights.View, set[str]] = {}
+    decisions = await session.scalars(
+        select(CadSlabHoleDecision).where(
+            CadSlabHoleDecision.workspace_id == workspace_id,
+            CadSlabHoleDecision.project_id == project_id,
+            CadSlabHoleDecision.revision_id.in_(revisions),
+            CadSlabHoleDecision.enabled.is_(False),
+        )
+    )
+    for decision in decisions:
+        key = (decision.revision_id, decision.page_index, decision.view)
+        disabled.setdefault(key, set()).add(decision.hole_key)
     # Зона двери относится к странице, даже когда нет зон помещений. Порядок при равном
     # расстоянии до двух зон тот же, что у cad_zones.list_zones в расчёте листа.
     door_zones: dict[tuple[uuid.UUID, int], list[cad_floor3d.DoorZoneNormalized]] = {}
@@ -1329,6 +1365,7 @@ async def _ar_inputs(
             item.answers if item else (),
             version if item and item.rooms else None,
             tuple(door_zones.get(key[:2], ())),
+            frozenset(disabled.get(key, ())),
         )
     return result
 
@@ -1406,6 +1443,19 @@ def wall_resolution_source(basis: str | None, source: str | None) -> str | None:
     return source
 
 
+def _slab_holes(extras: WallsFloorExtras, disabled: frozenset[str]) -> list[list[list[int]]]:
+    """Решения привязаны к исходной геометрии до округления и постановки вида."""
+    valid = [
+        hole
+        for hole in extras.slab_holes
+        if all(len(p) == 2 and all(map(math.isfinite, p)) for p in hole.shell)
+    ]
+    if disabled:
+        keys = cad_floor3d.hole_keys(extras.model_copy(update={"slab_holes": valid}))
+        valid = [hole for hole, key in zip(valid, keys, strict=True) if key not in disabled]
+    return [ring for hole in valid if (ring := b3d.wall_ring(hole.shell)) is not None]
+
+
 def _ar_sheet_floor(
     sheet: b3d.SheetRef,
     raw: object,
@@ -1479,10 +1529,14 @@ def _ar_sheet_floor(
         if clean_floor and levels.elevation_mm is not None and not levels.opening_floor_conflict
         else None
     )
-    floor = floor.model_copy(update={"walls": walls, "opening_floor_z_mm": opening_floor})
+    extras = WallsFloorExtras.model_validate(raw)
+    holes = _slab_holes(extras, inputs.disabled_holes)
+    floor = floor.model_copy(
+        update={"walls": walls, "opening_floor_z_mm": opening_floor, "slab_holes": holes}
+    )
+    item = dataclasses.replace(item, cost=item.cost + sum(map(len, holes)))
     if not any(o.kind in ("door", "gap") for o in document.openings):
         return dataclasses.replace(item, floor=floor)
-    extras = WallsFloorExtras.model_validate(raw)
     lifted = cad_lift_openings.apply_lift_door_heights(document, extras, partition)
     zones_mm = inputs.door_zones_mm(frame)
     if inputs.door_zones and not zones_mm:
@@ -1807,11 +1861,17 @@ async def _assemble(
         )
     if include_walls and any(floor.doors for floor in stack.floors):
         warnings.extend(b3d_openings.summarize(stack.floors))
+    shafts = (
+        await asyncio.to_thread(cad_building3d_shafts.build_lift_shafts, stack.floors)
+        if include_walls and any(isinstance(sheet.wall_inputs, _ArInputs) for sheet in sheets)
+        else []
+    )
     warnings.extend(missing)
     return Assembly(
         CadBuilding3dRead(
             units="mm",
             floors=stack.floors,
+            lift_shafts=shafts,
             groups=stack.groups,
             warnings=warnings,
             service_sheets=service,

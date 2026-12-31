@@ -146,6 +146,62 @@ class CadBuilding3dLevelZoneRead(BaseModel):
     source: CadBuilding3dLevelSource
 
 
+class CadBuilding3dLiftShaftRead(BaseModel):
+    """Пустота шахты в системе здания. Неизвестная отметка приямка остаётся пустой."""
+
+    shaft_id: str
+    zone_shell: list[list[int]]
+    z_bottom_mm: int | None = None
+    z_top_mm: int
+    storey_keys: list[str] = Field(default_factory=list)
+    enclosing_wall_ids: list[str] = Field(default_factory=list)
+    lift_door_ids: list[str] = Field(default_factory=list)
+    height_assumed: bool = False
+    continuous: bool = False
+    missing_slab_openings: list[str] = Field(default_factory=list)
+    resolution_source: str = "rule_derived"
+
+
+class CadBuilding3dStairFlightRead(BaseModel):
+    flight_id: str
+    role: Literal["lower", "upper", "single"]
+    start_xy_mm: list[float]
+    end_xy_mm: list[float]
+    z_bottom_mm: float
+    z_top_mm: float
+    width_mm: float
+    riser_count: int
+    tread_count: int
+    thickness_mm: float | None = None
+    inferred_step_indices: list[int] = Field(default_factory=list)
+    resolution_source: str = "skill_assumption"
+
+
+class CadBuilding3dStairLandingRead(BaseModel):
+    landing_id: str
+    shell_mm: list[list[float]]
+    z_top_mm: float
+    thickness_mm: float | None = None
+    resolution_source: str = "skill_assumption"
+
+
+class CadBuilding3dStairRead(BaseModel):
+    """Лестница от нижнего этажа к верхнему, все координаты в системе здания."""
+
+    stair_id: str
+    from_storey_key: str
+    to_storey_key: str
+    z_bottom_mm: float
+    z_top_mm: float
+    flights: list[CadBuilding3dStairFlightRead] = Field(default_factory=list)
+    landings: list[CadBuilding3dStairLandingRead] = Field(default_factory=list)
+    slab_opening_verified: bool = False
+    accepted: bool = False
+    resolution_source: str = "skill_assumption"
+    assumptions: list[dict[str, str]] = Field(default_factory=list)
+    rule_package_sha256: str | None = None
+
+
 class CadBuilding3dFloorRead(BaseModel):
     """Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF."""
 
@@ -234,6 +290,9 @@ class CadBuilding3dFloorRead(BaseModel):
     windows: list[CadBuilding3dWindowRead] | None = None
     doors: list[CadBuilding3dDoorRead] = Field(default_factory=list)
     lintels: list[CadBuilding3dLintelRead] = Field(default_factory=list)
+    stairs: list[CadBuilding3dStairRead] = Field(default_factory=list)
+    # Внутренние контуры для сборки шахт. В ответе уже есть итоговые шахты здания.
+    slab_holes: list[list[list[int]]] = Field(default_factory=list, exclude=True)
 
 
 class CadBuilding3dGroupRead(BaseModel):
@@ -297,6 +356,7 @@ class CadBuilding3dRead(BaseModel):
     floors: list[CadBuilding3dFloorRead]
     groups: list[CadBuilding3dGroupRead]
     warnings: list[CadBuilding3dWarningRead]
+    lift_shafts: list[CadBuilding3dLiftShaftRead] = Field(default_factory=list)
     # Листы вне стопки этажей: не планы и дубли планов.
     service_sheets: list[CadBuilding3dServiceSheetRead] = []
     # Общие планы этажей, которые входят в здание и в объёмы только остатком.

@@ -2016,6 +2016,10 @@ export type CadBuilding3dFloorRead = {
      */
     slab_thickness_mm: number;
     /**
+     * Stairs
+     */
+    stairs?: Array<CadBuilding3dStairRead>;
+    /**
      * Typical Of
      */
     typical_of?: string | null;
@@ -2135,6 +2139,58 @@ export type CadBuilding3dLevelZoneRead = {
 };
 
 /**
+ * CadBuilding3dLiftShaftRead
+ *
+ * Пустота шахты в системе здания. Неизвестная отметка приямка остаётся пустой.
+ */
+export type CadBuilding3dLiftShaftRead = {
+    /**
+     * Continuous
+     */
+    continuous?: boolean;
+    /**
+     * Enclosing Wall Ids
+     */
+    enclosing_wall_ids?: Array<string>;
+    /**
+     * Height Assumed
+     */
+    height_assumed?: boolean;
+    /**
+     * Lift Door Ids
+     */
+    lift_door_ids?: Array<string>;
+    /**
+     * Missing Slab Openings
+     */
+    missing_slab_openings?: Array<string>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shaft Id
+     */
+    shaft_id: string;
+    /**
+     * Storey Keys
+     */
+    storey_keys?: Array<string>;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+    /**
+     * Zone Shell
+     */
+    zone_shell: Array<Array<number>>;
+};
+
+/**
  * CadBuilding3dLintelRead
  *
  * Надпроёмная часть до верха стены. В монолите входит в тело стены.
@@ -2182,6 +2238,10 @@ export type CadBuilding3dRead = {
      * Groups
      */
     groups: Array<CadBuilding3dGroupRead>;
+    /**
+     * Lift Shafts
+     */
+    lift_shafts?: Array<CadBuilding3dLiftShaftRead>;
     /**
      * Reduced Sheets
      */
@@ -2280,6 +2340,144 @@ export type CadBuilding3dServiceSheetRead = {
      * View
      */
     view: number;
+};
+
+/**
+ * CadBuilding3dStairFlightRead
+ */
+export type CadBuilding3dStairFlightRead = {
+    /**
+     * End Xy Mm
+     */
+    end_xy_mm: Array<number>;
+    /**
+     * Flight Id
+     */
+    flight_id: string;
+    /**
+     * Inferred Step Indices
+     */
+    inferred_step_indices?: Array<number>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Riser Count
+     */
+    riser_count: number;
+    /**
+     * Role
+     */
+    role: 'lower' | 'upper' | 'single';
+    /**
+     * Start Xy Mm
+     */
+    start_xy_mm: Array<number>;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Tread Count
+     */
+    tread_count: number;
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
+ * CadBuilding3dStairLandingRead
+ */
+export type CadBuilding3dStairLandingRead = {
+    /**
+     * Landing Id
+     */
+    landing_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell Mm
+     */
+    shell_mm: Array<Array<number>>;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
+ * CadBuilding3dStairRead
+ *
+ * Лестница от нижнего этажа к верхнему, все координаты в системе здания.
+ */
+export type CadBuilding3dStairRead = {
+    /**
+     * Accepted
+     */
+    accepted?: boolean;
+    /**
+     * Assumptions
+     */
+    assumptions?: Array<{
+        [key: string]: string;
+    }>;
+    /**
+     * Flights
+     */
+    flights?: Array<CadBuilding3dStairFlightRead>;
+    /**
+     * From Storey Key
+     */
+    from_storey_key: string;
+    /**
+     * Landings
+     */
+    landings?: Array<CadBuilding3dStairLandingRead>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Rule Package Sha256
+     */
+    rule_package_sha256?: string | null;
+    /**
+     * Slab Opening Verified
+     */
+    slab_opening_verified?: boolean;
+    /**
+     * Stair Id
+     */
+    stair_id: string;
+    /**
+     * To Storey Key
+     */
+    to_storey_key: string;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
 };
 
 /**
