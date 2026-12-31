@@ -16,10 +16,11 @@ from app.contracts.cad_slab_preview import (
     CadSheetViewRead,
 )
 from app.services.cad_mask_ifc import plan_masks
-from app.services.model_ifc import ModelBuilding, ModelSolid, ModelStorey, Ring
+from app.services.model_ifc import FaceSetGeometry, ModelBuilding, ModelSolid, ModelStorey, Ring
 from tests.test_model_ifc import (
     HOLE,
     PROJECT,
+    REFERENCE_VIEW,
     SLAB,
     SQUARE,
     WALL,
@@ -47,6 +48,136 @@ def test_legacy_coordination_view_bytes() -> None:
     assert sha256(_export(with_volume, WALL).data).hexdigest() == (
         "ce3633998c7a195a4dd8d3a9a629bdc3e673bcbb0dbb5dbb22f4f32fc0579dfe"
     )
+    axes = [_axis("1", "vertical", 0), _axis("А", "horizontal", 0)]
+    storey = ModelStorey("s", "Этаж", 3000, [SLAB, WALL])
+    grid = _write([ModelBuilding("b", "Корпус", [storey], axes)])
+    assert sha256(grid.data).hexdigest() == (
+        "4d0d134a031fde9aa3cfcb2482c7864fd7e4d3e08de46fd9891b70aaf2b9856c"
+    )
+    proxy = ModelSolid("x", "stair", SQUARE, 3000, 5800)
+    assert sha256(_export(SLAB, WALL, proxy).data).hexdigest() == (
+        "c5ce176d277fe640364be11e11d7a4b5c0f8172eff9be2c88d792a79d341f7aa"
+    )
+
+
+def test_missing_or_wrong_opening_fails_closed_on_each_storey() -> None:
+    door = ModelSolid("d", "door", HOLE, 3000, 5100, fills_opening_key="o")
+    opening = ModelSolid("o", "opening", HOLE, 3000, 5100, host_key=WALL.key)
+    for solids in ((door,), (door, replace(WALL, key="o")), (door, replace(opening, shell=()))):
+        with pytest.raises(ValueError):
+            _export(*solids, view_definition=REFERENCE_VIEW)
+    lower = ModelStorey("s1", "Этаж 1", 3000, [WALL, opening])
+    upper = ModelStorey("s2", "Этаж 2", 6000, [replace(door, z_bottom=6000, z_top=8100)])
+    with pytest.raises(ValueError, match="fills_opening_key"):
+        _write([ModelBuilding("b", "Корпус", [lower, upper])], view_definition=REFERENCE_VIEW)
+
+
+def test_host_volume_rejects_separate_opening() -> None:
+    opening = ModelSolid("o", "opening", HOLE, 3000, 5100, host_key=WALL.key)
+    with pytest.raises(ValueError, match="NetVolume"):
+        _export(opening, replace(WALL, report_shape_volume=True), view_definition=REFERENCE_VIEW)
+    result = _export(
+        opening, WALL, replace(SLAB, report_shape_volume=True), view_definition=REFERENCE_VIEW
+    )
+    entities = _entities(result.data)
+    assert len(_of(entities, "IFCRELVOIDSELEMENT")) == 1
+    assert len(_of(entities, "IFCQUANTITYVOLUME")) == 1
+
+
+def test_stair_requires_geometry_or_parts() -> None:
+    stair = ModelSolid("s", "stair", (), 3000, 5800)
+    for view in ("CoordinationView", REFERENCE_VIEW):
+        with pytest.raises(ValueError, match="лестница"):
+            _export(stair, view_definition=view)
+
+    flight = ModelSolid("f", "stair_flight", HOLE, 3000, 5800, parent_key=stair.key)
+    for solids in ((stair, flight), (flight, stair)):
+        result = _export(*solids, view_definition=REFERENCE_VIEW)
+        assert result.report.written == {"stair": 1, "stair_flight": 1}
+
+
+@pytest.mark.parametrize(
+    ("element", "field"),
+    [
+        (ModelSolid("o", "opening", HOLE, 3000, 5100), "host_key"),
+        (ModelSolid("o", "opening", HOLE, 3000, 5100, host_key="x"), "host_key"),
+        (ModelSolid("l", "stair_landing", HOLE, 3000, 3200, parent_key=WALL.key), "parent_key"),
+        (ModelSolid("f", "stair_flight", HOLE, 3000, 4200, parent_key="x"), "parent_key"),
+    ],
+)
+def test_reference_invalid_relations(element: ModelSolid, field: str) -> None:
+    with pytest.raises(ValueError, match=field):
+        _export(WALL, element, view_definition=REFERENCE_VIEW)
+
+
+POINTS = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+FACES = ((1, 3, 2), (1, 2, 4), (2, 3, 4), (3, 1, 4))
+
+
+def test_stair_with_own_geometry_needs_no_parts() -> None:
+    stair = ModelSolid("s", "stair", SQUARE, 3000, 5800)
+    for solid in (stair, replace(stair, shell=(), mesh=FaceSetGeometry(POINTS, FACES))):
+        assert _export(solid, view_definition=REFERENCE_VIEW).report.written == {"stair": 1}
+
+
+def test_cube_rejects_inward_faces() -> None:
+    points = tuple((x, y, z) for z in (0.0, 1.0) for x, y in _square(0, 0, 1))
+    faces = (
+        (1, 4, 3, 2),
+        (5, 6, 7, 8),
+        (1, 2, 6, 5),
+        (2, 3, 7, 6),
+        (3, 4, 8, 7),
+        (4, 1, 5, 8),
+    )
+    FaceSetGeometry(points, faces)
+    with pytest.raises(ValueError, match="ориентированы наружу"):
+        FaceSetGeometry(points, tuple(face[::-1] for face in faces))
+
+
+@pytest.mark.parametrize(
+    "faces",
+    [
+        (),
+        FACES[:-1],
+        (*FACES, FACES[0]),
+        (*FACES[1:], (1, 2, 3)),
+        (*FACES[1:], (1, 2)),
+        (*FACES[1:], (1, 3, 1)),
+        (*FACES[1:], (0, 3, 2)),
+        (*FACES[1:], (5, 3, 2)),
+        (*FACES[1:], (True, 3, 2)),
+        (*FACES[1:], (1.0, 3, 2)),
+    ],
+)
+def test_invalid_mesh_indices_or_topology(faces: tuple[tuple[int, ...], ...]) -> None:
+    with pytest.raises(ValueError):
+        FaceSetGeometry(POINTS, faces)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        POINTS[:3],
+        (*POINTS[:3], (0.0, 0.0, math.inf)),
+        (*POINTS[:3], (math.nan, 0.0, 1.0)),
+        (*POINTS[:3], (1.0, 1.0, 0.0)),
+        (*POINTS[:3], (0.5, 0.0, 0.0)),
+        (*POINTS[:3], (0.5, 0.0, 0.0004)),
+    ],
+)
+def test_mesh_requires_finite_points_and_nonzero_face_area(
+    points: tuple[tuple[float, float, float], ...],
+) -> None:
+    with pytest.raises(ValueError):
+        FaceSetGeometry(points, FACES)
+
+
+def test_closed_shells_sharing_only_a_vertex_are_not_manifold() -> None:
+    points = (*POINTS, (-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))
+    other_faces = tuple(tuple(i if i == 1 else i + 3 for i in face) for face in FACES)
+    with pytest.raises(ValueError, match="поверхность"):
+        FaceSetGeometry(points, (*FACES, *other_faces))
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])

@@ -34,6 +34,7 @@ from .contracts import (
     ReviewStatus,
     Segment2D,
     VerificationReport,
+    map_cad_value_source,
     stable_global_id,
 )
 from .extract import extract_pdf_page, reconstruct_polygons, render_crop_png
@@ -106,6 +107,7 @@ __all__ = [
     "explain_quantity",
     "extract_pdf_page",
     "find_elevation_candidates",
+    "map_cad_value_source",
     "normalize_mark",
     "parse_elevation_mm",
     "parse_slab_mark",

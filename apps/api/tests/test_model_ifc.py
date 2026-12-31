@@ -14,10 +14,18 @@ from pathlib import Path
 import pytest
 
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
-from app.services.model_ifc import ModelBuilding, ModelIfc, ModelSolid, ModelStorey, model_ifc
+from app.services.model_ifc import (
+    FaceSetGeometry,
+    ModelBuilding,
+    ModelIfc,
+    ModelSolid,
+    ModelStorey,
+    model_ifc,
+)
 
 PROJECT = uuid.UUID(int=7)
 MOMENT = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+REFERENCE_VIEW = "ReferenceView_V1.2"
 SQUARE = [(0.0, 0.0), (6000.0, 0.0), (6000.0, 4000.0), (0.0, 4000.0)]
 HOLE = [(1000.0, 1000.0), (2000.0, 1000.0), (2000.0, 2000.0), (1000.0, 2000.0)]
 TINY_HOLE = [(100.0, 100.0), (100.4, 100.0), (100.4, 100.4), (100.0, 100.4)]
@@ -29,15 +37,37 @@ class Written:
     report: ModelIfc
 
 
-def _write(buildings: Sequence[ModelBuilding]) -> Written:
+def _write(
+    buildings: Sequence[ModelBuilding],
+    *,
+    view_definition: str = "CoordinationView",
+    allow_assumptions: bool = False,
+) -> Written:
     out = io.BytesIO()
-    report = model_ifc(buildings, out, project_id=PROJECT, project_name="Объект", moment=MOMENT)
+    report = model_ifc(
+        buildings,
+        out,
+        project_id=PROJECT,
+        project_name="Объект",
+        moment=MOMENT,
+        view_definition=view_definition,
+        allow_assumptions=allow_assumptions,
+    )
     return Written(out.getvalue(), report)
 
 
-def _export(*solids: ModelSolid, elevation: float = 3000.0) -> Written:
+def _export(
+    *solids: ModelSolid,
+    elevation: float = 3000.0,
+    view_definition: str = "CoordinationView",
+    allow_assumptions: bool = False,
+) -> Written:
     storey = ModelStorey(key="z3000", label="2 этаж", elevation_mm=elevation, solids=solids)
-    return _write([ModelBuilding(key="k1", label="Корпус 1", storeys=[storey])])
+    return _write(
+        [ModelBuilding(key="k1", label="Корпус 1", storeys=[storey])],
+        view_definition=view_definition,
+        allow_assumptions=allow_assumptions,
+    )
 
 
 def _entities(data: bytes) -> dict[str, str]:
@@ -143,6 +173,159 @@ def test_invalid_view_rejected_before_writing() -> None:
             [], out, project_id=PROJECT, project_name="Test", moment=MOMENT, view_definition="bad"
         )
     assert not out.getvalue()
+
+
+def test_assumptions_require_explicit_draft_before_writing() -> None:
+    door = ModelSolid("d", "door", HOLE, 3000, 5100, assumption_properties={"RuleId": "height"})
+    storey = ModelStorey("s", "Этаж", 3000, [WALL, door])
+    out = io.BytesIO()
+    with pytest.raises(ValueError, match="allow_assumptions"):
+        model_ifc(
+            [ModelBuilding("b", "Корпус", [storey])],
+            out,
+            project_id=PROJECT,
+            project_name="Объект",
+            moment=MOMENT,
+            view_definition=REFERENCE_VIEW,
+        )
+    assert not out.getvalue()
+    draft = _export(WALL, door, view_definition=REFERENCE_VIEW, allow_assumptions=True)
+    assert draft.data.count(b"'Quantor_Assumption'") == 1
+
+
+def _checked_reference(
+    tmp_path: Path, *solids: ModelSolid, allow_assumptions: bool = False
+) -> Path:
+    profile = pytest.importorskip("tools.ifc_core.moscow_profile")
+    validator = pytest.importorskip("ifcopenshell.validate")
+    result = _export(*solids, view_definition=REFERENCE_VIEW, allow_assumptions=allow_assumptions)
+    assert not result.report.skipped and not result.report.unmapped_kinds
+    path = tmp_path / ("ar-assumptions-draft.ifc" if allow_assumptions else "ar.ifc")
+    path.write_bytes(result.data)
+    report = profile.check_moscow_ifc(path)
+    assert report.disallowed_entities == ()
+    assert report.schema_issues == ()
+    assert report.schema_validated and report.content_verified
+    logger = validator.json_logger()
+    validator.validate(str(path), logger, express_rules=True)
+    assert not logger.statements
+    return path
+
+
+@pytest.mark.parametrize(
+    ("kind", "entity", "predefined", "object_type"),
+    [
+        ("door", "IfcDoor", "DOOR", "door"),
+        ("lift_door", "IfcDoor", "DOOR", "LIFT_DOOR"),
+        ("window", "IfcWindow", "WINDOW", "window"),
+    ],
+)
+def test_reference_opening_and_filling(
+    tmp_path: Path, kind: str, entity: str, predefined: str, object_type: str
+) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    outline = [(0, 0), (6000, 0), (6000, 200), (0, 200)]
+    wall = ModelSolid("w1", "monolith_wall", outline, 3000, 5800)
+    bottom = 3900 if kind == "window" else 3000
+    ring = [(500, 0), (1500, 0), (1500, 200), (500, 200)]
+    opening = ModelSolid("o", "opening", ring, bottom, 5100, host_key=wall.key)
+    filling = ModelSolid(
+        "f",
+        kind,
+        ring,
+        bottom,
+        5100,
+        fills_opening_key=opening.key,
+        assumption_properties={"RuleId": "height", "Alternatives": [2000, 2100]},
+    )
+    # Ссылки на элементы, которые будут записаны позже.
+    path = _checked_reference(tmp_path, filling, opening, wall, allow_assumptions=True)
+    model = ifc.open(str(path))
+    (host,) = model.by_type("IfcWall")
+    (void,) = model.by_type("IfcOpeningElement")
+    (product,) = model.by_type(entity)
+    assert void.PredefinedType == "OPENING"
+    assert product.PredefinedType == predefined and product.ObjectType == object_type
+    (voids,) = model.by_type("IfcRelVoidsElement")
+    (fills,) = model.by_type("IfcRelFillsElement")
+    assert voids.RelatingBuildingElement == host and voids.RelatedOpeningElement == void
+    assert fills.RelatingOpeningElement == void and fills.RelatedBuildingElement == product
+    (contained,) = model.by_type("IfcRelContainedInSpatialStructure")
+    assert set(contained.RelatedElements) == {host, product}
+    sets = {
+        rel.RelatingPropertyDefinition.Name: rel.RelatingPropertyDefinition
+        for rel in product.IsDefinedBy
+    }
+    assert set(sets) == {"Quantor_Source", "Quantor_Assumption"}
+    props = sets["Quantor_Assumption"].HasProperties
+    assert {p.Name: p.NominalValue.wrappedValue for p in props} == {
+        "RuleId": "height",
+        "Alternatives": "[2000, 2100]",
+    }
+    assert b"Pset_Quantor_Assumption" not in path.read_bytes()
+    reordered = _export(
+        wall, opening, filling, view_definition=REFERENCE_VIEW, allow_assumptions=True
+    )
+    ids = _guids(path.read_bytes())
+    assert len(ids) == len(set(ids))
+    assert sorted(ids) == sorted(_guids(reordered.data))
+    assert host.GlobalId == _of(_entities(_export(wall).data), "IFCWALL")[0].split("'")[1]
+
+
+def test_reference_stair_aggregates_tessellation_and_landing(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    stair = ModelSolid("s", "stair", (), 3000, 3000)
+    mesh = FaceSetGeometry(
+        coord_list=(
+            (0, 0, 0),
+            (2400, 0, 1200),
+            (2400, 1000, 1200),
+            (0, 1000, 0),
+            (0, 0, 150),
+            (2400, 0, 1350),
+            (2400, 1000, 1350),
+            (0, 1000, 150),
+        ),
+        faces=(
+            (1, 4, 3, 2),
+            (5, 6, 7, 8),
+            (1, 2, 6, 5),
+            (2, 3, 7, 6),
+            (3, 4, 8, 7),
+            (4, 1, 5, 8),
+        ),
+    )
+    flight = ModelSolid("f", "stair_flight", (), 3000, 4350, mesh=mesh, parent_key=stair.key)
+    ring = [(2400, 0), (3400, 0), (3400, 1000), (2400, 1000)]
+    landing = ModelSolid("l", "stair_landing", ring, 4200, 4350, parent_key=stair.key)
+    path = _checked_reference(tmp_path, flight, stair, landing)
+    model = ifc.open(str(path))
+    (aggregate,) = model.by_type("IfcStair")
+    (run,) = model.by_type("IfcStairFlight")
+    (slab,) = model.by_type("IfcSlab")
+    assert aggregate.PredefinedType == "NOTDEFINED" and aggregate.Representation is None
+    assert run.PredefinedType == "STRAIGHT" and slab.PredefinedType == "LANDING"
+    (relation,) = aggregate.IsDecomposedBy
+    assert relation.is_a("IfcRelAggregates") and set(relation.RelatedObjects) == {run, slab}
+    (contained,) = model.by_type("IfcRelContainedInSpatialStructure")
+    assert contained.RelatedElements == (aggregate,)
+    (rep,) = run.Representation.Representations
+    assert (rep.RepresentationIdentifier, rep.RepresentationType) == ("Body", "Tessellation")
+    (item,) = rep.Items
+    assert item.is_a("IfcPolygonalFaceSet") and item.Closed is True
+    assert item.Coordinates.CoordList == mesh.coord_list
+    assert tuple(face.CoordIndex for face in item.Faces) == mesh.faces
+
+
+def test_reference_lift_shaft_is_a_storey_space(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    path = _checked_reference(tmp_path, ModelSolid("sh", "lift_shaft", SQUARE, 3000, 5800))
+    model = ifc.open(str(path))
+    (shaft,) = model.by_type("IfcSpace")
+    assert shaft.CompositionType == "ELEMENT" and shaft.PredefinedType == "INTERNAL"
+    (relation,) = shaft.Decomposes
+    assert relation.RelatingObject.is_a("IfcBuildingStorey")
+    assert not model.by_type("IfcRelContainedInSpatialStructure")
 
 
 @pytest.mark.parametrize(

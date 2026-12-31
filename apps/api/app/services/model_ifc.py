@@ -10,16 +10,17 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import math
 import sys
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO, Any, Final
+from typing import IO, Any, Final, NamedTuple
 
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
 from app.services.ifc_grid import _segment, add_grid
@@ -64,7 +65,7 @@ class IfcClass:
     label: str
 
 
-CLASS_MAP: Final[Mapping[str, IfcClass]] = {
+_COORDINATION_CLASSES: Final[Mapping[str, IfcClass]] = {
     "masonry": IfcClass("IFCWALL", ".SOLIDWALL.", "Кладка"),
     "monolith_wall": IfcClass("IFCWALL", ".SOLIDWALL.", "Монолитная стена"),
     "monolith_pylon": IfcClass("IFCCOLUMN", ".COLUMN.", "Пилон"),
@@ -78,12 +79,76 @@ CLASS_MAP: Final[Mapping[str, IfcClass]] = {
     # Маски КР не делят вертикали на стены, пилоны и колонны: тип остаётся неопределённым.
     "vertical": IfcClass("IFCWALL", ".NOTDEFINED.", "Вертикаль"),
 }
+CLASS_MAP: Final[Mapping[str, IfcClass]] = {
+    **_COORDINATION_CLASSES,
+    "door": IfcClass("IFCDOOR", ".DOOR.", "Дверь"),
+    "lift_door": IfcClass("IFCDOOR", ".DOOR.", "Дверь лифта"),
+    "window": IfcClass("IFCWINDOW", ".WINDOW.", "Окно"),
+    "stair": IfcClass("IFCSTAIR", ".NOTDEFINED.", "Лестница"),
+    "stair_flight": IfcClass("IFCSTAIRFLIGHT", ".STRAIGHT.", "Лестничный марш"),
+    "stair_landing": IfcClass("IFCSLAB", ".LANDING.", "Лестничная площадка"),
+    "lift_shaft": IfcClass("IFCSPACE", ".INTERNAL.", "Шахта лифта"),
+    "opening": IfcClass("IFCOPENINGELEMENT", ".OPENING.", "Проём"),
+}
 UNKNOWN_CLASS: Final = IfcClass("IFCBUILDINGELEMENTPROXY", ".NOTDEFINED.", "Конструкция")
 
 
 @dataclass(frozen=True)
+class FaceSetGeometry:
+    """Замкнутая сетка в мм. X и Y от начала здания, Z от низа тела. Индексы с 1."""
+
+    coord_list: tuple[tuple[float, float, float], ...]
+    faces: tuple[tuple[int, ...], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.coord_list) < 4:
+            raise ValueError("для замкнутой сетки нужны хотя бы четыре точки")
+        # Проверяем площадь на сетке STEP в целых микронах, включая вертикальные грани.
+        points = []
+        for point in self.coord_list:
+            if len(point) != 3 or not all(
+                type(x) in (float, int) and math.isfinite(x) for x in point
+            ):
+                raise ValueError("точка сетки должна иметь три конечные координаты")
+            points.append(tuple(int(f"{float(x):.3f}".replace(".", "")) for x in point))
+
+        links: dict[int, dict[int, int]] = defaultdict(dict)
+        volume6 = 0
+        for face in self.faces:
+            if len(face) < 3 or any(type(i) is not int or not 1 <= i <= len(points) for i in face):
+                raise ValueError("неверные индексы грани сетки")
+            ring = [points[i - 1] for i in face]
+            normal = tuple(
+                sum(ring[i - 1][a] * p[b] - ring[i - 1][b] * p[a] for i, p in enumerate(ring))
+                for a, b in ((1, 2), (2, 0), (0, 1))
+            )
+            if len(set(ring)) != len(ring) or not any(normal):
+                raise ValueError("грань сетки вырождена")
+            # Ориентированный объём пирамид от начала координат выявляет плоскую оболочку.
+            volume6 += sum(ring[0][axis] * component for axis, component in enumerate(normal))
+            for i, vertex in enumerate(face):
+                previous = face[i - 1]
+                if previous in links[vertex]:
+                    raise ValueError("ориентированное ребро сетки повторяется")
+                links[vertex][previous] = face[(i + 1) % len(face)]
+
+        # У каждой вершины переходы между соседями образуют один цикл. Это проверяет
+        # и обратные рёбра, и случай двух оболочек, склеенных в одной вершине.
+        for neighbors in links.values():
+            start = current = next(iter(neighbors))
+            while current in neighbors:
+                current = neighbors.pop(current)
+            if current != start or neighbors:
+                raise ValueError("сетка не образует замкнутую ориентированную поверхность")
+        if volume6 <= 0:
+            if volume6 == 0:
+                raise ValueError("сетка не ограничивает объём")
+            raise ValueError("грани сетки должны быть ориентированы наружу")
+
+
+@dataclass(frozen=True)
 class ModelSolid:
-    """Тело конструкции: призма от `z_bottom` до `z_top`, мм от 0.000 здания."""
+    """Тело конструкции в мм от 0.000 здания. У лестницы без тела контур пуст."""
 
     # Ключ внутри этажа: из него считается GlobalId, поэтому он не меняется между выгрузками.
     key: str
@@ -102,6 +167,12 @@ class ModelSolid:
     precise_voids: bool = False
     # Стабильный идентификатор источника, если он уже назначен элементу.
     global_id: str | None = None
+    # Геометрия и связи АР в Reference View. Ключи действуют в пределах этажа.
+    mesh: FaceSetGeometry | None = None
+    host_key: str | None = None
+    fills_opening_key: str | None = None
+    parent_key: str | None = None
+    assumption_properties: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +311,21 @@ def _check_placements(building: ModelBuilding) -> None:
             raise ValueError("координаты концов оси должны быть конечными")
 
 
+def _check_storey_solids(storey: ModelStorey, *, allow_assumptions: bool) -> None:
+    """Проверяем состав этажа до записи STEP независимо от порядка элементов."""
+    parents = {solid.parent_key for solid in storey.solids if solid.parent_key is not None}
+    for solid in storey.solids:
+        if solid.assumption_properties is not None and not allow_assumptions:
+            raise ValueError("Quantor_Assumption требует черновика с allow_assumptions=True")
+        if (
+            solid.kind == "stair"
+            and not solid.shell
+            and solid.mesh is None
+            and solid.key not in parents
+        ):
+            raise ValueError(f"лестница {solid.key} без геометрии и частей")
+
+
 def _curve(step: StepWriter, ring: Sequence[Point], *, clockwise: bool) -> str:
     """Замкнутая полилиния: внешнее кольцо против часовой стрелки, отверстие - по часовой."""
     points = list(ring)
@@ -273,12 +359,154 @@ def _product_shape(
     return step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
 
 
-def _property(step: StepWriter, name: str, value: str | bool) -> str:
+def _mesh_shape(step: StepWriter, mesh: FaceSetGeometry, body: str) -> str:
+    coords = ",".join(f"({real(x)},{real(y)},{real(z)})" for x, y, z in mesh.coord_list)
+    points = step.add(f"IFCCARTESIANPOINTLIST3D(({coords}))")
+    faces = [
+        step.add(f"IFCINDEXEDPOLYGONALFACE(({','.join(map(str, face))}))") for face in mesh.faces
+    ]
+    item = step.add(f"IFCPOLYGONALFACESET({points},.T.,({','.join(faces)}),$)")
+    shape = step.add(f"IFCSHAPEREPRESENTATION({body},'Body','Tessellation',({item}))")
+    return step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
+
+
+def _product(
+    step: StepWriter,
+    solid: ModelSolid,
+    ifc_class: IfcClass,
+    element_guid: str,
+    place: str,
+    shape: str,
+) -> str:
+    """В IFC4 после семи атрибутов IfcProduct состав полей зависит от класса."""
+    name = step_text(f"{ifc_class.label} {solid.key}")
+    object_type = (
+        "LIFT_DOOR" if ifc_class.entity == "IFCDOOR" and solid.kind == "lift_door" else solid.kind
+    )
+    tag = step_text(solid.key)
+    predefined = ifc_class.predefined
+    match ifc_class.entity:
+        case "IFCDOOR" | "IFCWINDOW":
+            # Tag, габариты, тип, способ открывания или деление окна, уточнение.
+            attributes = f"{tag},$,$,{predefined},$,$"
+        case "IFCSTAIRFLIGHT":
+            # Число подступенков и проступей, высота и ширина ступени не заданы.
+            attributes = f"{tag},$,$,$,$,{predefined}"
+        case "IFCSPACE":
+            # У пространственного элемента вместо Tag идут LongName и CompositionType.
+            attributes = f"$,.ELEMENT.,{predefined},$"
+        case _:
+            attributes = f"{tag},{predefined}"
+    return step.add(
+        f"{ifc_class.entity}({element_guid},$,{name},$,{step_text(object_type)},"
+        f"{place},{shape},{attributes})"
+    )
+
+
+class _WrittenProduct(NamedTuple):
+    solid: ModelSolid
+    ref: str
+
+
+def _write_ar_relations(
+    step: StepWriter,
+    guid: Callable[..., str],
+    path: Sequence[str],
+    storey_ref: str,
+    products: Mapping[str, _WrittenProduct],
+) -> list[str]:
+    """Связываем только записанные элементы этажа независимо от порядка их поступления."""
+    contained: list[str] = []
+    spaces: list[str] = []
+    children: dict[str, list[str]] = defaultdict(list)
+    for key, (solid, ref) in products.items():
+        if solid.kind == "opening" or solid.host_key is not None:
+            host = products.get(solid.host_key) if solid.host_key is not None else None
+            if (
+                solid.kind != "opening"
+                or host is None
+                or host.solid.kind in ("opening", "lift_shaft")
+            ):
+                raise ValueError(f"host_key: не задана конструкция проёма {key} на этаже")
+            if host.solid.report_shape_volume:
+                raise ValueError(
+                    f"NetVolume конструкции {host.solid.key} не учитывает связанный проём {key}"
+                )
+            step.add(f"IFCRELVOIDSELEMENT({guid(*path, 'voids', key)},$,$,$,{host.ref},{ref})")
+        if solid.fills_opening_key is not None:
+            opening = products.get(solid.fills_opening_key)
+            if (
+                solid.kind not in ("door", "lift_door", "window")
+                or opening is None
+                or opening.solid.kind != "opening"
+            ):
+                raise ValueError(f"fills_opening_key: не найден проём для {key} на этаже")
+            step.add(f"IFCRELFILLSELEMENT({guid(*path, 'fills', key)},$,$,$,{opening.ref},{ref})")
+        if solid.parent_key is not None:
+            parent = products.get(solid.parent_key)
+            if (
+                solid.kind not in ("stair_flight", "stair_landing")
+                or parent is None
+                or parent.solid.kind != "stair"
+            ):
+                raise ValueError(f"parent_key: не найдена лестница для {key} на этаже")
+            children[solid.parent_key].append(ref)
+        elif solid.kind == "lift_shaft":
+            spaces.append(ref)
+        elif solid.kind != "opening":
+            contained.append(ref)
+
+    for parent_key, parts in children.items():
+        step.add(
+            f"IFCRELAGGREGATES({guid(*path, 'stair-parts', parent_key)},$,$,$,"
+            f"{products[parent_key].ref},({','.join(parts)}))"
+        )
+    if spaces:
+        step.add(
+            f"IFCRELAGGREGATES({guid(*path, 'spaces')},$,$,$,{storey_ref},({','.join(spaces)}))"
+        )
+    return contained
+
+
+def _property(step: StepWriter, name: str, value: object) -> str:
     if isinstance(value, bool):
         nominal = f"IFCBOOLEAN({'.T.' if value else '.F.'})"
     else:
-        nominal = f"IFCTEXT({step_text(value)})"
+        # Варианты ответа инженеру хранятся списком, как в черновике ядра IFC.
+        text = (
+            value
+            if isinstance(value, str)
+            else json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        )
+        nominal = f"IFCTEXT({step_text(text)})"
     return step.add(f"IFCPROPERTYSINGLEVALUE({step_text(name)},$,{nominal},$)")
+
+
+def _property_set(
+    step: StepWriter,
+    element: str,
+    pset_id: str,
+    relation_id: str,
+    name: str,
+    props: Mapping[str, object],
+) -> None:
+    refs = [_property(step, key, value) for key, value in props.items()]
+    pset = step.add(f"IFCPROPERTYSET({pset_id},$,{step_text(name)},$,({','.join(refs)}))")
+    step.add(f"IFCRELDEFINESBYPROPERTIES({relation_id},$,$,$,({element}),{pset})")
+
+
+def _prepare_prism(
+    solid: ModelSolid, elevation: float, *, reference_view: bool
+) -> _SolidGeometry | None:
+    if solid.mesh is not None or (reference_view and solid.kind == "stair" and not solid.shell):
+        if solid.report_shape_volume:
+            raise ValueError("объём по профилю доступен только для призмы")
+        if not all(
+            math.isfinite(v) for v in (solid.z_bottom, solid.z_top, solid.z_bottom - elevation)
+        ):
+            raise ValueError("отметки тела должны быть конечными")
+        return None
+    return prepare_solid(solid, elevation)
 
 
 def _next_guid(guid: Callable[..., str], path: Sequence[str], names: Iterator[str]) -> str:
@@ -295,11 +523,19 @@ def model_ifc(
     description: str = DEFAULT_DESCRIPTION,
     file_name: str = IFC_NAME,
     view_definition: str = "CoordinationView",
+    allow_assumptions: bool = False,
 ) -> ModelIfc:
-    """IFC4 модели в `out`. GlobalId - из проекта и ключей: повторная выгрузка даёт те же id."""
+    """IFC4 модели в `out`. GlobalId из проекта и ключей сохраняются при повторной выгрузке.
+
+    allow_assumptions включается только для отдельного черновика допущений (ADR-0078).
+    """
     for building in buildings:
         _check_placements(building)
+        for storey in building.storeys:
+            _check_storey_solids(storey, allow_assumptions=allow_assumptions)
     step = StepWriter(out, name=file_name, moment=moment, view_definition=view_definition)
+    reference_view = view_definition == "ReferenceView_V1.2"
+    classes = CLASS_MAP if reference_view else _COORDINATION_CLASSES
     generated_ids: set[str] = set()
     supplied_ids: set[str] = set()
 
@@ -368,8 +604,7 @@ def model_ifc(
                 axis_context,
                 partial(_next_guid, guid, path, grid_ids),
             )
-            elements: list[str] = []
-            keys: dict[str, ModelSolid] = {}
+            products: dict[str, _WrittenProduct] = {}
             for solid in storey.solids:
                 if solid.global_id is not None and (
                     not isinstance(solid.global_id, str)
@@ -381,42 +616,59 @@ def model_ifc(
                 ):
                     raise ValueError("invalid_or_duplicate_global_id")
                 name = f"{building.label} / {storey.label} / {solid.key}"
+                has_ar_data = (
+                    solid.mesh is not None
+                    or solid.host_key is not None
+                    or solid.fills_opening_key is not None
+                    or solid.parent_key is not None
+                    or solid.assumption_properties is not None
+                )
+                if has_ar_data and not reference_view:
+                    raise ValueError("параметры АР требуют ReferenceView_V1.2")
                 try:
-                    geometry = prepare_solid(solid, storey.elevation_mm)
+                    geometry = _prepare_prism(
+                        solid, storey.elevation_mm, reference_view=reference_view
+                    )
                 except ValueError as error:
+                    if has_ar_data:
+                        raise
                     skipped.append((name, str(error)))
                     continue
-                previous = keys.get(solid.key)
+                previous = products.get(solid.key)
                 if previous is not None:
                     # Одна и та же конструкция может быть показана на разных видах.
-                    if previous != replace(solid, props=previous.props):
+                    if previous.solid != replace(solid, props=previous.solid.props):
                         raise ValueError(f"конфликт ключа конструкции: {name}")
                     skipped.append((name, "повтор ключа конструкции"))
                     continue
-                keys[solid.key] = solid
-                ifc_class = CLASS_MAP.get(solid.kind)
+                ifc_class = classes.get(solid.kind)
                 if ifc_class is None:
                     unmapped.add(solid.kind)
                     ifc_class = UNKNOWN_CLASS
-                # Отверстия принадлежат профилю. Вычитание отдельных тел теряет точность.
-                product_shape = _product_shape(
-                    step, geometry.profiles, body, world, up, geometry.depth
-                )
+                if geometry is not None:
+                    product_shape = _product_shape(
+                        step, geometry.profiles, body, world, up, geometry.depth
+                    )
+                elif solid.mesh is not None:
+                    product_shape = _mesh_shape(step, solid.mesh, body)
+                else:
+                    product_shape = "$"
                 # Низ тела - от отметки этажа: этаж в файле можно двигать вместе с конструкциями.
-                place = step.placement(geometry.offset, storey_place)
+                offset = (
+                    geometry.offset
+                    if geometry is not None
+                    else solid.z_bottom - storey.elevation_mm
+                )
+                place = step.placement(offset, storey_place)
                 element_path = (*path, "element", solid.key)
                 if solid.global_id is None:
                     element_guid = guid(*element_path)
                 else:
                     supplied_ids.add(solid.global_id)
                     element_guid = f"'{solid.global_id}'"
-                element = step.add(
-                    f"{ifc_class.entity}({element_guid},$,"
-                    f"{step_text(f'{ifc_class.label} {solid.key}')},$,{step_text(solid.kind)},"
-                    f"{place},{product_shape},{step_text(solid.key)},{ifc_class.predefined})"
-                )
-                elements.append(element)
-                if solid.report_shape_volume:
+                element = _product(step, solid, ifc_class, element_guid, place, product_shape)
+                products[solid.key] = _WrittenProduct(solid, element)
+                if solid.report_shape_volume and geometry is not None:
                     if volume_unit is None:
                         volume_unit = step.add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)")
                     quantity = step.add(
@@ -437,15 +689,28 @@ def model_ifc(
                     **{k: v for k, v in solid.props.items() if v != ""},
                     "Таблица классов": CLASS_MAP_VERSION,
                 }
-                refs = [_property(step, key, value) for key, value in props.items()]
-                pset = step.add(
-                    f"IFCPROPERTYSET({guid(*element_path, 'pset')},$,{step_text(PSET_NAME)},$,"
-                    f"({','.join(refs)}))"
+                _property_set(
+                    step,
+                    element,
+                    guid(*element_path, "pset"),
+                    guid(*element_path, "pset-rel"),
+                    PSET_NAME,
+                    props,
                 )
-                step.add(
-                    f"IFCRELDEFINESBYPROPERTIES({guid(*element_path, 'pset-rel')},$,$,$,"
-                    f"({element}),{pset})"
-                )
+                if solid.assumption_properties:
+                    _property_set(
+                        step,
+                        element,
+                        guid(*element_path, "assumption"),
+                        guid(*element_path, "assumption-rel"),
+                        "Quantor_Assumption",
+                        solid.assumption_properties,
+                    )
+            elements = (
+                _write_ar_relations(step, guid, path, storey_ref, products)
+                if reference_view
+                else [ref for _, ref in products.values()]
+            )
             if elements:
                 step.add(
                     f"IFCRELCONTAINEDINSPATIALSTRUCTURE({guid(*path, 'contains')},$,$,$,"

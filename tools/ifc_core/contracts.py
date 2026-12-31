@@ -42,6 +42,23 @@ def _require_source(source: str) -> None:
         raise ValueError("resolution_source: недопустимое значение")
 
 
+def map_cad_value_source(source: str) -> ResolutionSource:
+    """Перевести источник параметра CAD в источник решения IFC."""
+    match source:
+        case "manual":
+            return "confirmed"
+        case "observed" | "document" | "facade":
+            return "auto_parsed"
+        case "derived" | "derived_stack":
+            return "rule_derived"
+        case "ai_resolved" | "ai_coordination":
+            return "ai_resolved"
+        case "assumption" | "norm_assumption" | "inferred" | "default":
+            return "skill_assumption"
+        case _:
+            raise ValueError("Неизвестный источник параметра CAD")
+
+
 def _require_sha256(name: str, value: str) -> None:
     if re.fullmatch(r"[0-9a-f]{64}", value) is None:
         raise ValueError(f"{name}: требуется 64 строчных шестнадцатеричных знака")
@@ -104,6 +121,11 @@ class ParameterProvenance:
     top_mm: ResolutionSource | None = None
     thickness_mm: ResolutionSource | None = None
     storey: ResolutionSource | None = None
+    opening_height_mm: ResolutionSource | None = None
+    sill_mm: ResolutionSource | None = None
+    material: ResolutionSource | None = None
+    door_type: ResolutionSource | None = None
+    stair_geometry: ResolutionSource | None = None
 
     def __post_init__(self) -> None:
         for source in self.sources():
@@ -117,6 +139,11 @@ class ParameterProvenance:
             self.top_mm,
             self.thickness_mm,
             self.storey,
+            self.opening_height_mm,
+            self.sill_mm,
+            self.material,
+            self.door_type,
+            self.stair_geometry,
         )
         return tuple(value for value in values if value is not None)
 
