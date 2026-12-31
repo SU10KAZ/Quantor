@@ -56,6 +56,9 @@ class ArSheet:
     lines: tuple[axes_proof.Line, ...]
     # Есть ли у осей признак «подтверждена линией» (прежний прогон его не писал).
     flagged: bool
+    # Обратное преобразование из мм здания в пункты листа АР.
+    to_sheet_pt: Callable[[Point], Point | None] | None = None
+    page_size_pt: tuple[float, float] | None = None
 
     @property
     def target(self) -> cad_sheet_axes.Lines:
@@ -134,6 +137,8 @@ class Spot:
 
     m2: float
     axes: str | None
+    # Внешние границы клеток участка в мм здания: x_min, y_min, x_max, y_max.
+    bbox_mm: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +178,7 @@ class Comparison:
     # Подтверждённая с обеих сторон ось, стоящая в стороне, и на сколько, мм.
     stray: tuple[str, float] | None
     lost: int
+    strays: tuple[tuple[str, float], ...] = ()
 
     @property
     def moved(self) -> bool:
@@ -325,6 +331,30 @@ def on_place(own: Mask, ar: ArSheet, view: Seated) -> float:
     return _share(plan_raster.fill(ar.slab or ()), view.plate)
 
 
+def _spot_box(mask: Mask, spot: plan_raster.Spot) -> tuple[float, float, float, float] | None:
+    """От точки участка проходим по отрезкам строк с тем же соседством, что в Mask.spots."""
+    step = plan_raster.STEP_MM
+    x, y = math.floor(spot.x / step) - mask.left, math.floor(spot.y / step)
+    pending = {y: 1 << x}
+    component = Mask(mask.left)
+    while pending:
+        y, near = pending.popitem()
+        row = mask.rows.get(y, 0) & ~component.rows.get(y, 0)
+        while hits := row & near:
+            bit = hits & -hits
+            # Первый столбец после нуля слева и бит первого нуля справа от выбранной клетки.
+            start = ((bit - 1) & ~row).bit_length()
+            end_bit = (row + bit) & ~row
+            run = end_bit - (1 << start)
+            component.rows[y] = component.rows.get(y, 0) | run
+            row ^= run
+            # Касание углом тоже соединяет два отрезка.
+            adjacent = run | (run << 1) | (run >> 1)
+            for other in (y - 1, y + 1):
+                pending[other] = pending.get(other, 0) | adjacent
+    return component.box
+
+
 def _excess(
     own: Mask,
     outside: Callable[[Mask], Mask],
@@ -334,13 +364,20 @@ def _excess(
 ) -> tuple[Excess, Mask]:
     """Бетон `own` дальше допуска от бетона `other` и его маска."""
     gone = own.beyond(other, PLACE_MM)
+    total = gone.area_m2
     spots = [spot for spot in gone.spots() if spot.m2 >= SPOT_M2]
+
+    def describe(spot: plan_raster.Spot) -> Spot:
+        # Обе площади считаются по числу клеток. Даже одна крошка меняет габарит маски.
+        box = gone.box if spot.m2 == total else _spot_box(gone, spot)
+        return Spot(spot.m2, _near(spot.x, spot.y, near, names), box)
+
     return (
         Excess(
-            gone.area_m2,
+            total,
             len(spots),
             math.fsum(spot.m2 for spot in spots),
-            tuple(Spot(s.m2, _near(s.x, s.y, near, names)) for s in spots[:NAMED_SPOTS]),
+            tuple(describe(spot) for spot in spots[:NAMED_SPOTS]),
             outside(gone).area_m2,
         ),
         gone,
@@ -368,12 +405,12 @@ def _near(
     return " / ".join(sorted(names.get(line.label, line.label) for line in pair))
 
 
-def _stray(
+def _strays(
     ar: ArSheet, views: Sequence[Seated], counts: Callable[[str], bool]
-) -> tuple[str, float] | None:
-    """Подтверждённая с обеих сторон ось, которая стоит в стороне дальше допуска. Марка, общая с
+) -> tuple[tuple[str, float], ...]:
+    """Подтверждённые с обеих сторон оси, которые стоят в стороне дальше допуска. Марка, общая с
     другим зданием, не в счёт: это могла разойтись чужая секция."""
-    found: list[tuple[float, str]] = []
+    found: list[tuple[str, float]] = []
     for view in views:
         for line in view.lines:
             gaps = [
@@ -385,10 +422,9 @@ def _stray(
                 and counts(line.label)
                 and axes_proof.turn(line.angle, other.angle) <= axes_proof.PARALLEL_DEG
             ]
-            if gaps and min(gaps) > axes_proof.MAX_RESIDUAL_MM:
-                found.append((min(gaps), view.names.get(line.label, line.label)))
-    gap, label = max(found, default=(0.0, ""))
-    return (label, gap) if found else None
+            if gaps and (gap := min(gaps)) > axes_proof.MAX_RESIDUAL_MM:
+                found.append((view.names.get(line.label, line.label), gap))
+    return tuple(sorted(found, key=lambda item: (-item[1], item[0])))
 
 
 def _proven(
@@ -430,6 +466,7 @@ def compare(
     ar_only, _gone = _excess(own, off_kr, kr, ar.lines, names)
     both = bool(zone.rows) and slab is not None
     confirmed, shared = _proven(ar, views, counts)
+    strays = _strays(ar, views, counts)
     return Comparison(
         ar_monolith_m2=own.area_m2,
         kr_monolith_m2=kr.area_m2,
@@ -445,6 +482,8 @@ def compare(
         uncovered_m2=off_kr(own).area_m2,
         axes_confirmed=confirmed,
         axes_shared=shared,
-        stray=_stray(ar, views, counts),
+        # При равном отклонении прежний отчёт выбирал наибольшую марку.
+        stray=max(strays, key=lambda item: (item[1], item[0]), default=None),
         lost=sum(view.lost for view in views),
+        strays=strays,
     )
