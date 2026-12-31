@@ -96,12 +96,23 @@ const wrap = (node: React.ReactElement) => {
 
 const RELEASE = 'release-1';
 
+const excludedView = (page: number, ...reasons: string[]) => ({
+  key: `${page}.1`,
+  page,
+  partial: false,
+  reasons,
+});
+
 /** Том с одним этажом на каждую названную систему координат. */
-const volume = (id: string, frames: readonly SheetFrame[]): ISheetVolume => ({
+const volume = (
+  id: string,
+  frames: readonly SheetFrame[],
+  notBuilt: ISheetVolume['notBuilt'] = [],
+): ISheetVolume => ({
   revisionId: id,
   note: '',
   gridReleaseId: RELEASE,
-  viewsTotal: frames.length,
+  viewsTotal: frames.length + notBuilt.length,
   viewsSeated: frames.length,
   slabsM3: 0,
   verticalsM3: 0,
@@ -122,7 +133,7 @@ const volume = (id: string, frames: readonly SheetFrame[]): ISheetVolume => ({
     beams: [],
     gaps: [],
   })),
-  notBuilt: [],
+  notBuilt,
   omitted: [],
 });
 
@@ -196,6 +207,17 @@ const show = (
 ): void => {
   api.readCadMaskIfc.mockResolvedValue({ data });
   wrap(<Host projectId="p1" volumes={volumes} solo={solo} />);
+};
+
+const openExclusions = (views: ISheetVolume['notBuilt']) => {
+  show(null, [state('a', [], { volume: volume('a', [], views) })]);
+  const title = `Причины исключения: ${views.length}`;
+  fireEvent.click(screen.getByText(title, { selector: 'details > summary' }));
+  const list = screen.getByRole('list', { name: 'Почему том не построен' });
+  expect(list).toBeVisible();
+  return within(list)
+    .getAllByRole('listitem')
+    .map((item) => item.textContent);
 };
 
 const frameSelect = () => screen.getByRole('combobox', { name: 'Система координат' });
@@ -545,11 +567,59 @@ describe('SheetBuildingIfc', () => {
     ['грузится', { volume: null, loading: true }, /Собираем модель тома/],
     ['не построена', { volume: null, error: new Error('нет') }, /Модель тома не построена/],
     ['пуста', { volume: volume('a', []) }, /нет конструкций для выгрузки/],
+    [
+      'пуста, причины не указаны',
+      { volume: volume('a', [], [excludedView(12)]) },
+      /нет конструкций/,
+    ],
   ] as const)('модель тома %s: ставить нечего, причина названа', (_, changes, reason) => {
     show(READY, [state('a', [], changes)]);
     expect(screen.getByRole('button', { name: 'Подготовить IFC' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent(reason);
+    expect(screen.queryByRole('list', { name: 'Сводка не вошедших' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Почему том не построен', hidden: true })).toBeNull();
+    expect(document.querySelector('details')).toBeNull();
     expect(api.readCadMaskIfc).not.toHaveBeenCalled();
+  });
+
+  it('для пустого тома показывает счётчики причин без запроса IFC', () => {
+    const views = [
+      excludedView(1, 'Нет сетки осей'),
+      excludedView(2, 'Нет сетки осей', 'Нет отметки'),
+    ];
+    show(null, [state('a', [], { volume: volume('a', [], views) })]);
+    expect(screen.getByRole('button', { name: 'Подготовить IFC' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'В модели тома нет конструкций для выгрузки.',
+    );
+    const summary = screen.getByRole('list', { name: 'Сводка не вошедших' });
+    expect(summary).toBeVisible();
+    const rows = within(summary).getAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual(['Сетка осей: 2', 'Отметки: 1']);
+    expect(screen.getByText('Причины исключения: 2')).toBeVisible();
+    expect(api.readCadMaskIfc).not.toHaveBeenCalled();
+  });
+
+  it('объединяет несколько причин одного вида в одной строке', () => {
+    const rows = openExclusions([excludedView(12, 'причина А', 'причина Б')]);
+    expect(rows).toEqual(['Лист 12.1: причина А; причина Б']);
+  });
+
+  it.each([15, 37])('показывает первые 15 из %i исключённых видов', (length) => {
+    const views = Array.from({ length }, (_, i) => excludedView(i + 1, 'Нет плана'));
+    const rows = openExclusions(views);
+    expect(rows).toEqual(views.slice(0, 15).map(({ key }) => `Лист ${key}: Нет плана`));
+    if (length === 15) expect(screen.queryByText(/… и ещё/)).toBeNull();
+    else expect(screen.getByText('… и ещё 22')).toBeVisible();
+  });
+
+  it('не показывает список причин, если в томе есть конструкции и исключённый вид', async () => {
+    const model = volume('a', ['building'], [excludedView(2, 'Нет сетки осей')]);
+    show(null, [state('a', ['building'], { volume: model })]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Подготовить IFC' })).toBeEnabled(),
+    );
+    expect(screen.queryByRole('list', { name: 'Почему том не построен', hidden: true })).toBeNull();
   });
 
   it.each([

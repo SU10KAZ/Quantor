@@ -11,7 +11,7 @@ import {
   useDownloadMaskIfcReport,
   useMaskIfc,
 } from '@/lib/cad/mask-ifc-queries';
-import type { ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
+import type { ISheetNotBuilt, ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
 import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
 import { formatWhen } from '@/lib/format';
 
@@ -281,6 +281,35 @@ const VolumeExport: FC<IVolumeExportProps> = ({ projectId, source, frame, gridRe
   );
 };
 
+/** Длиннее список здесь не читают: целиком он есть в списке непостроенного. */
+const NOT_BUILT_SHOWN = 15;
+
+/** Почему в томе нечего выгружать: сводка причин и листы, которые не построены. */
+const EmptyVolumeReasons: FC<{ readonly notBuilt: readonly ISheetNotBuilt[] }> = ({ notBuilt }) => {
+  const excludedReasons = notBuilt.flatMap((item) => item.reasons.map((reason) => ({ reason })));
+  if (excludedReasons.length === 0) return null;
+  return (
+    <>
+      <SkippedSummaryList skipped={excludedReasons} />
+      <details>
+        <summary className="cursor-pointer py-3.5 text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          Причины исключения: {notBuilt.length}
+        </summary>
+        <ul aria-label="Почему том не построен" className="grid gap-[var(--s-2)]">
+          {notBuilt.slice(0, NOT_BUILT_SHOWN).map((item) => (
+            <li key={item.key} className="[overflow-wrap:anywhere]">
+              Лист {item.key}: {item.reasons.join('; ')}
+            </li>
+          ))}
+        </ul>
+        {notBuilt.length > NOT_BUILT_SHOWN && (
+          <p className="pt-[var(--s-2)]">… и ещё {notBuilt.length - NOT_BUILT_SHOWN}</p>
+        )}
+      </details>
+    </>
+  );
+};
+
 interface IVolumeFramesProps {
   readonly projectId: string;
   readonly state: ISheetVolumeState;
@@ -309,6 +338,7 @@ const VolumeFrames: FC<IVolumeFramesProps> = ({ projectId, state, alone, picked,
           </Button>
         </div>
         <p role="status">{reason}</p>
+        {volume !== null && <EmptyVolumeReasons notBuilt={volume.notBuilt} />}
       </>
     );
   }
