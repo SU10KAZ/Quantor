@@ -21,6 +21,7 @@ from app.api.v1.building_frame import qa_router as building_frame_qa_router
 from app.api.v1.building_models import qa_router as building_models_qa_router
 from app.api.v1.cad import qa_router as cad_qa_router
 from app.api.v1.cad_building3d import qa_router as cad_building3d_qa_router
+from app.api.v1.cad_clashes import qa_router as cad_clashes_qa_router
 from app.api.v1.cad_constructions import qa_router as cad_constructions_qa_router
 from app.api.v1.cad_eom import qa_router as cad_eom_qa_router
 from app.api.v1.cad_facades import qa_router as cad_facades_qa_router
@@ -137,6 +138,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(cad_underground_qa_router)
     # Полистовой статус монолита КР: `/cad/monolith/...` раньше `/{job_id}` из cad_qa_router.
     app.include_router(cad_monolith_qa_router)
+    # Сохранённая сверка АР и КР и выгрузки для проектировщика (ADR-0080).
+    app.include_router(cad_clashes_qa_router)
     app.include_router(cad_qa_router)
     app.include_router(cad_mep_qa_router)
     # ЭОМ и СС этажа (генератор cad_eom) по тому же одобренному виду, что трассы механики.

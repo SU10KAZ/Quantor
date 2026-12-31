@@ -39904,6 +39904,663 @@
         "title": "CheckStatus",
         "type": "string"
       },
+      "ClashDecisionState": {
+        "enum": [
+          "draft",
+          "promoted",
+          "dismissed"
+        ],
+        "title": "ClashDecisionState",
+        "type": "string"
+      },
+      "ClashHoldEntryRead": {
+        "properties": {
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/HoldReason"
+          },
+          "registration_status": {
+            "const": "HOLD_DO_NOT_GUESS",
+            "default": "HOLD_DO_NOT_GUESS",
+            "title": "Registration Status",
+            "type": "string"
+          },
+          "status": {
+            "const": "hold",
+            "default": "hold",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "reason",
+          "detail"
+        ],
+        "title": "ClashHoldEntryRead",
+        "type": "object"
+      },
+      "ClashInputSnapshotRead": {
+        "properties": {
+          "ar_revision_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Ar Revision Ids",
+            "type": "array"
+          },
+          "input_counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Input Counts",
+            "type": "array"
+          },
+          "kr_revision_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Kr Revision Ids",
+            "type": "array"
+          }
+        },
+        "title": "ClashInputSnapshotRead",
+        "type": "object"
+      },
+      "ClashItemRead": {
+        "properties": {
+          "ar_bbox_pt": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Bbox Pt"
+          },
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "axes_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axes Label"
+          },
+          "bbox_mm": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Mm"
+          },
+          "clash_fingerprint": {
+            "pattern": "^[0-9a-f]{24}$",
+            "title": "Clash Fingerprint",
+            "type": "string"
+          },
+          "clash_id": {
+            "pattern": "^CL-[0-9]{4,}$",
+            "title": "Clash Id",
+            "type": "string"
+          },
+          "clash_type": {
+            "$ref": "#/components/schemas/ClashType"
+          },
+          "cx_mm": {
+            "title": "Cx Mm",
+            "type": "number"
+          },
+          "cy_mm": {
+            "title": "Cy Mm",
+            "type": "number"
+          },
+          "decision_state": {
+            "$ref": "#/components/schemas/ClashDecisionState",
+            "default": "draft"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "global_id_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id Ar"
+          },
+          "global_id_kr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id Kr"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_bbox_pt": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Bbox Pt"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "measured_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Value"
+          },
+          "previous_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Fingerprint"
+          },
+          "recommendation": {
+            "title": "Recommendation",
+            "type": "string"
+          },
+          "registration_status": {
+            "const": "PROVEN",
+            "default": "PROVEN",
+            "title": "Registration Status",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/ClashSeverity"
+          },
+          "status": {
+            "const": "confirmed",
+            "default": "confirmed",
+            "title": "Status",
+            "type": "string"
+          },
+          "tolerance_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance Value"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "clash_id",
+          "clash_fingerprint",
+          "clash_type",
+          "severity",
+          "cx_mm",
+          "cy_mm",
+          "description",
+          "recommendation"
+        ],
+        "title": "ClashItemRead",
+        "type": "object"
+      },
+      "ClashReportRead": {
+        "properties": {
+          "clashes": {
+            "items": {
+              "$ref": "#/components/schemas/ClashItemRead"
+            },
+            "title": "Clashes",
+            "type": "array"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/ClashHoldEntryRead"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ClashInputSnapshotRead"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "cad_clash_report.v1",
+            "default": "cad_clash_report.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "skipped_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ClashSkippedCheckRead"
+            },
+            "title": "Skipped Checks",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stored_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Stored Version",
+            "type": "integer"
+          },
+          "submission_ready": {
+            "const": false,
+            "default": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ClashSummaryRead"
+          }
+        },
+        "required": [
+          "project_id",
+          "inputs",
+          "summary",
+          "clashes",
+          "holds",
+          "skipped_checks"
+        ],
+        "title": "ClashReportRead",
+        "type": "object"
+      },
+      "ClashRunRead": {
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "queued": {
+            "const": false,
+            "default": false,
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "ClashRunRead",
+        "type": "object"
+      },
+      "ClashSeverity": {
+        "enum": [
+          "blocker",
+          "major",
+          "minor",
+          "info"
+        ],
+        "title": "ClashSeverity",
+        "type": "string"
+      },
+      "ClashSkippedCheckRead": {
+        "properties": {
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "clash_type": {
+            "$ref": "#/components/schemas/ClashType"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "reason": {
+            "const": "SKIPPED_NO_INPUT",
+            "default": "SKIPPED_NO_INPUT",
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "const": "skipped_no_input",
+            "default": "skipped_no_input",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "clash_type",
+          "detail"
+        ],
+        "title": "ClashSkippedCheckRead",
+        "type": "object"
+      },
+      "ClashSummaryRead": {
+        "properties": {
+          "by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ClashSeverity"
+            },
+            "title": "By Severity",
+            "type": "object"
+          },
+          "by_type": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ClashType"
+            },
+            "title": "By Type",
+            "type": "object"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "held_floors": {
+            "title": "Held Floors",
+            "type": "integer"
+          },
+          "proven_floors": {
+            "title": "Proven Floors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proven_floors",
+          "held_floors",
+          "confirmed",
+          "by_type",
+          "by_severity"
+        ],
+        "title": "ClashSummaryRead",
+        "type": "object"
+      },
+      "ClashType": {
+        "enum": [
+          "MONOLITH_CONCRETE_OFFSET",
+          "MASONRY_IN_KR_CONCRETE",
+          "MASONRY_UNSUPPORTED",
+          "AXIS_OFFSET",
+          "LEVEL_OR_SLAB_THICKNESS_MISMATCH",
+          "KR_OLDER_THAN_AR",
+          "DOOR_IN_KR_CONCRETE",
+          "DOOR_OPENING_MISMATCH",
+          "SHAFT_BLOCKED_BY_SLAB",
+          "SHAFT_VERTICAL_DISCONTINUITY",
+          "STAIR_OPENING_MISMATCH",
+          "OPENING_LEVEL_MISMATCH"
+        ],
+        "title": "ClashType",
+        "type": "string"
+      },
       "ClassDef": {
         "additionalProperties": false,
         "description": "Класс элемента. Слой evidence и слой сети описываются раздельно даже для одного объекта.",
@@ -43768,6 +44425,32 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "HoldReason": {
+        "description": "Причины, по которым нельзя автоматически сопоставить элементы АР и КР.",
+        "enum": [
+          "AXES_TOO_FEW",
+          "AXES_ONE_DIRECTION",
+          "AXES_UNCONFIRMED_AR",
+          "AXES_UNCONFIRMED_KR",
+          "AXES_RESIDUAL_EXCEEDED",
+          "AXES_AMBIGUOUS_SEAT",
+          "AXES_SHARED_WITH_OTHER_BUILDING",
+          "SCALE_UNCONFIRMED",
+          "MULTIPLE_CORPS_ON_VIEW",
+          "UNSUPPORTED_ROTATION",
+          "SHEET_TEAR_AMBIGUOUS",
+          "LEVEL_MISSING_AR",
+          "LEVEL_MISSING_KR",
+          "FLOOR_IDENTITY_CONFLICT",
+          "UNREAD_KR_SHEET_OR_VOLUME",
+          "PARTIAL_SHEET_COVERAGE",
+          "TWIN_SECTION_AMBIGUOUS",
+          "INVALID_PLAN_EXTENT",
+          "TRACK_C_ELEMENT_MISSING"
+        ],
+        "title": "HoldReason",
+        "type": "string"
       },
       "InferenceKind": {
         "description": "Какое решение принято на шаге. Виды общие для любой дисциплины.",
@@ -67196,6 +67879,227 @@
         "tags": [
           "cad-building3d",
           "cad-building3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes": {
+      "get": {
+        "operationId": "read_cad_clashes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashReportRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Отчёт не изменился"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Последняя сохранённая сверка АР и КР",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/bcfzip": {
+      "get": {
+        "operationId": "download_cad_clashes_bcfzip",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Коллизии АР и КР в формате BCF 2.1",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/html": {
+      "get": {
+        "operationId": "download_cad_clashes_html",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Автономный отчёт о коллизиях для просмотра и печати",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/run": {
+      "post": {
+        "operationId": "run_cad_clashes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Принять запрос на сверку АР и КР без постановки задания",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/xlsx": {
+      "get": {
+        "operationId": "download_cad_clashes_xlsx",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Сверка АР и КР в Excel",
+        "tags": [
+          "cad-clashes"
         ]
       }
     },

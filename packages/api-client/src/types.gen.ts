@@ -20177,6 +20177,329 @@ export type CheckCode = 'ar_plan_per_level' | 'scheme_per_system' | 'level_seque
 export type CheckStatus = 'match' | 'mismatch' | 'not_run';
 
 /**
+ * ClashDecisionState
+ */
+export type ClashDecisionState = 'draft' | 'promoted' | 'dismissed';
+
+/**
+ * ClashHoldEntryRead
+ */
+export type ClashHoldEntryRead = {
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    reason: HoldReason;
+    /**
+     * Registration Status
+     */
+    registration_status?: 'HOLD_DO_NOT_GUESS';
+    /**
+     * Status
+     */
+    status?: 'hold';
+};
+
+/**
+ * ClashInputSnapshotRead
+ */
+export type ClashInputSnapshotRead = {
+    /**
+     * Ar Revision Ids
+     */
+    ar_revision_ids?: Array<string>;
+    /**
+     * Input Counts
+     */
+    input_counts?: Array<number>;
+    /**
+     * Kr Revision Ids
+     */
+    kr_revision_ids?: Array<string>;
+};
+
+/**
+ * ClashItemRead
+ */
+export type ClashItemRead = {
+    /**
+     * Ar Bbox Pt
+     */
+    ar_bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    /**
+     * Area M2
+     */
+    area_m2?: number | null;
+    /**
+     * Axes Label
+     */
+    axes_label?: string | null;
+    /**
+     * Bbox Mm
+     */
+    bbox_mm?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Clash Fingerprint
+     */
+    clash_fingerprint: string;
+    /**
+     * Clash Id
+     */
+    clash_id: string;
+    clash_type: ClashType;
+    /**
+     * Cx Mm
+     */
+    cx_mm: number;
+    /**
+     * Cy Mm
+     */
+    cy_mm: number;
+    decision_state?: ClashDecisionState;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Global Id Ar
+     */
+    global_id_ar?: string | null;
+    /**
+     * Global Id Kr
+     */
+    global_id_kr?: string | null;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Bbox Pt
+     */
+    kr_bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    /**
+     * Measured Value
+     */
+    measured_value?: number | null;
+    /**
+     * Previous Fingerprint
+     */
+    previous_fingerprint?: string | null;
+    /**
+     * Recommendation
+     */
+    recommendation: string;
+    /**
+     * Registration Status
+     */
+    registration_status?: 'PROVEN';
+    severity: ClashSeverity;
+    /**
+     * Status
+     */
+    status?: 'confirmed';
+    /**
+     * Tolerance Value
+     */
+    tolerance_value?: number | null;
+};
+
+/**
+ * ClashReportRead
+ */
+export type ClashReportRead = {
+    /**
+     * Clashes
+     */
+    clashes: Array<ClashItemRead>;
+    /**
+     * Computed At
+     */
+    computed_at?: string | null;
+    /**
+     * Holds
+     */
+    holds: Array<ClashHoldEntryRead>;
+    inputs: ClashInputSnapshotRead;
+    /**
+     * Notes
+     */
+    notes?: Array<string>;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Schema Version
+     */
+    schema_version?: 'cad_clash_report.v1';
+    /**
+     * Skipped Checks
+     */
+    skipped_checks: Array<ClashSkippedCheckRead>;
+    /**
+     * Stale
+     */
+    stale?: boolean;
+    /**
+     * Stored Version
+     */
+    stored_version?: 1;
+    /**
+     * Submission Ready
+     */
+    submission_ready?: false;
+    summary: ClashSummaryRead;
+};
+
+/**
+ * ClashRunRead
+ */
+export type ClashRunRead = {
+    /**
+     * Accepted
+     */
+    accepted?: true;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Queued
+     */
+    queued?: false;
+};
+
+/**
+ * ClashSeverity
+ */
+export type ClashSeverity = 'blocker' | 'major' | 'minor' | 'info';
+
+/**
+ * ClashSkippedCheckRead
+ */
+export type ClashSkippedCheckRead = {
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    clash_type: ClashType;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    /**
+     * Reason
+     */
+    reason?: 'SKIPPED_NO_INPUT';
+    /**
+     * Status
+     */
+    status?: 'skipped_no_input';
+};
+
+/**
+ * ClashSummaryRead
+ */
+export type ClashSummaryRead = {
+    /**
+     * By Severity
+     */
+    by_severity: {
+        [key in ClashSeverity]?: number;
+    };
+    /**
+     * By Type
+     */
+    by_type: {
+        [key in ClashType]?: number | null;
+    };
+    /**
+     * Confirmed
+     */
+    confirmed: number | null;
+    /**
+     * Held Floors
+     */
+    held_floors: number;
+    /**
+     * Proven Floors
+     */
+    proven_floors: number;
+};
+
+/**
+ * ClashType
+ */
+export type ClashType = 'MONOLITH_CONCRETE_OFFSET' | 'MASONRY_IN_KR_CONCRETE' | 'MASONRY_UNSUPPORTED' | 'AXIS_OFFSET' | 'LEVEL_OR_SLAB_THICKNESS_MISMATCH' | 'KR_OLDER_THAN_AR' | 'DOOR_IN_KR_CONCRETE' | 'DOOR_OPENING_MISMATCH' | 'SHAFT_BLOCKED_BY_SLAB' | 'SHAFT_VERTICAL_DISCONTINUITY' | 'STAIR_OPENING_MISMATCH' | 'OPENING_LEVEL_MISMATCH';
+
+/**
  * ClassDef
  *
  * Класс элемента. Слой evidence и слой сети описываются раздельно даже для одного объекта.
@@ -22155,6 +22478,13 @@ export type HttpValidationError = {
      */
     detail?: Array<ValidationError>;
 };
+
+/**
+ * HoldReason
+ *
+ * Причины, по которым нельзя автоматически сопоставить элементы АР и КР.
+ */
+export type HoldReason = 'AXES_TOO_FEW' | 'AXES_ONE_DIRECTION' | 'AXES_UNCONFIRMED_AR' | 'AXES_UNCONFIRMED_KR' | 'AXES_RESIDUAL_EXCEEDED' | 'AXES_AMBIGUOUS_SEAT' | 'AXES_SHARED_WITH_OTHER_BUILDING' | 'SCALE_UNCONFIRMED' | 'MULTIPLE_CORPS_ON_VIEW' | 'UNSUPPORTED_ROTATION' | 'SHEET_TEAR_AMBIGUOUS' | 'LEVEL_MISSING_AR' | 'LEVEL_MISSING_KR' | 'FLOOR_IDENTITY_CONFLICT' | 'UNREAD_KR_SHEET_OR_VOLUME' | 'PARTIAL_SHEET_COVERAGE' | 'TWIN_SECTION_AMBIGUOUS' | 'INVALID_PLAN_EXTENT' | 'TRACK_C_ELEMENT_MISSING';
 
 /**
  * InferenceKind
@@ -35198,6 +35528,156 @@ export type WriteCadBuildingSnapshotResponses = {
 };
 
 export type WriteCadBuildingSnapshotResponse = WriteCadBuildingSnapshotResponses[keyof WriteCadBuildingSnapshotResponses];
+
+export type ReadCadClashesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes';
+};
+
+export type ReadCadClashesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadClashesError = ReadCadClashesErrors[keyof ReadCadClashesErrors];
+
+export type ReadCadClashesResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashReportRead;
+};
+
+export type ReadCadClashesResponse = ReadCadClashesResponses[keyof ReadCadClashesResponses];
+
+export type DownloadCadClashesBcfzipData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/bcfzip';
+};
+
+export type DownloadCadClashesBcfzipErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesBcfzipError = DownloadCadClashesBcfzipErrors[keyof DownloadCadClashesBcfzipErrors];
+
+export type DownloadCadClashesBcfzipResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesBcfzipResponse = DownloadCadClashesBcfzipResponses[keyof DownloadCadClashesBcfzipResponses];
+
+export type DownloadCadClashesHtmlData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/html';
+};
+
+export type DownloadCadClashesHtmlErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesHtmlError = DownloadCadClashesHtmlErrors[keyof DownloadCadClashesHtmlErrors];
+
+export type DownloadCadClashesHtmlResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesHtmlResponse = DownloadCadClashesHtmlResponses[keyof DownloadCadClashesHtmlResponses];
+
+export type RunCadClashesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/run';
+};
+
+export type RunCadClashesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RunCadClashesError = RunCadClashesErrors[keyof RunCadClashesErrors];
+
+export type RunCadClashesResponses = {
+    /**
+     * Successful Response
+     */
+    202: ClashRunRead;
+};
+
+export type RunCadClashesResponse = RunCadClashesResponses[keyof RunCadClashesResponses];
+
+export type DownloadCadClashesXlsxData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/xlsx';
+};
+
+export type DownloadCadClashesXlsxErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesXlsxError = DownloadCadClashesXlsxErrors[keyof DownloadCadClashesXlsxErrors];
+
+export type DownloadCadClashesXlsxResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesXlsxResponse = DownloadCadClashesXlsxResponses[keyof DownloadCadClashesXlsxResponses];
 
 export type ReadCadEomJobData = {
     body?: never;
