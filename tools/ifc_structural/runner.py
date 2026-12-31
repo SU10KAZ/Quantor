@@ -3,6 +3,10 @@
 {
   "mesh": {"lx_m": 6, "ly_m": 6, "nx": 24, "ny": 24},
   "boundary": "simple", "support_gaps_m": [0.01], "span_l_m": 6,
+  "supports": [
+    {"support_id": "w1", "kind": "wall", "segment_or_polygon_m": [[0, 0], [6, 0]]}
+  ],
+  "provenance": {"revision_id": "r1"},
   "thickness_m": 0.2, "e_modulus_kpa": 30000000, "nu": 0.2, "load_q_kpa": 10
 }
 
@@ -18,8 +22,10 @@ from math import isfinite
 from pathlib import Path
 
 from .contracts import (
+    CORE_VERSION,
     DEFAULT_SUPPORT_GAP_TOLERANCE_M,
     LEGAL_DISCLAIMER,
+    PlateProvenance,
     SupportSpec,
     check_linear_range,
 )
@@ -36,9 +42,10 @@ def run_plate_analysis(
     *,
     span_l_m: float,
     support_gaps_m: Sequence[float] = (),
-    supports: Sequence[SupportSpec] = (),
+    supports: Sequence[SupportSpec] | None = None,
+    provenance: PlateProvenance | None = None,
 ) -> dict[str, object]:
-    """Зазоры задаются в метрах. Для идеальных узловых закреплений список пуст."""
+    """Зазоры задаются в метрах. Явный список опор проверяется, даже если пуст."""
     if not isfinite(span_l_m) or span_l_m <= 0:
         raise ValueError("Пролёт должен быть положительным и конечным")
     if not all(map(isfinite, support_gaps_m)):
@@ -51,13 +58,16 @@ def run_plate_analysis(
         "fixed_w_count": len(set(data.fixed_w_nodes)),
     }
     result: dict[str, object] = {
+        "core_version": CORE_VERSION,
         "status": "hold_supports_incomplete",
         "disclaimer": _DISCLAIMER,
         "submission_ready": False,
         "support_audit": audit,
         "metrics": {},
     }
-    if supports:
+    if provenance is not None:
+        result["provenance"] = provenance.to_dict()
+    if supports is not None:
         fixed_xy = [data.mesh.nodes_xy_m[i] for i in set(data.fixed_w_nodes)]
         gate = audit_supports(supports, fixed_xy, tolerance_m=_TOLERANCE_M)
         audit["support_gate_ok"] = gate.ok
@@ -68,7 +78,7 @@ def run_plate_analysis(
                 f"{e.support_id}: {e.reason}"
                 for e in gate.entries
                 if e.status == "hold_gap_exceeded"
-            ]
+            ] or ["Нет ни одной подтверждённой опоры"]
             return result
     if exceeded:
         return result
@@ -108,6 +118,24 @@ def run_plate_analysis(
     return result
 
 
+def _parse_supports(value: object) -> tuple[SupportSpec, ...]:
+    if not isinstance(value, list):
+        raise TypeError("supports: требуется массив опор")
+    supports = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise TypeError("supports: каждая опора должна быть объектом")
+        points = item["segment_or_polygon_m"]
+        if not isinstance(points, list) or not all(
+            isinstance(point, list) and len(point) == 2 for point in points
+        ):
+            raise ValueError("segment_or_polygon_m: требуется массив пар координат")
+        fields = dict(item)
+        fields["segment_or_polygon_m"] = tuple((x, y) for x, y in points)
+        supports.append(SupportSpec(**fields))
+    return tuple(supports)
+
+
 def _run_json(source: str) -> dict[str, object]:
     case = json.loads(source)
     if not isinstance(case, dict) or not isinstance(case.get("mesh"), dict):
@@ -131,8 +159,16 @@ def _run_json(source: str) -> dict[str, object]:
     case.setdefault("fixed_w_nodes", ())
     span = case.pop("span_l_m")
     gaps = case.pop("support_gaps_m", ())
+    supports = _parse_supports(case.pop("supports")) if "supports" in case else None
+    provenance = (
+        PlateProvenance(**case.pop("provenance")) if "provenance" in case else None
+    )
     return run_plate_analysis(
-        Mitc4Input(mesh=mesh, **case), span_l_m=span, support_gaps_m=gaps
+        Mitc4Input(mesh=mesh, **case),
+        span_l_m=span,
+        support_gaps_m=gaps,
+        supports=supports,
+        provenance=provenance,
     )
 
 

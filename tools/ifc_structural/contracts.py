@@ -13,6 +13,7 @@ from itertools import pairwise
 from typing import Final, Literal, get_args
 
 SCHEMA_VERSION: Final = 1
+CORE_VERSION: Final = "0.1.0"
 # Больший зазор между опорой и узлами сетки означает, что опора потеряна.
 DEFAULT_SUPPORT_GAP_TOLERANCE_M: Final = 0.08
 # Граница применимости линейной теории: w / L <= 1/100.
@@ -51,6 +52,8 @@ def _require_non_negative(name: str, value: float) -> None:
 
 
 def _require_text(name: str, value: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError(f"{name}: требуется строка")
     if not value.strip():
         raise ValueError(f"{name}: пустая строка")
 
@@ -107,8 +110,35 @@ class SupportSpec:
         _require_text("support_id", self.support_id)
         if self.kind not in get_args(SupportKind):
             raise ValueError("kind: недопустимый вид опоры")
+        if self.excluded_reason is not None and not isinstance(
+            self.excluded_reason, str
+        ):
+            raise TypeError("excluded_reason: требуется строка")
         minimum = 1 if self.kind in ("column", "pylon") else 2
         _require_points("segment_or_polygon_m", self.segment_or_polygon_m, minimum)
+
+
+@dataclass(frozen=True, slots=True)
+class PlateProvenance:
+    """Идентификаторы источника плиты и версия расчётного ядра."""
+
+    revision_id: str | None = None
+    masks_job_id: str | None = None
+    global_id: str | None = None
+    core_version: str = CORE_VERSION
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("revision_id", self.revision_id),
+            ("masks_job_id", self.masks_job_id),
+            ("global_id", self.global_id),
+        ):
+            if value is not None:
+                _require_text(name, value)
+        _require_text("core_version", self.core_version)
+
+    def to_dict(self) -> dict[str, str | None]:
+        return asdict(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +245,8 @@ class SupportAuditReport:
             raise ValueError("счётчики аудита не совпадают со строками entries")
         if self.ok and self.hold_count > 0:
             raise ValueError("ok не может быть True, если есть потерянные опоры")
+        if self.ok and self.supported_count == 0:
+            raise ValueError("ok не может быть True без подтверждённых опор")
 
 
 @dataclass(frozen=True, slots=True)

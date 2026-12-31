@@ -1,19 +1,23 @@
 """Синтетические проверки изгиба, сходимости и барьеров расчёта."""
 
+import json
+import sys
 from dataclasses import replace
 from math import isfinite, pi
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from tools.ifc_structural import mitc4_solver
+from tools.ifc_structural.contracts import CORE_VERSION, PlateProvenance
 from tools.ifc_structural.mesher import (
     QuadMesh,
     build_polygon_plate_mesh,
     build_rect_mesh,
 )
 from tools.ifc_structural.mitc4_solver import Mitc4Input, Mitc4Output, solve_mitc4
-from tools.ifc_structural.runner import run_plate_analysis
+from tools.ifc_structural.runner import main, run_plate_analysis
 
 L = 6.0
 H = 0.2
@@ -280,6 +284,73 @@ def test_support_gap_stops_before_solver(monkeypatch: pytest.MonkeyPatch) -> Non
     assert audit["hold_gap_exceeded"] == [0.081]
 
 
+def test_plate_analysis_provenance_and_empty_supports() -> None:
+    plate = _plate(build_rect_mesh(L, L, 6, 6))
+    provenance = PlateProvenance(revision_id="r1", global_id="g1")
+    report = run_plate_analysis(plate, span_l_m=L, provenance=provenance)
+    assert report["status"] == "ok"
+    assert report["core_version"] == CORE_VERSION
+    assert json.loads(json.dumps(report))["provenance"] == provenance.to_dict()
+
+    held = run_plate_analysis(plate, span_l_m=L, supports=[], provenance=provenance)
+    assert held["status"] == "hold_supports_incomplete"
+    assert held["metrics"] == {}
+    assert held["issues"]
+    assert held["core_version"] == CORE_VERSION
+    assert held["provenance"] == provenance.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("gap_m", "status"), [(0.08, "ok"), (0.081, "hold_supports_incomplete")]
+)
+def test_cli_support_gate_and_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gap_m: float, status: str
+) -> None:
+    provenance = {"revision_id": "r1", "masks_job_id": "m1", "global_id": "g1"}
+    case = {
+        "mesh": {"lx_m": L, "ly_m": L, "nx": 6, "ny": 6},
+        "boundary": "simple",
+        "span_l_m": L,
+        "thickness_m": H,
+        "e_modulus_kpa": E,
+        "nu": NU,
+        "load_q_kpa": Q,
+        "supports": [
+            {
+                "support_id": "w1",
+                "kind": "wall",
+                "segment_or_polygon_m": [[1, gap_m], [5, gap_m]],
+            },
+            {
+                "support_id": "w2",
+                "kind": "wall",
+                "segment_or_polygon_m": [[1, 3], [5, 3]],
+                "excluded_reason": "перегородка",
+            },
+        ],
+        "provenance": provenance,
+    }
+    source, target = tmp_path / "input.json", tmp_path / "result.json"
+    source.write_text(json.dumps(case), encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", ["runner", "--input", str(source), "--out", str(target)]
+    )
+    main()
+    report = json.loads(target.read_text(encoding="utf-8"))
+    assert report["status"] == status
+    assert report["core_version"] == CORE_VERSION
+    assert report["provenance"] == {**provenance, "core_version": CORE_VERSION}
+    audit = report["support_audit"]
+    assert audit["support_gate_ok"] is (status == "ok")
+    if status == "ok":
+        assert audit["support_gate_supported_count"] == 1
+        assert audit["support_gate_hold_count"] == 0
+    else:
+        assert audit["support_gate_hold_count"] == 1
+        assert report["metrics"] == {}
+        assert "w1" in report["issues"][0]
+
+
 def test_unsupported_part_is_held() -> None:
     mesh = build_rect_mesh(L, L, 6, 6, openings_rect=[(2, 0, 4, L)])
     left = tuple(i for i, (x, _) in enumerate(mesh.nodes_xy_m) if x <= 2)
@@ -293,6 +364,8 @@ def test_reproducible_result_hash() -> None:
     plate = _plate(build_rect_mesh(L, L, 12, 12))
     report = run_plate_analysis(plate, span_l_m=L)
     assert report["status"] == "ok"
+    assert report["core_version"] == CORE_VERSION
+    assert "provenance" not in report
     assert report["submission_ready"] is False
     assert report["disclaimer"]
     assert report == run_plate_analysis(plate, span_l_m=L)

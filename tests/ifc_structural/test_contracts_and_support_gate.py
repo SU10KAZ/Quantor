@@ -22,6 +22,7 @@ from tools.ifc_structural import (
     check_linear_range,
     point_to_segment_distance_m,
 )
+from tools.ifc_structural.contracts import CORE_VERSION, PlateProvenance
 
 RING = ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))
 WALL_A = SupportSpec("wall-a", "wall", ((0.0, 0.0), (6.0, 0.0)))
@@ -88,6 +89,25 @@ def test_plate_accepts_boundary_values_and_is_frozen() -> None:
         cast(Any, PLATE).nu = 0.3
 
 
+def test_provenance_defaults() -> None:
+    assert CORE_VERSION == "0.1.0"
+    assert PlateProvenance().to_dict() == {
+        "revision_id": None,
+        "masks_job_id": None,
+        "global_id": None,
+        "core_version": CORE_VERSION,
+    }
+
+
+@pytest.mark.parametrize(
+    "field", ["revision_id", "masks_job_id", "global_id", "core_version"]
+)
+@pytest.mark.parametrize("value", ["", " \t"])
+def test_provenance_rejects_blank_fields(field: str, value: str) -> None:
+    with pytest.raises(ValueError, match=field):
+        PlateProvenance(**{field: value})
+
+
 def test_support_opening_and_mesh_validation() -> None:
     with pytest.raises(ValueError):
         SupportSpec("s", "wall", ((0.0, 0.0),))
@@ -139,6 +159,26 @@ def test_explicit_exclusion_does_not_stop_audit() -> None:
     assert report.excluded_count == 1
     assert report.entries[1].status == "excluded_explicit"
     assert report.entries[1].reason == "ненесущая перегородка"
+
+
+def test_empty_supports_stop_audit() -> None:
+    report = audit_supports([], ((1.0, 0.0),))
+    assert not report.ok
+    assert report.total_supports == report.supported_count == report.hold_count == 0
+    with pytest.raises(ValueError, match="подтверждённых опор"):
+        replace(report, ok=True)
+
+
+def test_excluding_all_supports_stops_audit() -> None:
+    excluded = tuple(
+        replace(wall, excluded_reason="перегородка") for wall in PLATE.supports
+    )
+    report = audit_supports(excluded, ((1.0, 0.0), (1.0, 4.0)))
+    assert not report.ok
+    assert report.supported_count == report.hold_count == 0
+    assert report.excluded_count == 2
+    with pytest.raises(ValueError, match="подтверждённых опор"):
+        replace(report, ok=True)
 
 
 def test_blank_exclusion_reason_is_not_an_exclusion() -> None:

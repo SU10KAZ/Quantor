@@ -92,7 +92,9 @@ def audit_supports(
     *,
     tolerance_m: float = DEFAULT_SUPPORT_GAP_TOLERANCE_M,
 ) -> SupportAuditReport:
-    """Проверить, что каждая опора получила хотя бы один закреплённый узел.
+    """После исключений должна остаться хотя бы одна опора.
+
+    Для каждой оставшейся опоры нужен хотя бы один закреплённый узел.
 
     `support_nodes_m` - узлы, реально закреплённые в решателе, а не все узлы сетки:
     иначе потерянная опора внутри плиты выглядела бы найденной.
@@ -114,5 +116,5 @@ def audit_supports(
         supported_count=counts["supported"],
         excluded_count=counts["excluded_explicit"],
         hold_count=hold_count,
-        ok=hold_count == 0,
+        ok=hold_count == 0 and counts["supported"] > 0,
     )
