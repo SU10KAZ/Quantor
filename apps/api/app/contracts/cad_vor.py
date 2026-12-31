@@ -13,6 +13,22 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.contracts.cad_constructions import CadConstructionKind, CadGroupElement, CadMaterial
+from app.models.cad_vor import GROUP_KEY_MAX as GROUP_KEY_MAX
+
+EXTENDED_GROUP_PREFIXES: Final = (
+    "kr",
+    "infill",
+    "lift_door",
+    "lift_shaft",
+    "stair_flight",
+    "stair_landing",
+    "facade",
+)
+# Pydantic не поддерживает опережающую проверку длины. Вычитаем из лимита префикс и разделитель.
+_EXTENDED_GROUP_PATTERN: Final = "|".join(
+    rf"{prefix}\|[A-Za-z0-9_.:|+-]{{1,{GROUP_KEY_MAX - len(prefix) - 1}}}"
+    for prefix in EXTENDED_GROUP_PREFIXES
+)
 
 # Вид, толщина (мм, целая или с долей), материал (может быть пустым): `masonry|100|brick_solid`.
 # Монолитные перемычки над проёмами — с суффиксом: `monolith_wall|200|monolith_concrete|lintel`.
@@ -22,11 +38,12 @@ from app.contracts.cad_constructions import CadConstructionKind, CadGroupElement
 # человекочитаемое название лежит в объекте сверки, а не в ключе (ключ - ASCII и короткий).
 GROUP_KEY_PATTERN: Final = (
     r"^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)"
-    r"\|\d{1,4}(?:\.\d{1,3})?\|[a-z_]{0,40}(?:\|lintel)?"
-    r"|door\|[0-9a-f]{0,10}\|\d{1,5}x(?:\d{1,5}|n)"
+    r"\|[0-9]{1,4}(?:\.[0-9]{1,3})?\|[a-z_]{0,40}(?:\|lintel)?"
+    r"|door\|[0-9a-f]{0,10}\|[0-9]{1,5}x(?:[0-9]{1,5}|n)"
     r"|finish\|(?:floor|walls|ceiling)\|[0-9a-f]{10}"
     r"|(?:roof|wet)\|[0-9a-f]{10}"
-    r"|underground\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\|[0-9a-f]{10})$"
+    r"|underground\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\|[0-9a-f]{10}"
+    rf"|{_EXTENDED_GROUP_PATTERN})$"
 )
 MAX_LINKED_ITEMS: Final = 200
 MAX_SUGGESTIONS: Final = 10

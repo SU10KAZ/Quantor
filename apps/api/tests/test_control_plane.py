@@ -235,6 +235,7 @@ def test_every_stage1_flag_key_survived() -> None:
         "cad.ifc_verify",
         "cad.rebar_audit",
         "model.import",
+        "vor.kr_authority",
     }
     assert set(FLAG_REGISTRY) == expected
 
@@ -260,7 +261,9 @@ def test_unfinished_features_cannot_be_enabled_from_the_console() -> None:
         assert not FLAG_REGISTRY[key].admin_editable, key
 
 
-@pytest.mark.parametrize("key", ["cad.export", "cad.ifc_ar_elements", "cad.clashes"])
+@pytest.mark.parametrize(
+    "key", ["cad.export", "cad.ifc_ar_elements", "cad.clashes", "vor.kr_authority"]
+)
 def test_cad_export_is_an_admin_editable_pilot_flag(key: str) -> None:
     flag = FLAG_REGISTRY[key]
     assert flag.admin_editable is True and flag.workspace_scoped is True

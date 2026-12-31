@@ -1,10 +1,9 @@
 """Заполнение ВОР Заказчика (ADR-0055, п. 7): объекты сверки Quantor и сравнение с позициями ВОР.
 
-Четыре вида объектов, все количества - от движка, ничего не пересчитывается:
-- группы конструкций листа (`CadConstructionGroupRead`, ключ как у связей конструкций);
-- двери - проёмы `kind=door` результата конструкций, группа «тип x ширина x высота»;
-- отделка зон МОП - слои ведомости отделки, группа «поверхность x работа x материал»;
-- кровля и рампы - слои принятых участков (ADR-0064), группа «работа x материал x толщина».
+Все количества поступают от движка. У конструкций сохраняется ключ группы листа, заполнение
+под окнами идёт отдельной строкой сводки. Двери группируются по типу, ширине и высоте, слои
+отделки МОП по поверхности, работе и материалу, слои принятых участков кровли и рамп (ADR-0064)
+по работе, материалу и толщине.
 
 Количества Заказчика ни во что не подставляются: они стоят рядом с количеством Quantor. Цен нет.
 Мокрые помещения складывает `vor_fill_waterproofing`, подземную часть - `vor_fill_underground`.
@@ -31,12 +30,19 @@ from app.contracts.cad_constructions import (
     CadGroupElement,
     CadMaterial,
     CadOpeningRead,
+    CadValueSource,
 )
 from app.contracts.cad_finishes import CadFinishZoneRead, FinishSurface
 from app.contracts.cad_roof import CadRoofLayerRead, CadRoofSheetRead
-from app.contracts.cad_vor import MAX_SUGGESTIONS, CadVorLinkRead, CadVorSuggestionRead
+from app.contracts.cad_vor import (
+    EXTENDED_GROUP_PREFIXES,
+    MAX_SUGGESTIONS,
+    CadVorLinkRead,
+    CadVorSuggestionRead,
+)
 from app.contracts.vor_fill import (
     MATCH_TOLERANCE,
+    VorCompletenessFlag,
     VorFillItemRead,
     VorFillStatus,
     VorKindUnavailableRead,
@@ -46,6 +52,7 @@ from app.contracts.vor_fill import (
     VorQuantityRead,
     VorQuantityUnit,
     VorSourceFloorRead,
+    VorVerificationStatus,
 )
 from app.models import CadVorItem
 from app.services import cad_vor as vor_service
@@ -182,6 +189,9 @@ class Missing:
     lintel_count: int = 0
     infill_count: int = 0
     infill_area_m2: float = 0.0
+    infill_length_m: float = 0.0
+    infill_thickness_mm: float | None = None
+    infill_material: CadMaterial | None = None
 
     @classmethod
     def from_result(cls, result: SheetResult) -> Missing:
@@ -202,6 +212,7 @@ class Missing:
             summary.lintels_without_volume,
             summary.window_infill_count,
             summary.window_infill_area_m2,
+            summary.window_infill_length_m,
         )
 
     def text(self, floors: int = 1) -> str | None:
@@ -230,6 +241,7 @@ class SheetObjects:
     openings: Sequence[CadOpeningRead]
     door_height_mm: int | None
     missing: Missing = Missing()
+    door_height_source: CadValueSource | None = None
 
     @classmethod
     def from_result(cls, source: SheetSource, result: SheetResult) -> SheetObjects:
@@ -240,6 +252,7 @@ class SheetObjects:
             result.counted_doors,
             result.heights.door_height.value_mm,
             Missing.from_result(result),
+            result.heights.door_height.source,
         )
 
 
@@ -403,6 +416,8 @@ class _Acc:
     title: str
     quantities: dict[VorQuantityUnit, float] = field(default_factory=dict)
     incomplete: bool = False
+    completeness_flags: tuple[VorCompletenessFlag, ...] = ()
+    door_height_source: CadValueSource | None = None
     # Лист - его вклад в величины объекта.
     sources: dict[SheetSource, dict[VorQuantityUnit, float]] = field(default_factory=dict)
     # Завод на стены и парапет в составе м²: высота (мм) - площадь.
@@ -516,6 +531,37 @@ def door_title(opening: CadOpeningRead, height_mm: int | None) -> str:
     return f"Дверь {round(opening.width_mm)} x {height}{block}"
 
 
+def _add_window_infill(acc: dict[str, _Acc], sheet: SheetObjects) -> None:
+    """Заполнение из сводки листа учитывается отдельно от кладки и бетона."""
+    missing = sheet.missing
+    if not (missing.infill_count or missing.infill_area_m2 or missing.infill_length_m):
+        return
+    thickness = missing.infill_thickness_mm
+    size = "n" if thickness is None else vor_service.format_thickness(thickness)
+    material = missing.infill_material
+    key = f"infill|window|{size}|{material or 'n'}"
+    title = ["Заполнение под окнами"]
+    if thickness is not None:
+        title.append(f"{size} мм")
+    if material is not None:
+        title.append(MATERIAL_LABELS.get(material, material))
+    entry = acc.setdefault(
+        key,
+        _Acc(
+            "construction",
+            ", ".join(title),
+            incomplete=True,
+            completeness_flags=("window_infill_unassigned",),
+        ),
+    )
+    if missing.infill_area_m2:
+        entry.add(sheet.source, "m2", missing.infill_area_m2, sheet.source.floors)
+    if missing.infill_length_m:
+        entry.add(sheet.source, "m", missing.infill_length_m, sheet.source.floors)
+    if missing.infill_count:
+        entry.add(sheet.source, "pcs", missing.infill_count, sheet.source.floors)
+
+
 def finish_key(surface: FinishSurface, work: str, material: str | None) -> str:
     layer = f"{work}|{material or ''}"
     return f"finish|{surface}|{_digest(layer, 10)}"
@@ -589,6 +635,7 @@ def build_objects(
             )
             entry.touch(sheet.source)
             entry.incomplete = True
+        _add_window_infill(acc, sheet)
         for opening in sheet.openings:
             # Проём без двери (gap, окно) и разрыв маячного ряда - не дверь.
             if opening.kind != "door" or opening.marker_row_gap or opening.status == "no_data":
@@ -598,6 +645,17 @@ def build_objects(
             )
             key = door_key(opening, height)
             entry = acc.setdefault(key, _Acc("door", door_title(opening, height)))
+            # Высота зоны может отличаться от высоты листа. У всей группы источник один,
+            # только если он совпадает у всех дверей.
+            source = (
+                sheet.door_height_source
+                if height is not None and height == sheet.door_height_mm
+                else None
+            )
+            if not entry.sources:
+                entry.door_height_source = source
+            elif entry.door_height_source != source:
+                entry.door_height_source = None
             entry.add(sheet.source, "pcs", 1.0, sheet.source.floors)
     for finish in finishes:
         for zone in finish.zones:
@@ -640,6 +698,8 @@ def build_objects(
             title=entry.title,
             quantities=_quantities(entry.quantities),
             incomplete=entry.incomplete,
+            completeness_flags=entry.completeness_flags,
+            door_height_source=entry.door_height_source,
             sources=[source.read(_quantities(own)) for source, own in entry.sources.items()],
             note=entry.note(),
         )
@@ -753,9 +813,9 @@ def _part(
 
 
 def awaiting(obj: VorObjectRead) -> bool:
-    """Есть непринятый лист с величиной объекта, в том числе неопределённой."""
+    """Приёмка не подтверждена, если нет разбивки или есть вклад непринятого листа."""
     if obj.split is None:
-        return False
+        return True
     # Неполнота кровли ставится обеим частям: сама по себе она непринятого листа не означает.
     return bool(obj.split.review) or (
         obj.split.review_incomplete and any(source.state != "done" for source in obj.sources)
@@ -777,39 +837,55 @@ def compare(
         keys = list(dict.fromkeys(keys_by_item[item_id]))
         present = [objects[key] for key in keys if key in objects]
         missing = [key for key in keys if key not in objects]
+        splits = [obj.split for obj in present if obj.split is not None]
+        waits = any(awaiting(obj) for obj in present)
+        incomplete = (
+            bool(present and missing)
+            or any(obj.incomplete for obj in present)
+            or any(s.accepted_incomplete or s.review_incomplete for s in splits)
+        )
         unit = normalize_unit(item.unit)
         quantor: float | None = None
+        accepted: float | None = None
+        review: float | None = None
+        if unit is not None and present:
+            values = [
+                value for obj in present if (value := _in_unit(obj.quantities, unit)) is not None
+            ]
+            if len(values) == len(present):
+                quantor = round(sum(values), 4)
+        if unit is not None and quantor is not None and len(splits) == len(present):
+            accepted = _part([(s.accepted, s.accepted_incomplete) for s in splits], unit)
+            review = _part([(s.review, s.review_incomplete) for s in splits], unit)
+            # Вклады листов уже округлены. Итог позиции должен сходиться с её частями.
+            if accepted is not None and review is not None:
+                quantor = round(accepted + review, 4)
+        flags: set[VorCompletenessFlag] = {
+            flag for obj in present for flag in obj.completeness_flags
+        }
+        if len(splits) != len(present):
+            flags.add("split_unavailable")
         status: VorFillStatus
         if not present:
             status = "no_quantor"
-        elif unit is None:
+        elif quantor is None:
             status = "unit_mismatch"
+            flags.add("unit_mismatch")
         else:
-            values: list[float] = []
-            for obj in present:
-                found = _in_unit(obj.quantities, unit)
-                if found is None:
-                    break
-                values.append(found)
-            if len(values) != len(present):
-                status = "unit_mismatch"
-            else:
-                quantor = round(sum(values), 4)
-                status = _status(item.quantity, quantor)
-        difference = (
-            None if quantor is None or item.quantity is None else round(quantor - item.quantity, 4)
-        )
+            status = _status(item.quantity, quantor)
+        verification: VorVerificationStatus | None = None
+        if waits:
+            verification = "review_pending"
+        elif incomplete:
+            verification = "incomplete"
+        difference = None
+        if not waits and not incomplete and accepted is not None and item.quantity is not None:
+            difference = round(accepted - item.quantity, 4)
         percent = (
             None
             if difference is None or not item.quantity
             else round(difference / item.quantity * 100, 2)
         )
-        splits = [obj.split for obj in present if obj.split is not None]
-        accepted: float | None = None
-        review: float | None = None
-        if unit is not None and quantor is not None and len(splits) == len(present):
-            accepted = _part([(s.accepted, s.accepted_incomplete) for s in splits], unit)
-            review = _part([(s.review, s.review_incomplete) for s in splits], unit)
         rows.append(
             VorFillItemRead(
                 item=item,
@@ -819,8 +895,12 @@ def compare(
                 quantor_quantity=quantor,
                 accepted_quantity=accepted,
                 review_quantity=review,
-                awaiting=any(awaiting(obj) for obj in present),
-                incomplete=any(obj.incomplete for obj in present),
+                awaiting=waits,
+                incomplete=incomplete,
+                verification_status=verification,
+                completeness_flags=tuple(sorted(flags)),
+                disciplines=tuple(sorted({o.discipline for o in present if o.discipline})),
+                trace_count=sum(obj.trace_count for obj in present),
                 difference=difference,
                 difference_percent=percent,
                 group_keys=keys,
@@ -841,6 +921,9 @@ _FINISH_KEY: Final = re.compile(r"^finish\|(?P<surface>floor|walls|ceiling)\|")
 
 
 def is_fill_key(key: str) -> bool:
+    head, separator, _ = key.partition("|")
+    if separator and head in EXTENDED_GROUP_PREFIXES:
+        return True
     if vor_suggest_rules.rule_for(key) is not None:
         return True
     return any(pattern.match(key) for pattern in (_DOOR_KEY, _FINISH_KEY))
@@ -858,8 +941,11 @@ async def suggest(
         words, want = SURFACE_WORDS[found.group("surface")], ("m2",)
     elif rule is not None:
         words, want = rule.any, rule.units
-    else:
+    elif _DOOR_KEY.match(key):
         words, want = DOOR_WORDS, ("pcs",)
+    else:
+        # Для новых видов пока нет правил подсказки.
+        return []
     rows = await session.scalars(
         select(CadVorItem).where(
             CadVorItem.document_id == document_id,

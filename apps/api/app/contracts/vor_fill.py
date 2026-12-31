@@ -11,15 +11,58 @@ from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from app.contracts.cad_clashes import Box, ClashSeverity
+from app.contracts.cad_constructions import CadValueSource
 from app.contracts.cad_pipeline import CadSheetState
 from app.contracts.cad_vor import CadVorItemRead
 
 # Допуск совпадения количества с ВОР, доля от количества Заказчика.
 MATCH_TOLERANCE: Final = 0.02
 
-VorObjectKind = Literal["construction", "door", "finish", "roof", "waterproofing", "underground"]
+VorObjectKind = Literal[
+    "construction",
+    "door",
+    "finish",
+    "roof",
+    "waterproofing",
+    "underground",
+    "kr_monolith",
+    "lift",
+    "stair",
+    "facade",
+]
+VorDiscipline = Literal["KR", "AR", "COMMON"]
+VorVerificationStatus = Literal[
+    "verified", "assumed", "review_pending", "incomplete", "clash_open", "hold_do_not_guess"
+]
+VorKrArStatus = Literal[
+    "kr_confirmed", "ar_only", "ar_suppressed_by_kr", "conflict_hold", "not_applicable"
+]
+VorCompletenessFlag = Literal[
+    "missing_height",
+    "missing_thickness",
+    "missing_material",
+    "lintel_no_volume",
+    "window_infill_unassigned",
+    "unaccepted_sheet",
+    "unapproved_view",
+    "open_remark",
+    "open_clash_critical",
+    "open_clash_major",
+    "kr_ar_conflict",
+    "hold_do_not_guess",
+    "skill_assumption",
+    "unknown_floor_assignment",
+    "overview_overlap_risk",
+    "unverified_slab_hole",
+    "missing_ifc_export",
+    "double_allocation_risk",
+    "unit_mismatch",
+    "split_unavailable",
+    "key_fallback_block_name",
+]
 # Единица количества объекта: м3, м2, м, шт.
 VorQuantityUnit = Literal["m3", "m2", "m", "pcs"]
 VorFillStatus = Literal["match", "differs", "no_quantor", "unit_mismatch", "no_customer"]
@@ -28,6 +71,69 @@ VorFillStatus = Literal["match", "differs", "no_quantor", "unit_mismatch", "no_c
 class VorQuantityRead(BaseModel):
     unit: VorQuantityUnit
     value: float
+
+
+class VorElementContribution(BaseModel):
+    """Вклад элемента в объект сверки с адресом на листе и в выгрузке IFC."""
+
+    element_id: str
+    discipline: VorDiscipline
+    source_authority: str | None = None
+    building_key: str | None = None
+    section: str | None = None
+    storey_floor: int | None = None
+    storey_label: str | None = None
+    elevation_mm: int | None = None
+    revision_id: UUID | None = None
+    job_id: UUID | None = None
+    page_index: int | None = None
+    view: int | None = None
+    sheet_label: str | None = None
+    axes_label: str | None = None
+    bbox_pt: Box | None = None
+    evidence_id: str | None = None
+    quantities: list[VorQuantityRead] = Field(default_factory=list)
+    global_id: str | None = None
+    ifc_entity: str | None = None
+    ifc_namespace: str | None = None
+    ifc_build_id: str | None = None
+    resolution_source: str | None = None
+    assumption_ids: tuple[str, ...] = ()
+    sheet_state: CadSheetState | None = None
+    view_approved: bool | None = None
+    open_remark_ids: tuple[str, ...] = ()
+    clash_fingerprints: tuple[str, ...] = ()
+    max_clash_severity: ClashSeverity | None = None
+    completeness_flags: tuple[VorCompletenessFlag, ...] = ()
+
+
+class VorTraceEntryRead(BaseModel):
+    """Связь позиции ВОР с конкретным элементом через группу сверки."""
+
+    group_key: str
+    kind: VorObjectKind
+    title: str
+    contribution: VorElementContribution
+    vor_item_id: UUID | None = None
+    verification_status: VorVerificationStatus | None = None
+    kr_ar_status: VorKrArStatus | None = None
+
+
+class VorTracePageRead(BaseModel):
+    """Страница вкладов элементов. Общее число записей относится ко всей выборке."""
+
+    total: int
+    offset: int
+    limit: int
+    entries: list[VorTraceEntryRead]
+
+
+class VorReadinessRead(BaseModel):
+    """Готовность объектов к сверке. У одного объекта может быть несколько причин неполноты."""
+
+    total_objects: int
+    by_status: dict[VorVerificationStatus, int] = Field(default_factory=dict)
+    by_flag: dict[VorCompletenessFlag, int] = Field(default_factory=dict)
 
 
 class ProjectVolumeSplitRead(BaseModel):
@@ -81,8 +187,7 @@ class VorObjectSourceRead(BaseModel):
 
 
 class VorObjectRead(BaseModel):
-    """Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП, слой кровли,
-    гидроизоляция мокрых помещений или вида подземных частей одного состава и основания."""
+    """Объект сверки Quantor с количествами, источниками и сведениями о проверке."""
 
     group_key: str
     kind: VorObjectKind
@@ -96,6 +201,14 @@ class VorObjectRead(BaseModel):
     note: str | None = None
     # «Принято / на проверке»; `None` - разбить нечем.
     split: ProjectVolumeSplitRead | None = None
+    discipline: VorDiscipline | None = None
+    source_authority: str | None = None
+    door_height_source: CadValueSource | None = None
+    verification_status: VorVerificationStatus | None = None
+    kr_ar_status: VorKrArStatus | None = None
+    completeness_flags: tuple[VorCompletenessFlag, ...] = ()
+    contributions: tuple[VorElementContribution, ...] = ()
+    trace_count: int = 0
 
 
 class VorKindUnavailableRead(BaseModel):
@@ -118,7 +231,7 @@ class VorFillItemRead(BaseModel):
     # нет или эта часть не определена.
     accepted_quantity: float | None = None
     review_quantity: float | None = None
-    # Есть непринятый лист с вкладом в позицию: разница с ВОР ещё не окончательна.
+    # Есть непринятый лист или недоступна разбивка по приёмке. Разница не определена.
     awaiting: bool = False
     # Хотя бы один связанный объект неполон: количество Quantor может быть занижено.
     incomplete: bool
@@ -131,6 +244,11 @@ class VorFillItemRead(BaseModel):
     sources: list[VorObjectSourceRead]
     # Пояснения связанных объектов.
     note: str | None = None
+    disciplines: tuple[VorDiscipline, ...] = ()
+    verification_status: VorVerificationStatus | None = None
+    kr_ar_status: VorKrArStatus | None = None
+    completeness_flags: tuple[VorCompletenessFlag, ...] = ()
+    trace_count: int = 0
 
 
 class VorFillRead(BaseModel):

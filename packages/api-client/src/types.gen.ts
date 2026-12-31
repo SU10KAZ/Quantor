@@ -1138,7 +1138,7 @@ export type AiVorMapObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Linked
      */
@@ -1162,7 +1162,7 @@ export type AiVorMapObjectRef = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Title
      */
@@ -30125,6 +30125,132 @@ export type Vertex = {
 };
 
 /**
+ * VorElementContribution
+ *
+ * Вклад элемента в объект сверки с адресом на листе и в выгрузке IFC.
+ */
+export type VorElementContribution = {
+    /**
+     * Assumption Ids
+     */
+    assumption_ids?: Array<string>;
+    /**
+     * Axes Label
+     */
+    axes_label?: string | null;
+    /**
+     * Bbox Pt
+     */
+    bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Building Key
+     */
+    building_key?: string | null;
+    /**
+     * Clash Fingerprints
+     */
+    clash_fingerprints?: Array<string>;
+    /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
+     * Discipline
+     */
+    discipline: 'KR' | 'AR' | 'COMMON';
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm?: number | null;
+    /**
+     * Evidence Id
+     */
+    evidence_id?: string | null;
+    /**
+     * Global Id
+     */
+    global_id?: string | null;
+    /**
+     * Ifc Build Id
+     */
+    ifc_build_id?: string | null;
+    /**
+     * Ifc Entity
+     */
+    ifc_entity?: string | null;
+    /**
+     * Ifc Namespace
+     */
+    ifc_namespace?: string | null;
+    /**
+     * Job Id
+     */
+    job_id?: string | null;
+    max_clash_severity?: ClashSeverity | null;
+    /**
+     * Open Remark Ids
+     */
+    open_remark_ids?: Array<string>;
+    /**
+     * Page Index
+     */
+    page_index?: number | null;
+    /**
+     * Quantities
+     */
+    quantities?: Array<VorQuantityRead>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string | null;
+    /**
+     * Revision Id
+     */
+    revision_id?: string | null;
+    /**
+     * Section
+     */
+    section?: string | null;
+    /**
+     * Sheet Label
+     */
+    sheet_label?: string | null;
+    /**
+     * Sheet State
+     */
+    sheet_state?: 'done' | 'review' | 'running' | 'failed' | 'idle' | null;
+    /**
+     * Source Authority
+     */
+    source_authority?: string | null;
+    /**
+     * Storey Floor
+     */
+    storey_floor?: number | null;
+    /**
+     * Storey Label
+     */
+    storey_label?: string | null;
+    /**
+     * View
+     */
+    view?: number | null;
+    /**
+     * View Approved
+     */
+    view_approved?: boolean | null;
+};
+
+/**
  * VorFillExportRead
  *
  * Выгруженный файл: копия формы Заказчика с колонками Quantor.
@@ -30163,6 +30289,10 @@ export type VorFillItemRead = {
      */
     awaiting?: boolean;
     /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
      * Customer Quantity
      */
     customer_quantity: number | null;
@@ -30175,6 +30305,10 @@ export type VorFillItemRead = {
      */
     difference_percent: number | null;
     /**
+     * Disciplines
+     */
+    disciplines?: Array<'KR' | 'AR' | 'COMMON'>;
+    /**
      * Group Keys
      */
     group_keys: Array<string>;
@@ -30183,6 +30317,10 @@ export type VorFillItemRead = {
      */
     incomplete: boolean;
     item: CadVorItemRead;
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
     /**
      * Missing Group Keys
      */
@@ -30208,9 +30346,17 @@ export type VorFillItemRead = {
      */
     status: 'match' | 'differs' | 'no_quantor' | 'unit_mismatch' | 'no_customer';
     /**
+     * Trace Count
+     */
+    trace_count?: number;
+    /**
      * Unit
      */
     unit: 'm3' | 'm2' | 'm' | 'pcs' | null;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
 };
 
 /**
@@ -30260,7 +30406,7 @@ export type VorKindUnavailableRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Reason
      */
@@ -30270,10 +30416,25 @@ export type VorKindUnavailableRead = {
 /**
  * VorObjectRead
  *
- * Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП, слой кровли,
- * гидроизоляция мокрых помещений или вида подземных частей одного состава и основания.
+ * Объект сверки Quantor с количествами, источниками и сведениями о проверке.
  */
 export type VorObjectRead = {
+    /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
+     * Contributions
+     */
+    contributions?: Array<VorElementContribution>;
+    /**
+     * Discipline
+     */
+    discipline?: 'KR' | 'AR' | 'COMMON' | null;
+    /**
+     * Door Height Source
+     */
+    door_height_source?: 'observed' | 'derived' | 'assumption' | 'manual' | null;
     /**
      * Group Key
      */
@@ -30285,7 +30446,11 @@ export type VorObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
     /**
      * Note
      */
@@ -30295,6 +30460,10 @@ export type VorObjectRead = {
      */
     quantities: Array<VorQuantityRead>;
     /**
+     * Source Authority
+     */
+    source_authority?: string | null;
+    /**
      * Sources
      */
     sources: Array<VorObjectSourceRead>;
@@ -30303,6 +30472,14 @@ export type VorObjectRead = {
      * Title
      */
     title: string;
+    /**
+     * Trace Count
+     */
+    trace_count?: number;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
 };
 
 /**

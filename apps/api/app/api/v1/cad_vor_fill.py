@@ -213,6 +213,16 @@ async def download_vor_fill(
 
 
 def _object_kind(key: str) -> VorObjectKind:
+    if key.startswith("kr|"):
+        return "kr_monolith"
+    if key.startswith(("lift_door|", "lift_shaft|")):
+        return "lift"
+    if key.startswith(("stair_flight|", "stair_landing|")):
+        return "stair"
+    if key.startswith("facade|"):
+        return "facade"
+    if key.startswith("infill|"):
+        return "construction"
     if key.startswith("door|"):
         return "door"
     if key.startswith("roof|"):
