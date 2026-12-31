@@ -10,12 +10,14 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .axis_registration import FrameRegistration, transform_stage_elements
 from .error_classifier import MatchRecord, MatchStatus
 from .reference_normalizer import (
     NormalizedReferenceElement,
     Point,
     read_reference_jsonl,
 )
+from .skill_registry import _load_object
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,10 +157,13 @@ def match_stage_to_reference(
     *,
     tolerance_mm: float = 10.0,
     ambiguity_margin: float = 0.05,
+    registration: FrameRegistration | None = None,
 ) -> tuple[MatchRecord, ...]:
     """Выбирать сильнейшую свободную пару. Неоднозначная строка не занимает эталон."""
     if not all(math.isfinite(v) and v >= 0 for v in (tolerance_mm, ambiguity_margin)):
         raise ValueError("Недопустимый допуск сопоставления")
+    if registration is not None:
+        stage_p = transform_stage_elements(stage_p, registration)
     groups: dict[str, dict[str | None, list[NormalizedReferenceElement]]] = defaultdict(
         dict
     )
@@ -211,6 +216,9 @@ def match_stage_to_reference(
     return tuple(sorted(result, key=lambda row: row.element_key))
 
 
+match_stage_elements = match_stage_to_reference
+
+
 def match_record_to_dict(record: MatchRecord) -> dict[str, object]:
     data = asdict(record)
     data["ifc_defect_codes"] = list(record.ifc_defect_codes)
@@ -254,10 +262,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage-p", type=Path, required=True)
     parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--registration-json", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    rows = match_stage_to_reference(
-        _read_stage_p(args.stage_p), read_reference_jsonl(args.reference)
+    registration = None
+    if args.registration_json is not None:
+        registration = FrameRegistration.from_dict(
+            _load_object(args.registration_json.read_text(encoding="utf-8"))
+        )
+    rows = match_stage_elements(
+        _read_stage_p(args.stage_p),
+        read_reference_jsonl(args.reference),
+        registration=registration,
     )
     write_matches_jsonl(args.out, rows)
 

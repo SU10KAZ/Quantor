@@ -10,10 +10,12 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ifcopenshell import entity_instance, geom
+
+    from .axis_registration import AxisLine
 
 Point = tuple[float, float, float]
 MAX_BYTES = 500 * 1024 * 1024
@@ -332,6 +334,167 @@ def normalize_reference(
         if element.is_a() in _KINDS
     ]
     return tuple(sorted(rows, key=lambda row: row.global_id))
+
+
+_Matrix = tuple[tuple[float, ...], ...]
+
+
+def _xyz(coords: tuple[float, ...]) -> Point:
+    return (
+        float(coords[0]),
+        float(coords[1]),
+        float(coords[2]) if len(coords) > 2 else 0.0,
+    )
+
+
+def _unit_vector(vector: Point) -> Point:
+    length = math.hypot(*vector)
+    if not math.isfinite(length) or length == 0:
+        raise ValueError("Некорректное направление размещения сетки")
+    return vector[0] / length, vector[1] / length, vector[2] / length
+
+
+def _cross(u: Point, v: Point) -> Point:
+    return (
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    )
+
+
+def _grid_matrix(placement: entity_instance | None) -> _Matrix:
+    """Резервный расчёт цепочки IfcLocalPlacement без IfcOpenShell."""
+    matrix: _Matrix = (
+        (1, 0, 0, 0),
+        (0, 1, 0, 0),
+        (0, 0, 1, 0),
+        (0, 0, 0, 1),
+    )
+    seen: set[int] = set()
+    while placement is not None:
+        key = placement.id() if hasattr(placement, "id") else id(placement)
+        if key in seen:
+            raise ValueError("Цикл в размещении сетки")
+        seen.add(key)
+        local = placement.RelativePlacement
+        origin = _xyz(local.Location.Coordinates)
+        axis = getattr(local, "Axis", None)
+        ref = getattr(local, "RefDirection", None)
+        z = _unit_vector(_xyz(axis.DirectionRatios)) if axis else (0.0, 0.0, 1.0)
+        x = _xyz(ref.DirectionRatios) if ref else (1.0, 0.0, 0.0)
+        y = _unit_vector(_cross(z, x))
+        x = _cross(y, z)
+        rows = (*zip(x, y, z, origin), (0.0, 0.0, 0.0, 1.0))
+        matrix = tuple(
+            tuple(math.sumprod(row, col) for col in zip(*matrix)) for row in rows
+        )
+        placement = getattr(placement, "PlacementRelTo", None)
+    return matrix
+
+
+def _grid_unit_mm(projects: Iterable[entity_instance]) -> float:
+    """Для простых моделей без util используем единицы СИ, по умолчанию метры."""
+    project = next(iter(projects), None)
+    assignment = getattr(project, "UnitsInContext", None)
+    for unit in getattr(assignment, "Units", ()):
+        if unit.UnitType == "LENGTHUNIT":
+            factors = {None: 1000.0, "MILLI": 1.0, "CENTI": 10.0, "DECI": 100.0}
+            prefix = getattr(unit, "Prefix", None)
+            if unit.Name != "METRE" or prefix not in factors:
+                raise ValueError("Неизвестная единица длины сетки")
+            return factors[prefix]
+    return 1000.0
+
+
+def _grid_points(curve: entity_instance) -> list[Point]:
+    points = getattr(curve, "Points", None)
+    if points is None:
+        return []
+    if not hasattr(points, "CoordList"):
+        return [_xyz(p.Coordinates) for p in points]
+    coords = points.CoordList
+    segments = getattr(curve, "Segments", None)
+    if not segments:
+        return [_xyz(p) for p in coords]
+    # Индексы IFC начинаются с единицы. Дуги нельзя заменять хордами.
+    result: list[Point] = []
+    for segment in segments:
+        if not segment.is_a("IfcLineIndex"):
+            return []
+        for index in segment.wrappedValue:
+            if not 1 <= index <= len(coords):
+                raise ValueError("Ошибочный индекс точки оси")
+            result.append(_xyz(coords[index - 1]))
+    return result
+
+
+def _grid_line(axis: entity_instance, matrix: _Matrix, mm: float) -> AxisLine | None:
+    from .axis_registration import AxisLine
+
+    label = getattr(axis, "AxisTag", None)
+    if not label:
+        return None
+    points = _grid_points(axis.AxisCurve)
+    if len(points) < 2:
+        return None
+    xy = [
+        (
+            float(math.sumprod(matrix[0], (*p, 1.0))) * mm,
+            float(math.sumprod(matrix[1], (*p, 1.0))) * mm,
+        )
+        for p in points
+    ]
+    if not getattr(axis, "SameSense", True):
+        xy.reverse()
+    start, end = xy[0], xy[-1]
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    # Ломаная с изломом не задаёт единственную прямую ось.
+    tolerance = 1e-6 * math.hypot(dx, dy)
+    if any(
+        abs(dx * (y - start[1]) - dy * (x - start[0])) > tolerance for x, y in xy[1:-1]
+    ):
+        return None
+    return AxisLine(label, start, end)
+
+
+def extract_ifc_grid_axes(ifc_model: Any) -> list[AxisLine]:
+    """Прямые оси сеток в той же мировой системе мм, что и normalize_reference."""
+    from .axis_registration import RegistrationError
+
+    grids = ifc_model.by_type("IfcGrid")
+    if not grids:
+        return []
+
+    placement: Callable[[Any], Any] = _grid_matrix
+    mm: float | None = None
+    try:
+        import ifcopenshell
+        from ifcopenshell.util.placement import get_local_placement
+        from ifcopenshell.util.unit import calculate_unit_scale
+    except ImportError:
+        pass
+    else:
+        if isinstance(ifc_model, ifcopenshell.file):
+            mm = calculate_unit_scale(ifc_model) * 1000.0
+            placement = get_local_placement
+    axes: list[AxisLine] = []
+    try:
+        if mm is None:
+            mm = _grid_unit_mm(ifc_model.by_type("IfcProject"))
+        if not math.isfinite(mm) or mm <= 0:
+            raise RegistrationError("Некорректная единица длины сетки")
+        for grid in grids:
+            matrix = placement(getattr(grid, "ObjectPlacement", None))
+            for group in ("UAxes", "VAxes", "WAxes"):
+                for axis in getattr(grid, group, None) or ():
+                    line = _grid_line(axis, matrix, mm)
+                    if line is not None:
+                        axes.append(line)
+    except RegistrationError:
+        raise
+    except (AttributeError, LookupError, ArithmeticError, TypeError, ValueError) as exc:
+        raise RegistrationError("Некорректная сетка IFC") from exc
+    return axes
 
 
 def write_reference_jsonl(

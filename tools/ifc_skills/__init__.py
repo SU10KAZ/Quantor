@@ -1,5 +1,16 @@
 """Офлайн-пакеты правил и разбор расхождений П и РД без зависимости от портала."""
 
+from .axis_registration import (
+    AxisLine,
+    FrameRegistration,
+    PlanTransform2D,
+    RegistrationError,
+    estimate_z_datum_mm,
+    parse_storey_elevation_mm,
+    register_by_axes,
+    register_by_control_points,
+    transform_stage_elements,
+)
 from .error_classifier import (
     DifferenceClass,
     DifferenceRecord,
@@ -13,6 +24,7 @@ from .error_classifier import (
     summarize_differences,
     write_differences_jsonl,
 )
+from .reference_normalizer import extract_ifc_grid_axes
 from .skill_registry import (
     SCHEMA_VERSION,
     BlindEvalResult,
@@ -42,18 +54,23 @@ from .skill_runner import (
 from .stage_matcher import (
     StagePElement,
     match_record_to_dict,
+    match_stage_elements,
     match_stage_to_reference,
     write_matches_jsonl,
 )
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AxisLine",
     "BlindEvalResult",
     "DifferenceClass",
     "DifferenceRecord",
     "Discipline",
+    "FrameRegistration",
     "MatchRecord",
     "MatchStatus",
+    "PlanTransform2D",
+    "RegistrationError",
     "RuleSource",
     "RuleSpec",
     "SkillApplicability",
@@ -66,18 +83,25 @@ __all__ = [
     "classify_match",
     "classify_matches",
     "compute_manifest_sha256",
+    "estimate_z_datum_mm",
+    "extract_ifc_grid_axes",
     "manifest_from_dict",
     "manifest_to_dict",
     "match_record_from_dict",
     "match_record_to_dict",
+    "match_stage_elements",
     "match_stage_to_reference",
+    "parse_storey_elevation_mm",
     "promote_to_approved",
     "read_differences_jsonl",
     "read_manifest_json",
     "read_matches_jsonl",
     "read_proposals_jsonl",
+    "register_by_axes",
+    "register_by_control_points",
     "run_skill",
     "summarize_differences",
+    "transform_stage_elements",
     "validate_no_holdout_leak",
     "validate_package",
     "write_differences_jsonl",
