@@ -1908,6 +1908,10 @@ export type CadBuilding3dFloorRead = {
         number
     ];
     /**
+     * Opening Floor Z Mm
+     */
+    opening_floor_z_mm?: number | null;
+    /**
      * Outline
      */
     outline: Array<Array<number>>;
@@ -2181,6 +2185,10 @@ export type CadBuilding3dServiceSheetRead = {
  */
 export type CadBuilding3dWallRead = {
     /**
+     * Height Basis
+     */
+    height_basis?: string | null;
+    /**
      * Height Pending
      */
     height_pending?: boolean;
@@ -2197,9 +2205,25 @@ export type CadBuilding3dWallRead = {
      */
     kind: 'masonry' | 'monolith_wall' | 'monolith_pylon' | 'monolith_column' | 'frame_partition' | 'floor_slab';
     /**
+     * Material
+     */
+    material?: string | null;
+    /**
+     * Material Source
+     */
+    material_source?: string | null;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string | null;
+    /**
      * Shell
      */
     shell: Array<Array<number>>;
+    /**
+     * Thickness Nominal Mm
+     */
+    thickness_nominal_mm?: number | null;
     /**
      * Top Mm
      */

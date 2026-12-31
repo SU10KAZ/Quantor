@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import uuid
@@ -84,6 +85,66 @@ def _guids(data: bytes) -> list[str]:
 
 SLAB = ModelSolid("slab", "floor_slab", SQUARE, 2800, 3000, holes=[HOLE])
 WALL = ModelSolid("w1", "monolith_wall", SQUARE, 3000, 5800, props={"Лист": "План 2 этажа"})
+
+
+@pytest.mark.parametrize(
+    ("view", "digest"),
+    [
+        ("CoordinationView", "842d48709565908532ffa8991e1faa131c6b949f27e8cefe83873332b89f0527"),
+        (REFERENCE_VIEW, "360878e0eae03f15d5376c8a36f96dea52376031402c84cf4ff4fda8ab8a07eb"),
+    ],
+)
+def test_legacy_bytes_without_wall_metadata(view: str, digest: str) -> None:
+    # Байты синтетического примера на cf3e5065 с фиксированными PROJECT и MOMENT.
+    assert hashlib.sha256(_export(SLAB, WALL, view_definition=view).data).hexdigest() == digest
+
+
+def test_reference_wall_material_is_shared_without_layers() -> None:
+    first = replace(
+        WALL,
+        kind="masonry",
+        material="Block 'A'",
+        height_basis="shaft_enclosure",
+        thickness_nominal_mm=80,
+        resolution_source="confirmed",
+    )
+    second = replace(WALL, key="w2", material=first.material)
+    data = _export(first, second, view_definition=REFERENCE_VIEW).data
+    entities = _entities(data)
+    assert _of(entities, "IFCMATERIAL") == ["IFCMATERIAL('Block ''A''',$,$)"]
+    material = next(k for k, v in entities.items() if v.startswith("IFCMATERIAL("))
+    links = _of(entities, "IFCRELASSOCIATESMATERIAL")
+    assert len(links) == 2
+    for key, entity in entities.items():
+        if entity.startswith("IFCWALL("):
+            assert any(link.endswith(f"(#{key}),#{material})") for link in links)
+    assert b"IFCMATERIALLAYER" not in data
+    assert data.count(b"'HeightBasis',$,IFCTEXT('shaft_enclosure')") == 1
+    assert data.count(b"'ThicknessNominalMm',$,IFCINTEGER(80)") == 1
+    assert data.count(b"'HeightResolutionSource',$,IFCTEXT('rule_derived')") == 1
+    assert b"'ResolutionSource'" not in data and b"'confirmed'" not in data
+    assert _export(first).data == _export(replace(WALL, kind="masonry")).data
+
+
+@pytest.mark.parametrize("kind", ["opening", "lift_shaft"])
+def test_material_for_a_void_is_rejected(kind: str) -> None:
+    with pytest.raises(ValueError, match="IFCMATERIAL"):
+        _export(replace(WALL, kind=kind, material="brick_solid"), view_definition=REFERENCE_VIEW)
+
+
+def test_accepted_model_skips_assumed_height_before_writing_material() -> None:
+    assumed = replace(
+        WALL,
+        key="assumed",
+        material="brick_solid",
+        height_basis="shaft_enclosure",
+        resolution_source="skill_assumption",
+    )
+    manual = replace(WALL, height_basis="manual", resolution_source="confirmed")
+    result = _export(assumed, manual, view_definition=REFERENCE_VIEW)
+    assert result.report.skipped == (("Корпус 1 / 2 этаж / assumed", "skill_assumption"),)
+    assert result.data == _export(manual, view_definition=REFERENCE_VIEW).data
+    assert b"'HeightResolutionSource',$,IFCTEXT('confirmed')" in result.data
 
 
 def test_every_reference_points_to_an_earlier_entity() -> None:
@@ -210,6 +271,17 @@ def _checked_reference(
     validator.validate(str(path), logger, express_rules=True)
     assert not logger.statements
     return path
+
+
+def test_reference_wall_material_round_trip(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    wall = replace(WALL, kind="masonry", material="Блок 'А'", thickness_nominal_mm=100)
+    model = ifc.open(str(_checked_reference(tmp_path, wall)))
+    (material,) = model.by_type("IfcMaterial")
+    (relation,) = model.by_type("IfcRelAssociatesMaterial")
+    assert material.Name == wall.material
+    assert relation.RelatingMaterial == material
+    assert relation.RelatedObjects == tuple(model.by_type("IfcWall"))
 
 
 @pytest.mark.parametrize(

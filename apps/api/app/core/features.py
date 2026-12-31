@@ -178,6 +178,22 @@ REGISTRY: Final[MappingProxyType[str, FlagDefinition]] = MappingProxyType(
                 stage="Расчёт листов · пилот",
             ),
             _pilot(
+                "cad.ifc_ar_elements",
+                "Элементы АР в 3D и IFC (пилот)",
+                "Материалы, толщина и основания высот стен и перегородок в «Здании» "
+                "и в выгрузке IFC Reference View 1.2.",
+                stage="Расчёт листов · пилот",
+            ),
+            FlagDefinition(
+                key="cad.ifc_assumptions_draft",
+                title="Черновик допущений IFC",
+                description="Отдельная выгрузка допущений для проверки инженером "
+                "ещё в разработке. В принятую модель допущения не входят.",
+                default=False,
+                stage="Расчёт листов · разработка",
+                admin_editable=False,
+            ),
+            _pilot(
                 "cad.ifc_verify",
                 "Проверка выгрузки IFC",
                 "После выгрузки модели «Здания» исполнитель CAD проверяет файл по профилю "

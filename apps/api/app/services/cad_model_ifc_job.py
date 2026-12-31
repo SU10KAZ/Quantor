@@ -52,6 +52,7 @@ IFC_MEDIA_TYPE: Final = "application/x-step"
 REPORT_MEDIA_TYPE: Final = "text/html; charset=utf-8"
 FEATURE: Final = "cad.ifc_export"
 FEATURE_REFERENCE_VIEW: Final = "cad.ifc_reference_view"
+FEATURE_AR_ELEMENTS: Final = "cad.ifc_ar_elements"
 FEATURE_VERIFY: Final = "cad.ifc_verify"
 VIEW_COORDINATION: Final = "CoordinationView"
 VIEW_REFERENCE_12: Final = "ReferenceView_V1.2"
@@ -389,7 +390,10 @@ async def _export(
         )
     if project is None:
         raise DomainError(ErrorCode.NOT_FOUND, "Проект удалён или не найден")
-    if not await enabled(session, settings, project.workspace_id):
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    if not flags["cad.export"] or not flags[FEATURE]:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_FAILED, "Выгрузка IFC выключена")
     building = await cad_building3d_assembly.build_building3d(
         session,
@@ -413,7 +417,10 @@ async def _export(
     coordination = None if grid is None else grid.coordination
     groups = [] if coordination is None else coordination.groups
     plan = cad_model_ifc.plan_model(
-        building, approvals, {group.group_key: group.axes for group in groups}
+        building,
+        approvals,
+        {group.group_key: group.axes for group in groups},
+        include_ar_elements=flags[FEATURE_AR_ELEMENTS],
     )
     if not plan.buildings:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY)

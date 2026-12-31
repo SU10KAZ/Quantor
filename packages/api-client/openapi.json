@@ -3691,6 +3691,17 @@
             "title": "Offset Mm",
             "type": "array"
           },
+          "opening_floor_z_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Floor Z Mm"
+          },
           "outline": {
             "items": {
               "items": {
@@ -4206,6 +4217,17 @@
       "CadBuilding3dWallRead": {
         "description": "Конструкция этажа для общего вида: кольца в целых мм системы DXF.",
         "properties": {
+          "height_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Basis"
+          },
           "height_pending": {
             "default": false,
             "title": "Height Pending",
@@ -4240,6 +4262,39 @@
             "title": "Kind",
             "type": "string"
           },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "material_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Source"
+          },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Source"
+          },
           "shell": {
             "items": {
               "items": {
@@ -4249,6 +4304,17 @@
             },
             "title": "Shell",
             "type": "array"
+          },
+          "thickness_nominal_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Nominal Mm"
           },
           "top_mm": {
             "anyOf": [

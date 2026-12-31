@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -19,6 +19,7 @@ from uuid import UUID
 
 from app.contracts.cad_building3d import CadBuilding3dFloorRead, CadBuilding3dRead
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
+from app.services.cad_building3d_assembly import wall_resolution_source
 from app.services.cad_constructions import SLAB_ID
 from app.services.model_ifc import ModelBuilding, ModelSolid, ModelStorey
 
@@ -33,6 +34,7 @@ REASON_NO_ELEVATION: Final = "отметка этажа не определен�
 REASON_NOT_ALIGNED: Final = "этаж не совмещён со зданием по осям"
 REASON_NOT_PLACED: Final = "здание не поставлено на площадку"
 REASON_HEIGHT_PENDING: Final = "высота ждёт решения"
+REASON_PARTITION_UNRESOLVED: Final = "назначение и высота перегородки не подтверждены"
 REASON_SLAB_SHARED: Final = "плита частично стоит на листах частей этажа, целиком не выгружена"
 REASON_SLAB_BBOX: Final = "плита не распознана, есть только габарит по стенам"
 
@@ -131,17 +133,20 @@ def _slabs(floor: CadBuilding3dFloorRead, props: Mapping[str, str | bool]) -> li
 
 
 def _walls(
-    floor: CadBuilding3dFloorRead, props: Mapping[str, str | bool]
-) -> tuple[list[ModelSolid], int]:
-    """Тела конструкций и число конструкций, высота которых ждёт решения."""
+    floor: CadBuilding3dFloorRead, props: Mapping[str, str | bool], *, include_ar_elements: bool
+) -> tuple[list[ModelSolid], Counter[str]]:
+    """Тела конструкций и число пропусков по каждой причине."""
     slug = _sheet_slug(floor)
     # Высота этажа - между верхом плит; стена кончается под плитой следующего этажа.
     default_top = floor.base_z_mm + floor.floor_height_mm - floor.slab_thickness_mm
     solids: list[ModelSolid] = []
-    pending = 0
+    skipped: Counter[str] = Counter()
     for wall in floor.walls or ():
+        if include_ar_elements and wall.height_basis == "partition_unresolved":
+            skipped[REASON_PARTITION_UNRESOLVED] += 1
+            continue
         if wall.height_pending:
-            pending += 1
+            skipped[REASON_HEIGHT_PENDING] += 1
             continue
         by_floor = wall.top_mm is None
         solids.append(
@@ -152,6 +157,14 @@ def _walls(
                 holes=[_ring(hole) for hole in wall.holes],
                 z_bottom=floor.base_z_mm,
                 z_top=default_top if wall.top_mm is None else wall.top_mm,
+                material=wall.material if include_ar_elements else None,
+                height_basis=wall.height_basis if include_ar_elements else None,
+                thickness_nominal_mm=wall.thickness_nominal_mm if include_ar_elements else None,
+                resolution_source=(
+                    wall_resolution_source(wall.height_basis, wall.resolution_source)
+                    if include_ar_elements
+                    else None
+                ),
                 props={
                     **props,
                     "Верх принят по высоте этажа": by_floor,
@@ -159,13 +172,15 @@ def _walls(
                 },
             )
         )
-    return solids, pending
+    return solids, skipped
 
 
 def plan_model(
     building: CadBuilding3dRead,
     approvals: Mapping[SheetKey, ViewApproval],
     axes: Mapping[str, Sequence[ObjectBaseCoordinationAxis]] | None = None,
+    *,
+    include_ar_elements: bool = False,
 ) -> ModelPlan:
     """Здания и этажи для IFC. `approvals` - действующие одобрения видов человеком.
 
@@ -212,15 +227,15 @@ def plan_model(
         sheet_id = sheet_key(floor)
         slab_shared = sheet_id in shared or (sheet_id in moved and bool(floor.levels))
         slabs = [] if slab_shared else _slabs(floor, props)
-        walls, pending = _walls(floor, props)
+        walls, omissions = _walls(floor, props, include_ar_elements=include_ar_elements)
         if slab_shared:
             skipped.append(SkippedItem(floor.group_label, floor.label, REASON_SLAB_SHARED))
         elif not slabs and sheet_id not in moved:
             skipped.append(SkippedItem(floor.group_label, floor.label, REASON_SLAB_BBOX))
-        if pending:
-            skipped.append(
-                SkippedItem(floor.group_label, floor.label, REASON_HEIGHT_PENDING, pending)
-            )
+        skipped.extend(
+            SkippedItem(floor.group_label, floor.label, why, count)
+            for why, count in omissions.items()
+        )
         plain_slab = plain_slab or (bool(slabs) and not floor.levels)
         storeys[floor.group_key][floor.base_z_mm].extend([*slabs, *walls])
         labels.setdefault((floor.group_key, floor.base_z_mm), floor.label)

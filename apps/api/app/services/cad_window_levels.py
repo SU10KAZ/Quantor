@@ -1,4 +1,4 @@
-"""Ручные подоконник и высота окна листа: «применить ко всей секции» (ADR-0048 п. 5).
+"""Ручные высоты окон и дверей: «применить ко всей секции» (ADR-0048 п. 5).
 
 Секция листа определяется заголовком его плана в walls.json: корпус и секция из текста PDF. Лист
 без корпуса или без секции в заголовке секции не имеет - значения достаются только ему самому.
@@ -20,11 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_constructions import (
     CadSheetFloorTitle,
+    CadSheetLevelsWrite,
     CadWindowLevelsApplyRead,
     CadWindowLevelsSkippedRead,
 )
 from app.services import cad_building3d, cad_views
 from app.services import cad_construction_store as store
+from app.services.consistency.doc_questions import DocQuestionCode, question_by_code
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 READ_CONCURRENCY: Final = 6
@@ -57,6 +59,13 @@ class SectionPlan:
     group_label: str | None
     targets: list[SectionSheet]
     skipped: list[tuple[SectionSheet, SkipReason]]
+
+
+@dataclass(frozen=True, slots=True)
+class DoorHeightPlan(SectionPlan):
+    kind: Literal["door", "lift_door"]
+    opening_height_mm: int
+    source: Literal["manual"] = dataclasses.field(default="manual", init=False)
 
 
 def section_group(title: CadSheetFloorTitle | None) -> tuple[str, str] | None:
@@ -94,6 +103,26 @@ def plan_section(source: SectionSheet, sheets: Sequence[SectionSheet]) -> Sectio
         else:
             skipped.append((sheet, "other_group"))
     return SectionPlan(group[1], targets, skipped)
+
+
+def plan_door_height(
+    source: SectionSheet,
+    sheets: Sequence[SectionSheet],
+    *,
+    kind: Literal["door", "lift_door"],
+    opening_height_mm: int,
+) -> DoorHeightPlan:
+    """План ручного ввода для одного вида дверей. Сводный план не задаёт высоту секции."""
+    if kind == "door":
+        CadSheetLevelsWrite(door_height_mm=opening_height_mm)
+    else:
+        question = question_by_code(DocQuestionCode.LIFT_DOOR_HEIGHT)
+        if not question.min_mm <= opening_height_mm <= question.max_mm:
+            raise ValueError("Высота проёма двери шахты лифта вне допустимого диапазона")
+    if source.summary:
+        return DoorHeightPlan(None, [], [(source, "summary_sheet")], kind, opening_height_mm)
+    plan = plan_section(source, sheets)
+    return DoorHeightPlan(plan.group_label, plan.targets, plan.skipped, kind, opening_height_mm)
 
 
 async def _title_of(

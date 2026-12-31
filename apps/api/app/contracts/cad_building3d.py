@@ -65,6 +65,11 @@ class CadBuilding3dWallRead(BaseModel):
     # `None` допускает верх по этажу только при height_pending=False.
     top_mm: int | None = None
     height_pending: bool = False
+    thickness_nominal_mm: int | None = None
+    height_basis: str | None = None
+    material: str | None = None
+    material_source: str | None = None
+    resolution_source: str | None = None
 
 
 class CadBuilding3dWindowRead(BaseModel):
@@ -119,6 +124,8 @@ class CadBuilding3dFloorRead(BaseModel):
     # Отметка этажа (верх плиты); не определена — 0 и `elevation_known = false`.
     elevation_known: bool
     base_z_mm: int
+    # Чистый пол для отсчёта проёмов. Нулевая отметка должна быть известна явно.
+    opening_floor_z_mm: int | None = None
     # Высота этажа и толщина плиты; не определены — значения для отрисовки и
     # `*_known = false` (значение не из документации и не от человека).
     floor_height_mm: int

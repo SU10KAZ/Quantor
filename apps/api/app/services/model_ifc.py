@@ -173,6 +173,10 @@ class ModelSolid:
     fills_opening_key: str | None = None
     parent_key: str | None = None
     assumption_properties: Mapping[str, object] | None = None
+    material: str | None = None
+    height_basis: str | None = None
+    thickness_nominal_mm: int | None = None
+    resolution_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -315,6 +319,8 @@ def _check_storey_solids(storey: ModelStorey, *, allow_assumptions: bool) -> Non
     """Проверяем состав этажа до записи STEP независимо от порядка элементов."""
     parents = {solid.parent_key for solid in storey.solids if solid.parent_key is not None}
     for solid in storey.solids:
+        if solid.kind in ("opening", "lift_shaft") and solid.material is not None:
+            raise ValueError(f"IFCMATERIAL недопустим для {solid.kind}")
         if solid.assumption_properties is not None and not allow_assumptions:
             raise ValueError("Quantor_Assumption требует черновика с allow_assumptions=True")
         if (
@@ -471,6 +477,8 @@ def _write_ar_relations(
 def _property(step: StepWriter, name: str, value: object) -> str:
     if isinstance(value, bool):
         nominal = f"IFCBOOLEAN({'.T.' if value else '.F.'})"
+    elif name == "ThicknessNominalMm" and isinstance(value, int):
+        nominal = f"IFCINTEGER({value})"
     else:
         # Варианты ответа инженеру хранятся списком, как в черновике ядра IFC.
         text = (
@@ -576,6 +584,7 @@ def model_ifc(
     unmapped: set[str] = set()
     skipped: list[tuple[str, str]] = []
     volume_unit: str | None = None
+    materials: dict[str, str] = {}
     without_grid: list[str] = []
     building_refs: list[str] = []
     for building in buildings:
@@ -616,6 +625,9 @@ def model_ifc(
                 ):
                     raise ValueError("invalid_or_duplicate_global_id")
                 name = f"{building.label} / {storey.label} / {solid.key}"
+                if solid.resolution_source == "skill_assumption" and not allow_assumptions:
+                    skipped.append((name, "skill_assumption"))
+                    continue
                 has_ar_data = (
                     solid.mesh is not None
                     or solid.host_key is not None
@@ -668,6 +680,15 @@ def model_ifc(
                     element_guid = f"'{solid.global_id}'"
                 element = _product(step, solid, ifc_class, element_guid, place, product_shape)
                 products[solid.key] = _WrittenProduct(solid, element)
+                if reference_view and solid.material:
+                    material = materials.get(solid.material)
+                    if material is None:
+                        material = step.add(f"IFCMATERIAL({step_text(solid.material)},$,$)")
+                        materials[solid.material] = material
+                    step.add(
+                        f"IFCRELASSOCIATESMATERIAL({guid(*element_path, 'material')},$,$,$,"
+                        f"({element}),{material})"
+                    )
                 if solid.report_shape_volume and geometry is not None:
                     if volume_unit is None:
                         volume_unit = step.add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)")
@@ -685,10 +706,24 @@ def model_ifc(
                         f"({element}),{group})"
                     )
                 written[solid.kind] += 1
-                props = {
+                props: dict[str, object] = {
                     **{k: v for k, v in solid.props.items() if v != ""},
                     "Таблица классов": CLASS_MAP_VERSION,
                 }
+                if reference_view:
+                    if solid.height_basis is not None:
+                        props["HeightBasis"] = solid.height_basis
+                    if solid.thickness_nominal_mm is not None:
+                        props["ThicknessNominalMm"] = solid.thickness_nominal_mm
+                    source = solid.resolution_source
+                    # Ручные отметки этажа не подтверждают геометрическое назначение стены.
+                    if solid.height_basis == "shaft_enclosure" and source in (
+                        "confirmed",
+                        "auto_parsed",
+                    ):
+                        source = "rule_derived"
+                    if source is not None:
+                        props["HeightResolutionSource"] = source
                 _property_set(
                     step,
                     element,

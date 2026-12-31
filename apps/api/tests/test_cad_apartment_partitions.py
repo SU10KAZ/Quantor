@@ -57,6 +57,7 @@ LEFT_LIVING = room("room_apartment", "12", 0.0, 2960.0, "living")
 RIGHT_LIVING = room("room_apartment", "12", 3040.0, 6000.0, "living")
 RIGHT_BATH = room("room_apartment", "12", 3040.0, 6000.0, "bath")
 RIGHT_WC = room("room_apartment", "12", 3040.0, 6000.0, "wc")
+RIGHT_SHAFT = room("room_mop", None, 3040.0, 6000.0, "shaft")
 
 
 def thin(
@@ -143,6 +144,9 @@ def test_manual_purpose_cancels_the_rule_except_interior(
         ([LEFT_LIVING], "partition_unresolved"),
         ([RIGHT_LIVING], "partition_unresolved"),
         ([LEFT_LIVING, RIGHT_MOP], None),  # квартира и МОП - не квартирная
+        ([LEFT_LIVING, room("room_mop", None, 3040, 6000, "corridor")], None),
+        ([LEFT_LIVING, RIGHT_SHAFT], None),  # без флага классификация шахт выключена
+        ([LEFT_12], "partition_unresolved"),
         ([room("room_apartment", "12", 0.0, 2000.0)], None),  # зона дальше 150 мм: пустота с обеих
     ],
 )
@@ -155,6 +159,109 @@ def test_classify_partition_bathroom_shaft_and_beacon_row(
 def test_wall_with_both_sides_empty_is_not_a_partition() -> None:
     far = [room("room_apartment", "12", 0.0, 1000.0), room("room_apartment", "12", 5000.0, 6000.0)]
     assert calc.classify_partition(wall(), props(), far) is None
+
+
+@pytest.mark.parametrize("nominal", [80, 100])
+@pytest.mark.parametrize("shaft", ["shaft", "lift_shaft", "void"])
+def test_shaft_enclosure_gets_sheet_height_independently_of_winding(
+    nominal: int, shaft: str
+) -> None:
+    item = thin(nominal=nominal)
+    item["polygon"]["shell"] = list(reversed(THIN_SHELL))
+    zones = [LEFT_LIVING, room("room_mop", None, 3040, 6000, shaft)]
+    context = calc.PartitionContext(zones, HEIGHT)
+    result = calc.compute_sheet(
+        document([item]), {}, NO_LEVELS, partition=context, enable_ar_classification=True
+    )
+    computed = result.constructions[0].computed
+    assert (computed.height_basis, computed.height_mm) == ("shaft_enclosure", 2800)
+    assert computed.sources.height == "assumption"
+    assert result.summary.apartment_partition_count == 0
+
+
+@pytest.mark.parametrize(
+    ("zones", "expected"),
+    [
+        ([LEFT_LIVING], "partition_unresolved"),
+        ([RIGHT_LIVING], "partition_unresolved"),
+        ([RIGHT_MOP], "partition_unresolved"),
+        ([RIGHT_SHAFT], "partition_unresolved"),
+        ([LEFT_LIVING, RIGHT_MOP], None),
+        ([LEFT_LIVING, RIGHT_12], "apartment_partition"),
+        ([LEFT_LIVING, RIGHT_SHAFT, RIGHT_MOP], "partition_unresolved"),
+        ([room("lift_shaft", None, 0, 2960), RIGHT_MOP], "shaft_enclosure"),
+    ],
+)
+def test_ar_shaft_requires_explicit_evidence(
+    zones: list[calc.PartitionZone], expected: str | None
+) -> None:
+    actual = calc.classify_partition(wall(), props(), zones, enable_ar_classification=True)
+    assert actual == expected
+
+
+def test_manual_shaft_still_requires_a_thin_section() -> None:
+    purpose = props(purpose="shaft")
+    assert calc.classify_partition(wall(), purpose, [LEFT_LIVING]) is None
+    assert (
+        calc.classify_partition(wall(), purpose, [LEFT_LIVING], enable_ar_classification=True)
+        == "shaft_enclosure"
+    )
+    for nominal, measured in ((100, 120), (120, 100)):
+        item = wall(nominal=nominal).model_copy(update={"thickness_measured_mm": measured})
+        for fields in (props(), purpose):
+            assert (
+                calc.classify_partition(
+                    item, fields, [LEFT_LIVING, RIGHT_SHAFT], enable_ar_classification=True
+                )
+                == "partition_unresolved"
+            )
+
+
+@pytest.mark.parametrize("nominal", [101, 120, 150])
+@pytest.mark.parametrize("zones", [[], [LEFT_LIVING], [LEFT_LIVING, RIGHT_LIVING]])
+def test_thicker_partition_waits_for_an_explicit_height(
+    nominal: int, zones: list[calc.PartitionZone]
+) -> None:
+    doc = document([thin(nominal=nominal)])
+    context = calc.PartitionContext(zones, HEIGHT)
+    assert calc.classify_partition(doc.constructions[0], props(), zones) is None
+    legacy = calc.compute_sheet(doc, {}, NO_LEVELS, partition=context)
+    wall_height = legacy.constructions[0].computed
+    assert (wall_height.height_basis, wall_height.height_mm) == ("sheet", 2800)
+    assert legacy.totals and wall_height.volume_m3 is not None
+    result = calc.compute_sheet(
+        doc, {}, NO_LEVELS, partition=context, enable_ar_classification=True
+    )
+    computed = result.constructions[0].computed
+    assert computed.height_basis == "partition_unresolved"
+    assert computed.height_mm is computed.volume_m3 is computed.wall_area_m2 is None
+    assert not result.totals
+    manual = {PARTITION_ID: (props(height_override_mm=2400), False)}
+    resolved = calc.compute_sheet(
+        doc, manual, NO_LEVELS, partition=context, enable_ar_classification=True
+    )
+    chosen = resolved.constructions[0].computed
+    assert (chosen.height_basis, chosen.height_mm) == ("manual", 2400)
+
+
+@pytest.mark.parametrize("source", ["assumption", "norm_assumption", "inferred", "default"])
+def test_assumption_is_never_a_confirmed_height(source: str) -> None:
+    assert cad_partitions.resolution_source(source) == "skill_assumption"
+    doc = document([thin()], heights_patch={"slab_status": source})
+    legacy = calc.effective_levels(doc.heights, NO_LEVELS)
+    assert legacy.wall_height_source == ("assumption" if source == "assumption" else "derived")
+    levels = calc.effective_levels(doc.heights, NO_LEVELS, enable_ar_classification=True)
+    assert cad_partitions.resolution_source(levels.wall_height_source) == "skill_assumption"
+
+
+def test_height_source_is_explicit() -> None:
+    assert cad_partitions.resolution_source("manual") == "confirmed"
+    assert cad_partitions.resolution_source("document") == "auto_parsed"
+    assert cad_partitions.resolution_source("derived_stack") == "rule_derived"
+    assert cad_partitions.resolution_source("ai_coordination") == "ai_resolved"
+    assert cad_partitions.resolution_source(None) is None
+    with pytest.raises(ValueError, match="Неизвестный источник"):
+        cad_partitions.map_cad_value_source("missing")
 
 
 def test_short_piece_without_probes_is_not_proof_of_a_marker_row() -> None:
