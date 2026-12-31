@@ -64,4 +64,4 @@ async def _prepare(workspace_id: UUID, project_id: UUID, has_kr: bool) -> None:
             if job.payload.get("stage_mode") == "auto_masks"
         ]
         for revision_id in revisions[:3]:
-            await cad_sheet_building.read(session, storage, project, revision_id)
+            await cad_sheet_building.read_json(session, storage, project, revision_id)

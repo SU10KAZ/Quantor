@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import io
 import re
 import uuid
@@ -94,6 +96,19 @@ def test_parts_and_holes_become_separate_solids() -> None:
 
 SQUARE_MM: Ring = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]
 SPIKE_MM: Ring = [(0, 0), (500, 0), (500, -1), (500, 0), *SQUARE_MM[1:]]
+
+
+def _rect(x1: float, y1: float, x2: float, y2: float) -> Ring:
+    return [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+
+
+@pytest.fixture
+def without_shapely(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(name: str) -> None:
+        assert name.startswith("shapely.")
+        raise ImportError(name)
+
+    monkeypatch.setattr(cad_mask_ifc, "import_module", unavailable)
 
 
 def _metres(ring: Ring) -> list[Point]:
@@ -189,16 +204,138 @@ def test_touching_holes_and_edge_cut_split_slab_without_area_loss() -> None:
     assert _plan_masks(model) == plan
 
 
+def test_coordination_view_bytes_match_original_export() -> None:
+    model = _slab_mm(SQUARE_MM, _rect(100, 100, 300, 300))
+    model.revision_id = uuid.UUID(int=1)
+    model.job_id = uuid.UUID(int=2)
+    out = io.BytesIO()
+    assert not _write(_plan_masks(model), out).skipped
+    assert b"ViewDefinition [CoordinationView]" in out.getvalue()
+    # SHA-256 синтетической выгрузки на 48d50ea4.
+    expected = "d802b2df2df9e02430827beb5691ceb9608fb398070b7e8806d6c8e73088da45"
+    assert hashlib.sha256(out.getvalue()).hexdigest() == expected
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize(
+    ("first", "second", "union"),
+    [
+        (_rect(100, 100, 200, 200), _rect(200, 100, 300, 200), 20_000),
+        (_rect(100, 100, 200, 200), _rect(200, 150, 300, 250)[::-1], 20_000),
+        (_rect(100, 100, 200, 200), _rect(200, 200, 300, 300), 20_000),
+        (_rect(100, 100, 300, 300), _rect(200, 200, 400, 400), 70_000),
+        (_rect(100, 100, 900, 900), _rect(100, 100, 900, 900)[::-1], 640_000),
+        # Два пересечения на третях микрона.
+        ([(100, 100), (400, 100), (100, 300)], _rect(200, 100, 300, 300), 40_000),
+    ],
+    ids=["edge", "partial_edge", "vertex", "overlap", "duplicate", "oblique"],
+)
+def test_exact_hole_union(first: Ring, second: Ring, union: int) -> None:
+    model = _slab_mm(SQUARE_MM, first, second)
+    plan = _plan_masks(model)
+    (slab,) = _solids(plan)
+    assert not plan.skipped and len(slab.holes) == 1
+    assert _net_mm2(slab) == 1_000_000 - union
+    prepare_solid(slab, 0)
+    assert _write(plan).written == {"floor_slab": 1}
+    assert _plan_masks(model) == plan
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_cluster_covers_a_nested_hole_and_reaches_slab_edge() -> None:
+    plan = _plan_masks(
+        _slab_mm(
+            SQUARE_MM,
+            _rect(200, 100, 500, 400),
+            _rect(300, 200, 400, 300),
+            _rect(350, 0, 450, 250),
+        )
+    )
+    (slab,) = _solids(plan)
+    assert not plan.skipped and not slab.holes
+    assert _net_mm2(slab) == 900_000
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_vertex_on_slab_edge_opens_without_protruding() -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, [(500, 0), (550, 100), (450, 100)]))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and not slab.holes
+    assert min(y for _, y in slab.shell) == 0
+    assert abs(_net_mm2(slab) - 995_000) < 0.00001
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize("start", [0, -0.001])
+def test_boundary_hole_is_cut_into_shell(start: float) -> None:
+    bite = _rect(200, start, 300, 100)
+    plan = _plan_masks(_slab_mm(SQUARE_MM[::-1], bite, _rect(500, 500, 600, 600)))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and len(slab.holes) == 1
+    assert len(slab.shell) == 8 and (200, 100) in slab.shell
+    assert _net_mm2(slab) == 980_000
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize(
+    "holes",
+    [
+        [_rect(400, 0, 500, 1000)],
+        [
+            _rect(100, 100, 400, 200),
+            _rect(100, 300, 400, 400),
+            _rect(100, 200, 200, 300),
+            _rect(300, 200, 400, 300),
+        ],
+        [_rect(100, -2, 200, 100)],
+        [_rect(100, -5, 105, 0)],
+        [
+            _rect(100, 100, 200, 200),
+            _rect(200, 100, 300, 200),
+            [(400, 400), (600, 600), (400, 600), (500, 400)],
+        ],
+    ],
+    ids=["split", "island", "area_loss", "outside", "hidden_bowtie"],
+)
+def test_unsafe_integer_cut_keeps_original_error(holes: list[Ring]) -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, *holes))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_degenerate_hole_is_never_dropped() -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, [(100, 0), (200, 0), (300, 0)]))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "отверстие вырождено" in skipped.reason
+
+
+def test_shapely_rejection_does_not_trigger_another_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cad_mask_ifc, "_cut_holes_mm", lambda outer, holes: None)
+    plan = _plan_masks(_slab_mm(SQUARE_MM, _rect(100, 0, 200, 100)))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
 @pytest.mark.parametrize(
     ("outer", "holes"),
     [
-        # Перекрытие вырезов меняет чистую площадь.
-        (
+        # Старый путь Shapely сравнивает площадь с суммой исходных вырезов.
+        pytest.param(
             SQUARE_MM,
             [
                 [(100, 100), (300, 100), (300, 300), (100, 300)],
                 [(200, 200), (400, 200), (400, 400), (200, 400)],
             ],
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("shapely") is None, reason="Нужен Shapely"
+            ),
         ),
         # После вычитания правая часть меньше 1 мм². Левую отдельно выдавать нельзя.
         (
@@ -215,6 +352,7 @@ def test_unsafe_cut_reports_original_error_for_whole_slab(outer: Ring, holes: li
     assert "касается или пересекает границу" in skipped.reason
 
 
+@pytest.mark.usefixtures("without_shapely")
 def test_real_bowtie_is_still_rejected_for_all_kinds() -> None:
     bowtie = [(0, 0), (1000, 1000), (0, 1000), (500, 0)]
     for model, labels in (
