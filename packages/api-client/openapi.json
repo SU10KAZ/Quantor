@@ -49663,6 +49663,1060 @@
         "title": "ReadinessResponse",
         "type": "object"
       },
+      "RebarAuditCellRead": {
+        "additionalProperties": false,
+        "properties": {
+          "acrc1_mm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acrc1 Mm"
+          },
+          "area_m2": {
+            "exclusiveMinimum": 0.0,
+            "title": "Area M2",
+            "type": "number"
+          },
+          "as_governing_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Governing Mm2 Per M"
+          },
+          "as_min_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Min Mm2 Per M"
+          },
+          "as_prov_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Prov Mm2 Per M"
+          },
+          "as_req_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Req Mm2 Per M"
+          },
+          "cell_id": {
+            "minLength": 1,
+            "title": "Cell Id",
+            "type": "string"
+          },
+          "constructive_excess_kg_m2": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Kg M2",
+            "type": "number"
+          },
+          "constructive_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Tonnes",
+            "type": "number"
+          },
+          "deficit_kg_m2": {
+            "minimum": 0.0,
+            "title": "Deficit Kg M2",
+            "type": "number"
+          },
+          "deficit_tonnes": {
+            "minimum": 0.0,
+            "title": "Deficit Tonnes",
+            "type": "number"
+          },
+          "economic_excess_kg_m2": {
+            "minimum": 0.0,
+            "title": "Economic Excess Kg M2",
+            "type": "number"
+          },
+          "economic_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Economic Excess Tonnes",
+            "type": "number"
+          },
+          "k_a": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K A"
+          },
+          "punching_util": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Punching Util"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "red",
+              "yellow",
+              "green",
+              "grey"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cell_id",
+          "area_m2",
+          "status",
+          "reasons",
+          "as_prov_mm2_per_m",
+          "as_req_mm2_per_m",
+          "as_min_mm2_per_m",
+          "as_governing_mm2_per_m",
+          "k_a",
+          "punching_util",
+          "acrc1_mm",
+          "deficit_kg_m2",
+          "constructive_excess_kg_m2",
+          "economic_excess_kg_m2",
+          "deficit_tonnes",
+          "constructive_excess_tonnes",
+          "economic_excess_tonnes"
+        ],
+        "title": "RebarAuditCellRead",
+        "type": "object"
+      },
+      "RebarAuditMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "coord_unit": {
+            "enum": [
+              "m",
+              "mm"
+            ],
+            "title": "Coord Unit",
+            "type": "string"
+          },
+          "includes_gamma_f": {
+            "title": "Includes Gamma F",
+            "type": "boolean"
+          },
+          "load_combination": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Load Combination",
+            "type": "string"
+          },
+          "local_axes": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Local Axes",
+            "type": "string"
+          },
+          "moment_unit": {
+            "enum": [
+              "kNm/m",
+              "tm/m",
+              "Nm/m"
+            ],
+            "title": "Moment Unit",
+            "type": "string"
+          },
+          "sign_convention": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Sign Convention",
+            "type": "string"
+          },
+          "software": {
+            "enum": [
+              "LIRA-SAPR",
+              "SCAD++"
+            ],
+            "title": "Software",
+            "type": "string"
+          },
+          "software_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Software Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "software",
+          "software_version",
+          "moment_unit",
+          "coord_unit",
+          "sign_convention",
+          "local_axes",
+          "load_combination",
+          "includes_gamma_f"
+        ],
+        "title": "RebarAuditMetadata",
+        "type": "object"
+      },
+      "RebarAuditModeARequest": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "mode_a_mitc4",
+            "default": "mode_a_mitc4",
+            "title": "Mode",
+            "type": "string"
+          },
+          "plate": {
+            "$ref": "#/components/schemas/RebarAuditPlate"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RebarAuditProvenance"
+          },
+          "provided_rebar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditProvided"
+              },
+              {
+                "patternProperties": {
+                  "\\S": {
+                    "$ref": "#/components/schemas/RebarAuditProvided"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 256
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provided Rebar"
+          },
+          "slab": {
+            "$ref": "#/components/schemas/RebarAuditSection"
+          }
+        },
+        "required": [
+          "provenance",
+          "slab",
+          "plate"
+        ],
+        "title": "RebarAuditModeARequest",
+        "type": "object"
+      },
+      "RebarAuditModeBRequest": {
+        "additionalProperties": false,
+        "description": "Таблица усилий в осях армирования. Положительные Mx и My растягивают низ.",
+        "properties": {
+          "apply_gamma_f": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Gamma F"
+          },
+          "file_format": {
+            "enum": [
+              "csv",
+              "json"
+            ],
+            "title": "File Format",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/RebarAuditMetadata"
+          },
+          "mode": {
+            "const": "mode_b_import",
+            "default": "mode_b_import",
+            "title": "Mode",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RebarAuditProvenance"
+          },
+          "provided_rebar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditProvided"
+              },
+              {
+                "patternProperties": {
+                  "\\S": {
+                    "$ref": "#/components/schemas/RebarAuditProvided"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 256
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provided Rebar"
+          },
+          "slab": {
+            "$ref": "#/components/schemas/RebarAuditSection"
+          },
+          "table_text": {
+            "maxLength": 3500000,
+            "minLength": 1,
+            "title": "Table Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "slab",
+          "metadata",
+          "file_format",
+          "table_text"
+        ],
+        "title": "RebarAuditModeBRequest",
+        "type": "object"
+      },
+      "RebarAuditPlate": {
+        "additionalProperties": false,
+        "properties": {
+          "boundary": {
+            "anyOf": [
+              {
+                "enum": [
+                  "simple",
+                  "clamped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary"
+          },
+          "e_modulus_kpa": {
+            "exclusiveMinimum": 0.0,
+            "title": "E Modulus Kpa",
+            "type": "number"
+          },
+          "fixed_rx_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Rx Nodes"
+          },
+          "fixed_ry_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Ry Nodes"
+          },
+          "fixed_w_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed W Nodes"
+          },
+          "load_q_kpa": {
+            "title": "Load Q Kpa",
+            "type": "number"
+          },
+          "mesh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditRectMesh"
+              },
+              {
+                "$ref": "#/components/schemas/RebarAuditPolygonMesh"
+              }
+            ],
+            "title": "Mesh"
+          },
+          "nu": {
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": -1.0,
+            "title": "Nu",
+            "type": "number"
+          },
+          "point_loads": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Point Loads",
+            "type": "array"
+          },
+          "span_l_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Span L M",
+            "type": "number"
+          },
+          "support_gaps_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Support Gaps M",
+            "type": "array"
+          },
+          "supports": {
+            "items": {
+              "$ref": "#/components/schemas/RebarAuditSupport"
+            },
+            "title": "Supports",
+            "type": "array"
+          },
+          "thickness_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Thickness M",
+            "type": "number"
+          },
+          "winkler_k_kpa_m": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Winkler K Kpa M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mesh",
+          "span_l_m",
+          "thickness_m",
+          "e_modulus_kpa",
+          "nu",
+          "load_q_kpa",
+          "supports"
+        ],
+        "title": "RebarAuditPlate",
+        "type": "object"
+      },
+      "RebarAuditPolygonMesh": {
+        "additionalProperties": false,
+        "properties": {
+          "openings_xy_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            "title": "Openings Xy M",
+            "type": "array"
+          },
+          "outer_xy_m": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "minItems": 3,
+            "title": "Outer Xy M",
+            "type": "array"
+          },
+          "snap_coords_x": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Snap Coords X",
+            "type": "array"
+          },
+          "snap_coords_y": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Snap Coords Y",
+            "type": "array"
+          },
+          "target_h_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Target H M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outer_xy_m",
+          "target_h_m"
+        ],
+        "title": "RebarAuditPolygonMesh",
+        "type": "object"
+      },
+      "RebarAuditProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "masks_job_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Masks Job Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "slab_global_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Slab Global Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "masks_job_id",
+          "slab_global_id"
+        ],
+        "title": "RebarAuditProvenance",
+        "type": "object"
+      },
+      "RebarAuditProvided": {
+        "additionalProperties": false,
+        "description": "Армирование по направлениям и граням в мм²/м.",
+        "properties": {
+          "governed_by_anchorage": {
+            "default": false,
+            "title": "Governed By Anchorage",
+            "type": "boolean"
+          },
+          "x_bot": {
+            "minimum": 0.0,
+            "title": "X Bot",
+            "type": "number"
+          },
+          "x_top": {
+            "minimum": 0.0,
+            "title": "X Top",
+            "type": "number"
+          },
+          "y_bot": {
+            "minimum": 0.0,
+            "title": "Y Bot",
+            "type": "number"
+          },
+          "y_top": {
+            "minimum": 0.0,
+            "title": "Y Top",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_top",
+          "y_top",
+          "x_bot",
+          "y_bot"
+        ],
+        "title": "RebarAuditProvided",
+        "type": "object"
+      },
+      "RebarAuditRectMesh": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_x": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Extra X",
+            "type": "array"
+          },
+          "extra_y": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Extra Y",
+            "type": "array"
+          },
+          "lx_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Lx M",
+            "type": "number"
+          },
+          "ly_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ly M",
+            "type": "number"
+          },
+          "nx": {
+            "exclusiveMinimum": 0.0,
+            "title": "Nx",
+            "type": "integer"
+          },
+          "ny": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ny",
+            "type": "integer"
+          },
+          "openings_rect": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "title": "Openings Rect",
+            "type": "array"
+          },
+          "skew_factor": {
+            "default": 0.0,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": -1.0,
+            "title": "Skew Factor",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lx_m",
+          "ly_m",
+          "nx",
+          "ny"
+        ],
+        "title": "RebarAuditRectMesh",
+        "type": "object"
+      },
+      "RebarAuditResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_a_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Applied A Mm",
+            "type": "number"
+          },
+          "applied_gamma_b": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Applied Gamma B",
+            "type": "number"
+          },
+          "applied_gamma_f": {
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "title": "Applied Gamma F",
+            "type": "number"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/RebarAuditCellRead"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "core_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Core Version",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "legal_disclaimer": {
+            "title": "Legal Disclaimer",
+            "type": "string"
+          },
+          "masks_job_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Masks Job Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "mode_a_mitc4",
+              "mode_b_import"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "not_checked_scope_note": {
+            "pattern": "\\S",
+            "title": "Not Checked Scope Note",
+            "type": "string"
+          },
+          "revision_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "rules_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Rules Version",
+            "type": "string"
+          },
+          "slab_global_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Slab Global Id",
+            "type": "string"
+          },
+          "software": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LIRA-SAPR",
+                  "SCAD++"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Software"
+          },
+          "software_version": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Software Version"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "status": {
+            "pattern": "^(OK|HOLD|OUT_OF_LINEAR_RANGE|IMPORT_REJECTED)$",
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_ready": {
+            "const": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RebarAuditSummaryRead"
+          },
+          "worker_exit_code": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Worker Exit Code",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision_id",
+          "masks_job_id",
+          "slab_global_id",
+          "mode",
+          "rules_version",
+          "core_version",
+          "source_sha256",
+          "software",
+          "software_version",
+          "applied_gamma_f",
+          "applied_gamma_b",
+          "applied_a_mm",
+          "submission_ready",
+          "legal_disclaimer",
+          "not_checked_scope_note",
+          "worker_exit_code",
+          "status",
+          "issues",
+          "cells",
+          "summary"
+        ],
+        "title": "RebarAuditResponse",
+        "type": "object"
+      },
+      "RebarAuditSection": {
+        "additionalProperties": false,
+        "properties": {
+          "a_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "A Mm",
+            "type": "number"
+          },
+          "concrete_grade": {
+            "enum": [
+              "B20",
+              "B25",
+              "B30",
+              "B35",
+              "B40"
+            ],
+            "title": "Concrete Grade",
+            "type": "string"
+          },
+          "gamma_b": {
+            "default": 0.9,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Gamma B",
+            "type": "number"
+          },
+          "h_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "H Mm",
+            "type": "number"
+          },
+          "steel_grade": {
+            "enum": [
+              "A400",
+              "A500",
+              "A500C"
+            ],
+            "title": "Steel Grade",
+            "type": "string"
+          }
+        },
+        "required": [
+          "h_mm",
+          "a_mm",
+          "concrete_grade",
+          "steel_grade"
+        ],
+        "title": "RebarAuditSection",
+        "type": "object"
+      },
+      "RebarAuditSummaryRead": {
+        "additionalProperties": false,
+        "properties": {
+          "area_m2": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "red",
+                "yellow",
+                "green",
+                "grey"
+              ]
+            },
+            "title": "Area M2",
+            "type": "object"
+          },
+          "constructive_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Tonnes",
+            "type": "number"
+          },
+          "counts": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "red",
+                "yellow",
+                "green",
+                "grey"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "deficit_tonnes": {
+            "minimum": 0.0,
+            "title": "Deficit Tonnes",
+            "type": "number"
+          },
+          "economic_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Economic Excess Tonnes",
+            "type": "number"
+          },
+          "total_cells": {
+            "minimum": 0.0,
+            "title": "Total Cells",
+            "type": "integer"
+          },
+          "undefined_deficit_cells": {
+            "minimum": 0.0,
+            "title": "Undefined Deficit Cells",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_cells",
+          "counts",
+          "area_m2",
+          "undefined_deficit_cells",
+          "deficit_tonnes",
+          "constructive_excess_tonnes",
+          "economic_excess_tonnes"
+        ],
+        "title": "RebarAuditSummaryRead",
+        "type": "object"
+      },
+      "RebarAuditSupport": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded_reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Reason"
+          },
+          "kind": {
+            "enum": [
+              "wall",
+              "pylon",
+              "column",
+              "edge_simple",
+              "edge_clamped"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "segment_or_polygon_m": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "minItems": 1,
+            "title": "Segment Or Polygon M",
+            "type": "array"
+          },
+          "support_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Support Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "support_id",
+          "kind",
+          "segment_or_polygon_m"
+        ],
+        "title": "RebarAuditSupport",
+        "type": "object"
+      },
       "RecognitionArtifactRead": {
         "properties": {
           "artifact_kind": {
@@ -72698,6 +73752,112 @@
         "summary": "Запустить совмещение планов с уровнями по осям CAD; активное задание возвращается",
         "tags": [
           "plan-alignments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/rebar-audit/mode-a": {
+      "post": {
+        "operationId": "audit_rebar_mode_a",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebarAuditModeARequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebarAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Проверить армирование по линейному расчёту плиты MITC4",
+        "tags": [
+          "rebar-audit"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/rebar-audit/mode-b": {
+      "post": {
+        "operationId": "audit_rebar_mode_b",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebarAuditModeBRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebarAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Проверить армирование по таблице усилий ЛИРА-САПР или SCAD++",
+        "tags": [
+          "rebar-audit"
         ]
       }
     },

@@ -25255,6 +25255,528 @@ export type ReadinessResponse = {
 };
 
 /**
+ * RebarAuditCellRead
+ */
+export type RebarAuditCellRead = {
+    /**
+     * Acrc1 Mm
+     */
+    acrc1_mm: number | null;
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * As Governing Mm2 Per M
+     */
+    as_governing_mm2_per_m: number | null;
+    /**
+     * As Min Mm2 Per M
+     */
+    as_min_mm2_per_m: number | null;
+    /**
+     * As Prov Mm2 Per M
+     */
+    as_prov_mm2_per_m: number | null;
+    /**
+     * As Req Mm2 Per M
+     */
+    as_req_mm2_per_m: number | null;
+    /**
+     * Cell Id
+     */
+    cell_id: string;
+    /**
+     * Constructive Excess Kg M2
+     */
+    constructive_excess_kg_m2: number;
+    /**
+     * Constructive Excess Tonnes
+     */
+    constructive_excess_tonnes: number;
+    /**
+     * Deficit Kg M2
+     */
+    deficit_kg_m2: number;
+    /**
+     * Deficit Tonnes
+     */
+    deficit_tonnes: number;
+    /**
+     * Economic Excess Kg M2
+     */
+    economic_excess_kg_m2: number;
+    /**
+     * Economic Excess Tonnes
+     */
+    economic_excess_tonnes: number;
+    /**
+     * K A
+     */
+    k_a: number | null;
+    /**
+     * Punching Util
+     */
+    punching_util: number | null;
+    /**
+     * Reasons
+     */
+    reasons: Array<string>;
+    /**
+     * Status
+     */
+    status: 'red' | 'yellow' | 'green' | 'grey';
+};
+
+/**
+ * RebarAuditMetadata
+ */
+export type RebarAuditMetadata = {
+    /**
+     * Coord Unit
+     */
+    coord_unit: 'm' | 'mm';
+    /**
+     * Includes Gamma F
+     */
+    includes_gamma_f: boolean;
+    /**
+     * Load Combination
+     */
+    load_combination: string;
+    /**
+     * Local Axes
+     */
+    local_axes: string;
+    /**
+     * Moment Unit
+     */
+    moment_unit: 'kNm/m' | 'tm/m' | 'Nm/m';
+    /**
+     * Sign Convention
+     */
+    sign_convention: string;
+    /**
+     * Software
+     */
+    software: 'LIRA-SAPR' | 'SCAD++';
+    /**
+     * Software Version
+     */
+    software_version: string;
+};
+
+/**
+ * RebarAuditModeARequest
+ */
+export type RebarAuditModeARequest = {
+    /**
+     * Mode
+     */
+    mode?: 'mode_a_mitc4';
+    plate: RebarAuditPlate;
+    provenance: RebarAuditProvenance;
+    /**
+     * Provided Rebar
+     */
+    provided_rebar?: RebarAuditProvided | {
+        [key: string]: unknown | RebarAuditProvided;
+    } | null;
+    slab: RebarAuditSection;
+};
+
+/**
+ * RebarAuditModeBRequest
+ *
+ * Таблица усилий в осях армирования. Положительные Mx и My растягивают низ.
+ */
+export type RebarAuditModeBRequest = {
+    /**
+     * Apply Gamma F
+     */
+    apply_gamma_f?: number | null;
+    /**
+     * File Format
+     */
+    file_format: 'csv' | 'json';
+    metadata: RebarAuditMetadata;
+    /**
+     * Mode
+     */
+    mode?: 'mode_b_import';
+    provenance: RebarAuditProvenance;
+    /**
+     * Provided Rebar
+     */
+    provided_rebar?: RebarAuditProvided | {
+        [key: string]: unknown | RebarAuditProvided;
+    } | null;
+    slab: RebarAuditSection;
+    /**
+     * Table Text
+     */
+    table_text: string;
+};
+
+/**
+ * RebarAuditPlate
+ */
+export type RebarAuditPlate = {
+    /**
+     * Boundary
+     */
+    boundary?: 'simple' | 'clamped' | null;
+    /**
+     * E Modulus Kpa
+     */
+    e_modulus_kpa: number;
+    /**
+     * Fixed Rx Nodes
+     */
+    fixed_rx_nodes?: Array<number> | null;
+    /**
+     * Fixed Ry Nodes
+     */
+    fixed_ry_nodes?: Array<number> | null;
+    /**
+     * Fixed W Nodes
+     */
+    fixed_w_nodes?: Array<number> | null;
+    /**
+     * Load Q Kpa
+     */
+    load_q_kpa: number;
+    /**
+     * Mesh
+     */
+    mesh: RebarAuditRectMesh | RebarAuditPolygonMesh;
+    /**
+     * Nu
+     */
+    nu: number;
+    /**
+     * Point Loads
+     */
+    point_loads?: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Span L M
+     */
+    span_l_m: number;
+    /**
+     * Support Gaps M
+     */
+    support_gaps_m?: Array<number>;
+    /**
+     * Supports
+     */
+    supports: Array<RebarAuditSupport>;
+    /**
+     * Thickness M
+     */
+    thickness_m: number;
+    /**
+     * Winkler K Kpa M
+     */
+    winkler_k_kpa_m?: number;
+};
+
+/**
+ * RebarAuditPolygonMesh
+ */
+export type RebarAuditPolygonMesh = {
+    /**
+     * Openings Xy M
+     */
+    openings_xy_m?: Array<Array<[
+        number,
+        number
+    ]>>;
+    /**
+     * Outer Xy M
+     */
+    outer_xy_m: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Snap Coords X
+     */
+    snap_coords_x?: Array<number>;
+    /**
+     * Snap Coords Y
+     */
+    snap_coords_y?: Array<number>;
+    /**
+     * Target H M
+     */
+    target_h_m: number;
+};
+
+/**
+ * RebarAuditProvenance
+ */
+export type RebarAuditProvenance = {
+    /**
+     * Masks Job Id
+     */
+    masks_job_id: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Slab Global Id
+     */
+    slab_global_id: string;
+};
+
+/**
+ * RebarAuditProvided
+ *
+ * Армирование по направлениям и граням в мм²/м.
+ */
+export type RebarAuditProvided = {
+    /**
+     * Governed By Anchorage
+     */
+    governed_by_anchorage?: boolean;
+    /**
+     * X Bot
+     */
+    x_bot: number;
+    /**
+     * X Top
+     */
+    x_top: number;
+    /**
+     * Y Bot
+     */
+    y_bot: number;
+    /**
+     * Y Top
+     */
+    y_top: number;
+};
+
+/**
+ * RebarAuditRectMesh
+ */
+export type RebarAuditRectMesh = {
+    /**
+     * Extra X
+     */
+    extra_x?: Array<number>;
+    /**
+     * Extra Y
+     */
+    extra_y?: Array<number>;
+    /**
+     * Lx M
+     */
+    lx_m: number;
+    /**
+     * Ly M
+     */
+    ly_m: number;
+    /**
+     * Nx
+     */
+    nx: number;
+    /**
+     * Ny
+     */
+    ny: number;
+    /**
+     * Openings Rect
+     */
+    openings_rect?: Array<[
+        number,
+        number,
+        number,
+        number
+    ]>;
+    /**
+     * Skew Factor
+     */
+    skew_factor?: number;
+};
+
+/**
+ * RebarAuditResponse
+ */
+export type RebarAuditResponse = {
+    /**
+     * Applied A Mm
+     */
+    applied_a_mm: number;
+    /**
+     * Applied Gamma B
+     */
+    applied_gamma_b: number;
+    /**
+     * Applied Gamma F
+     */
+    applied_gamma_f: number;
+    /**
+     * Cells
+     */
+    cells: Array<RebarAuditCellRead>;
+    /**
+     * Core Version
+     */
+    core_version: string;
+    /**
+     * Issues
+     */
+    issues: Array<string>;
+    /**
+     * Legal Disclaimer
+     */
+    legal_disclaimer: string;
+    /**
+     * Masks Job Id
+     */
+    masks_job_id: string;
+    /**
+     * Mode
+     */
+    mode: 'mode_a_mitc4' | 'mode_b_import';
+    /**
+     * Not Checked Scope Note
+     */
+    not_checked_scope_note: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Rules Version
+     */
+    rules_version: string;
+    /**
+     * Slab Global Id
+     */
+    slab_global_id: string;
+    /**
+     * Software
+     */
+    software: 'LIRA-SAPR' | 'SCAD++' | null;
+    /**
+     * Software Version
+     */
+    software_version: string | null;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string | null;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Submission Ready
+     */
+    submission_ready: false;
+    summary: RebarAuditSummaryRead;
+    /**
+     * Worker Exit Code
+     */
+    worker_exit_code: number;
+};
+
+/**
+ * RebarAuditSection
+ */
+export type RebarAuditSection = {
+    /**
+     * A Mm
+     */
+    a_mm: number;
+    /**
+     * Concrete Grade
+     */
+    concrete_grade: 'B20' | 'B25' | 'B30' | 'B35' | 'B40';
+    /**
+     * Gamma B
+     */
+    gamma_b?: number;
+    /**
+     * H Mm
+     */
+    h_mm: number;
+    /**
+     * Steel Grade
+     */
+    steel_grade: 'A400' | 'A500' | 'A500C';
+};
+
+/**
+ * RebarAuditSummaryRead
+ */
+export type RebarAuditSummaryRead = {
+    /**
+     * Area M2
+     */
+    area_m2: {
+        [key: string]: number;
+    };
+    /**
+     * Constructive Excess Tonnes
+     */
+    constructive_excess_tonnes: number;
+    /**
+     * Counts
+     */
+    counts: {
+        [key: string]: number;
+    };
+    /**
+     * Deficit Tonnes
+     */
+    deficit_tonnes: number;
+    /**
+     * Economic Excess Tonnes
+     */
+    economic_excess_tonnes: number;
+    /**
+     * Total Cells
+     */
+    total_cells: number;
+    /**
+     * Undefined Deficit Cells
+     */
+    undefined_deficit_cells: number;
+};
+
+/**
+ * RebarAuditSupport
+ */
+export type RebarAuditSupport = {
+    /**
+     * Excluded Reason
+     */
+    excluded_reason?: string | null;
+    /**
+     * Kind
+     */
+    kind: 'wall' | 'pylon' | 'column' | 'edge_simple' | 'edge_clamped';
+    /**
+     * Segment Or Polygon M
+     */
+    segment_or_polygon_m: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Support Id
+     */
+    support_id: string;
+};
+
+/**
  * RecognitionArtifactRead
  */
 export type RecognitionArtifactRead = {
@@ -38560,6 +39082,66 @@ export type StartPlanAlignResponses = {
 };
 
 export type StartPlanAlignResponse = StartPlanAlignResponses[keyof StartPlanAlignResponses];
+
+export type AuditRebarModeAData = {
+    body: RebarAuditModeARequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/rebar-audit/mode-a';
+};
+
+export type AuditRebarModeAErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditRebarModeAError = AuditRebarModeAErrors[keyof AuditRebarModeAErrors];
+
+export type AuditRebarModeAResponses = {
+    /**
+     * Successful Response
+     */
+    200: RebarAuditResponse;
+};
+
+export type AuditRebarModeAResponse = AuditRebarModeAResponses[keyof AuditRebarModeAResponses];
+
+export type AuditRebarModeBData = {
+    body: RebarAuditModeBRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/rebar-audit/mode-b';
+};
+
+export type AuditRebarModeBErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditRebarModeBError = AuditRebarModeBErrors[keyof AuditRebarModeBErrors];
+
+export type AuditRebarModeBResponses = {
+    /**
+     * Successful Response
+     */
+    200: RebarAuditResponse;
+};
+
+export type AuditRebarModeBResponse = AuditRebarModeBResponses[keyof AuditRebarModeBResponses];
 
 export type ListProjectRevisionsData = {
     body?: never;

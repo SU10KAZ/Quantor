@@ -142,6 +142,11 @@ class Settings(BaseSettings):
     # Предел адресного пространства конвертации (RLIMIT_AS раннера). 3072 не хватало крупным листам
     # (1 этаж корпуса с подземкой — `std::bad_alloc`); 6144 — как в compose и deploy/README.
     cad_max_memory_mb: int = Field(default=6144, ge=256, le=16384)
+    # Аудит армирования (ADR-0079) выполняется в отдельном HTTP-сервисе.
+    cad_rebar_audit_worker_url: str = ""
+    cad_rebar_audit_timeout_s: int = Field(default=30, gt=0)
+    cad_rebar_audit_memory_mb: int = Field(default=1024, gt=0)
+    cad_rebar_audit_max_nodes: int = Field(default=20000, gt=0)
     # Генераторы CAD (трассы и зоны `cad_mep`, конструкции `cad_walls`) живут в репозитории движка
     # и закреплены в `tools/cad_engine/pins.json` (раздел `generators`, ADR-0036 п. 8, ADR-0038).
     # API читает оттуда только версию генератора и sha256 параметров; пусто — pins.json в корне

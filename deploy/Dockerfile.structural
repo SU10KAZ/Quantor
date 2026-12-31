@@ -1,0 +1,13 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+RUN useradd --system --no-create-home --user-group structural \
+    && python -m pip install --no-cache-dir numpy==2.6.0 scipy==1.18.1
+COPY tools/ifc_structural/ /app/tools/ifc_structural/
+RUN chmod -R a+rX /app/tools
+
+USER structural
+RUN python -I -c "import numpy, scipy.sparse.linalg"
+RUN python -I /app/tools/ifc_structural/run_structural_worker.py --self-check
+EXPOSE 8091
+CMD ["python", "-I", "/app/tools/ifc_structural/worker_http.py"]

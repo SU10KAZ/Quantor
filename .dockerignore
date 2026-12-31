@@ -72,6 +72,7 @@
 !tools/cad_model/requirements.linux-cp312.lock.txt
 !tools/ifc_core
 !tools/ifc_bridge
+!tools/ifc_structural
 !deploy/cad-engine/engine.zip
 # Генераторы CAD (cad_mep, cad_walls) из репозитория движка, без tests/: кладёт publish.yml.
 !deploy/cad-engine/generators

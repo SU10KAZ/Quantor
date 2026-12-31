@@ -14,6 +14,7 @@ import {
 import type { ISheetNotBuilt, ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
 import type { ISheetVolumeState } from '@/lib/cad/sheet-building-queries';
 import { formatWhen } from '@/lib/format';
+import { useFeatures } from '@/lib/queries';
 
 import {
   countIssues,
@@ -22,6 +23,7 @@ import {
   VerificationIssuesDetails,
 } from './ifc-report-summary';
 import { modelSelect } from './model-select';
+import { RebarAuditPanel } from './RebarAuditPanel';
 
 const FRAME_NAMES: Readonly<Record<SheetFrame, string>> = {
   building: 'Сетка здания',
@@ -404,6 +406,7 @@ export const SheetBuildingIfc: FC<ISheetBuildingIfcProps> = ({
   choice,
   onChoice,
 }) => {
+  const rebarAudit = useFeatures()['cad.rebar_audit'] === true;
   const state =
     volumes.find(({ source }) => source.revisionId === choice.volume) ??
     volumes.find(({ source }) => source.revisionId === solo) ??
@@ -440,6 +443,14 @@ export const SheetBuildingIfc: FC<ISheetBuildingIfcProps> = ({
           alone={revisionId === solo}
           picked={choice.frame}
           onPick={(frame) => onChoice({ volume: state.source.revisionId, frame })}
+        />
+      )}
+      {rebarAudit && state && (
+        <RebarAuditPanel
+          key={`rebar-${projectId}-${state.source.revisionId}-${state.source.jobId}`}
+          projectId={projectId}
+          revisionId={state.source.revisionId}
+          masksJobId={state.source.jobId}
         />
       )}
     </section>

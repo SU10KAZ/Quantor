@@ -190,14 +190,14 @@
     "scipy": {
       "spdx": "BSD-3-Clause",
       "decision": "allow",
-      "scope": "tools/ifc_structural (офлайн / R&D, Волна 12a); CI",
-      "evidence": "https://pypi.org/project/scipy/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись"
+      "scope": "tools/ifc_structural (офлайн / R&D, Волна 12a); CI; deploy/Dockerfile.structural (отдельный образ исполнителя Волны 12c, не quantor-api)",
+      "evidence": "https://pypi.org/project/scipy/ — проверен scipy-1.18.1.dist-info/LICENSE.txt (sha256:17e7db9ffa4913121fa2df484633a362456a482da736c99db4711a98473770ea). Linux manylinux wheel содержит динамически связанную scipy.libs/libquadmath*.so (LGPL-2.1-or-later). Допустимо только в изолированном расчётном воркере и CI, НЕ в quantor-api."
     },
     "structural-materials": {
       "spdx": "MIT",
       "decision": "allow",
       "scope": "офлайн-проверки СП 63 (Волна 12b); использовать с long_term=False и явным gamma_b",
-      "evidence": "https://pypi.org/project/structural-materials/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись"
+      "evidence": "https://pypi.org/project/structural-materials/ — проверен structural_materials-0.3.0.dist-info/licenses/LICENSE (MIT, sha256:fc05a46610c370063fb198fcabc843f1f31445d9130fc97204ed0e9bc9ee11de)."
     },
     "ifcopenshell": {
       "spdx": "LGPL-3.0-or-later",

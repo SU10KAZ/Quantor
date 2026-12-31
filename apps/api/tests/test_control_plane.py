@@ -230,6 +230,7 @@ def test_every_stage1_flag_key_survived() -> None:
         "cad.ifc_export",
         "cad.ifc_reference_view",
         "cad.ifc_verify",
+        "cad.rebar_audit",
         "model.import",
     }
     assert set(FLAG_REGISTRY) == expected

@@ -42,6 +42,7 @@ from app.api.v1 import (
     oauth,
     project_ai_pipeline,
     projects,
+    rebar_audit,
     scale,
     takeoff,
     tender_exchange,
@@ -62,6 +63,7 @@ api_v1_router.include_router(oauth.public_router)
 # --- всё остальное только после опознания ---
 protected_router = APIRouter(dependencies=[Depends(require_authenticated)])
 protected_router.include_router(projects.router)
+protected_router.include_router(rebar_audit.router)
 protected_router.include_router(project_ai_pipeline.router)
 protected_router.include_router(ai_prompts.router)
 protected_router.include_router(mcp.router)
