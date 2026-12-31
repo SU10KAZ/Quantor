@@ -61,6 +61,8 @@ from app.services.cad_roof import rise_assumed
 
 if TYPE_CHECKING:
     from app.services.cad_constructions import SheetResult
+    from app.services.vor_fill_ar_elements import ArElements, FloorSlab
+    from app.services.vor_fill_kr_monolith import FloorStatuses, KrSheet
 
 KIND_LABELS: Final[Mapping[str, str]] = {
     "masonry": "Кладка",
@@ -611,12 +613,24 @@ def build_objects(
     sheets: Sequence[SheetObjects],
     finishes: Sequence[FinishObjects],
     roofs: Sequence[RoofObjects] = (),
+    *,
+    kr_sheets: Sequence[KrSheet] | None = None,
+    floor_statuses: FloorStatuses | None = None,
+    ar_elements: Sequence[ArElements] | None = None,
+    ar_buildings: Mapping[SheetSource, str] | None = None,
+    floor_slabs: Sequence[FloorSlab] = (),
 ) -> list[VorObjectRead]:
     """Объекты сверки проекта: суммы по ключу группы со всех листов.
 
     Количества типового листа умножаются на число этажей его паспорта (`SheetSource.floors`).
+    Данные модели и решения сверки передаёт вызывающий только в пилоте ADR-0081.
     """
     acc: dict[str, _Acc] = {}
+    if ar_elements:
+        from app.services.vor_fill_ar_elements import align_sources
+
+        sheets, ar_elements = align_sources(sheets, ar_elements)
+    modelled = {ar.source: ar.building_key for ar in ar_elements or ()}
     for sheet in sheets:
         for total in sheet.totals:
             key = vor_service.group_key(
@@ -636,6 +650,9 @@ def build_objects(
             entry.touch(sheet.source)
             entry.incomplete = True
         _add_window_infill(acc, sheet)
+        if sheet.source in modelled:
+            # Все двери этого вида разбираются вместе с лифтовыми разрывами.
+            continue
         for opening in sheet.openings:
             # Проём без двери (gap, окно) и разрыв маячного ряда - не дверь.
             if opening.kind != "door" or opening.marker_row_gap or opening.status == "no_data":
@@ -691,7 +708,7 @@ def build_objects(
         for entry in acc.values():
             if entry.kind == "roof":
                 entry.incomplete = True
-    return [
+    objects = [
         VorObjectRead(
             group_key=key,
             kind=entry.kind,
@@ -707,6 +724,21 @@ def build_objects(
             acc.items(), key=lambda pair: (pair[1].kind, pair[1].title, pair[0])
         )
     ]
+    if kr_sheets or floor_statuses:
+        from app.services.vor_fill_kr_monolith import arbitrate_kr_ar, build_kr_monolith
+
+        buildings: dict[tuple[uuid.UUID, int, int | None], str] = {
+            (source.revision_id, source.page_index, source.view): building
+            for source, building in {**(ar_buildings or {}), **modelled}.items()
+        }
+        objects.extend(build_kr_monolith(kr_sheets or ()))
+        objects = arbitrate_kr_ar(objects, floor_statuses or {}, buildings=buildings)
+    if ar_elements:
+        from app.services.vor_fill_ar_elements import build_ar_elements, confirmed_slabs
+
+        slabs = [*floor_slabs, *confirmed_slabs(kr_sheets or (), floor_statuses or {})]
+        objects.extend(build_ar_elements(ar_elements, sheets, slabs))
+    return objects
 
 
 def unavailable_kinds(

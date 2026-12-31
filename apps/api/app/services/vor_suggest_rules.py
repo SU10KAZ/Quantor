@@ -1,7 +1,9 @@
-"""Слова подсказок ВОР для гидроизоляции: кровля, мокрые помещения, подземная часть (ADR-0072).
+"""Слова подсказок ВОР: кровля и гидроизоляция (ADR-0072), монолит КР, двери, лифты, лестницы и
+заполнение под окнами (ADR-0081).
 
-«Гидроизоляция» есть во всех трёх, поэтому к общему слову добавлены свои и чужие. Чужое слово балл
-понижает, а не исключает строку: связь ставит человек, и строка с обоими словами не должна пропасть.
+«Гидроизоляция» есть и в кровле, и в мокрых помещениях, и в подземной части, а «дверь» - и в обычной
+двери, и в лифтовой, поэтому к общему слову добавлены свои и чужие. Чужое слово балл понижает, а не
+исключает строку: связь ставит человек, и строка с обоими словами не должна пропасть.
 Без моделей и без базы.
 """
 
@@ -25,10 +27,23 @@ def _words(*parts: str) -> re.Pattern[str]:
     return re.compile(r"(?<!\w)(?:" + "|".join(parts) + ")")
 
 
+def _near(first: str, second: str, gap: int) -> str:
+    """Слово на `first`, за ним слово на `second`; между ними не больше `gap` слов."""
+    return rf"{first}\w*\W+(?:\w+\W+){{0,{gap}}}{second}"
+
+
 _ROOF: Final = (r"кров(?:л|ел)",)
 _WET: Final = (r"сан(?:итарн\w*)?\.?[\s-]*уз", r"с/у(?!\w)", r"мокр")
 _GROUND: Final = (r"фундамент", r"подземн")
 _PIT: Final = r"приям(?:к|ок)"
+# «Двери шахты лифта», «проём пассажирского лифта».
+_OPENING_OF_LIFT: Final = _near(r"(?:двер|проем)", r"лифт", 6)
+_LANDING: Final = r"площад(?:к|ок)"
+_LANDING_OF_STAIR: Final = (
+    rf"лестничн\w*\W+{_LANDING}",
+    rf"{_LANDING}\w*\W+лестни",
+    _near(r"межэтажн", _LANDING, 1),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +59,44 @@ class SuggestRule:
         score = SCORE_BOOST if self.boost.search(name_norm) else 0
         return score + (SCORE_FOREIGN if self.foreign.search(name_norm) else 0)
 
+
+_KR_MONOLITH: Final = SuggestRule(
+    # «Плита» и «балка» целиком: «плитк» и «балкон» в выборку не нужны.
+    any=(
+        "бетон",
+        "ж/б",
+        "ж.б",
+        "монолит",
+        "перекрыт",
+        "плита",
+        "плиты",
+        "плиту",
+        "балка",
+        "балки",
+        "балок",
+        "пилон",
+        "колонн",
+        "капител",
+        "утолщен",
+    ),
+    boost=_words(
+        r"бетон",
+        r"железобетон",
+        r"ж\s?[/.]\s?б(?!\w)",
+        r"монолит",
+        r"перекрыт",
+        r"плит(?!к|оч)",
+        r"балк(?!он)",
+        r"балок",
+        r"пилон",
+        r"колонн",
+        r"капител",
+        r"утолщен",
+    ),
+    # Опалубка и арматура называют ту же конструкцию, но это не её бетон.
+    foreign=_words(r"опалуб", r"арматур", r"армир"),
+    units=("m3",),
+)
 
 # Ключ - первая часть ключа группы.
 RULES: Final[Mapping[str, SuggestRule]] = {
@@ -67,9 +120,60 @@ RULES: Final[Mapping[str, SuggestRule]] = {
         foreign=_words(*_ROOF, *_WET),
         units=("m2",),
     ),
+    # Ключи монолита КР начинаются с `kr|`, вид объекта называется `kr_monolith`.
+    "kr": _KR_MONOLITH,
+    "kr_monolith": _KR_MONOLITH,
+    "door": SuggestRule(
+        any=("двер",),
+        boost=_words(r"двер"),
+        foreign=_words(r"лифт", r"шахт"),
+        units=("pcs",),
+    ),
+    "lift_door": SuggestRule(
+        # Обычные двери остаются в списке, но ниже: в ВОР лифтовые бывают не выделены.
+        any=("двер", "лифт"),
+        boost=_words(
+            _OPENING_OF_LIFT,
+            _near(r"лифт", r"(?:двер|проем)", 3),
+            _near(r"шахт", r"лифт", 2),
+        ),
+        foreign=_words(r"кладк", r"бетонирован", r"опалуб", r"арматур"),
+        units=("pcs",),
+    ),
+    "lift_shaft": SuggestRule(
+        any=("лифт", "кабин", "подъемник"),
+        boost=_words(r"лифт", r"кабин", r"подъемник"),
+        # Стены шахты уже учтены в монолите и кладке (ADR-0081), двери - в `lift_door`.
+        foreign=_words(r"кладк", r"бетон", r"железобетон", r"душев", _OPENING_OF_LIFT),
+        units=("pcs", "m"),
+    ),
+    "stair_flight": SuggestRule(
+        any=("марш", "лестничн", "лестниц", "ступен"),
+        boost=_words(r"марш(?!рут)", r"лестни[чц]", r"ступен"),
+        foreign=_words(_near(r"плит", r"перекрыт", 2), *_LANDING_OF_STAIR),
+        units=("m3", "pcs"),
+    ),
+    "stair_landing": SuggestRule(
+        any=("площадк", "площадок"),
+        boost=_words(*_LANDING_OF_STAIR),
+        foreign=_words(r"марш(?!рут)", *_ROOF),
+        units=("m3", "m2"),
+    ),
+    "infill": SuggestRule(
+        any=("заполнен", "подоконн", "парапет"),
+        boost=_words(r"заполнен", r"подоконн", r"парапет"),
+        # «Заполнение дверных проёмов» и «заполнение швов» - не участок под окном.
+        foreign=_words(r"двер", r"шв(?:ы|ов|ам)", r"шов(?!\w)"),
+        units=("m2", "m", "pcs"),
+    ),
 }
 
 
 def rule_for(key: str) -> SuggestRule | None:
-    head, separator, _rest = key.partition("|")
-    return RULES.get(head) if separator else None
+    head, separator, rest = key.partition("|")
+    if not separator:
+        return None
+    if head == "door" and rest.startswith("|"):
+        # Дверь без типа (`door||900x2100`) подсказывает `vor_fill` по своим словам.
+        return None
+    return RULES.get(head)

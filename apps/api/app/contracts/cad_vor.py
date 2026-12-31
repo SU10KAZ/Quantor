@@ -39,7 +39,7 @@ _EXTENDED_GROUP_PATTERN: Final = "|".join(
 GROUP_KEY_PATTERN: Final = (
     r"^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)"
     r"\|[0-9]{1,4}(?:\.[0-9]{1,3})?\|[a-z_]{0,40}(?:\|lintel)?"
-    r"|door\|[0-9a-f]{0,10}\|[0-9]{1,5}x(?:[0-9]{1,5}|n)"
+    r"|door\|[0-9a-f]{0,12}\|[0-9]{1,5}x(?:[0-9]{1,5}|n)"
     r"|finish\|(?:floor|walls|ceiling)\|[0-9a-f]{10}"
     r"|(?:roof|wet)\|[0-9a-f]{10}"
     r"|underground\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\|[0-9a-f]{10}"
