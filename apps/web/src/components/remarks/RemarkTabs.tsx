@@ -8,9 +8,11 @@ import { PROJECT_MORE_LABELS, PROJECT_SECTION_LABELS } from '@/lib/project-secti
 
 interface IRemarkTabsProps {
   readonly projectId: string;
-  readonly current: 'list' | 'questions' | 'ifc';
+  readonly current: 'list' | 'questions' | 'ifc' | 'clashes';
   readonly ifc?: boolean;
   readonly canAsk?: boolean;
+  /** Флаг `cad.clashes`: без него вкладки нет. */
+  readonly clashes?: boolean;
 }
 
 /** Замечания к построению и вопросы к документации - в одном разделе. */
@@ -19,11 +21,18 @@ export const RemarkTabs: FC<IRemarkTabsProps> = ({
   current,
   ifc = false,
   canAsk = true,
+  clashes = false,
 }) => {
   const base = `/projects/${projectId}/remarks`;
+  const clashTab = {
+    key: 'clashes',
+    label: 'Коллизии АР↔КР',
+    href: `${base}?tab=clashes`,
+  } as const;
   const tabs = [
     { key: 'list', label: ifc ? 'Обсуждения' : PROJECT_SECTION_LABELS.remarks, href: base },
     ...(ifc ? [{ key: 'ifc', label: 'Рамки КР', href: base + '?tab=ifc' }] : []),
+    ...(clashes ? [clashTab] : []),
     ...(canAsk
       ? [{ key: 'questions', label: PROJECT_MORE_LABELS.questions, href: `${base}?tab=questions` }]
       : []),

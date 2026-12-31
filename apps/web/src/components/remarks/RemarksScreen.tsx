@@ -12,6 +12,7 @@ import { IconChevronRight, IconMore } from '@/components/ui/icons';
 import { isIfcEnabled } from '@/lib/project-sections';
 import { IfcRemarks } from './IfcRemarks';
 import { cadAccess } from '@/lib/cad/access';
+import { isClashesEnabled } from '@/lib/cad/clashes-queries';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   matchesRemarkFilter,
@@ -29,6 +30,7 @@ import { useFeatures, useMeta, useProject } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useCompact } from '@/lib/use-compact';
 
+import { ClashReportsPanel } from './ClashReportsPanel';
 import { NewRemarkButton } from './NewRemarkButton';
 import { RemarkCard } from './RemarkCard';
 import { RemarkFilters } from './RemarkFilters';
@@ -61,7 +63,9 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
   const ifc = isIfcEnabled(features);
   const frames = ifc && params.get('tab') === 'ifc';
   const questions = canAsk && params.get('tab') === 'questions';
-  const threads = !questions && !frames;
+  const canClash = isClashesEnabled(features);
+  const clashes = canClash && params.get('tab') === 'clashes';
+  const threads = !questions && !frames && !clashes;
   const project = useProject(projectId);
   const remarks = useCadProjectRemarks(projectId, access === 'open' && threads);
   const userId = useSession().data?.user?.id ?? null;
@@ -156,12 +160,13 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
             cardOpen && 'max-lg:hidden',
           )}
         >
-          {(ifc || canAsk) && (
+          {(ifc || canAsk || canClash) && (
             <RemarkTabs
               projectId={projectId}
               ifc={ifc}
               canAsk={canAsk}
-              current={frames ? 'ifc' : questions ? 'questions' : 'list'}
+              clashes={canClash}
+              current={frames ? 'ifc' : clashes ? 'clashes' : questions ? 'questions' : 'list'}
             />
           )}
           {threads && (
@@ -186,6 +191,7 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
           )}
         </div>
         {frames && <IfcRemarks projectId={projectId} />}
+        {clashes && <ClashReportsPanel projectId={projectId} />}
         {questions && <RemarkQuestions projectId={projectId} />}
         {threads && exporting.isError && (
           <p role="alert" className="px-[var(--s-5)] py-[var(--s-3)] text-xs text-danger">

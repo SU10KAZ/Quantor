@@ -20177,9 +20177,66 @@ export type CheckCode = 'ar_plan_per_level' | 'scheme_per_system' | 'level_seque
 export type CheckStatus = 'match' | 'mismatch' | 'not_run';
 
 /**
+ * ClashDecisionRead
+ */
+export type ClashDecisionRead = {
+    /**
+     * Clash Fingerprint
+     */
+    clash_fingerprint: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Dismiss Reason
+     */
+    dismiss_reason: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Remark Key
+     */
+    remark_key: string | null;
+    /**
+     * Remark Revision Id
+     */
+    remark_revision_id: string | null;
+    state: ClashDecisionState;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
  * ClashDecisionState
  */
 export type ClashDecisionState = 'draft' | 'promoted' | 'dismissed';
+
+/**
+ * ClashDismissWrite
+ */
+export type ClashDismissWrite = {
+    /**
+     * Reason
+     */
+    reason: string;
+};
 
 /**
  * ClashHoldEntryRead
@@ -35678,6 +35735,74 @@ export type DownloadCadClashesXlsxResponses = {
 };
 
 export type DownloadCadClashesXlsxResponse = DownloadCadClashesXlsxResponses[keyof DownloadCadClashesXlsxResponses];
+
+export type DismissCadClashData = {
+    body: ClashDismissWrite;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Fingerprint
+         */
+        fingerprint: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/dismiss';
+};
+
+export type DismissCadClashErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DismissCadClashError = DismissCadClashErrors[keyof DismissCadClashErrors];
+
+export type DismissCadClashResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashDecisionRead;
+};
+
+export type DismissCadClashResponse = DismissCadClashResponses[keyof DismissCadClashResponses];
+
+export type PromoteCadClashData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Fingerprint
+         */
+        fingerprint: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/promote';
+};
+
+export type PromoteCadClashErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PromoteCadClashError = PromoteCadClashErrors[keyof PromoteCadClashErrors];
+
+export type PromoteCadClashResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashDecisionRead;
+};
+
+export type PromoteCadClashResponse = PromoteCadClashResponses[keyof PromoteCadClashResponses];
 
 export type ReadCadEomJobData = {
     body?: never;

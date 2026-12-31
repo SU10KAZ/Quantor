@@ -6,6 +6,7 @@ from app.models.artifact import RecognitionArtifact
 from app.models.audit import AuditEvent
 from app.models.building_model import BuildingModelVersion, ModelPart, ModelStorey
 from app.models.cad_ai_memory import CadReviewMemory, CadStyleMemory
+from app.models.cad_clash_decision import CadClashDecision
 from app.models.cad_construction import CadConstructionProps, CadSheetLevels
 from app.models.cad_decision import CadDecision
 from app.models.cad_draft_height import CadDraftHeight
@@ -70,6 +71,7 @@ __all__ = [
     "AuditEvent",
     "AuthSession",
     "BuildingModelVersion",
+    "CadClashDecision",
     "CadConstructionProps",
     "CadDecision",
     "CadDraftHeight",

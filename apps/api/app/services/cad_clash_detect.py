@@ -193,10 +193,11 @@ def _offsets(checks: Checks, result: mc.Comparison, ar: mc.ArSheet, kr: Mask) ->
                 )
 
 
-def _axes(checks: Checks, floor: ArFloor, result: mc.Comparison, middle: Point) -> None:
-    for name, gap in result.strays:
-        if gap <= axes_proof.MAX_RESIDUAL_MM:
-            continue
+def _axes(checks: Checks, floor: ArFloor, view: KrView, pairs: Pairs, middle: Point) -> None:
+    # В сводном списке отклонений этажа потерян вид КР, к которому относится ось.
+    seat = pairs._seated(floor.sheet, view)
+    assert seat is not None
+    for name, gap in mc._strays(floor.sheet, [seat], lambda key: pairs.single(floor, key)):
         lines = floor.sheet.target.get(normalize_label(name), [])
         box = None
         if len(lines) == 1:
@@ -211,7 +212,8 @@ def _axes(checks: Checks, floor: ArFloor, result: mc.Comparison, middle: Point) 
                 axes_proof.MAX_RESIDUAL_MM,
                 Severity.BLOCKER if gap > 100 else Severity.MAJOR,
                 axes=name,
-                discriminator=normalize_label(name),
+                kr_key=view.key,
+                discriminator=f"{normalize_label(name)}:{view.key}",
             )
         )
 
@@ -335,7 +337,9 @@ def _check(
     kr = plan_raster.fill(geometry.uprights)
     box = kr.box
     assert box is not None
-    _axes(checks, floor, result, center(box))
+    if result.strays:
+        for view in registered.views:
+            _axes(checks, floor, view, pairs, center(box))
     _offsets(checks, result, floor.sheet, kr)
     check_elements(checks, floor.sheet, elements, below, geometry, kr)
     return checks, center(box)
