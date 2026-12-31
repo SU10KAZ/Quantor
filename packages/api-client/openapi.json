@@ -3468,6 +3468,134 @@
         "title": "CadBaseSlabRead",
         "type": "object"
       },
+      "CadBuilding3dDoorRead": {
+        "description": "Проём и полотно в мм этажа. У исключённой двери нет тела для выгрузки.",
+        "properties": {
+          "excluded_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "marker_row",
+                  "without_finish",
+                  "no_gap",
+                  "height_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Reason"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "kind": {
+            "default": "door",
+            "enum": [
+              "door",
+              "lift_door"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "leaf_shell": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaf Shell"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "opening_height_mm": {
+            "title": "Opening Height Mm",
+            "type": "integer"
+          },
+          "opening_id": {
+            "title": "Opening Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Shell",
+            "type": "array"
+          },
+          "swing_direction": {
+            "default": "unknown",
+            "enum": [
+              "in",
+              "out",
+              "left",
+              "right",
+              "sliding",
+              "unknown"
+            ],
+            "title": "Swing Direction",
+            "type": "string"
+          },
+          "width_mm": {
+            "title": "Width Mm",
+            "type": "integer"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "integer"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opening_id",
+          "shell",
+          "z_bottom_mm",
+          "z_top_mm",
+          "opening_height_mm",
+          "width_mm"
+        ],
+        "title": "CadBuilding3dDoorRead",
+        "type": "object"
+      },
       "CadBuilding3dFloorRead": {
         "description": "Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.",
         "properties": {
@@ -3614,6 +3742,13 @@
             ],
             "title": "Document Id"
           },
+          "doors": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dDoorRead"
+            },
+            "title": "Doors",
+            "type": "array"
+          },
           "elevation_known": {
             "title": "Elevation Known",
             "type": "boolean"
@@ -3675,6 +3810,13 @@
               "$ref": "#/components/schemas/CadBuilding3dLevelZoneRead"
             },
             "title": "Levels",
+            "type": "array"
+          },
+          "lintels": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dLintelRead"
+            },
+            "title": "Lintels",
             "type": "array"
           },
           "offset_mm": {
@@ -4035,6 +4177,62 @@
           "source"
         ],
         "title": "CadBuilding3dLevelZoneRead",
+        "type": "object"
+      },
+      "CadBuilding3dLintelRead": {
+        "description": "Надпроёмная часть до верха стены. В монолите входит в тело стены.",
+        "properties": {
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "host_is_monolith": {
+            "default": false,
+            "title": "Host Is Monolith",
+            "type": "boolean"
+          },
+          "opening_id": {
+            "title": "Opening Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Shell",
+            "type": "array"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "integer"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opening_id",
+          "shell",
+          "z_bottom_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dLintelRead",
         "type": "object"
       },
       "CadBuilding3dRead": {

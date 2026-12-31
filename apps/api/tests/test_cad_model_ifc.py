@@ -5,8 +5,10 @@ from __future__ import annotations
 import io
 import json
 import uuid
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -27,7 +29,7 @@ from app.services.model_ifc import model_ifc
 from app.storage.keys import model_ifc_key
 from tests import test_cad_building3d_cache as building_cache
 from tests.conftest import FakeObjectStorage, clean_settings
-from tests.test_cad_floor3d import BASE, NO_LEVELS, raw_document
+from tests.test_cad_floor3d import BASE, LINTEL, NO_LEVELS, raw_document
 from tests.test_model_ifc import REFERENCE_VIEW, _write
 
 RING = [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]
@@ -36,8 +38,15 @@ APPROVAL = uuid.UUID(int=99)
 APPROVED = cad_model_ifc.ViewApproval(APPROVAL)
 
 
-def _wall(wall_id: str, **changes: Any) -> dict[str, Any]:
-    return {"id": wall_id, "kind": "monolith_wall", "shell": RING, **changes}
+def _wall(
+    wall_id: str, contour: list[list[int]] | None = None, **changes: object
+) -> dict[str, object]:
+    return {
+        "id": wall_id,
+        "kind": "monolith_wall",
+        "shell": RING if contour is None else contour,
+        **changes,
+    }
 
 
 def _floor(page: int = 0, **changes: Any) -> dict[str, Any]:
@@ -220,7 +229,10 @@ async def test_reference_view_job_from_walls_to_stored_ifc(
     session.scalars.return_value = []
     storage = FakeObjectStorage()
     key = f"walls/{job.id}.json"
-    raw = raw_document(slab_status="observed")
+    raw = raw_document(
+        slab_status="observed", door_height_status="observed", floor_elevation_basis="clean_floor"
+    )
+    raw["openings"][0].update(lintel=LINTEL, direction=[1, 0])
     raw["constructions"][0]["material_hint"] = {
         "source": "legend",
         "status": "matched",
@@ -252,12 +264,17 @@ async def test_reference_view_job_from_walls_to_stored_ifc(
     building = approvals.await_args.args[1]
     wall = building.floors[0].walls[1]
     if ar:
+        assert report.elements["door"] == report.elements["opening"] == 1
+        assert "lintel" not in report.elements and b"IFCBEAM(" not in data
+        assert "lintel_in_host_body" in {item.reason for item in report.skipped}
         assert b"IFCMATERIAL('brick_solid',$,$)" in data
         assert b"IFCRELASSOCIATESMATERIAL(" in data
         assert report.elements["masonry"] == 1
         assert wall.height_basis == "partition_unresolved" and wall.height_pending
     else:
         review.assert_not_called()
+        assert building.floors[0].doors == building.floors[0].lintels == []
+        assert b"IFCDOOR(" not in data and b"IFCOPENINGELEMENT(" not in data
         assert wall.height_basis is None and not wall.height_pending
         assert report.elements["masonry"] == 2
         assert data.count(b"IFCWALL(") == 2 and b"IFCMATERIAL(" not in data
@@ -504,3 +521,198 @@ def test_partial_plans_of_one_level_share_a_storey() -> None:
     (storey,) = plan.buildings[0].storeys
     assert len(storey.solids) == 4
     assert len({solid.key for solid in storey.solids}) == 4
+
+
+def _door_floor(**changes: Any) -> dict[str, Any]:
+    door = {
+        "opening_id": "d1",
+        "host_id": "w1",
+        "shell": LINTEL,
+        "leaf_shell": [[500, 75], [1500, 75], [1500, 125], [500, 125]],
+        "z_bottom_mm": 80,
+        "z_top_mm": 2180,
+        "opening_height_mm": 2100,
+        "width_mm": 1000,
+        "mark": "Д-1",
+        "resolution_source": "confirmed",
+        **changes,
+    }
+    lintel = {
+        "opening_id": "d1",
+        "host_id": "w1",
+        "shell": LINTEL,
+        "z_bottom_mm": 2180,
+        "z_top_mm": 2800,
+    }
+    wall = _wall("w1", [[0, 0], [5000, 0], [5000, 200], [0, 200]], kind="masonry")
+    return _floor(walls=[wall], doors=[door], lintels=[lintel], opening_floor_z_mm=80)
+
+
+@pytest.mark.parametrize("view", [REFERENCE_VIEW, "CoordinationView"])
+def test_disabled_doors_do_not_change_a_single_byte(view: str) -> None:
+    floor = _door_floor()
+    baseline = _plan(_floor(walls=floor["walls"]))
+    expected = _write(baseline.buildings, view_definition=view)
+    disabled = _plan(floor, include_ar_elements=False)
+    assert disabled == baseline
+    assert _write(disabled.buildings, view_definition=view) == expected
+    if view == "CoordinationView":
+        enabled = _plan(floor, include_ar_elements=True)
+        assert _write(enabled.buildings, view_definition=view) == expected
+
+
+def _validated_ifc_path(tmp_path: Path, data: bytes) -> Path:
+    validator = pytest.importorskip("ifcopenshell.validate")
+    path = tmp_path / "model.ifc"
+    path.write_bytes(data)
+    logger = validator.json_logger()
+    validator.validate(str(path), logger, express_rules=True)
+    assert not logger.statements
+    return path
+
+
+@pytest.mark.parametrize("kind", ["door", "lift_door"])
+def test_door_in_continuous_masonry_reference_round_trip(tmp_path: Path, kind: str) -> None:
+    plan = _plan(_door_floor(kind=kind), include_ar_elements=True)
+    assert _reasons(plan) == ["lintel_in_host_body"]
+    assert cad_model_ifc.NOTE_OPENINGS not in plan.notes
+    written = _write(plan.buildings, view_definition=REFERENCE_VIEW)
+    assert not written.report.skipped and not written.report.unmapped_kinds
+    assert written.report.written == {
+        "floor_slab": 1,
+        "masonry": 1,
+        "opening": 1,
+        kind: 1,
+    }
+    assert b"IFCBEAM(" not in written.data and b".LINTEL." not in written.data
+    ifc = pytest.importorskip("ifcopenshell")
+    model = ifc.open(str(_validated_ifc_path(tmp_path, written.data)))
+    (host,) = model.by_type("IfcWall")
+    (cut,) = model.by_type("IfcOpeningElement")
+    (door,) = model.by_type("IfcDoor")
+    (voids,) = model.by_type("IfcRelVoidsElement")
+    (fills,) = model.by_type("IfcRelFillsElement")
+    assert not model.by_type("IfcBeam")
+    assert door.ObjectType == ("LIFT_DOOR" if kind == "lift_door" else "door")
+    assert voids.RelatingBuildingElement == host and voids.RelatedOpeningElement == cut
+    assert fills.RelatingOpeningElement == cut and fills.RelatedBuildingElement == door
+    (pset,) = [rel.RelatingPropertyDefinition for rel in door.IsDefinedBy]
+    assert pset.Name == "Quantor_Source"
+    props = {p.Name: p.NominalValue.wrappedValue for p in pset.HasProperties}
+    assert props["Mark"] == "Д-1" and props["DoorCategory"] == kind
+    assert props["HeightMm"] == 2100 and props["WidthMm"] == 1000
+    assert props["SwingDirection"] == "unknown" and "FireRating" not in props
+    expected_source = "rule_derived" if kind == "lift_door" else "confirmed"
+    assert props["HeightResolutionSource"] == expected_source
+
+
+def _split_masonry_plan(overlap_mm: int) -> cad_model_ifc.ModelPlan:
+    floor = _door_floor()
+    end = 500 + overlap_mm
+    floor["walls"][0]["shell"] = [[0, 0], [end, 0], [end, 200], [0, 200]]
+    right = [[1500, 0], [5000, 0], [5000, 200], [1500, 200]]
+    floor["walls"].append(_wall("w2", right, kind="masonry"))
+    return _plan(floor, include_ar_elements=True)
+
+
+@pytest.mark.parametrize("overlap_mm", [0, 1, 49])
+def test_split_masonry_has_only_a_lintel_above_the_gap(overlap_mm: int) -> None:
+    plan = _split_masonry_plan(overlap_mm)
+    assert _reasons(plan) == ["opening_host_split"]
+    written = _write(plan.buildings, view_definition=REFERENCE_VIEW)
+    assert written.report.written == {"floor_slab": 1, "masonry": 2, "lintel": 1}
+    assert written.data.count(b"IFCBEAM(") == written.data.count(b".LINTEL.") == 1
+    assert b"IFCOPENINGELEMENT(" not in written.data and b"IFCDOOR(" not in written.data
+    assert b"IFCRELVOIDSELEMENT(" not in written.data and b"IFCRELFILLSELEMENT(" not in written.data
+
+
+def test_split_masonry_lintel_reference_round_trip(tmp_path: Path) -> None:
+    ifc = pytest.importorskip("ifcopenshell")
+    written = _write(_split_masonry_plan(0).buildings, view_definition=REFERENCE_VIEW)
+    model = ifc.open(str(_validated_ifc_path(tmp_path, written.data)))
+    (lintel,) = model.by_type("IfcBeam")
+    assert lintel.PredefinedType == "LINTEL"
+
+
+@pytest.mark.parametrize("overlap_mm", [50, 899, 900])
+def test_masonry_overlap_thresholds_use_the_opening_area(overlap_mm: int) -> None:
+    floor = _door_floor()
+    end = 500 + overlap_mm
+    floor["walls"][0]["shell"] = [[500, 0], [end, 0], [end, 200], [500, 200]]
+    plan = _plan(floor, include_ar_elements=True)
+    if overlap_mm < 900:
+        assert _reasons(plan) == ["opening_host_split", "lintel_in_host_body"]
+        assert _names(plan) == ["slab", "w1"]
+    else:
+        assert _reasons(plan) == ["lintel_in_host_body"]
+        assert _names(plan) == ["slab", "w1", "opening-d1", "door-d1"]
+
+
+def test_rotated_door_in_continuous_masonry_has_both_ifc_relations() -> None:
+    floor = _door_floor()
+    # Поворот с cos = 4/5 и sin = 3/5 сохраняет целые координаты.
+    for item in (floor["walls"][0], floor["doors"][0], floor["lintels"][0]):
+        for key in ("shell", "leaf_shell"):
+            if key in item:
+                item[key] = [[(4 * x - 3 * y) / 5, (3 * x + 4 * y) / 5] for x, y in item[key]]
+    plan = _plan(floor, include_ar_elements=True)
+    assert _reasons(plan) == ["lintel_in_host_body"]
+    data = _write(plan.buildings, view_definition=REFERENCE_VIEW).data
+    assert data.count(b"IFCOPENINGELEMENT(") == data.count(b"IFCRELVOIDSELEMENT(") == 1
+    assert data.count(b"IFCDOOR(") == data.count(b"IFCRELFILLSELEMENT(") == 1
+    assert b"IFCBEAM(" not in data
+
+
+@pytest.mark.parametrize("reason", ["marker_row", "without_finish", "height_missing", "no_gap"])
+def test_excluded_door_does_not_leave_cut_or_lintel(reason: str) -> None:
+    plan = _plan(_door_floor(excluded_reason=reason), include_ar_elements=True)
+    assert _reasons(plan) == [reason]
+    assert _names(plan) == ["slab", "w1"]
+
+
+@pytest.mark.parametrize(
+    "wall",
+    [
+        None,
+        _wall("w2"),
+        _wall("w1", top_mm=80),
+        _wall("w1", kind="monolith_pylon"),
+        _wall("w1", resolution_source="skill_assumption"),
+        _wall("w1", [[0, 0], [500, 0], [500, 200], [0, 200]]),
+        _wall("w1", [[0, 0], [0, 0], [500, 200]]),
+        _wall(
+            "w1",
+            [[-100, -100], [1700, -100], [1700, 400], [-100, 400]],
+            holes=[[[400, -10], [1600, -10], [1600, 300], [400, 300]]],
+        ),
+        _wall("w1", [[0, 0], [500, 0], [500, 300], [2000, 300], [2000, 500], [0, 500]]),
+    ],
+)
+def test_no_cut_outside_host_body(wall: dict[str, Any] | None) -> None:
+    floor = _door_floor()
+    floor["walls"] = [] if wall is None else [wall]
+    plan = _plan(floor, include_ar_elements=True)
+    assert _reasons(plan) == ["opening_host_split"]
+    data = _write(plan.buildings, view_definition=REFERENCE_VIEW).data
+    assert b"IFCOPENINGELEMENT(" not in data and b"IFCDOOR(" not in data
+    assert b"IFCRELVOIDSELEMENT(" not in data and b"IFCRELFILLSELEMENT(" not in data
+
+
+def test_no_cut_in_a_wall_reporting_shape_volume() -> None:
+    floor = CadBuilding3dFloorRead.model_validate(_door_floor())
+    walls, _ = cad_model_ifc._walls(floor, {}, include_ar_elements=True)
+    host = replace(walls[0], report_shape_volume=True)
+    skipped: Counter[str] = Counter()
+    assert not cad_model_ifc._openings(floor, {}, [host], skipped)
+    assert skipped == {"opening_host_split": 1}
+
+
+@pytest.mark.parametrize("monolith", [True, False])
+def test_no_duplicate_or_empty_lintel(monolith: bool) -> None:
+    floor = _door_floor()
+    if monolith:
+        floor["walls"][0]["kind"] = "monolith_wall"
+    else:
+        floor["lintels"][0]["z_top_mm"] = 2180
+    plan = _plan(floor, include_ar_elements=True)
+    assert "lintel" not in {s.kind for s in plan.buildings[0].storeys[0].solids}

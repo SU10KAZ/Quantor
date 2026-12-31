@@ -72,6 +72,40 @@ class CadBuilding3dWallRead(BaseModel):
     resolution_source: str | None = None
 
 
+CadBuilding3dDoorExclusion = Literal["marker_row", "without_finish", "no_gap", "height_missing"]
+
+
+class CadBuilding3dDoorRead(BaseModel):
+    """Проём и полотно в мм этажа. У исключённой двери нет тела для выгрузки."""
+
+    opening_id: str
+    host_id: str | None = None
+    kind: Literal["door", "lift_door"] = "door"
+    shell: list[list[int]]
+    leaf_shell: list[list[int]] | None = None
+    z_bottom_mm: int
+    z_top_mm: int
+    # Исходная высота от чистого пола до ограничения верхом стены.
+    opening_height_mm: int
+    width_mm: int
+    mark: str | None = None
+    swing_direction: Literal["in", "out", "left", "right", "sliding", "unknown"] = "unknown"
+    excluded_reason: CadBuilding3dDoorExclusion | None = None
+    resolution_source: str = "rule_derived"
+
+
+class CadBuilding3dLintelRead(BaseModel):
+    """Надпроёмная часть до верха стены. В монолите входит в тело стены."""
+
+    opening_id: str
+    host_id: str | None = None
+    host_is_monolith: bool = False
+    shell: list[list[int]]
+    z_bottom_mm: int
+    z_top_mm: int
+    resolution_source: str = "rule_derived"
+
+
 class CadBuilding3dWindowRead(BaseModel):
     """Окно этажа с высотой по виду фасада или ручному вводу листа (ADR-0048 п. 6).
 
@@ -198,6 +232,8 @@ class CadBuilding3dFloorRead(BaseModel):
     # запрошено (`walls=false`); при `walls=true` - список (может быть пустым). Окна без высоты
     # не выдаются.
     windows: list[CadBuilding3dWindowRead] | None = None
+    doors: list[CadBuilding3dDoorRead] = Field(default_factory=list)
+    lintels: list[CadBuilding3dLintelRead] = Field(default_factory=list)
 
 
 class CadBuilding3dGroupRead(BaseModel):

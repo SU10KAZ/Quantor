@@ -1799,6 +1799,66 @@ export type CadBaseSlabRead = {
 };
 
 /**
+ * CadBuilding3dDoorRead
+ *
+ * Проём и полотно в мм этажа. У исключённой двери нет тела для выгрузки.
+ */
+export type CadBuilding3dDoorRead = {
+    /**
+     * Excluded Reason
+     */
+    excluded_reason?: 'marker_row' | 'without_finish' | 'no_gap' | 'height_missing' | null;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Kind
+     */
+    kind?: 'door' | 'lift_door';
+    /**
+     * Leaf Shell
+     */
+    leaf_shell?: Array<Array<number>> | null;
+    /**
+     * Mark
+     */
+    mark?: string | null;
+    /**
+     * Opening Height Mm
+     */
+    opening_height_mm: number;
+    /**
+     * Opening Id
+     */
+    opening_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell
+     */
+    shell: Array<Array<number>>;
+    /**
+     * Swing Direction
+     */
+    swing_direction?: 'in' | 'out' | 'left' | 'right' | 'sliding' | 'unknown';
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
  * CadBuilding3dFloorRead
  *
  * Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.
@@ -1861,6 +1921,10 @@ export type CadBuilding3dFloorRead = {
      */
     document_id: string | null;
     /**
+     * Doors
+     */
+    doors?: Array<CadBuilding3dDoorRead>;
+    /**
      * Elevation Known
      */
     elevation_known: boolean;
@@ -1900,6 +1964,10 @@ export type CadBuilding3dFloorRead = {
      * Levels
      */
     levels?: Array<CadBuilding3dLevelZoneRead>;
+    /**
+     * Lintels
+     */
+    lintels?: Array<CadBuilding3dLintelRead>;
     /**
      * Offset Mm
      */
@@ -2064,6 +2132,42 @@ export type CadBuilding3dLevelZoneRead = {
      * Top Mm
      */
     top_mm: number;
+};
+
+/**
+ * CadBuilding3dLintelRead
+ *
+ * Надпроёмная часть до верха стены. В монолите входит в тело стены.
+ */
+export type CadBuilding3dLintelRead = {
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Is Monolith
+     */
+    host_is_monolith?: boolean;
+    /**
+     * Opening Id
+     */
+    opening_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell
+     */
+    shell: Array<Array<number>>;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
 };
 
 /**

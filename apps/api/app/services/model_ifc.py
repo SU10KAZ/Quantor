@@ -83,6 +83,7 @@ CLASS_MAP: Final[Mapping[str, IfcClass]] = {
     **_COORDINATION_CLASSES,
     "door": IfcClass("IFCDOOR", ".DOOR.", "Дверь"),
     "lift_door": IfcClass("IFCDOOR", ".DOOR.", "Дверь лифта"),
+    "lintel": IfcClass("IFCBEAM", ".LINTEL.", "Перемычка"),
     "window": IfcClass("IFCWINDOW", ".WINDOW.", "Окно"),
     "stair": IfcClass("IFCSTAIR", ".NOTDEFINED.", "Лестница"),
     "stair_flight": IfcClass("IFCSTAIRFLIGHT", ".STRAIGHT.", "Лестничный марш"),
@@ -158,7 +159,7 @@ class ModelSolid:
     z_top: float
     holes: Sequence[Ring] = ()
     # Свойства набора `Quantor_Source`: источник, допущения. Пустые значения не пишутся.
-    props: Mapping[str, str | bool] = field(default_factory=dict)
+    props: Mapping[str, str | bool | int] = field(default_factory=dict)
     # Отдельные части того же профиля после проверки топологии в CAD. Общий GlobalId.
     extra_profiles: Sequence[Profile] = ()
     # Только для контрольной выгрузки КР. Условные доли ВОР сюда не относятся.
@@ -177,6 +178,8 @@ class ModelSolid:
     height_basis: str | None = None
     thickness_nominal_mm: int | None = None
     resolution_source: str | None = None
+    # Профиль задания выбирается после сборки здания. Связанные тела АР идут только в RV.
+    reference_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -477,7 +480,7 @@ def _write_ar_relations(
 def _property(step: StepWriter, name: str, value: object) -> str:
     if isinstance(value, bool):
         nominal = f"IFCBOOLEAN({'.T.' if value else '.F.'})"
-    elif name == "ThicknessNominalMm" and isinstance(value, int):
+    elif name in ("ThicknessNominalMm", "WidthMm", "HeightMm") and isinstance(value, int):
         nominal = f"IFCINTEGER({value})"
     else:
         # Варианты ответа инженеру хранятся списком, как в черновике ядра IFC.
@@ -615,6 +618,8 @@ def model_ifc(
             )
             products: dict[str, _WrittenProduct] = {}
             for solid in storey.solids:
+                if solid.reference_only and not reference_view:
+                    continue
                 if solid.global_id is not None and (
                     not isinstance(solid.global_id, str)
                     or len(solid.global_id) != 22
