@@ -62,7 +62,11 @@ vi.mock('@/components/cad/MonolithLaunch', () => ({
 }));
 vi.mock('./CadStylePanel', () => ({ CadStylePanel: () => <p>панель профиля</p> }));
 // Фасады читают сервер; раздел проверяют CadFacadesPanel.test.tsx и CadFacadesV2.test.tsx.
-vi.mock('./CadFacadesPanel', () => ({ CadFacadesPanel: () => <p>панель фасадов</p> }));
+vi.mock('./CadFacadesPanel', () => ({
+  CadFacadesPanel: (props: { canEdit?: boolean }) => (
+    <p>панель фасадов{props.canEdit === false ? ', без правки' : ''}</p>
+  ),
+}));
 // Кровля читает сервер; её раздел проверяет RoofPanel.test.tsx.
 vi.mock('@/components/cad/roof/RoofPanel', async () => {
   const { useState } = await import('react');
@@ -360,6 +364,12 @@ describe('WorkspaceCadSide', () => {
     mount({ ...facades, zones: ZONES, edit: EDIT });
     expect(tabNames()).toEqual(['Зоны', 'Слои']);
     expect(screen.queryByText('панель фасадов')).toBeNull();
+  });
+
+  it('читатель: «Фасады» открываются без правки', () => {
+    const reader = { ...REVIEW, available: false, reader: true, viewing: true };
+    mount({ facades: FACADES, facadesV2: true, sideTab: 'facades', edit: reader });
+    expect(screen.getByText('панель фасадов, без правки')).toBeVisible();
   });
 
   it.each([

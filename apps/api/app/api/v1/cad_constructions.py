@@ -41,6 +41,7 @@ from app.contracts.cad_constructions import (
     CadConstructionsRead,
     CadConstructionsTotalsRead,
     CadLatestWallsJobRead,
+    CadSheetFloorTitle,
     CadSheetLevelsRead,
     CadSheetLevelsWrite,
     CadWallsJobRead,
@@ -52,7 +53,7 @@ from app.contracts.cad_floor3d import WallsFloorExtras
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, not_found
-from app.models import Job
+from app.models import CadZone, Job
 from app.services import cad as cad_service
 from app.services import (
     cad_building3d,
@@ -71,6 +72,7 @@ from app.services import cad_construction_store as store
 from app.services import cad_floor3d_store as floor3d_store
 from app.services import jobs as jobs_service
 from app.services.cad_walls_cache import CachedWalls, walls_cache
+from app.services.consistency.doc_questions import DocQuestionCode
 
 router = APIRouter(
     prefix="/projects/{project_id}/cad/{job_id}/views/{page_index}/{view}",
@@ -116,6 +118,67 @@ class _Walls:
     older_extras: floor3d_store.OlderExtras
 
 
+@dataclass(slots=True)
+class ProjectTotalsCache:
+    """Данные одного обхода проекта. Файлы, задания и зоны остаются у текущего листа."""
+
+    workspace_id: uuid.UUID
+    project_id: uuid.UUID
+    project_slab: cad_constructions.ProjectSlab | None
+    levels: Mapping[tuple[uuid.UUID, int, int], CadSheetLevelsRead]
+    quantities_only: bool = False
+    views: cad_facade_windows.LoadedViews | None = None
+    partition_heights: tuple[cad_partitions.ScopedHeight, ...] | None = None
+    lift_heights: tuple[cad_partitions.ScopedHeight, ...] | None = None
+    finishes: dict[tuple[str | None, str | None], cad_constructions.ApartmentFinishing | None] = (
+        dataclasses.field(default_factory=dict)
+    )
+
+    async def finishing(
+        self, session: SessionDep, title: CadSheetFloorTitle | None
+    ) -> cad_constructions.ApartmentFinishing | None:
+        # Область ответа задают только корпус и секция, в том числе неизвестные.
+        scope = (title.corps, title.section) if title else (None, None)
+        if scope not in self.finishes:
+            self.finishes[scope] = await cad_partitions.apartment_finishing(
+                session, project_id=self.project_id, title=title
+            )
+        return self.finishes[scope]
+
+    async def partition_context(
+        self,
+        session: SessionDep,
+        storage: StorageDep,
+        sheet: _Sheet,
+        title: CadSheetFloorTitle | None,
+        page_zones: Sequence[CadZone] | None,
+    ) -> cad_constructions.PartitionContext:
+        if self.partition_heights is None:
+            self.partition_heights = await cad_partitions.height_answers(
+                session, project_id=self.project_id, code=DocQuestionCode.APARTMENT_PARTITION_HEIGHT
+            )
+        if self.lift_heights is None:
+            self.lift_heights = await cad_partitions.height_answers(
+                session, project_id=self.project_id, code=DocQuestionCode.LIFT_DOOR_HEIGHT
+            )
+        zones = []
+        if page_zones is None or any(z.kind in cad_partitions.ROOM_KINDS for z in page_zones):
+            zones = await cad_partitions.sheet_partition_zones(
+                session,
+                storage,
+                parent=sheet.parent,
+                revision_id=sheet.revision_id,
+                page_index=sheet.page_index,
+                view=sheet.view,
+            )
+        return cad_constructions.PartitionContext(
+            zones=zones,
+            height=cad_partitions.height_for_view(self.partition_heights, title),
+            lift_door_height=cad_partitions.height_for_view(self.lift_heights, title),
+            finishing=await self.finishing(session, title),
+        )
+
+
 async def _sheet(
     session: SessionDep,
     context: TenantScope,
@@ -141,7 +204,9 @@ async def _sheet(
     return _Sheet(parent, revision_id, page_index, view, project_id)
 
 
-async def _read_walls(storage: StorageDep, sheet: _Sheet, job: Job) -> tuple[str, CachedWalls]:
+async def _read_walls(
+    storage: StorageDep, sheet: _Sheet, job: Job, *, cache_result: bool = True
+) -> tuple[str, CachedWalls]:
     """walls.json успешного задания (через кеш): sha256 файла и разобранное содержимое."""
     result = cad_service.result_of(job)
     attempt = result.get("attempt")
@@ -165,20 +230,22 @@ async def _read_walls(storage: StorageDep, sheet: _Sheet, job: Job) -> tuple[str
         except ValidationError as error:
             raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "walls.json вне контракта") from error
         cached = CachedWalls(document, raw, int(artifact.get("size") or 0))
-        if cache_key is not None:
+        # Последовательный обход проекта может читать горячие листы, но не заполняет
+        # кеш процесса одноразовыми парами (исходный JSON, WallsDocument).
+        if cache_result and cache_key is not None:
             walls_cache.put(cache_key, cached)
     return sha256, cached
 
 
 def _older_files(
-    storage: StorageDep, sheet: _Sheet, jobs: list[Job]
+    storage: StorageDep, sheet: _Sheet, jobs: list[Job], *, cache_result: bool
 ) -> Callable[[], AsyncGenerator[CachedWalls]]:
     """Прежние файлы вида по одному, лениво; нечитаемый файл пропускается."""
 
     async def iterate() -> AsyncGenerator[CachedWalls]:
         for job in jobs:
             try:
-                _sha256, cached = await _read_walls(storage, sheet, job)
+                _sha256, cached = await _read_walls(storage, sheet, job, cache_result=cache_result)
             except (DomainError, HTTPException):
                 log.warning("cad_older_walls_unreadable", walls_job_id=str(job.id))
                 continue
@@ -210,7 +277,9 @@ def _older_extras(
     return iterate
 
 
-async def _load_walls(session: SessionDep, storage: StorageDep, sheet: _Sheet) -> _Walls:
+async def _load_walls(
+    session: SessionDep, storage: StorageDep, sheet: _Sheet, *, cache_result: bool = True
+) -> _Walls:
     """walls.json последнего успешного задания вида по текущему DXF.
 
     Нет результата, либо последний успешный посчитан по другому DXF (вид переконвертирован) —
@@ -232,7 +301,7 @@ async def _load_walls(session: SessionDep, storage: StorageDep, sheet: _Sheet) -
             if succeeded:
                 issue["reason"] = "dxf_changed"
         raise DomainError(ErrorCode.CAD_WALLS_NOT_READY, issue=issue)
-    sha256, cached = await _read_walls(storage, sheet, ready)
+    sha256, cached = await _read_walls(storage, sheet, ready, cache_result=cache_result)
     try:
         extras = await asyncio.to_thread(WallsFloorExtras.model_validate, cached.raw)
     except ValidationError as error:
@@ -240,7 +309,7 @@ async def _load_walls(session: SessionDep, storage: StorageDep, sheet: _Sheet) -
     # Источники геометрии для переноса параметров — прежние успешные задания, в том числе по
     # другому DXF; свежее `ready` с чужим DXF сюда не попадает.
     older_jobs = succeeded[succeeded.index(ready) + 1 :][:OLDER_WALLS_LIMIT]
-    older = _older_files(storage, sheet, older_jobs)
+    older = _older_files(storage, sheet, older_jobs, cache_result=cache_result)
     return _Walls(
         ready,
         sha256,
@@ -271,6 +340,12 @@ async def _checked_slabs(
     session: SessionDep, sheet: _Sheet, walls: _Walls, loaded: store.PropsLoad
 ) -> store.PropsLoad:
     """«Принято» у плиты действует, пока её контур тот же, что принимал человек (ADR-0038)."""
+    # Построение отпечатков повторяет разбор всех отверстий и их привязку к частям плиты.
+    if not any(
+        key in loaded.props and loaded.props[key][1]
+        for key in cad_constructions.slab_ids(walls.extras.slab)
+    ):
+        return dataclasses.replace(loaded, stale_slabs=())
     current = cad_slab.slab_outlines(walls.extras)
     if not any(entry[1] for key, entry in loaded.props.items() if key in current):
         return dataclasses.replace(loaded, stale_slabs=())
@@ -326,6 +401,8 @@ async def _slabs(
     session: SessionDep, sheet: _Sheet, walls: _Walls
 ) -> list[cad_constructions.SlabInput]:
     """Части плиты листа с отверстиями, включёнными решениями человека (как в 3D); нет — []."""
+    if walls.extras.slab is None or not walls.extras.slab_holes:
+        return cad_slab.slab_inputs(walls.extras, {})
     decisions, _carried = await hole_decisions(session, sheet, walls)
     return cad_slab.slab_inputs(walls.extras, decisions)
 
@@ -369,16 +446,18 @@ async def _sheet_frame(storage: StorageDep, sheet: _Sheet) -> CadFrameRead | Non
 
 
 async def door_zones_mm(
-    session: SessionDep, storage: StorageDep, sheet: _Sheet
+    session: SessionDep,
+    storage: StorageDep,
+    sheet: _Sheet,
+    *,
+    page_zones: Sequence[CadZone] | None = None,
 ) -> tuple[list[cad_floor3d.DoorZoneMm], list[tuple[str, str]]]:
     """Зоны двери страницы в мм DXF по кадру вида; не удалось перевести — предупреждение."""
-    zones = [
-        zone
-        for zone in await cad_zones.list_zones(
+    if page_zones is None:
+        page_zones = await cad_zones.list_zones(
             session, revision_id=sheet.revision_id, page_index=sheet.page_index
         )
-        if zone.kind == "door" and zone.door_height_mm is not None
-    ]
+    zones = [zone for zone in page_zones if zone.kind == "door" and zone.door_height_mm is not None]
     if not zones:
         return [], []
     frame = await _sheet_frame(storage, sheet)
@@ -420,6 +499,8 @@ async def facade_window_heights(
     walls: _Walls,
     overrides: CadSheetLevelsRead,
     project_slab: cad_constructions.ProjectSlab | None,
+    *,
+    shared: ProjectTotalsCache | None = None,
 ) -> cad_facade_windows.FacadeMatch:
     """Высоты окон листа без `opening_height_mm` (ADR-0048): общие для 3D и объёма кладки.
 
@@ -433,13 +514,20 @@ async def facade_window_heights(
     if not any(o.kind == "window" and o.opening_height_mm is None for o in openings):
         return cad_facade_windows.FacadeMatch()
     workspace_id = sheet.parent.workspace_id
-    loaded = (
-        cad_facade_windows.LoadedViews([])
-        if workspace_id is None
-        else await cad_facade_windows.load_views(
+    if workspace_id is None:
+        loaded = cad_facade_windows.LoadedViews([])
+    elif shared is not None and shared.views is not None:
+        loaded = shared.views
+    else:
+        loaded = await cad_facade_windows.load_views(
             session, workspace_id=workspace_id, project_id=sheet.project_id
         )
-    )
+        if shared is not None:
+            # Кандидаты нужны для предупреждений листа и 3D. ВОР берёт только принятые
+            # высоты и ручной ввод. Без принятых видов не нужны кадр и обход контуров плиты.
+            if shared.quantities_only:
+                loaded = dataclasses.replace(loaded, views=[v for v in loaded.views if v.accepted])
+            shared.views = loaded
     axes = await _facade_axes(storage, sheet, walls) if loaded.views else None
     levels = cad_constructions.effective_levels(walls.document.heights, overrides, project_slab)
     title = walls.document.heights.title
@@ -503,6 +591,9 @@ async def _totals(
     loaded: store.PropsLoad | None = None,
     excluded: frozenset[str] = frozenset(),
     slab_left: Mapping[str, float] | None = None,
+    *,
+    shared: ProjectTotalsCache | None = None,
+    page_zones: Sequence[CadZone] | None = None,
 ) -> tuple[cad_constructions.SheetResult, CadSheetLevelsRead]:
     """Расчёт листа; `loaded` — сверенные параметры вызывающего (после записи читаются заново).
 
@@ -510,9 +601,17 @@ async def _totals(
     частей (ADR-0065); `slab_left` — доли частей плиты общего плана, оставшиеся в расчёте.
     Параметры и принятые контуры сверяются по полному файлу: иначе они выглядели бы осиротевшими.
     """
-    levels = await store.load_levels(
-        session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
-    )
+    if shared is None:
+        levels = await store.load_levels(
+            session, revision_id=sheet.revision_id, page_index=sheet.page_index, view=sheet.view
+        )
+    else:
+        if (
+            shared.project_id != sheet.project_id
+            or shared.workspace_id != sheet.parent.workspace_id
+        ):
+            raise ValueError("Лист не принадлежит проекту расчёта")
+        levels = shared.levels[sheet.revision_id, sheet.page_index, sheet.view]
     if loaded is None:
         loaded = await _load_props(session, sheet, walls)
     else:
@@ -523,25 +622,35 @@ async def _totals(
             session, sheet, walls, dataclasses.replace(loaded, props=props_now)
         )
     # Толщина плиты проекта из разреза (ADR-0039) сильнее walls.json, слабее переопределения листа.
-    project_slab = await store.load_project_slab(session, project_id=sheet.project_id)
+    project_slab = (
+        await store.load_project_slab(session, project_id=sheet.project_id)
+        if shared is None
+        else shared.project_slab
+    )
     slabs = await _slabs(session, sheet, walls)
     # Высота маячного ряда внутриквартирных перегородок и зоны квартир листа.
-    partition = await cad_partitions.load_partition_context(
-        session,
-        storage,
-        title=walls.document.heights.title,
-        project_id=sheet.project_id,
-        parent=sheet.parent,
-        revision_id=sheet.revision_id,
-        page_index=sheet.page_index,
-        view=sheet.view,
-    )
+    title = walls.document.heights.title
+    if shared is None:
+        partition = await cad_partitions.load_partition_context(
+            session,
+            storage,
+            title=title,
+            project_id=sheet.project_id,
+            parent=sheet.parent,
+            revision_id=sheet.revision_id,
+            page_index=sheet.page_index,
+            view=sheet.view,
+        )
+    else:
+        partition = await shared.partition_context(session, storage, sheet, title, page_zones)
     # Разрывы у лифтового холла получают высоту проёма из принятого ответа (один раз до расчёта).
     lift = cad_lift_openings.apply_lift_door_heights(walls.document, walls.extras, partition)
     # Высоты окон по видам фасадов: в объём - только с принятым видом (считает compute_sheet).
-    facades = await facade_window_heights(session, storage, sheet, walls, levels, project_slab)
+    facades = await facade_window_heights(
+        session, storage, sheet, walls, levels, project_slab, shared=shared
+    )
     # Высота двери из зоны человека сильнее высоты листа и ответа проекта (ADR-0038 п. 3).
-    door_zones, zone_issues = await door_zones_mm(session, storage, sheet)
+    door_zones, zone_issues = await door_zones_mm(session, storage, sheet, page_zones=page_zones)
     document = cad_floor3d.apply_door_zones(lift.document, door_zones)
     if excluded:
         document = cad_constructions.without_items(document, excluded)

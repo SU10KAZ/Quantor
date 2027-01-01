@@ -31,6 +31,8 @@ interface ICadFacadeViewRowProps {
   onDecide: IWorkspaceCadFacades['onDecide'];
   /** Привязка к зданию и площади (ADR-0082); нет ни их, ни элементов оболочки - строка прежняя. */
   extras?: IFacadeViewExtras;
+  /** `false` - только просмотр: кнопок решения у вида нет, статус остаётся бейджем. */
+  canEdit?: boolean;
 }
 
 const TONES = { accepted: 'success', candidate: 'warning', rejected: 'neutral' } as const;
@@ -75,6 +77,7 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
   onOpenPage,
   onDecide,
   extras,
+  canEdit = true,
 }) => {
   const binding = extras?.bindings.get(view.id) ?? null;
   const takeoff = extras?.takeoffs.get(view.id) ?? null;
@@ -124,46 +127,48 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
             {view.axes.length}
           </span>
         </button>
-        <div className="ml-auto flex shrink-0 gap-[var(--s-1)]">
-          {view.status === 'candidate' ? (
-            <>
+        {canEdit && (
+          <div className="ml-auto flex shrink-0 gap-[var(--s-1)]">
+            {view.status === 'candidate' ? (
+              <>
+                <Button
+                  compact
+                  variant="primary"
+                  className="max-md:h-[44px]"
+                  aria-label={`Принять: ${title}`}
+                  title={acceptable ? 'Принять' : FACADE_ACCEPT_BLOCKED}
+                  disabled={busy || !acceptable}
+                  onClick={() => onDecide([view.id], 'accept')}
+                >
+                  <span aria-hidden="true">✓</span> Принять
+                </Button>
+                <Button
+                  compact
+                  iconOnly
+                  aria-label={`Отклонить: ${title}`}
+                  title="Отклонить"
+                  disabled={busy}
+                  onClick={() => onDecide([view.id], 'reject')}
+                >
+                  <span aria-hidden="true">✕</span>
+                </Button>
+              </>
+            ) : (
               <Button
                 compact
-                variant="primary"
+                variant="ghost"
                 className="max-md:h-[44px]"
-                aria-label={`Принять: ${title}`}
-                title={acceptable ? 'Принять' : FACADE_ACCEPT_BLOCKED}
-                disabled={busy || !acceptable}
-                onClick={() => onDecide([view.id], 'accept')}
-              >
-                <span aria-hidden="true">✓</span> Принять
-              </Button>
-              <Button
-                compact
-                iconOnly
-                aria-label={`Отклонить: ${title}`}
-                title="Отклонить"
+                icon={<IconReset />}
+                aria-label={`Вернуть в кандидаты: ${title}`}
+                title="Вернуть в кандидаты"
                 disabled={busy}
-                onClick={() => onDecide([view.id], 'reject')}
+                onClick={() => onDecide([view.id], 'reset')}
               >
-                <span aria-hidden="true">✕</span>
+                Вернуть
               </Button>
-            </>
-          ) : (
-            <Button
-              compact
-              variant="ghost"
-              className="max-md:h-[44px]"
-              icon={<IconReset />}
-              aria-label={`Вернуть в кандидаты: ${title}`}
-              title="Вернуть в кандидаты"
-              disabled={busy}
-              onClick={() => onDecide([view.id], 'reset')}
-            >
-              Вернуть
-            </Button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {binding !== null && <FacadeBindingLine binding={binding} />}

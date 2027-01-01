@@ -77,16 +77,23 @@ interface ICadFacadesV2SectionProps {
   readonly data: FacadesRead;
   /** Список видов вкладки: сюда передаются привязки и площади по видам. */
   readonly renderViews: (extras: IFacadeViewExtras) => ReactNode;
+  /** `false` - правки нет и при праве записи: вкладка открыта только для просмотра. */
+  readonly canEdit?: boolean;
 }
 
 /**
  * Оболочка фасада на вкладке «Фасады»: слои листа, виды с привязкой и площадями, легенда и ведомость.
  * Отказ привязок или ведомости список видов не закрывает: остаются сохранённые привязки ответа.
  */
-export const CadFacadesV2Section: FC<ICadFacadesV2SectionProps> = ({ v2, data, renderViews }) => {
+export const CadFacadesV2Section: FC<ICadFacadesV2SectionProps> = ({
+  v2,
+  data,
+  renderViews,
+  canEdit = true,
+}) => {
   const { projectId, activeElement, onSelectElement } = v2;
   const revisionId = data.revision_id;
-  const canEdit = useHasPermission(FACADES_WRITE_PERMISSION);
+  const canWrite = useHasPermission(FACADES_WRITE_PERMISSION);
   const bindingsQuery = useFacadeBindings(projectId, revisionId, true);
   const takeoffQuery = useFacadeTakeoff(projectId, revisionId, { enabled: true });
 
@@ -116,7 +123,7 @@ export const CadFacadesV2Section: FC<ICadFacadesV2SectionProps> = ({ v2, data, r
         revisionId={revisionId}
         items={data.legend_items ?? []}
         views={data.views}
-        canEdit={canEdit}
+        canEdit={canEdit && canWrite}
         activeElement={activeElement}
         onSelectElement={onSelectElement}
       />

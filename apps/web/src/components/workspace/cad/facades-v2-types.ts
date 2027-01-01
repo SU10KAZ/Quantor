@@ -18,6 +18,8 @@ export interface IWorkspaceCadFacadesV2 {
 export interface ICadFacadesPanelProps extends IWorkspaceCadFacades {
   /** Нет - вкладка только показывает данные v2 из ответа, без правок и ведомости. */
   readonly v2?: IWorkspaceCadFacadesV2;
+  /** `false` - роль без права на правку: запуска, решений и исправлений нет. По умолчанию `true`. */
+  readonly canEdit?: boolean;
 }
 
 /** Что известно о видах сверх списка: привязка к зданию и площади, по id вида. */

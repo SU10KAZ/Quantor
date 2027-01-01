@@ -49,6 +49,7 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
   onPanelShown,
   onOpenPage,
   v2,
+  canEdit = true,
 }) => {
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
@@ -96,6 +97,7 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
         onOpenPage={onOpenPage}
         onDecide={onDecide}
         extras={extras}
+        canEdit={canEdit}
       />
     ));
 
@@ -103,16 +105,20 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
     <div className="flex min-w-0 flex-col gap-[var(--s-4)]" data-testid="cad-facades">
       {!hasResult && (
         <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
-          <Button
-            variant="primary"
-            loading={running}
-            onClick={onStart}
-            className="min-h-[44px] self-start max-md:h-[44px] max-md:w-full"
-          >
-            Разобрать фасады
-          </Button>
+          {canEdit && (
+            <Button
+              variant="primary"
+              loading={running}
+              onClick={onStart}
+              className="min-h-[44px] self-start max-md:h-[44px] max-md:w-full"
+            >
+              Разобрать фасады
+            </Button>
+          )}
           <p className="text-xs text-muted">
-            Фасады ещё не разбирались: запустите разбор, результат появится здесь.
+            {canEdit
+              ? 'Фасады ещё не разбирались: запустите разбор, результат появится здесь.'
+              : 'Фасады ещё не разбирались.'}
           </p>
         </div>
       )}
@@ -142,7 +148,7 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
           counts={countFacades(data.views)}
           filter={filter}
           onFilterChange={setFilter}
-          acceptableCount={acceptable.length}
+          acceptableCount={canEdit ? acceptable.length : 0}
           onAcceptAll={() => onDecide(acceptable, 'accept')}
           busy={deciding}
         />
@@ -161,7 +167,7 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
       )}
       {hasResult &&
         (v2 && hasFacadesV2(data) ? (
-          <CadFacadesV2Section v2={v2} data={data} renderViews={renderViews} />
+          <CadFacadesV2Section v2={v2} data={data} canEdit={canEdit} renderViews={renderViews} />
         ) : (
           renderViews(savedExtras(data))
         ))}
@@ -185,7 +191,7 @@ export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
       )}
 
       {/* Повторный запуск - редкое действие: внизу и вторичной кнопкой. */}
-      {hasResult && (
+      {hasResult && canEdit && (
         <Button compact loading={running} onClick={onStart} className="self-start max-md:h-[44px]">
           Разобрать заново
         </Button>

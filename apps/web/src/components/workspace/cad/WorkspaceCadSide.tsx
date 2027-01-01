@@ -400,7 +400,8 @@ export const WorkspaceCadSide: FC<
       id: 'facades',
       label: 'Фасады',
       // Только открытым: смонтированный раздел рисует разметку на листе и считает ведомость.
-      content: sideTab === 'facades' ? <CadFacadesPanel {...facades} /> : null,
+      content:
+        sideTab === 'facades' ? <CadFacadesPanel {...facades} canEdit={!edit.reader} /> : null,
     },
     shownView && {
       id: 'remarks',

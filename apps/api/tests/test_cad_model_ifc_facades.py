@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from io import BytesIO
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock, call
 from uuid import uuid4, uuid5
 
 import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import cad_facades, cad_vor_collect
@@ -73,6 +74,52 @@ def _facades(
     return resolved, items
 
 
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_accepted_facades_checks_vector_before_binding(
+    monkeypatch: pytest.MonkeyPatch, accepted: bool
+) -> None:
+    """Выполняем сам SELECT без PostgreSQL, в том числе с чужим и осиротевшим видами."""
+    session = AsyncMock(spec=AsyncSession)
+    project = Project(id=uuid4(), workspace_id=uuid4())
+    storage = FakeObjectStorage()
+    resolved, items = _facades(monkeypatch)
+    workspace, own = project.workspace_id.hex, project.id.hex
+    rows = [
+        (workspace, own, REV.hex, "accepted", "raster"),
+        (workspace, own, REV.hex, "candidate", "vector"),
+        (workspace, own, REV.hex, "rejected", "vector"),
+        (workspace, uuid4().hex, REV.hex, "accepted", "vector"),
+        (uuid4().hex, own, REV.hex, "accepted", "vector"),
+        (workspace, own, uuid4().hex, "accepted", "vector"),
+    ]
+    if accepted:
+        rows.append((workspace, own, REV.hex, "accepted", "vector"))
+    with create_engine("sqlite://").connect() as db:
+        db.exec_driver_sql("CREATE TABLE document_revisions (id TEXT)")
+        db.exec_driver_sql("INSERT INTO document_revisions VALUES (?)", (REV.hex,))
+        db.exec_driver_sql(
+            "CREATE TABLE cad_facade_views (id TEXT, workspace_id TEXT, project_id TEXT, "
+            "revision_id TEXT, status TEXT, body TEXT)"
+        )
+        db.exec_driver_sql(
+            "INSERT INTO cad_facade_views VALUES (?, ?, ?, ?, ?, ?)",
+            [(uuid4().hex, *row) for row in rows],
+        )
+        session.scalar.side_effect = db.scalar
+        result = await cad_vor_collect.accepted_facades(session, storage, project)
+    session.scalar.assert_awaited_once()
+    if not accepted:
+        assert result == []
+        resolved.assert_not_awaited()
+        items.assert_not_awaited()
+        return
+    resolved.assert_awaited_once_with(session, storage, project, None)
+    items.assert_awaited_once_with(session, project)
+    [facade] = result
+    assert facade.view == resolved.return_value[0][0][1].view
+    assert facade.legend_items == [items.return_value[0]]
+
+
 @pytest.mark.parametrize(
     ("enabled", "v2", "profile"),
     [
@@ -94,6 +141,7 @@ async def test_ifc_job_facades(
         payload={"view_definition": profile},
     )
     session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = uuid4()
     storage = FakeObjectStorage()
     settings = clean_settings(
         feature_flags="cad.export=true,cad.ifc_export=true,cad.ifc_reference_view=true,"
@@ -120,8 +168,8 @@ async def test_ifc_job_facades(
     report = await export._export(session, job, storage, settings)
     data = storage.objects[model_ifc_key(project.id, job.id, job.attempt)]
     flags.assert_awaited_once_with(session, project.workspace_id)
-    assert not session.method_calls
     if not (enabled and v2 and profile == export.VIEW_REFERENCE_12):
+        assert not session.method_calls
         resolved.assert_not_awaited()
         items.assert_not_awaited()
         expected = BytesIO()
@@ -136,6 +184,7 @@ async def test_ifc_job_facades(
         assert data == expected.getvalue()
         return
 
+    assert session.method_calls == [call.scalar(ANY)]
     resolved.assert_awaited_once_with(session, storage, project, None)
     items.assert_awaited_once_with(session, project)
     assert report.elements["cladding_zone"] == 1
@@ -153,6 +202,7 @@ async def test_vor_facades_workspace_flag(
     settings = clean_settings(feature_flags="cad.export=true")
     storage = FakeObjectStorage()
     session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = uuid4()
     override = FeatureFlagOverride(
         workspace_id=context.tenant,
         flag_key="cad.facades_v2",
@@ -168,7 +218,7 @@ async def test_vor_facades_workspace_flag(
     session.execute.assert_awaited_once()
     session.reset_mock()
     building_cache._serve(monkeypatch, [])
-    monkeypatch.setattr(cad_partitions, "apartment_without_finish", AsyncMock(return_value=False))
+    monkeypatch.setattr(cad_partitions, "apartment_finishing", AsyncMock(return_value=None))
     monkeypatch.setattr(cad_finish_templates, "list_templates", AsyncMock(return_value=[]))
     monkeypatch.setattr(cad_roof_templates, "list_templates", AsyncMock(return_value=[]))
     monkeypatch.setattr(cad_waterproofing_templates, "read_templates", AsyncMock(return_value=[]))
@@ -178,7 +228,7 @@ async def test_vor_facades_workspace_flag(
     built = await cad_vor_collect.build_project_objects(
         session, storage, settings, context, project
     )
-    assert not session.method_calls
+    assert session.method_calls == ([call.scalar(ANY)] if enabled else [])
     if not enabled:
         resolved.assert_not_awaited()
         items.assert_not_awaited()

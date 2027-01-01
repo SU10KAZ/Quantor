@@ -1115,6 +1115,7 @@ async def build_building3d(
     project_id: uuid.UUID,
     include_walls: bool = False,
     all_sections: bool = False,
+    inputs: _Inputs | None = None,
 ) -> CadBuilding3dRead:
     """Здание проекта. `all_sections` - вместе с листами других разделов: кадры и привязки видов ВК
     и ОВ нужны контексту объекта, а в объёмы и показ идёт один раздел (`calc_sheets`)."""
@@ -1125,6 +1126,7 @@ async def build_building3d(
         project_id=project_id,
         include_walls=include_walls,
         all_sections=all_sections,
+        inputs=inputs,
     )
     return assembly.building
 
@@ -1137,10 +1139,15 @@ async def assemble_building3d(
     project_id: uuid.UUID,
     include_walls: bool = False,
     all_sections: bool = False,
+    inputs: _Inputs | None = None,
 ) -> Assembly:
     """То же, что `build_building3d`, вместе с листами: их оси нужны сверке с КР."""
-    inputs = await _collect(session, storage, workspace_id, project_id, include_walls, all_sections)
-    return await _assemble(session, storage, inputs)
+    resolved = (
+        inputs
+        if inputs is not None
+        else await _collect(session, storage, workspace_id, project_id, include_walls, all_sections)
+    )
+    return await _assemble(session, storage, resolved)
 
 
 @dataclass(frozen=True, slots=True)

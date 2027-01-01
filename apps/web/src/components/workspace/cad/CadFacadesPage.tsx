@@ -19,6 +19,8 @@ interface ICadFacadesPageProps {
   onOpenPage: IWorkspaceCadFacades['onOpenPage'];
   onDecide: IWorkspaceCadFacades['onDecide'];
   extras?: IFacadeViewExtras;
+  /** `false` - виды без кнопок решений. */
+  canEdit?: boolean;
 }
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
@@ -38,6 +40,7 @@ export const CadFacadesPage: FC<ICadFacadesPageProps> = ({
   onOpenPage,
   onDecide,
   extras,
+  canEdit = true,
 }) => (
   <section
     aria-label={current ? 'На этом листе' : `Страница ${pageIndex + 1}`}
@@ -70,6 +73,7 @@ export const CadFacadesPage: FC<ICadFacadesPageProps> = ({
           onOpenPage={onOpenPage}
           onDecide={onDecide}
           extras={extras}
+          canEdit={canEdit}
         />
       ))}
     </ul>

@@ -68,7 +68,12 @@ const renderWithQueries = (ui: ReactElement) => {
   return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 };
 
-const Panel: FC<{ readonly data?: client.FacadesRead }> = ({ data = facadesRead() }) => {
+interface IPanelProps {
+  readonly data?: client.FacadesRead;
+  readonly canEdit?: boolean;
+}
+
+const Panel: FC<IPanelProps> = ({ data = facadesRead(), canEdit }) => {
   const [layers, setLayers] = useState<ReadonlySet<FacadeLayer>>(new Set(FACADE_LAYERS));
   const [activeElement, setActiveElement] = useState<IFacadeElementRef | null>(null);
   return (
@@ -86,6 +91,7 @@ const Panel: FC<{ readonly data?: client.FacadesRead }> = ({ data = facadesRead(
       onSelectView={vi.fn()}
       onPanelShown={vi.fn()}
       onOpenPage={vi.fn()}
+      canEdit={canEdit}
       v2={{
         projectId: 'p1',
         layers,
@@ -191,6 +197,40 @@ describe('Вкладка «Фасады» с оболочкой', () => {
     expect(screen.getByText(/Только просмотр/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Сохранить: Серая панель' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Исправить элемент' })).toBeNull();
+  });
+
+  it('canEdit={false}: действий нет и при праве записи, данные остаются', async () => {
+    const user = userEvent.setup();
+    const views = [
+      facadeView({ status: 'candidate' }),
+      facadeView({ id: 'b', seq: 1, title: 'Фасад Г-А' }),
+    ];
+    const actions = [
+      'Разобрать заново',
+      'Принять все (1)',
+      'Принять: Фасад 1-8',
+      'Отклонить: Фасад 1-8',
+      'Вернуть в кандидаты: Фасад Г-А',
+      'Сохранить: Серая панель',
+      'Принять: Серая панель',
+    ];
+    const { unmount } = renderWithQueries(<Panel data={facadesRead({ views })} />);
+    for (const name of actions) expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Исправить элемент' })).toBeInTheDocument();
+    unmount();
+
+    renderWithQueries(<Panel data={facadesRead({ views })} canEdit={false} />);
+    for (const name of actions) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Исправить элемент' })).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    const totals = await screen.findByLabelText('Итоги площадей фасада');
+    expect(totals).toHaveTextContent('Нетто100,5 м²');
+    expect(await screen.findByTestId('facade-binding')).toHaveTextContent('Привязан');
+    expect(screen.getAllByTestId('facade-view')).toHaveLength(2);
+    expect(screen.getByTestId('facade-legend-item')).toHaveTextContent('Толщина отделки');
+    await user.click(screen.getAllByRole('button', { name: 'Состав вида' })[0]!);
+    expect(screen.getAllByTestId('facade-element')).toHaveLength(3);
   });
 
   it('ведомость: итоги, «Неполно», «Конфликт», замечания и ссылка на ВОР', async () => {
