@@ -50,12 +50,11 @@ _TERMINAL: Final = (JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED)
 
 def _claim_rank(job: type[Job]) -> ColumnElement[int]:
     """Ранг захвата в SQL - то же, что `domain.job_claim_rank` и `CLAIM_SQL`."""
+    auto = job.payload[AUTO_START_KEY].astext == "true"
     return case(
+        ((job.job_type == JobType.CAD_MONOLITH) & auto, 3),
         (job.job_type.in_(URGENT_JOB_TYPES), 0),
-        (
-            job.job_type.in_(HEAVY_JOB_TYPES),
-            case((job.payload[AUTO_START_KEY].astext == "true", 3), else_=2),
-        ),
+        (job.job_type.in_(HEAVY_JOB_TYPES), case((auto, 4), else_=2)),
         else_=1,
     )
 

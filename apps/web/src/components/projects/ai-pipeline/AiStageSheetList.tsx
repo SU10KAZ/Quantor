@@ -12,11 +12,17 @@ import type { IStageRow } from './aiPipelineView';
 
 export interface IAiStageSheetListProps {
   readonly projectId: string;
+  readonly canOpen: boolean;
   readonly stageTitle: string;
   readonly rows: readonly IStageRow[];
 }
 
-export const AiStageSheetList: FC<IAiStageSheetListProps> = ({ projectId, stageTitle, rows }) => {
+export const AiStageSheetList: FC<IAiStageSheetListProps> = ({
+  projectId,
+  stageTitle,
+  rows,
+  canOpen,
+}) => {
   if (rows.length === 0) {
     return <p className="m-0 px-[var(--s-6)] py-[var(--s-4)] text-sm text-muted">Листов нет.</p>;
   }
@@ -63,12 +69,14 @@ export const AiStageSheetList: FC<IAiStageSheetListProps> = ({ projectId, stageT
                 </p>
               </div>
               <StatusBadge tone={view.badge.tone}>{view.badge.label}</StatusBadge>
-              <Link
-                href={href}
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-medium text-accent hover:underline focus-visible:underline"
-              >
-                Открыть
-              </Link>
+              {canOpen && (
+                <Link
+                  href={href}
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center text-xs font-medium text-accent hover:underline focus-visible:underline"
+                >
+                  Открыть
+                </Link>
+              )}
             </li>
           );
         })}

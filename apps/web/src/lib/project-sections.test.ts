@@ -68,9 +68,12 @@ describe('projectMoreLinks', () => {
   const links = (features: Record<string, boolean>, canReadCalcs = true) =>
     projectMoreLinks('p1', features, canReadCalcs).map((link) => [link.label, link.href]);
 
-  it('без флагов меню пустое, cad.export даёт подземную гидроизоляцию', () => {
+  it('без флагов меню пустое, cad.export открывает агентов и гидроизоляцию', () => {
     expect(links({})).toEqual([]);
-    expect(links({ 'cad.export': true, 'project.consistency': false })).toEqual([UNDERGROUND]);
+    expect(links({ 'cad.export': true, 'project.consistency': false })).toEqual([
+      ['Агенты и настройки', '/projects/p1/agents'],
+      UNDERGROUND,
+    ]);
   });
 
   it('каждый пункт открывается своим флагом', () => {

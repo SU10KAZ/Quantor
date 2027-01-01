@@ -50,7 +50,12 @@ export const useSheetBuilding = (
 ): readonly ISheetVolumeState[] => {
   const loads = useQueries({
     queries: sources.map((source) => ({
-      queryKey: [...sheetBuildingKey(projectId), source.revisionId, source.jobId],
+      queryKey: [
+        ...sheetBuildingKey(projectId),
+        source.revisionId,
+        source.jobId,
+        source.approvedPages,
+      ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         VOLUME_GATE.run(() => readSheetVolume(projectId, source, signal)),
       retry: false,

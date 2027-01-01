@@ -72,6 +72,11 @@ export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>
 export const SELECTED_TINT = 0.3;
 export const HOVER_TINT = 0.35;
 
+/** Янтарный тон тел с непринятых листов; он же в легенде. */
+export const REVIEW_TONE = 'thickening' satisfies SiteTone;
+/** Доля обычного оттенка выбора: полный синий акцент увёл бы янтарный в серо-розовый. */
+export const REVIEW_TINT_SHARE = 0.5;
+
 /** Элемент АР по допущению и непринятый элемент фасада - бледные, как стекло-кандидат. */
 export const AR_CANDIDATE_OPACITY = 0.22;
 /** Шахта лифта - пустота: сквозь неё видны стены и двери. */
@@ -90,11 +95,20 @@ const FALLBACK_COLOR = 'gray';
 
 export const readBuildingViewerColors = (): IBuildingViewerColors => {
   const style = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+  // Three.js не разбирает CSS light-dark(). Тему уже выбрал браузер.
+  const read = (token: string) => {
+    const raw = style?.getPropertyValue(token).trim() || FALLBACK_COLOR;
+    if (!raw.startsWith('light-dark(')) return raw;
+    const probe = document.createElement('span');
+    probe.style.color = raw;
+    probe.hidden = true;
+    document.body.appendChild(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+    return resolved;
+  };
   return Object.fromEntries(
-    Object.entries(TOKENS).map(([name, token]) => [
-      name,
-      style?.getPropertyValue(token).trim() || FALLBACK_COLOR,
-    ]),
+    Object.entries(TOKENS).map(([name, token]) => [name, read(token)]),
   ) as Record<keyof typeof TOKENS, string>;
 };
 

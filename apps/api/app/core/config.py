@@ -166,6 +166,11 @@ class Settings(BaseSettings):
     cad_review_timeout_seconds: int = Field(default=480, ge=30, le=1800)
     # ИИ-проверка вида (`cad_ai_review`): JSON пилота `AiLoopPilot`; SSH - `cad_review_ssh_config`.
     cad_ai_loop: str = ""
+    # Отдельные профили ручного запуска. Права на автоход они не дают.
+    cad_ai_manual_profiles: str = ""
+    # В общем режиме для новых КР вместо накопительного бюджета пилота применяем
+    # лимит одновременных заданий. Автоход платной проверки и планы АР не меняются.
+    pipeline_auto_kr_all: bool = False
     cad_ai_timeout_seconds: int = Field(default=900, ge=60, le=3600)
     # Автопайплайн (S0-A): JSON пилота `PipelineAutoPilot`; пусто или невалидно - выключен.
     pipeline_auto: str = ""

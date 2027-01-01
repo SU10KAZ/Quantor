@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
+  createCadMonolithJob: vi.fn(),
+  listCadMonolithVolumes: vi.fn(),
   listProjectDocuments: vi.fn(),
   listProjectRevisions: vi.fn(),
   listRevisionSheets: vi.fn(),
@@ -79,6 +81,7 @@ beforeEach(() => {
       total: 1,
     }),
   );
+  vi.mocked(client.listCadMonolithVolumes).mockReturnValue(ok([]));
   vi.mocked(client.listProjectRevisions).mockReturnValue(ok([]));
   vi.mocked(client.listRevisionSheets).mockReturnValue(ok({ items: [], total: 0 }));
   vi.mocked(client.readCadQueue).mockReturnValue(ok({ items: [] }));
@@ -99,6 +102,7 @@ describe('развилка «Обзора»', () => {
     show();
     expect(screen.getByRole('main', { name: 'Сводка' })).toBeInTheDocument();
     expect(client.readCadFirstRun).not.toHaveBeenCalled();
+    expect(client.listCadMonolithVolumes).not.toHaveBeenCalled();
   });
 
   it('ход расчёта не пришёл - сводка, а не пустой экран', async () => {
@@ -181,6 +185,30 @@ describe('переходы', () => {
 });
 
 describe('первый запуск', () => {
+  it('есть новый том КР: главная кнопка одна - запуск модели, расчёт АР остаётся рядом', async () => {
+    vi.mocked(client.readCadFirstRun).mockReturnValue(ok(testFirstRun([testRunDocument()])));
+    vi.mocked(client.listCadMonolithVolumes).mockReturnValue(
+      ok([
+        {
+          revision_id: 'kr1',
+          filename: 'КР1.pdf',
+          source_sha256: 'sha',
+          suggested: true,
+          can_start: true,
+          status: null,
+          published_job_id: null,
+          sheet_count: 0,
+        },
+      ]),
+    );
+    show();
+    expect(await screen.findByRole('button', { name: 'Запустить работу' })).toHaveClass(
+      'bg-accent',
+    );
+    expect(screen.getByRole('button', { name: 'Посчитать листы' })).not.toHaveClass('bg-accent');
+    expect(screen.getByRole('region', { name: 'Документы' })).toBeInTheDocument();
+  });
+
   it('расчёт не запущен: не «считаем», а одна кнопка, которая открывает запуск документа', async () => {
     vi.mocked(client.readCadFirstRun).mockReturnValue(
       ok(testFirstRun([testRunDocument({ plans_total: 5, plans_idle: 5 })], { plans_total: 5 })),

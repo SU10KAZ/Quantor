@@ -125,6 +125,7 @@ with tempfile.TemporaryDirectory(prefix="quantor-monolith-cal-") as directory:
     if not required.issubset(seen):
         sys.exit("Incomplete calibration package")
     env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"
     home = Path.home()
     env["PATH"] = os.pathsep.join([str(home / ".local/bin"), env["PATH"]])
     schema = (root / "schema.json").read_text(encoding="utf-8")
@@ -568,7 +569,7 @@ async def run_monolith_ai_calibrate(
             draft_path,
             prompt_path,
             preview_paths,
-            region_context,
+            {**region_context, "project_id": str(project_id)},
             fallback_name=fallback_name,
         )
     except (OSError, ValueError) as error:

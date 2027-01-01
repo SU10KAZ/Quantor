@@ -156,6 +156,10 @@ it('без томов предлагает обновить список и не
   mocks.masks.mockReturnValue({ data: { sources: [] }, refetch: mocks.refetch });
   render(<ProjectIfc projectId="p" />);
   expect(screen.getByRole('status')).toHaveTextContent('Пока нет томов КР');
+  expect(screen.getByRole('link', { name: 'Открыть обзор' })).toHaveAttribute(
+    'href',
+    '/projects/p',
+  );
   expect(screen.queryByText(/Подготовить IFC/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Обновить список томов' }));
   expect(mocks.refetch).toHaveBeenCalledOnce();

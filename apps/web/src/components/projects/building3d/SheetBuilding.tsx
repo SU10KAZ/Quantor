@@ -15,12 +15,14 @@ import { Button, cx, StatusBadge } from '@/components/ui';
 import { readBuildingViewerColors } from '@/lib/cad/building-viewer-colors';
 import { createBuildingViewer, type IBuildingViewer } from '@/lib/cad/building-viewer-scene';
 import { elevationText } from '@/lib/cad/floor-names';
-import { volumeQuantities } from '@/lib/cad/floor-quantities';
+import Link from 'next/link';
 import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
-import { sharedRelease, type ISheetSource } from '@/lib/cad/sheet-building';
+import { sharedRelease, type ISheetSource, type ISheetStorey } from '@/lib/cad/sheet-building';
+import { layoutSheetBuilding } from '@/lib/cad/sheet-building-layout';
 import { createSheetPlanner, storeyRange, type SheetKind } from '@/lib/cad/sheet-building-plan';
 import { useSheetBuilding } from '@/lib/cad/sheet-building-queries';
 import { floorState, sheetRefOfPage } from '@/lib/cad/sheet-places';
+import { countOf } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
 
 import { useBuildingChrome } from './shell/building-chrome';
@@ -29,13 +31,13 @@ import { Check } from './shell/Check';
 import { FloorRail } from './shell/FloorRail';
 import { Disclosure } from './shell/Disclosure';
 import { PanelGroup } from './shell/PanelGroup';
-import { QuantityList } from './shell/QuantityList';
+import { SheetBuildingQuantities } from './SheetBuildingQuantities';
 import { WholeCard } from './shell/WholeCard';
 import { SheetBuildingFilters, type FloorChoice } from './SheetBuildingFilters';
 import { SheetBuildingGaps } from './SheetBuildingGaps';
 import { useBuildingFrame } from './useBuildingFrame';
 import { NO_IFC_CHOICE, SheetBuildingIfc } from './SheetBuildingIfc';
-import { SheetBuildingStorey, storeyName } from './SheetBuildingStorey';
+import { ReviewMark, SheetBuildingStorey, storeyName, storeyState } from './SheetBuildingStorey';
 import { SheetBuildingVolumes } from './SheetBuildingVolumes';
 import { useSnapshotUpload } from './useSnapshotUpload';
 
@@ -45,7 +47,7 @@ export interface ISheetBuildingProps {
   /** Том, открытый отдельно (живёт в адресе страницы); `null` - общая сцена. */
   readonly solo: string | null;
   readonly soloFrame?: 'building' | 'volume';
-  readonly onSolo: (revisionId: string | null) => void;
+  readonly onSolo: (revisionId: string | null, frame?: 'building' | 'volume') => void;
   /** Открыть лист тома: номер страницы PDF с 1. */
   readonly onOpen: (page: number, revisionId: string) => void;
 }
@@ -53,8 +55,8 @@ export interface ISheetBuildingProps {
 const ALL_KINDS: ReadonlySet<SheetKind> = new Set(['slab', 'foundation', 'vertical', 'beam']);
 
 /**
- * Черновик здания по контурам КР: все тома на общей сетке осей в одной сцене. Том, который не привязан к
- * сетке, в неё не ставится и открывается отдельно. Одобрения здесь нет: листы принимают на их странице.
+ * Черновик здания по контурам КР: все тома в одной сцене. Локальные оси и другие сетки
+ * разнесены только для просмотра. Одобрения здесь нет: листы принимают на их странице.
  */
 export const SheetBuilding: FC<ISheetBuildingProps> = ({
   projectId,
@@ -81,7 +83,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   const ifcEnabled = useModelIfcEnabled();
   // Живёт здесь: закрытие панели размонтирует выгрузку, а выбор должен дождаться возвращения.
   const [ifcChoice, setIfcChoice] = useState(NO_IFC_CHOICE);
-  const [measuring, setMeasuring] = useState(false);
+  const [measureOn, setMeasuring] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [off, setOff] = useState<ReadonlySet<string>>(new Set());
   const [kinds, setKinds] = useState(ALL_KINDS);
@@ -94,21 +96,17 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   const [planner] = useState(createSheetPlanner);
   const deferredCut = useDeferredValue(cutMm);
 
-  const release = useMemo(
-    () => sharedRelease(volumes.flatMap(({ volume }) => volume ?? [])),
-    [volumes],
-  );
-  const storeys = useMemo(
-    () =>
-      volumes
-        .flatMap(({ volume }) => volume ?? [])
-        .filter((volume) =>
-          solo === null ? volume.gridReleaseId === release : volume.revisionId === solo,
-        )
-        .flatMap((volume) => volume.storeys)
-        .filter((storey) => storey.frame === frame),
-    [volumes, solo, release, frame],
-  );
+  const ready = useMemo(() => volumes.flatMap(({ volume }) => volume ?? []), [volumes]);
+  const release = sharedRelease(ready);
+  const { storeys, detached } = useMemo(() => {
+    if (solo !== null)
+      return {
+        storeys: selectedVolume?.storeys.filter((item) => item.frame === frame) ?? [],
+        detached: new Map<string, string>(),
+      };
+    return layoutSheetBuilding(ready, release);
+  }, [ready, selectedVolume, solo, release, frame]);
+  const measuring = measureOn && !detached.size;
   const names = useMemo(
     () => new Map(sources.map((source) => [source.revisionId, source.name])),
     [sources],
@@ -118,6 +116,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
       planner(
         storeys,
         {
+          detached,
           volumes: new Set([...names.keys()].filter((id) => solo !== null || !off.has(id))),
           kinds,
           floor,
@@ -125,8 +124,19 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
         },
         (revisionId) => names.get(revisionId) ?? '',
       ),
-    [planner, storeys, names, solo, off, kinds, floor, deferredCut],
+    [planner, storeys, detached, names, solo, off, kinds, floor, deferredCut],
   );
+  const review = useMemo(() => storeys.filter((item) => item.sheetAccepted !== true), [storeys]);
+  const reviewKeys = useMemo(() => new Set(review.map((item) => item.key)), [review]);
+  // На листе бывает несколько видов: считаем листы, а не этажи.
+  const reviewSheets = new Set(review.map((item) => `${item.revisionId}:${item.page}`)).size;
+  // Цвета материалов в легенде слоёв - только у принятых: остальные тела янтарные.
+  const acceptedPlan = useMemo(
+    () => plan && { ...plan, floors: plan.floors.filter((item) => !reviewKeys.has(item.key)) },
+    [plan, reviewKeys],
+  );
+  const stateOf = (storey: ISheetStorey) =>
+    storeyState(storey, floorState(places, [sheetRefOfPage(storey.revisionId, storey.page)]));
   const floors = useMemo(
     () =>
       [...new Set(storeys.map((storey) => storey.floor))].sort(
@@ -162,7 +172,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
 
   const viewer = useRef<IBuildingViewer | null>(null);
   const picked = useRef<string | null>(null);
-  // Пока человек не тронул модель, камера вписывает каждый пришедший том; потом ракурс - его.
+  // При смене условной раскладки вписываем сцену заново, иначе прежний том может уйти из кадра.
   const camera = useRef({ scope: '', touched: false, key: '' });
   const host = useCallback((element: HTMLDivElement | null) => {
     if (!element) return undefined;
@@ -189,14 +199,14 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     };
   }, []);
   useEffect(() => {
-    const scope = solo ?? 'building';
+    const scope = solo ?? (detached.size ? `layout:${release}:${loaded}` : 'building');
     if (camera.current.scope !== scope) camera.current = { scope, touched: false, key: '' };
     if (!camera.current.touched) camera.current.key = `${scope}:${loaded}`;
     viewer.current?.setPlan(
-      plan && { ...plan, cameraKey: camera.current.key },
+      plan && { ...plan, reviewKeys, cameraKey: camera.current.key },
       readBuildingViewerColors(),
     );
-  }, [plan, solo, loaded]);
+  }, [plan, reviewKeys, solo, loaded, detached.size, release]);
   useEffect(() => {
     viewer.current?.setColors(readBuildingViewerColors());
   }, [theme]);
@@ -216,6 +226,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   // но готовый снимок такая модель не заменяет.
   const whole =
     visible &&
+    !detached.size &&
     !spread &&
     (solo === null || (local !== null && requested === null)) &&
     off.size === 0 &&
@@ -233,12 +244,13 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     whole ? { version: `kr:${release}:${tomes}`, partial: loaded < volumes.length } : null,
   );
 
-  const chooseSolo = (revisionId: string | null) => {
+  const chooseSolo = (revisionId: string | null, preferred?: 'building' | 'volume') => {
     setSelectedKey(null);
     setFloor(undefined);
     setCutMm(null);
     setIfcChoice(NO_IFC_CHOICE);
-    onSolo(revisionId);
+    if (preferred) onSolo(revisionId, preferred);
+    else onSolo(revisionId);
   };
 
   const showAll = () => {
@@ -271,9 +283,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   else if (loading) message = 'Собираем модель по листам…';
   else if (loaded === 0) message = 'Модель не построена. Причины — в панели «Конструкции».';
   else if (solo !== null) message = 'В выбранной системе координат нет построенных видов.';
-  else
-    message =
-      'Ни один вид не стоит на общей сетке здания. Откройте том отдельно в панели «Конструкции».';
+  else message = 'Нет пригодных для 3D контуров. Причины указаны в разделе «Не построено видов».';
 
   const shownVolumes =
     solo === null ? volumes : volumes.filter(({ source }) => source.revisionId === solo);
@@ -297,8 +307,8 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
             floors: own.map((storey) => ({
               key: storey.key,
               name: storeyName(storey),
-              note: elevationText(storey.topMm),
-              state: floorState(places, [sheetRefOfPage(storey.revisionId, storey.page)]),
+              note: detached.get(storey.key) ?? elevationText(storey.topMm),
+              state: stateOf(storey),
               title: storey.title ?? undefined,
             })),
           },
@@ -308,12 +318,12 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
     <BuildingShell
       label="Черновая модель по листам КР"
       current={selected ? storeyName(selected) : 'Всё здание'}
-      unverified={masksUnverified}
+      unverified={masksUnverified && (!visible || !reviewSheets || failed)}
       whole={selected === undefined}
       onWhole={showWhole}
       measuring={measuring}
       onMeasure={
-        failed
+        failed || detached.size > 0
           ? undefined
           : () => {
               setExploded(false);
@@ -322,6 +332,18 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
       }
       notes={() => (
         <>
+          {visible && !failed && reviewSheets > 0 && (
+            <span className="inline-flex rounded-full border border-border bg-surface px-[var(--s-3)]">
+              <ReviewMark>
+                На проверке: {countOf(reviewSheets, ['лист', 'листа', 'листов'])}
+              </ReviewMark>
+            </span>
+          )}
+          {detached.size > 0 && (
+            <StatusBadge tone="warning" dot={false} wrap>
+              Разные сетки · положение условное
+            </StatusBadge>
+          )}
           {solo !== null && (
             <StatusBadge dot={false} wrap>
               Только {names.get(solo)}, {frame === 'building' ? 'на сетке здания' : 'в своих осях'}
@@ -367,7 +389,8 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
       layers={
         <div className="divide-y divide-border">
           <SheetBuildingFilters
-            plan={plan}
+            plan={acceptedPlan}
+            reviewSheets={reviewSheets}
             hasBeams={storeys.some((storey) => storey.beams.length > 0)}
             kinds={kinds}
             onKinds={setKinds}
@@ -395,6 +418,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
               off={off}
               solo={solo}
               release={release}
+              frame={frame}
               onOff={setOff}
               onSolo={chooseSolo}
             />
@@ -419,40 +443,29 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           {selected ? (
             <SheetBuildingStorey
               storey={selected}
-              volumeName={names.get(selected.revisionId) ?? ''}
-              state={floorState(places, [sheetRefOfPage(selected.revisionId, selected.page)])}
+              volumeName={[names.get(selected.revisionId), detached.get(selected.key)]
+                .filter(Boolean)
+                .join(' · ')}
+              state={stateOf(selected)}
               onOpen={() => onOpen(selected.page, selected.revisionId)}
             />
           ) : (
             <WholeCard>
-              {shownVolumes.map(({ source, volume, loading: busy, error, retry }) =>
-                volume === null ? (
-                  // Ход загрузки назван над моделью; здесь - только отказ.
-                  !busy &&
-                  error && (
-                    <div
-                      key={source.revisionId}
-                      className="flex flex-wrap items-center justify-between gap-[var(--s-3)]"
-                    >
-                      <p className="text-sm text-danger [overflow-wrap:anywhere]">
-                        {source.name} не загружен
-                      </p>
-                      <Button onClick={() => void retry()}>Повторить</Button>
-                    </div>
-                  )
-                ) : (
-                  <section key={source.revisionId} aria-label={source.name} className="min-w-0">
-                    {names.size > 1 && (
-                      <h3 className="text-sm font-medium [overflow-wrap:anywhere]">
-                        {source.name}
-                      </h3>
-                    )}
-                    {volumeQuantities(volume).map(({ state, rows }) => (
-                      <QuantityList key={String(state)} rows={rows} state={state} />
-                    ))}
-                  </section>
-                ),
+              {reviewSheets > 0 && (
+                <Link
+                  className="inline-flex min-h-11 items-center text-sm text-accent hover:underline"
+                  prefetch={false}
+                  href={
+                    '/projects/' +
+                    projectId +
+                    '/building3d?source=masks&list=1&filter=focus' +
+                    (solo ? '&revision=' + encodeURIComponent(solo) : '')
+                  }
+                >
+                  Что проверить в первую очередь →
+                </Link>
               )}
+              <SheetBuildingQuantities volumes={shownVolumes} multiple={names.size > 1} />
             </WholeCard>
           )}
           {loaded > 0 && (

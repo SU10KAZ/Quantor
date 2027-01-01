@@ -3,7 +3,7 @@ import type { CadMonolithSheetRead } from '@quantor/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, useMemo } from 'react';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
-import { nextReviewSheet, reviewSheets } from '@/lib/cad/ifc-review-queue';
+import { nextReviewSheet, reviewScope, reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
 import { guideReturn } from '@/lib/cad/workspace-url';
 import { useMounted } from '@/lib/use-mounted';
@@ -29,8 +29,10 @@ export function useGuideQueue(
       r.source.job_id === snapshot,
   );
   // Для старой публикации переходы остаются внутри открытой ревизии.
-  const next = current ? nextReviewSheet(rows, current) : null;
   const { searchParams, setQuery, approval } = screen;
+  const origin = guideReturn(projectId, searchParams.get('from'));
+  const scope = useMemo(() => reviewScope(rows, origin, projectId), [rows, origin, projectId]);
+  const next = current ? nextReviewSheet(scope, current) : null;
   const at = typeof window === 'undefined' ? '' : window.location.href;
   const advance = () => {
     if (!next || !active.current || window.location.href !== at || loading) return;
@@ -43,9 +45,7 @@ export function useGuideQueue(
         const original = new URL(at);
         for (const k of ['guide', 'from', 'frameIndex', 'frameVersion'])
           original.searchParams.delete(k);
-        const from =
-          guideReturn(projectId, searchParams.get('from')) ??
-          guideReturn(projectId, original.pathname + original.search);
+        const from = origin ?? guideReturn(projectId, original.pathname + original.search);
         setQuery({
           revision: next.revision_id,
           page: String(position),

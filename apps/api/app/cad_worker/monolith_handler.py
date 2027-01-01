@@ -61,11 +61,13 @@ from app.errors import DomainError, ErrorCode
 from app.models import DocumentRevision, Job
 from app.services import cad as cad_service
 from app.services import (
+    cad_building_prebuild,
     cad_mask_site,
     cad_monolith,
     cad_monolith_neighbours,
     cad_pins,
     cad_progress,
+    pipeline_auto,
     tender_base_auto,
 )
 from app.services import jobs as jobs_service
@@ -1193,6 +1195,11 @@ async def execute_cad_monolith(
             session, job, CadError(ErrorCode.CAD_PARAMS_INVALID, "файл задания не найден")
         )
     workspace_id, project_id = job.workspace_id, job.project_id
+    if jobs_service.is_auto_start(job) and (
+        job.payload.get("stage_mode") != "auto_masks"
+        or await pipeline_auto.volume_project(session, job, revision, settings) is None
+    ):
+        return await jobs_service.cancel(session, job=job)
 
     owner, attempt = job.worker_id, job.attempt
     started = checkpoint = perf_counter()
@@ -2212,4 +2219,5 @@ async def execute_cad_monolith(
     done = await jobs_service.succeed(session, job=job, payload={"cad_result": result})
     if set(axes_pages).intersection(scaled_pages):
         await tender_base_auto.enqueue_after_grid(session, done, settings)
+    await cad_building_prebuild.notify_publication(session, done)
     return done

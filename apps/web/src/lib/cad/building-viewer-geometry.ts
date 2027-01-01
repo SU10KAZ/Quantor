@@ -132,6 +132,8 @@ export type ScenePlan = Omit<IViewerPlan, 'floors'> & {
   /** Камера вписывается при смене этого ключа; нет - при смене набора этажей. */
   readonly cameraKey?: string;
   readonly hidden?: ReadonlyMap<string, HiddenPart>;
+  /** Этажи с непринятых листов: все их тела одного цвета «На проверке». Нет - обычные цвета. */
+  readonly reviewKeys?: ReadonlySet<string>;
   readonly floors: readonly SceneFloor[];
   /** В разнесённой подземной части подписываем уровни вместо общей группы. */
   readonly explodedLabels?: readonly IViewerGroupLabel[];

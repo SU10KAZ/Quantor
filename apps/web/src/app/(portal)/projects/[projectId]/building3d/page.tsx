@@ -20,9 +20,11 @@ import {
 } from '@/components/projects/building3d/shell/building-chrome';
 import { cadAccess } from '@/lib/cad/access';
 import { resolveSheetPosition } from '@/lib/cad/building3d-queries';
-import { ifcCheckHref, ifcExportHref, isIfcEnabled } from '@/lib/project-sections';
+import { BuildingTabs } from '@/components/projects/building3d/BuildingTabs';
+import { isIfcEnabled } from '@/lib/project-sections';
 import { workspaceCadHref } from '@/lib/cad/workspace-url';
-import { needsSheetBuilding, sheetSources } from '@/lib/cad/sheet-building';
+import { useMonolithVolumes } from '@/lib/cad/monolith-volumes';
+import { sheetSources } from '@/lib/cad/sheet-building';
 import { sheetBuildingKey } from '@/lib/cad/sheet-building-queries';
 import { sheetPlaces } from '@/lib/cad/sheet-places';
 import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
@@ -80,6 +82,7 @@ const Building3dPage = ({ params }: IPageProps) => {
   const comparing = source === 'compare';
   // Разделы со своим запросом: ни маски, ни стены здания им не нужны.
   const standalone = quantities || comparing || ifc;
+  useMonolithVolumes(projectId, access === 'open' && !standalone);
   const masks = useBuildingMasks(projectId, access === 'open' && !standalone);
   const preview = masks.data?.preview;
   const assemblyHolds = Object.entries(masks.data?.assembly_holds ?? {});
@@ -100,17 +103,22 @@ const Building3dPage = ({ params }: IPageProps) => {
   const site = combined?.site ?? draft?.site ?? masks.data?.site;
   const zone = draft || combined ? 'all' : searchParams.get('zone');
   const selectedSource = volume && masks.data?.sources.some((s) => s.revision_id === volume);
-  const showSite = Boolean(!selectedSource && site && !(preview && searchParams.has('grid')));
   const hasSources = Boolean(masks.data?.sources.length);
   const showMasks = !standalone;
-  // Прежней сборки нет - черновик по листам: тома на общей сетке, каждый своим запросом.
-  const volumes = useMemo(
-    () =>
-      masks.data && (selectedSource || needsSheetBuilding(masks.data))
-        ? sheetSources(masks.data.sources)
-        : [],
-    [masks.data, selectedSource],
+  // Общая сцена по умолчанию. Явные ссылки на площадку и поэтажную проверку сохраняют свой вид.
+  const floorView = Boolean(
+    preview && ['grid', 'level', 'stairs'].some((k) => searchParams.has(k)),
   );
+  const showSite = Boolean(
+    !selectedSource &&
+    site &&
+    !floorView &&
+    (!hasSources || combined || draftKey || searchParams.has('zone')),
+  );
+  const showPreview = Boolean(
+    !selectedSource && preview && !showSite && (floorView || !hasSources),
+  );
+  const volumes = useMemo(() => (masks.data ? sheetSources(masks.data.sources) : []), [masks.data]);
   const hasModel = Boolean(preview || site || volumes.length);
   const showList = searchParams.get('list') === '1' || !hasModel;
   const choosing = masks.isPending && showMasks;
@@ -138,40 +146,17 @@ const Building3dPage = ({ params }: IPageProps) => {
   };
 
   const shown = { id: projectId, name: project.data?.name };
-  const root = '/projects/' + projectId + '/building3d';
-  const suffix = volume ? '&volume=' + encodeURIComponent(volume) + '&frame=' + frame : '';
   const bar = (
     <>
       <TopBar project={shown} section="building" />
       {access === 'open' && isIfcEnabled(features) && (
-        <nav
-          aria-label="Здание и IFC"
-          className="flex flex-none justify-center gap-1 border-b border-border bg-surface px-2"
-        >
-          {(
-            [
-              ['3D-модель', root + (volume ? '?source=masks' + suffix : ''), !ifc],
-              ['Проверка IFC', ifcCheckHref(projectId) + suffix, checking],
-              ['Получить IFC', ifcExportHref(projectId) + suffix, exporting && !checking],
-            ] as const
-          ).map(([label, href, active]) => (
-            <Link
-              key={label}
-              prefetch={false}
-              scroll={false}
-              href={href}
-              aria-current={active ? 'page' : undefined}
-              className={
-                'flex min-h-[44px] items-center justify-center whitespace-nowrap border-b-2 px-2 text-xs font-medium md:px-4 md:text-sm ' +
-                (active
-                  ? 'border-accent text-accent'
-                  : 'border-transparent text-muted hover:text-text')
-              }
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+        <BuildingTabs
+          projectId={projectId}
+          volume={volume}
+          frame={frame}
+          checking={checking}
+          exporting={exporting}
+        />
       )}
     </>
   );
@@ -209,7 +194,6 @@ const Building3dPage = ({ params }: IPageProps) => {
         </main>
       </>
     );
-  // Старые ссылки АР не выбирают другую геометрию даже при ошибке КР.
   const ownView =
     !masks.isError &&
     !standalone &&
@@ -217,27 +201,25 @@ const Building3dPage = ({ params }: IPageProps) => {
       searchParams.has(k),
     );
   const open = (query: string): void => router.replace(`${pathname}?${query}`, { scroll: false });
-  const grid = site && preview ? (preview.floors[0]?.grid ?? '') : undefined;
-  const models: readonly IBuildingModel[] = [
-    ...(hasModel
-      ? [
-          {
-            key: 'masks',
-            label: 'Модель по листам КР',
-            query: `source=masks${combined && assemblyGrid ? `&assembly=${encodeURIComponent(assemblyGrid)}` : ''}`,
-          } as const,
-        ]
-      : []),
-    ...(grid !== undefined
-      ? [
-          {
-            key: 'floors',
-            label: 'Поэтажный расчёт',
-            query: `source=masks&grid=${encodeURIComponent(grid)}`,
-          } as const,
-        ]
-      : []),
-  ];
+  const models: IBuildingModel[] = [];
+  if (hasSources) models.push({ key: 'masks', label: 'Всё здание', query: 'source=masks' });
+  if (site || masks.data?.assemblies?.length) {
+    const grid = assemblyGrid ?? masks.data?.assemblies?.[0]?.grid;
+    models.push({
+      key: 'site',
+      label: 'Схема площадки',
+      query:
+        grid && (combined || !site)
+          ? `source=masks&assembly=${encodeURIComponent(grid)}`
+          : 'source=masks&zone=all',
+    });
+  }
+  if (preview)
+    models.push({
+      key: 'floors',
+      label: 'Поэтажный расчёт',
+      query: `source=masks&grid=${encodeURIComponent(preview.floors[0]?.grid ?? '')}`,
+    });
   const listed = showMasks && showList;
   const missing =
     (draftKey && !draft) ||
@@ -245,7 +227,7 @@ const Building3dPage = ({ params }: IPageProps) => {
     (volume && !showList && !masks.data?.sources.some((item) => item.revision_id === volume));
   const inShell = showMasks && !choosing && !listed && !masks.isError && !missing;
   let shownModel: IBuildingModel['key'] | null = null;
-  if (inShell) shownModel = site && !showSite ? 'floors' : 'masks';
+  if (inShell) shownModel = showSite ? 'site' : showPreview ? 'floors' : 'masks';
   const menu = (
     <BuildingMenu
       models={models}
@@ -264,7 +246,6 @@ const Building3dPage = ({ params }: IPageProps) => {
   let barTitle = listed ? 'Листы КР' : 'Модель здания';
   if (quantities) barTitle = 'Таблицы монолита';
   if (comparing) barTitle = 'АР и КР';
-  // Без модели список листов КР и есть экран по умолчанию: назад вело бы на него же.
   const backHref = standalone || hasModel || missing ? pathname : null;
   const chrome: IBuildingChrome = {
     places,
@@ -278,8 +259,9 @@ const Building3dPage = ({ params }: IPageProps) => {
       : null,
     onOpenSheet: openSheet.open,
     masksUnverified:
-      masks.data?.sources.some(({ sheets }) =>
-        sheets.some((sheet) => sheet.has_masks && sheet.mask_status !== 'approved'),
+      masks.data?.sources.some(
+        ({ sheets }) =>
+          !sheets || sheets.some((sheet) => sheet.has_masks && sheet.mask_status !== 'approved'),
       ) ?? true,
     volumesHref: `/projects/${projectId}/vor`,
     picker:
@@ -288,12 +270,18 @@ const Building3dPage = ({ params }: IPageProps) => {
           masks={masks.data}
           assembly={searchParams.has('grid') ? null : assemblyGrid}
           onAssembly={(value) =>
-            open(`source=masks${value ? `&assembly=${encodeURIComponent(value)}` : ''}`)
+            open(
+              value
+                ? `source=masks&assembly=${encodeURIComponent(value)}`
+                : 'source=masks&zone=all',
+            )
           }
           hasSite={showSite}
           draft={draft?.key ?? null}
           onDraft={(value) =>
-            open(`source=masks${value ? `&draft=${encodeURIComponent(value)}` : ''}`)
+            open(
+              value ? `source=masks&draft=${encodeURIComponent(value)}` : 'source=masks&zone=all',
+            )
           }
         />
       ) : null,
@@ -372,7 +360,7 @@ const Building3dPage = ({ params }: IPageProps) => {
           ) : showList && masks.data && hasSources ? (
             <MaskSheets
               canWrite={canWrite}
-              initialFilter={searchParams.get('filter') ?? ''}
+              initialFilter={searchParams.get('filter') ?? 'focus'}
               sources={masks.data.sources}
               revision={searchParams.get('revision')}
               preview={preview ?? null}
@@ -405,7 +393,7 @@ const Building3dPage = ({ params }: IPageProps) => {
               origins={combined?.origins}
               onOpen={(page, revision) => void openMaskPage(page, revision ?? site.revision_id)}
             />
-          ) : preview && !selectedSource ? (
+          ) : showPreview && preview ? (
             <SlabPreview
               projectId={projectId}
               key={preview.inputs_sha256}
@@ -460,10 +448,13 @@ const Building3dPage = ({ params }: IPageProps) => {
               solo={volume}
               soloFrame={frame}
               key={JSON.stringify([projectId, volume, frame])}
-              onSolo={(revision) =>
-                router.replace(`${pathname}?source=masks${revision ? `&volume=${revision}` : ''}`, {
-                  scroll: false,
-                })
+              onSolo={(revision, preferred) =>
+                router.replace(
+                  `${pathname}?source=masks${revision ? `&volume=${encodeURIComponent(revision)}${preferred ? '&frame=' + preferred : ''}` : ''}`,
+                  {
+                    scroll: false,
+                  },
+                )
               }
               onOpen={(page, revision) => void openMaskPage(page, revision)}
             />

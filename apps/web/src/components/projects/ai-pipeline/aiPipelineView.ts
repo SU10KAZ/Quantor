@@ -35,8 +35,8 @@ const STAGE_META: Readonly<Record<number, IStageDisplay>> = {
     subtitle: 'Независимая проверка геометрии',
   },
   4: {
-    title: 'Приёмка и 3D-модель',
-    subtitle: 'Приёмка видов и сборка модели',
+    title: 'Приёмка инженером',
+    subtitle: 'Проверка замечаний на листах',
   },
 };
 
@@ -52,6 +52,7 @@ export const stagePercent = (stage: AiStageSummary): number => {
 
 /** Бейдж этапа по сводке: идёт / готово / нужен человек / ошибки K. */
 export const stageBadge = (stage: AiStageSummary): IBadge => {
+  if (stage.total === 0) return { tone: 'neutral', label: 'Нет видов' };
   if (stage.status === 'running') return { tone: 'accent', label: 'Идёт' };
   if (stage.failed > 0) return { tone: 'danger', label: `Ошибки ${stage.failed}` };
   if (stage.needs_human > 0) return { tone: 'warning', label: 'Нужен человек' };
@@ -60,9 +61,9 @@ export const stageBadge = (stage: AiStageSummary): IBadge => {
   return { tone: 'neutral', label: 'Не начат' };
 };
 
-/** «N из M листов» (склонение по знаменателю). */
+/** «N из M видов» (склонение по знаменателю). */
 export const stageProgressText = (stage: AiStageSummary): string => {
-  const noun = stage.total % 10 === 1 && stage.total % 100 !== 11 ? 'листа' : 'листов';
+  const noun = stage.total % 10 === 1 && stage.total % 100 !== 11 ? 'вида' : 'видов';
   return `${stage.done} из ${stage.total} ${noun}`;
 };
 

@@ -14,8 +14,9 @@ interface ISheetBuildingVolumesProps {
   readonly solo: string | null;
   /** Выпуск сетки здания, на котором стоит общая сцена. */
   readonly release: string | null;
+  readonly frame: 'building' | 'volume';
   readonly onOff: (next: ReadonlySet<string>) => void;
-  readonly onSolo: (revisionId: string | null) => void;
+  readonly onSolo: (revisionId: string | null, frame?: 'building' | 'volume') => void;
 }
 
 const NOTE = 'text-xs text-muted';
@@ -30,12 +31,14 @@ const Row: FC<
   off,
   solo,
   release,
+  frame,
   onOff,
   onSolo,
 }) => {
   const id = source.revisionId;
   const onGrid = volume?.storeys.some((storey) => storey.frame === 'building') ?? false;
-  const shared = onGrid && volume?.gridReleaseId === release;
+  const shared = onGrid && release !== null && volume?.gridReleaseId === release;
+  const available = Boolean(volume?.storeys.length);
   const ownStoreys = volume?.storeys.filter((storey) => storey.frame === 'volume') ?? [];
   const own = new Set(ownStoreys.map((storey) => storey.view)).size;
   const ownReasons = [...new Set(ownStoreys.flatMap((storey) => storey.frameNote ?? []))];
@@ -50,8 +53,8 @@ const Row: FC<
         <input
           type="checkbox"
           className="size-5 shrink-0 accent-accent"
-          checked={shared && !off.has(id)}
-          disabled={!shared || solo !== null}
+          checked={solo === null ? available && !off.has(id) : solo === id}
+          disabled={!available || solo !== null}
           onChange={toggle}
         />
         <span className="min-w-0 font-medium [overflow-wrap:anywhere]" title={source.filename}>
@@ -86,8 +89,7 @@ const Row: FC<
         )}
         {onGrid && !shared && (
           <p className="text-xs text-warning">
-            Построен на другом выпуске сетки здания, в общую сцену не поставлен. Нажмите «Обновить»
-            в меню «Ещё».
+            Показан отдельно на другом выпуске сетки здания. Нажмите «Обновить» в меню «Ещё».
           </p>
         )}
         {own > 0 && (
@@ -95,23 +97,37 @@ const Row: FC<
             <p className={NOTE}>
               {single && !onGrid
                 ? `В осях тома показано видов: ${own}.`
-                : `Не привязано к сетке здания видов: ${own}. В общую сцену они не ставятся.`}
+                : `Не привязано к сетке здания видов: ${own}. Показаны отдельно в осях тома.`}
             </p>
             {ownReasons.map((reason) => (
               <p key={reason} className="text-xs text-muted [overflow-wrap:anywhere]">
                 {reason}
               </p>
             ))}
-            {(!single || onGrid) && (
-              <Button
-                className="justify-self-start"
-                aria-pressed={solo === id}
-                onClick={() => onSolo(solo === id ? null : id)}
-              >
-                {solo === id ? 'Назад к зданию' : 'Открыть отдельно'}
-              </Button>
-            )}
           </>
+        )}
+        {own > 0 && onGrid && (
+          <Button
+            className="justify-self-start"
+            onClick={() => onSolo(id, solo === id && frame === 'building' ? 'volume' : 'building')}
+          >
+            {solo === id && frame === 'building'
+              ? 'Показать в осях тома'
+              : 'Показать на сетке здания'}
+          </Button>
+        )}
+        {available && (!single || (own > 0 && onGrid)) && (
+          <Button
+            className="justify-self-start"
+            aria-pressed={solo === id}
+            onClick={() => onSolo(solo === id ? null : id)}
+          >
+            {solo === id
+              ? 'Назад к зданию'
+              : own > 0 && onGrid
+                ? 'Показать в осях тома'
+                : 'Открыть отдельно'}
+          </Button>
         )}
       </div>
     </li>
@@ -161,8 +177,9 @@ export const SheetBuildingVolumes: FC<ISheetBuildingVolumesProps> = ({ volumes, 
           </p>
         ))}
         <p>
-          Чего нет в модели и в объёмах — в строке «Не построено видов» под карточкой. Схема без
-          контуров и непостроенная рамка одного листа могут считаться в «из» дважды.
+          Для измерений на разных сетках откройте нужный том отдельно. Чего нет в модели и в объёмах
+          — в строке «Не построено видов» под карточкой. Схема без контуров и непостроенная рамка
+          одного листа могут считаться в «из» дважды.
         </p>
       </div>
     </>

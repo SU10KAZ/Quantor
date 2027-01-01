@@ -8,6 +8,7 @@ import type * as Scene from '@/lib/cad/building-viewer-scene';
 import type { ISheetBuildingWire, ISheetSource, SheetFrame } from '@/lib/cad/sheet-building';
 
 import { SheetBuilding } from './SheetBuilding';
+import { storeyState } from './SheetBuildingStorey';
 
 const scene = vi.hoisted(() => ({
   plan: null as ScenePlan | null,
@@ -190,7 +191,6 @@ it('тома появляются по мере готовности; ошибк
   };
   show(['a', 'b', 'c']);
   openLayers();
-  expect(screen.getByText('Не проверено человеком')).toBeVisible();
   await waitFor(() => expect(shownFloors()).toEqual(['a:0']));
   expect(screen.getByRole('status')).toHaveTextContent('Загружено томов: 1 из 3');
   expect(within(row('Том b')).getByText('Загружаем…')).toBeVisible();
@@ -280,7 +280,7 @@ it('единственный том без сетки открывается с�
   expect(screen.queryByText('Назад к зданию')).not.toBeInTheDocument();
 });
 
-it('том в своих осях в общую сцену не ставится, открывается отдельно', async () => {
+it('том в своих осях виден рядом, открывается отдельно для замера', async () => {
   answers = {
     a: () => Promise.resolve(model('a')),
     b: () => Promise.resolve(model('b', 'volume')),
@@ -289,8 +289,13 @@ it('том в своих осях в общую сцену не ставится
   openLayers();
   await screen.findByText(/Не привязано к сетке здания видов: 1/);
   expect(screen.getByText('Марки осей только по одной стороне')).toBeVisible();
-  expect(scene.plan?.floors.map((item) => item.key)).toEqual(['a:0']);
-  expect(within(row('Том b')).getByRole('checkbox')).toBeDisabled();
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'b:0']));
+  expect(scene.plan?.labels[1]?.note).toMatch(/Отдельно/);
+  expect(within(row('Том b')).getByRole('checkbox')).toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Измерить' })).toBeNull();
+  expect(upload.mock.lastCall?.[1]).toBeNull();
+  fireEvent.click(within(row('Том b')).getByRole('checkbox'));
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0']));
   fireEvent.click(within(row('Том b')).getByRole('button', { name: 'Открыть отдельно' }));
   expect(onSolo).toHaveBeenCalledWith('b');
 
@@ -299,7 +304,7 @@ it('том в своих осях в общую сцену не ставится
   expect(screen.getByText('Только Том b, в своих осях')).toBeVisible();
 });
 
-it('том на другом выпуске сетки здания в общую сцену не ставится', async () => {
+it('том на другом выпуске сетки здания показан отдельно в общей сцене', async () => {
   answers = {
     a: () => Promise.resolve(model('a')),
     b: () => Promise.resolve({ ...model('b'), grid_release_id: 'g0' }),
@@ -308,8 +313,11 @@ it('том на другом выпуске сетки здания в общу�
   show(['a', 'b', 'c']);
   openLayers();
   expect(await within(row('Том b')).findByText(/другом выпуске сетки здания/)).toBeVisible();
-  expect(within(row('Том b')).getByRole('checkbox')).toBeDisabled();
-  await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'c:0']));
+  expect(within(row('Том b')).getByRole('checkbox')).toBeChecked();
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'b:0', 'c:0']));
+  expect(scene.plan?.labels[1]?.note).toMatch(/другая сетка/);
+  expect(scene.plan?.labels[1]?.x).not.toEqual(scene.plan?.labels[0]?.x);
+  expect(scene.plan?.labels[2]?.x).toEqual(scene.plan?.labels[0]?.x);
 });
 
 it('том, виды конструкций и срез выключают тела; «Показать всё» возвращает', async () => {
@@ -391,6 +399,72 @@ it('всё здание: принятое и на проверке - разде�
   expect(within(card).getByRole('region', { name: 'На проверке' })).toHaveTextContent(
     /Плиты1\s200 м³Стены и колонны67,8 м³/,
   );
+});
+
+/** Лист 4 с двумя видами на проверке и принятый лист 5. */
+const mixedModel = (id: string): ISheetBuildingWire => {
+  const data = model(id);
+  const view = data.views[0]!;
+  const floor = data.floors[0]!;
+  return {
+    ...data,
+    views: [
+      { ...view, view: '4.1' },
+      { ...view, view: '4.2', sheet_accepted: false },
+      { ...view, view: '5', sheet_accepted: true },
+    ],
+    floors: [
+      { ...floor, view: '4.1' },
+      { ...floor, view: '4.2', floor: 3, top_mm: 6000 },
+      { ...floor, view: '5', floor: 4, top_mm: 9000 },
+    ],
+  };
+};
+
+it('на проверке: сцена получает непринятые этажи, легенда считает листы каждого тома один раз', async () => {
+  answers = {
+    a: () => Promise.resolve(mixedModel('a')),
+    b: () => Promise.resolve(mixedModel('b')),
+  };
+  show(['a', 'b']);
+  await waitFor(() => expect(shownFloors()).toHaveLength(6));
+  expect([...(scene.plan?.reviewKeys ?? [])]).toEqual(['a:0', 'a:1', 'b:0', 'b:1']);
+  expect(screen.getByText('На проверке: 2 листа')).toBeVisible();
+  // Фильтр этажа пометку не меняет, легенда материалов - по принятым.
+  openLayers();
+  expect(screen.getByText('Плиты и фундаменты')).toBeVisible();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Этаж' }), { target: { value: '4' } });
+  await waitFor(() => expect(shownFloors()).toEqual(['a:2', 'b:2']));
+  expect(scene.plan?.reviewKeys?.size).toBe(4);
+});
+
+it('выбранный этаж: непринятый лист назван, у принятого пометки нет', async () => {
+  answers = { a: () => Promise.resolve(mixedModel('a')) };
+  show(['a']);
+  await waitFor(() => expect(shownFloors()).toHaveLength(3));
+  act(() => scene.select('a:1'));
+  const card = () => within(screen.getByRole('region', { name: 'Этаж' }));
+  expect(card().getByText('На проверке: лист 4 не принят')).toBeVisible();
+  act(() => scene.select('a:2'));
+  expect(card().queryByText(/На проверке/)).toBeNull();
+});
+
+it('все листы приняты - ни легенды, ни пометок', async () => {
+  const data = model('a');
+  const views = data.views.map((view) => ({ ...view, sheet_accepted: true }));
+  answers = { a: () => Promise.resolve({ ...data, views }) };
+  show(['a']);
+  await waitFor(() => expect(shownFloors()).toEqual(['a:0']));
+  expect(scene.plan?.reviewKeys?.size).toBe(0);
+  expect(screen.queryByText(/На проверке/)).toBeNull();
+});
+
+it('состояние «Принято» у непринятого в модели листа не показывается', () => {
+  expect(storeyState({}, 'done')).toBe('review');
+  expect(storeyState({ sheetAccepted: false }, 'done')).toBe('review');
+  expect(storeyState({ sheetAccepted: true }, 'done')).toBe('done');
+  expect(storeyState({ sheetAccepted: false }, 'failed')).toBe('failed');
+  expect(storeyState({ sheetAccepted: false }, null)).toBeNull();
 });
 
 it('снимок для главной: пока грузится - нет, том с ошибкой - неполный, все тома - полный', async () => {

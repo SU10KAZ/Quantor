@@ -4,7 +4,7 @@ import { MENU_ITEM } from '@/components/shell/HeaderMenu';
 import { cx } from '@/components/ui';
 
 export interface IBuildingModel {
-  readonly key: 'masks' | 'floors';
+  readonly key: 'masks' | 'site' | 'floors';
   readonly label: string;
   readonly query: string;
 }

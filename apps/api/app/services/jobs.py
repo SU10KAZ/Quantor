@@ -329,9 +329,10 @@ CLAIM_SQL = text(
                        or (source.job_type = 'cad_ai_review'
                            and source.payload->>'role' = 'coordination'))
            ))
-         order by case when job_type = any(:urgent_types) then 0
+         order by case when job_type = 'cad_monolith' and payload->>'auto_start' = 'true' then 3
+                       when job_type = any(:urgent_types) then 0
                        when job_type = any(:heavy_types)
-                       then case when payload->>'auto_start' = 'true' then 3 else 2 end
+                       then case when payload->>'auto_start' = 'true' then 4 else 2 end
                        else 1 end,
                   available_at, created_at
          limit 1

@@ -26,6 +26,7 @@ import {
 
 import { unwrap } from '@/lib/queries';
 
+import { sheetBuildingKey } from './sheet-building-queries';
 import { cadSummaryKey } from './queue-queries';
 
 /**
@@ -221,6 +222,8 @@ export const useUpdateCadMonolithSheet = (
       }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['cad-building3d', projectId, 'masks'] }),
+        // Приёмка меняет цвет листа и разбивку объёмов без смены публикации тома.
+        queryClient.invalidateQueries({ queryKey: [...sheetBuildingKey(projectId), revisionId] }),
         queryClient.invalidateQueries({ queryKey: cadMonolithSheetsKey(projectId, revisionId) }),
         queryClient.invalidateQueries({
           queryKey: cadMonolithSheetMasksKey(projectId, revisionId, variables.pageIndex),

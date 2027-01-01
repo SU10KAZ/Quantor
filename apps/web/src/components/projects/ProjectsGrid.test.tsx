@@ -59,11 +59,11 @@ const counts = (id: string) => ({
   sheets_idle: 6,
 });
 
-const mount = async (projects: readonly ProjectSummary[]) => {
+const mount = async (projects: readonly ProjectSummary[], rows = false) => {
   await act(async () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <ProjectsGrid projects={projects} />
+        <ProjectsGrid projects={projects} rows={rows} />
       </QueryClientProvider>,
     );
   });
@@ -104,7 +104,7 @@ describe('список проектов', () => {
       detail: { code: 'BUILDING_SNAPSHOT_NOT_FOUND' },
     });
     await mount([project()]);
-    expect(await within(card()).findByText('Модель ещё не построена')).toBeInTheDocument();
+    expect(await within(card()).findByText('Нет снимка модели')).toBeInTheDocument();
     expect(within(card()).queryByRole('img', { name: 'Модель здания' })).toBeNull();
   });
 
@@ -112,13 +112,14 @@ describe('список проектов', () => {
     vi.mocked(client.readCadBuildingSnapshot).mockRejectedValue(new Error('сеть'));
     await mount([project()]);
     expect(await within(card()).findByText('Картинка не загрузилась')).toBeInTheDocument();
-    expect(within(card()).queryByText('Модель ещё не построена')).toBeNull();
+    expect(within(card()).queryByText('Нет снимка модели')).toBeNull();
   });
 
   it('CAD выключен - число листов без полосы и ни одного запроса расчёта', async () => {
     vi.mocked(queries.useFeatures).mockReturnValue({});
     await mount([project()]);
     expect(card()).toHaveTextContent('77 листов');
+    expect(screen.queryByRole('link', { name: /3D-модель/ })).toBeNull();
     expect(within(card()).queryByRole('img')).toBeNull();
     expect(client.readCadProjectCounts).not.toHaveBeenCalled();
     expect(client.readCadBuildingSnapshot).not.toHaveBeenCalled();
@@ -128,12 +129,14 @@ describe('список проектов', () => {
     vi.mocked(client.readCadProjectCounts).mockRejectedValue(new Error('сеть'));
     await mount([project()]);
     expect(await within(card()).findByText('77 листов')).toBeInTheDocument();
-    expect(within(card()).queryByText('Модель ещё не построена')).toBeNull();
+    expect(within(card()).queryByText('Нет снимка модели')).toBeNull();
     expect(client.readCadBuildingSnapshot).not.toHaveBeenCalled();
   });
 
   it('листов нет - так и сказано, запросов по проекту нет', async () => {
+    vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
     await mount([project({ sheet_count: 0 })]);
+    expect(screen.queryByRole('link', { name: /3D-модель|IFC/ })).toBeNull();
     expect(card()).toHaveTextContent('Листов пока нет');
     expect(client.readCadProjectCounts).not.toHaveBeenCalled();
   });
@@ -180,9 +183,25 @@ describe('список проектов', () => {
     expect(screen.queryByText(/Готов/)).not.toBeInTheDocument();
   });
 
+  it.each([true, false])(
+    'модель открывается прямо из библиотеки без IFC, список %s',
+    async (rows) => {
+      await mount([project()], rows);
+      const model = screen.getByRole('link', { name: '3D-модель здания' });
+      expect(model).toHaveAttribute('href', '/projects/p1/building3d');
+      expect(model).toHaveAttribute('aria-description', project().name);
+      expect(card()).toHaveAttribute('href', '/projects/p1');
+      expect(card()).not.toContainElement(model);
+    },
+  );
+
   it('IFC открыт флагом - на карточке проверка и выгрузка с разными адресами', async () => {
     vi.mocked(queries.useFeatures).mockReturnValue({ 'cad.export': true, 'cad.ifc_export': true });
     await mount([project()]);
+    expect(screen.getByRole('link', { name: '3D-модель здания' })).toHaveAttribute(
+      'href',
+      '/projects/p1/building3d',
+    );
     expect(screen.getByRole('link', { name: /^Проверка IFC · ЖК/ })).toHaveAttribute(
       'href',
       '/projects/p1/building3d?check=1',

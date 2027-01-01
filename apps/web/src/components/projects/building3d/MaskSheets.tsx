@@ -4,12 +4,13 @@ import type { CadBuildingMasksRead } from '@quantor/api-client';
 import { useState } from 'react';
 
 import { useReturnRow } from '@/lib/overview/use-return-row';
-import { reviewSheets } from '@/lib/cad/ifc-review-queue';
+import { reviewFocus, reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { Button, StatusBadge } from '@/components/ui';
 import { manualMaskReview, reviewLabels } from '@/lib/cad/manual-mask-review';
 import { priorities } from '@/lib/cad/review-groups';
 import { sheetPriority } from '@/lib/cad/site-review-groups';
 
+import { ReviewGroup } from '../ReviewGroup';
 import { modelSelect } from './model-select';
 
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
@@ -40,13 +41,13 @@ export function MaskSheets({
 }: Props) {
   const [filter, setFilter] = useState(initialFilter);
   const [volume, setVolume] = useState(revision ?? '');
-  const open: Props['onOpen'] = (revisionId, page, mode) => {
+  const open = (revisionId: string, page: number, mode: 'plan' | '3d' | 'pdf', anchor = page) => {
     const url = new URL(location.href);
     if (volume) url.searchParams.set('revision', volume);
     else url.searchParams.delete('revision');
     if (filter) url.searchParams.set('filter', filter);
     else url.searchParams.delete('filter');
-    url.hash = 'sheet-' + revisionId + '-' + page;
+    url.hash = 'sheet-' + revisionId + '-' + anchor;
     window.history.replaceState(null, '', url);
     onOpen(revisionId, page, mode);
   };
@@ -61,23 +62,29 @@ export function MaskSheets({
   const rows = reviewSheets(
     sources.filter((s) => !volume || s.revision_id === volume),
     true,
-  ).map(({ sheet, source, state }) => ({ sheet, source, status: state }));
+  );
+  const focus = reviewFocus(rows);
   const counts = { recheck: 0, open: 0, returned: 0, approved: 0, blocked: 0 };
-  for (const { status } of rows) counts[status]++;
+  for (const { state } of rows) counts[state]++;
   const total = rows.length - counts.blocked;
-  const visible = rows.filter(({ sheet, status }) => {
-    if (Object.hasOwn(reviewLabels, filter)) return status === filter;
-    if (filter === 'sample') return sheetPriority(sheet) === 6;
-    if (filter === 'review') return sheet.mask_status !== 'approved';
-    if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
-    if (filter === 'notes') return !!sheet.review_frames?.length;
-    if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
-    if (filter === 'missing') return !sheet.has_masks;
-    if (filter === 'no3d') return !sheet.has_mask_3d;
-    return !filter || (sheet.counts[filter] ?? 0) > 0;
-  });
+  const scoped = filter === 'focus' ? focus.rows : filter === 'risks' ? focus.risks : null;
+  const visible =
+    scoped ??
+    rows.filter(({ sheet, state: status }) => {
+      if (Object.hasOwn(reviewLabels, filter)) return status === filter;
+      if (filter === 'sample') return sheetPriority(sheet) === 6;
+      if (filter === 'review') return sheet.mask_status !== 'approved';
+      if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
+      if (filter === 'notes') return !!sheet.review_frames?.length;
+      if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
+      if (filter === 'missing') return !sheet.has_masks;
+      if (filter === 'no3d') return !sheet.has_mask_3d;
+      return !filter || (sheet.counts[filter] ?? 0) > 0;
+    });
   useReturnRow(visible.length > 0);
-  const next = visible.find(({ status }) => status !== 'approved' && status !== 'blocked');
+  const next =
+    visible.find(({ state }) => state === 'recheck' || state === 'open') ??
+    visible.find(({ state }) => state === 'returned');
   return (
     <section className="touch-scope min-h-0 flex-1 overflow-auto p-4 md:p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -105,12 +112,20 @@ export function MaskSheets({
             variant="primary"
             onClick={() => open(next.source.revision_id, next.sheet.page_index, 'plan')}
           >
-            {!canWrite ? 'Открыть' : next.status === 'open' ? 'Проверить' : 'Перепроверить'} лист{' '}
+            {!canWrite ? 'Открыть' : next.state === 'open' ? 'Проверить' : 'Перепроверить'} лист{' '}
             {next.sheet.page_index} →
           </Button>
         )}
       </header>
       <div className="mt-4 flex flex-wrap gap-2">
+        <Button
+          compact
+          aria-pressed={filter === 'focus'}
+          variant={filter === 'focus' ? 'primary' : 'default'}
+          onClick={() => setFilter(filter === 'focus' ? '' : 'focus')}
+        >
+          В первую очередь · {focus.rows.length}
+        </Button>
         {states.map((key) => (
           <Button
             compact
@@ -144,6 +159,8 @@ export function MaskSheets({
           onChange={(e) => setFilter(e.target.value)}
         >
           <option value="">Все листы</option>
+          <option value="focus">В первую очередь · {focus.rows.length}</option>
+          <option value="risks">Требуют внимания · {focus.risks.length}</option>
           {Object.entries(reviewLabels).map(([key, title]) => (
             <option key={key} value={key}>
               {title}
@@ -170,7 +187,19 @@ export function MaskSheets({
           Скачать решения CSV · все листы ({rows.length})
         </Button>
       </div>
-      {visible.map(({ source, sheet, status }) => {
+      {scoped && (
+        <p className="mb-3 text-sm text-muted">
+          Требуют внимания · {focus.risks.length} · Для выборочной сверки · {focus.examples.length}{' '}
+          · Похожие листы · {focus.similar}.
+          {focus.groups.size > 0 &&
+            ` Групп замечаний · ${focus.groups.size} · Листов в группах · ${focus.grouped}. Группы объединяют признаки замечаний. Каждый лист требует отдельной приёмки.`}
+          {focus.similar > 0 &&
+            ' Состав и площади совпадают, но геометрия может отличаться. Решение по примеру действует только на этот лист.'}
+        </p>
+      )}
+      {visible.map((row) => {
+        const { source, sheet, state: status } = row;
+        const reason = focus.reasons.get(row);
         const count = (...keys: string[]) =>
           keys.reduce((sum, key) => sum + (sheet.counts[key] ?? 0), 0);
         const floors =
@@ -197,7 +226,9 @@ export function MaskSheets({
                 Лист {sheet.page_index} · {sheet.title || 'План'}
               </h2>
               <p className="text-xs">
-                {status === 'open' && `${priorities[sheetPriority(sheet)]} · `}
+                {reason
+                  ? `${reason} · `
+                  : status === 'open' && `${priorities[sheetPriority(sheet)]} · `}
                 {sheet.building_keys.length
                   ? `Корпус ${sheet.building_keys.join(', ')}`
                   : 'Корпус не указан'}
@@ -275,6 +306,15 @@ export function MaskSheets({
                   : 'Проверить лист'}{' '}
               · {sheet.page_index}
             </Button>
+            {filter === 'focus' && (
+              <ReviewGroup
+                lead={row}
+                others={focus.groups.get(row)}
+                onOpen={(other) =>
+                  open(other.revision_id, other.sheet.page_index, 'plan', sheet.page_index)
+                }
+              />
+            )}
           </article>
         );
       })}

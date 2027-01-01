@@ -1,5 +1,6 @@
-import type { FC } from 'react';
+import type { FC, ReactNode } from 'react';
 
+import { REVIEW_TONE, siteTokens } from '@/lib/cad/building-viewer-colors';
 import { elevationText } from '@/lib/cad/floor-names';
 import { storeyQuantities } from '@/lib/cad/floor-quantities';
 import type { ISheetStorey } from '@/lib/cad/sheet-building';
@@ -22,6 +23,25 @@ export const storeyName = ({ floor, title }: Pick<ISheetStorey, 'floor' | 'title
   if (floor === null) return title ?? 'Номер этажа не определён';
   return `${floor < 0 ? `−${-floor}` : floor} этаж`;
 };
+
+/** Состояние листа этажа. Модель считает лист непринятым - «Принято» рядом с ней не пишем. */
+export const storeyState = (
+  { sheetAccepted }: Pick<ISheetStorey, 'sheetAccepted'>,
+  state: SheetState | null,
+): SheetState | null => (state === 'done' && sheetAccepted !== true ? 'review' : state);
+
+/** Образец цвета непринятых тел на модели с подписью. */
+export const ReviewMark: FC<{ readonly children: ReactNode }> = ({ children }) => (
+  <span className="inline-flex min-w-0 items-center gap-[var(--s-3)] text-xs text-text">
+    <span
+      aria-hidden="true"
+      className="size-3 flex-none rounded-[var(--radius-xs)]"
+      // Цвет тот же, что на модели, - динамическое значение.
+      style={{ backgroundColor: `var(${siteTokens[REVIEW_TONE]})` }}
+    />
+    <span className="tabular min-w-0 [overflow-wrap:anywhere]">{children}</span>
+  </span>
+);
 
 const heights = (storey: ISheetStorey): string => {
   const low = storey.verticals.reduce((value, item) => Math.min(value, item.heightMm), Infinity);
@@ -73,7 +93,12 @@ export const SheetBuildingStorey: FC<ISheetBuildingStoreyProps> = ({
         </div>
       }
     >
-      {rows.length > 0 && <QuantityList rows={rows} state={state} />}
+      {storey.sheetAccepted !== true && (
+        <ReviewMark>На проверке: лист {storey.page} не принят</ReviewMark>
+      )}
+      {rows.length > 0 && (
+        <QuantityList rows={rows} state={state} review={storey.sheetAccepted !== true} />
+      )}
       {storey.slabs.length === 0 && <p className="text-xs text-muted">Плиты этажа в модели нет</p>}
       {storey.verticals.length === 0 && (
         <p className="text-xs text-muted">Стен и колонн этажа в модели нет</p>

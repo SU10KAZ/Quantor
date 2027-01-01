@@ -1,11 +1,12 @@
 import type { FC } from 'react';
 
-import { MASK_BEAM_COLOR } from '@/lib/cad/building-viewer-colors';
+import { MASK_BEAM_COLOR, REVIEW_TONE, siteTokens } from '@/lib/cad/building-viewer-colors';
 import type { IQuantityRow } from '@/lib/cad/floor-quantities';
 import type { SheetState } from '@/lib/cad/sheet-state';
 import { formatNumber } from '@/lib/cad/view-format';
 
 interface IQuantityListProps {
+  readonly review?: boolean;
   readonly rows: readonly IQuantityRow[];
   /** Состояние листа этих количеств; `null` - неизвестно, поэтому и не названо. */
   readonly state: SheetState | null;
@@ -17,7 +18,7 @@ const titleOf = (state: SheetState | null): string => {
 };
 
 /** Количества одного листа под словом «Принято» или «На проверке»: числа сервера без сложения. */
-export const QuantityList: FC<IQuantityListProps> = ({ rows, state }) => (
+export const QuantityList: FC<IQuantityListProps> = ({ rows, state, review }) => (
   <section aria-label={titleOf(state)}>
     <h3 className="text-xs font-medium text-muted">{titleOf(state)}</h3>
     <dl className="mt-[var(--s-1)] divide-y divide-border">
@@ -28,11 +29,13 @@ export const QuantityList: FC<IQuantityListProps> = ({ rows, state }) => (
               aria-hidden="true"
               // Цвет материала тот же, что на модели, - динамическое значение.
               style={
-                key === 'beams'
-                  ? { backgroundColor: MASK_BEAM_COLOR }
-                  : token === null
-                    ? undefined
-                    : { backgroundColor: `var(${token})` }
+                review
+                  ? { backgroundColor: `var(${siteTokens[REVIEW_TONE]})` }
+                  : key === 'beams'
+                    ? { backgroundColor: MASK_BEAM_COLOR }
+                    : token === null
+                      ? undefined
+                      : { backgroundColor: `var(${token})` }
               }
               className="size-3 flex-none rounded-[var(--radius-xs)]"
             />

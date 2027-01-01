@@ -73,6 +73,16 @@ describe('план сцены черновика', () => {
     beams: [beam, { ...beam, parts: [[ring(20, 4, 1)]], topMm: 6400, bottomMm: 6000 }],
   };
 
+  it('свои оси и общая сетка внутри одного тома получают раздельные подписи', () => {
+    const local = { ...far, revisionId: 'a', frame: 'volume' as const };
+    const detached = new Map([['far', 'Отдельно · оси тома']]);
+    const plan = createSheetPlanner()([low, local], { ...all, detached }, nameOf)!;
+    expect(plan.labels).toMatchObject([
+      { key: 'a', x: 5, text: 'Том a' },
+      { key: 'a:volume', x: 95, note: 'Отдельно · оси тома' },
+    ]);
+  });
+
   it('балки стоят в осях тома по отметкам каждой части, входят в габариты и разнесение', () => {
     const plan = createSheetPlanner()([low, withBeams], all, nameOf)!;
     const floor = plan.floors[1]!;

@@ -21,6 +21,7 @@ export const PROJECT_SECTION_LABELS: Readonly<Record<ProjectSectionKey, string>>
 
 /** Название одно и в меню «Ещё», и в заголовке страницы. */
 export const PROJECT_MORE_LABELS = {
+  agents: 'Агенты и настройки',
   underground: 'Подземная гидроизоляция',
   frame: 'Этажи и корпуса',
   passports: 'Сведения о листах',
@@ -106,6 +107,9 @@ export const projectMoreLinks = (
 ): readonly IProjectLink[] => {
   const base = `/projects/${projectId}`;
   return [
+    ...(features[CAD_FEATURE] === true
+      ? [{ label: PROJECT_MORE_LABELS.agents, href: `${base}/agents` }]
+      : []),
     ...undergroundLink(base, features),
     ...frameLink(base, features),
     ...(features[CONSISTENCY_FEATURE] === true

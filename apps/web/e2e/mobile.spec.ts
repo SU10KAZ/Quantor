@@ -293,7 +293,27 @@ test.describe('IFC из карточки', () => {
                   ],
                 }
               : u.endsWith('/masks')
-                ? { project_id: project.id, sources: [source] }
+                ? {
+                    project_id: project.id,
+                    sources: [
+                      {
+                        ...source,
+                        sheets: [
+                          {
+                            id: 's8',
+                            revision_id: source.revision_id,
+                            page_index: 8,
+                            title: 'Технический этаж',
+                            has_masks: true,
+                            mask_status: 'needs_review',
+                            qa_notes: [],
+                            counts: {},
+                            building_keys: [],
+                          },
+                        ],
+                      },
+                    ],
+                  }
                 : u.endsWith('/masks/sheets')
                   ? {
                       ...source,
@@ -331,10 +351,11 @@ test.describe('IFC из карточки', () => {
     await expect(page.getByText('Стр. 8')).toBeVisible();
     await expect(page.getByText(/Выделите область схемы/)).toBeVisible();
     expect(await page.evaluate(horizontalOverflow)).toBeLessThanOrEqual(0);
-    await page.getByRole('button', { name: 'Модель здания' }).click();
-    await expect(page.getByText('Принято листов · 0 из 1')).toBeVisible();
-    await page.getByRole('button', { name: 'Черновик КР' }).click();
-    await page.getByRole('button', { name: 'Открыть лист' }).click();
+    await page.getByRole('link', { name: '3D-модель', exact: true }).click();
+    await expect(page.getByText('Принято листов: 0 из 1')).toBeVisible();
+    await page.getByRole('button', { name: 'Ещё по зданию' }).click();
+    await page.getByRole('menuitem', { name: 'Листы КР' }).click();
+    await page.getByRole('button', { name: /^(Проверить|Открыть) лист 8 →/ }).click();
     await expect(page).toHaveURL(/revision=22222222-2222-4222-8222-222222222222&page=2&tab=cad/);
   });
 });

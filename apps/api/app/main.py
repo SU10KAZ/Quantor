@@ -80,6 +80,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     log = get_logger(__name__)
     log.info("api_startup", environment=settings.environment, api_version=API_VERSION)
+    cad_building_prebuild.start(settings)
     try:
         yield
     finally:

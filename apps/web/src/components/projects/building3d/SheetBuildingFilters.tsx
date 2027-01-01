@@ -7,6 +7,7 @@ import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
 import type { SheetKind } from '@/lib/cad/sheet-building-plan';
 
 import { ModelColors, planTones } from './ModelColors';
+import { ReviewMark } from './SheetBuildingStorey';
 import { modelSelect } from './model-select';
 
 const KINDS: readonly (readonly [SheetKind, string])[] = [
@@ -24,6 +25,7 @@ export type FloorChoice = number | null | undefined;
 interface ISheetBuildingFiltersProps {
   readonly plan: ScenePlan | null;
   readonly hasBeams: boolean;
+  readonly reviewSheets: number;
   readonly kinds: ReadonlySet<SheetKind>;
   readonly onKinds: (next: ReadonlySet<SheetKind>) => void;
   /** Номера этажей сцены по возрастанию; `null` - есть этажи без номера. */
@@ -40,6 +42,7 @@ interface ISheetBuildingFiltersProps {
 export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
   plan,
   hasBeams,
+  reviewSheets,
   kinds,
   onKinds,
   floors,
@@ -114,7 +117,7 @@ export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
               }}
             />
             {title}
-            {kind === 'beam' && (
+            {kind === 'beam' && plan?.floors.some((item) => item.maskBeams?.length) && (
               <span
                 aria-hidden="true"
                 className="size-3 shrink-0 rounded-sm"
@@ -125,6 +128,7 @@ export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
         ))}
       </fieldset>
       <div className="border-t border-border pt-3 text-xs">
+        {reviewSheets > 0 && <ReviewMark>Листы на проверке</ReviewMark>}
         <ModelColors tones={planTones(plan)} labels={{ slab: 'Плиты и фундаменты' }} />
       </div>
     </div>

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.contracts.cad_monolith import MonolithPlanEvidence, MonolithScaleMeta
 from app.contracts.cad_slab_preview import CadBaseSlabRead, CadSlabEstimateRead
 from app.domain import JobStatus, JobType
-from app.models import CadMonolithSheet, DocumentRevision, Sheet, Workspace
+from app.models import CadMonolithSheet, Document, DocumentRevision, Sheet, Workspace
 from app.services import cad_floor_joints
 from app.services.cad_mask_import import MaskSet, _verticals, publish
 from app.services.cad_monolith_estimates import _isolated_slabs, _line_candidate, _plans, _suggested
@@ -107,6 +107,22 @@ def _snapshot(**changes: object) -> bytes:
             "document": {"generator_version": "1", "pages": pages},
         }
     ).encode()
+
+
+async def test_excluded_volume_not_suggested_for_first_run(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+) -> None:
+    project, revision = await _seed_revision(db_session)
+    doc = await db_session.get(Document, revision.document_id)
+    assert doc is not None
+    doc.include_in_calc_override = False
+    await db_session.flush()
+    async with build_api(make_context(), settings=FLAG_ON) as client:
+        (volume,) = (
+            await client.get(f"/api/v1/projects/{project.id}/cad/building3d/monolith")
+        ).json()
+        assert not volume["suggested"] and volume["can_start"]
 
 
 async def test_slab_building(

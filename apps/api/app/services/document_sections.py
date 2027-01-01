@@ -147,6 +147,38 @@ def _token_section(letters: str, number: str) -> SectionId | None:
     return _CODE_SECTIONS.get(letters)
 
 
+def _tokens(stem: str) -> list[tuple[str, str]]:
+    return [
+        (_normalize_letters(match.group(1)), match.group(2) or "")
+        for match in _TOKEN.finditer(stem)
+    ]
+
+
+_TEXT_VOLUME = re.compile(
+    r"(?<![а-яёa-z])(?:р?пз|рр)(?![а-яёa-z])|пояснительн\w*[\s_]+записк|узлы[\s_]+и[\s_]+детали",
+    re.I,
+)
+
+
+def is_text_volume(name: str) -> bool:
+    """Записки, расчёты и альбомы узлов исключаем из быстрого запуска модели."""
+    return bool(_TEXT_VOLUME.search(name))
+
+
+def is_monolith_volume(name: str) -> bool:
+    """Для автозапуска нужен однозначный шифр КР или КЖ. КМ тоже в разделе КР, но это металл."""
+    if is_text_volume(name) or document_section(name, DocumentKind.PDF) != "kr":
+        return False
+    # В графической части суффикс «ГЧ.К1» задаёт корпус. Самостоятельный
+    # код К1 в смешанном томе может обозначать инженерную сеть.
+    stem = re.sub(r"(?<=ГЧ)[._ -]+К[0-9]+$", "", base_name(name), flags=re.IGNORECASE)
+    return all(
+        letters in {"КР", "КЖ"}
+        for letters, number in _tokens(stem)
+        if _token_section(letters, number) is not None
+    )
+
+
 def document_section(name: str, kind: DocumentKind) -> SectionId:
     """Раздел документа по имени и виду."""
     if is_recognized_package(name, kind):
@@ -158,10 +190,7 @@ def document_section(name: str, kind: DocumentKind) -> SectionId:
     if extension in _TABLE_EXTENSIONS or _VOR.search(stem):
         return "tables"
 
-    found = [
-        (_normalize_letters(match.group(1)), match.group(2) or "")
-        for match in _TOKEN.finditer(stem)
-    ]
+    found = _tokens(stem)
     stage = next(
         (
             idx

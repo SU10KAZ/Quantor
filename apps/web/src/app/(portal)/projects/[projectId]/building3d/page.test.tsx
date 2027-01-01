@@ -23,17 +23,35 @@ vi.mock('next/dynamic', async () => {
     default: (load: () => Promise<ComponentType>) => lazy(async () => ({ default: await load() })),
   };
 });
-vi.mock('@/components/projects/building3d/SheetBuilding', () => ({
-  SheetBuilding: ({ sources, solo }: { sources: { name: string }[]; solo: string | null }) => (
-    <p>
-      Черновик по листам: {sources.map((item) => item.name).join()} / {solo ?? 'все'}
-    </p>
-  ),
-}));
+vi.mock('@/components/projects/building3d/SheetBuilding', async () => {
+  const { useBuildingChrome } =
+    await import('@/components/projects/building3d/shell/building-chrome');
+  return {
+    SheetBuilding: ({ sources, solo }: { sources: { name: string }[]; solo: string | null }) => (
+      <>
+        <p>
+          Черновик по листам: {sources.map((item) => item.name).join()} / {solo ?? 'все'}
+        </p>
+        {useBuildingChrome().menu}
+      </>
+    ),
+  };
+});
 vi.mock('@/components/projects/building3d/SlabPreview', () => ({
   SlabPreview: () => <p>Прежняя сборка</p>,
 }));
-vi.mock('@/components/projects/building3d/MaskSite', () => ({ MaskSite: () => <p>Площадка</p> }));
+vi.mock('@/components/projects/building3d/MaskSite', async () => {
+  const { useBuildingChrome } =
+    await import('@/components/projects/building3d/shell/building-chrome');
+  return {
+    MaskSite: () => (
+      <>
+        <p>Площадка</p>
+        {useBuildingChrome().menu}
+      </>
+    ),
+  };
+});
 vi.mock('@/components/projects/building3d/MaskSheets', () => ({
   MaskSheets: () => <p>Список листов</p>,
 }));
@@ -75,6 +93,7 @@ vi.mock('@/lib/queries', async (importOriginal) => ({
 }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
+  listCadMonolithVolumes: vi.fn(async () => ({ data: [] })),
   readCadBuildingMasks: vi.fn(),
   readCadFloorStates: vi.fn(),
 }));
@@ -122,8 +141,35 @@ it('список листов остаётся на своей вкладке', 
   expect(screen.queryByText(/Черновик по листам/)).toBeNull();
 });
 
-it('прежняя сборка есть - остаётся она', async () => {
-  await open('', { preview: { floors: [], revision_id: 'а' } as never });
+it('открывает сразу все тома даже при наличии площадки и поэтажного расчёта', async () => {
+  await open('', {
+    site: { job_id: 's' } as never,
+    preview: { floors: [], revision_id: 'а' } as never,
+  });
+  expect(await screen.findByText('Черновик по листам: а,б / все')).toBeVisible();
+  expect(screen.queryByText('Площадка')).toBeNull();
+  const menu = screen;
+  expect(menu.getByRole('menuitemradio', { name: 'Всё здание' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  fireEvent.click(menu.getByRole('menuitemradio', { name: 'Схема площадки' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=masks&zone=all', {
+    scroll: false,
+  });
+});
+
+it('прямой адрес площадки открывает её, из меню можно вернуться ко всем томам', async () => {
+  await open('zone=all', { site: { job_id: 's' } as never });
+  expect(await screen.findByText('Площадка')).toBeVisible();
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Всё здание' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=masks', {
+    scroll: false,
+  });
+});
+
+it('прямой адрес поэтажного расчёта сохраняет прежнюю сборку', async () => {
+  await open('grid=1', { preview: { floors: [], revision_id: 'а' } as never });
   expect(await screen.findByText('Прежняя сборка')).toBeVisible();
   expect(screen.queryByText(/Черновик по листам/)).toBeNull();
 });
@@ -143,7 +189,7 @@ const openMenu = async () => {
 it('в «Ещё» остались таблицы, сверка и листы без второй модели', async () => {
   await open('source=masks&list=1', { preview: { floors: [], revision_id: 'а' } as never });
   const menu = await openMenu();
-  expect(menu.queryByRole('menuitemradio')).toBeNull();
+  expect(menu.getByRole('menuitemradio', { name: 'Поэтажный расчёт' })).toBeVisible();
   expect(menu.queryByText('Модель по листам АР')).toBeNull();
   fireEvent.click(menu.getByRole('menuitem', { name: 'Таблицы монолита' }));
   expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=monolith', {

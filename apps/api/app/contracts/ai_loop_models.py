@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 # Допустимые модели петли ИИ: только список, без ветвлений по имени (ADR-0006).
-AI_LOOP_MODELS = ("claude-opus-5-5", "claude-fable-5-2")
+AI_LOOP_MODELS = ("claude-opus-5-5", "claude-fable-5-2", "claude-opus-5-6")
 # Ключ полезной нагрузки преобразования и конструкций: модель одного прогона петли.
 AI_MODEL_KEY = "ai_model"
 

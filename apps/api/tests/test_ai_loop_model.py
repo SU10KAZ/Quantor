@@ -29,7 +29,7 @@ from tests.test_ai_loop import (
     _walls,
 )
 
-OPUS, FABLE = AI_LOOP_MODELS
+OPUS, FABLE, OPUS_NEW = AI_LOOP_MODELS
 
 
 def _pilot(model: str | None = None) -> AiLoopPilot:
@@ -41,6 +41,7 @@ def _pilot(model: str | None = None) -> AiLoopPilot:
 
 def test_pilot_model_only_from_allowed_set() -> None:
     assert _pilot().model == OPUS
+    assert _pilot(OPUS_NEW).model == "claude-opus-5-6"
     assert _pilot(FABLE).model == FABLE
     with pytest.raises(ValidationError):
         _pilot("claude-unknown")

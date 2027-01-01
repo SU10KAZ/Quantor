@@ -49,7 +49,7 @@ from app.errors import DomainError
 from app.models import CadRemark, DocumentRevision, Job, Project, Sheet
 from app.services import cad as cad_service
 from app.services import cad_pipeline, sheet_passports
-from app.services.ai_loop import STYLE_ROLE
+from app.services.ai_loop import STYLE_ROLE, review_profile
 
 _ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 _TITLES = {
@@ -104,13 +104,7 @@ def _newest_first(jobs: list[Job]) -> list[Job]:
 
 
 def _project_pilot(project_id: uuid.UUID, settings: Settings) -> AiLoopPilot | None:
-    if not settings.cad_ai_loop:
-        return None
-    try:
-        pilot = AiLoopPilot.model_validate_json(settings.cad_ai_loop)
-    except ValidationError:
-        return None
-    return pilot if pilot.project_id == project_id else None
+    return review_profile(project_id, settings)
 
 
 def _ai_result(job: Job) -> AiReviewResult | None:

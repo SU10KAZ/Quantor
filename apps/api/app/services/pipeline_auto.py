@@ -1,5 +1,6 @@
 """Автозапуск после загрузки файлов: у пилотных проектов (S0-A) и у всех (ADR-0075).
 
+Готовая геометрия нового тома КР запускает модель целиком до полистового CAD.
 Пилот (`PIPELINE_AUTO`): загрузка -> паспорта -> ответы на вопросы и CAD листов-планов. Все
 проекты (`PIPELINE_AUTO_SCOPE=all`, пространства с флагом `cad.export`): загрузка -> паспорта новых
 файлов -> CAD планов АР, и только у версий файлов, загруженных после `PIPELINE_AUTO_SINCE`.
@@ -29,13 +30,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.pipeline_auto import PipelineAutoPilot
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.domain import AUTO_START_KEY, GeometryStatus, JobStatus, JobType
+from app.domain import AUTO_START_KEY, DocumentKind, GeometryStatus, JobStatus, JobType
 from app.errors import DomainError
-from app.models import Document, DocumentRevision, Job, Project, SheetPassport
-from app.services import ai_loop, cad_pipeline, cad_summary, doc_questions, feature_flags
+from app.models import Document, DocumentRevision, Job, Project, Sheet, SheetPassport
+from app.services import (
+    ai_loop,
+    cad_monolith,
+    cad_pipeline,
+    cad_summary,
+    doc_questions,
+    feature_flags,
+)
 from app.services import cad as cad_service
 from app.services.consistency.dictionaries import SheetKind
-from app.services.document_sections import SectionId
+from app.services.document_sections import (
+    SectionId,
+    document_section,
+    is_monolith_volume,
+    is_text_volume,
+)
 
 log = get_logger(__name__)
 
@@ -58,52 +71,226 @@ def pilot(settings: Settings) -> PipelineAutoPilot | None:
 
 
 def enabled_for(project_id: uuid.UUID | None, settings: Settings) -> bool:
-    if project_id is None:
-        return False
+    return project_id is not None and _pilot_limit(project_id, settings) is not None
+
+
+def _pilot_limit(project_id: uuid.UUID, settings: Settings) -> int | None:
     current = pilot(settings)
-    return current is not None and project_id in current.project_ids
-
-
-async def _project_of(session: AsyncSession, job: Job, settings: Settings) -> Project | None:
-    if not enabled_for(job.project_id, settings) or job.project_id is None:
+    if current is None or project_id not in current.project_ids:
         return None
-    return await session.get(Project, job.project_id)
+    return current.max_cad_sheets_per_project
+
+
+def _new_kr(settings: Settings) -> bool:
+    return (
+        settings.pipeline_auto_kr_all
+        and settings.pipeline_auto_scope == "all"
+        and settings.pipeline_auto_since is not None
+    )
 
 
 async def after_revision_ready(session: AsyncSession, job: Job, settings: Settings) -> None:
-    """Успех геометрии PDF или импорта пакета: ставит разбор паспортов листов проекта."""
-    from app.services import sheet_passports  # позже верхнего уровня: цикл с sheet_passports
+    """Каждый новый PDF получает шанс на сборку, даже при отказе последнего файла пачки."""
+    from app.services import sheet_passports  # цикл с sheet_passports
 
-    project = await _project_of(session, job, settings)
-    if project is None:
-        await _new_revision_ready(session, job, settings)
+    if job.project_id is None:
         return
-    # Разбор паспортов один на пачку загрузок: ставит его последнее завершившееся задание загрузки.
-    pending = await session.scalar(
-        select(Job.id)
-        .where(
-            Job.project_id == job.project_id,
-            Job.id != job.id,
-            Job.job_type.in_((JobType.LEGACY_IMPORT, JobType.PDF_GEOMETRY_EXTRACT)),
-            Job.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
-        )
-        .limit(1)
-    )
-    if pending is not None:
+    limit = _pilot_limit(job.project_id, settings)
+    geometry = job.job_type == JobType.PDF_GEOMETRY_EXTRACT
+    if limit is None and (settings.pipeline_auto_scope != "all" or not geometry):
         return
     try:
         async with session.begin_nested():
-            await sheet_passports.schedule_extract(session, project=project)
+            project = await session.get(Project, job.project_id)
+            if project is None or project.workspace_id != job.workspace_id:
+                return
+            since = None
+            if limit is None:
+                since = await auto_since(session, project, settings)
+                if since is None and not _new_kr(settings):
+                    return
+            # Импорт пакета сам ставит геометрию для нового PDF. Привязка пакета
+            # к уже готовой ревизии не повод строить старый том.
+            if geometry:
+                raw = job.payload.get("revision_id")
+                revision = await session.get(DocumentRevision, uuid.UUID(str(raw))) if raw else None
+                if since is not None and (revision is None or revision.created_at < since):
+                    return
+                if revision is not None and revision.geometry_status == GeometryStatus.READY:
+                    if _new_kr(settings):
+                        threshold = settings.pipeline_auto_since
+                        if (
+                            threshold
+                            and revision.created_at >= threshold
+                            and await _cad_enabled(session, project, settings)
+                        ):
+                            await _start_volume(session, job, project, revision, settings, None)
+                    else:
+                        await _start_volume(session, job, project, revision, settings, limit)
+            if limit is None and since is None:
+                return
+    except (DomainError, SQLAlchemyError, ValueError):
+        log.warning("pipeline_auto_revision_failed", job_id=str(job.id))
+        return
+
+    try:
+        async with session.begin_nested():
+            # Пилот разбирает паспорта один раз на пачку. В режиме all разбор
+            # подхватывает и файлы, готовые во время предыдущего разбора.
+            if limit is not None and await session.scalar(
+                select(Job.id)
+                .where(
+                    Job.project_id == project.id,
+                    Job.id != job.id,
+                    Job.job_type.in_((JobType.LEGACY_IMPORT, JobType.PDF_GEOMETRY_EXTRACT)),
+                    Job.status.in_(_ACTIVE),
+                )
+                .limit(1)
+            ):
+                return
+            await sheet_passports.schedule_extract(session, project=project, created_since=since)
     except (DomainError, SQLAlchemyError):
         log.warning("pipeline_auto_passports_failed", job_id=str(job.id))
 
 
+async def _cad_enabled(session: AsyncSession, project: Project, settings: Settings) -> bool:
+    flags = await feature_flags.evaluate_all(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    return flags["cad.export"].value
+
+
+async def _eligible_volume(
+    session: AsyncSession, project: Project, revision: DocumentRevision
+) -> bool:
+    if revision.geometry_status != GeometryStatus.READY:
+        return False
+    document = await session.get(Document, revision.document_id)
+    if (
+        document is None
+        or document.project_id != project.id
+        or document.document_kind != DocumentKind.PDF
+        or not document.include_in_calc
+        or not is_monolith_volume(document.display_name)
+        or is_text_volume(revision.source_filename)
+    ):
+        return False
+    name = revision.source_filename
+    if (
+        name != document.display_name
+        and document_section(name, document.document_kind) != "other"
+        and not is_monolith_volume(name)
+    ):
+        return False
+    return (
+        await session.scalar(select(Sheet.id).where(Sheet.revision_id == revision.id).limit(1))
+        is not None
+    )
+
+
+async def volume_project(
+    session: AsyncSession, job: Job, revision: DocumentRevision, settings: Settings
+) -> Project | None:
+    """Повторная проверка перед исполнением и прогревом. Место уже занято при постановке."""
+    if job.project_id is None:
+        return None
+    project = await session.get(Project, job.project_id)
+    if project is None or project.workspace_id != job.workspace_id:
+        return None
+    limit = _pilot_limit(project.id, settings)
+    if limit is None or _new_kr(settings):
+        if _new_kr(settings):
+            if not await _cad_enabled(session, project, settings):
+                return None
+            since = settings.pipeline_auto_since
+        else:
+            since = await auto_since(session, project, settings)
+        if since is None or revision.created_at < since:
+            return None
+        if (
+            not settings.pipeline_auto_max_sheets_per_project
+            or not settings.pipeline_auto_max_sheets_per_workspace
+        ):
+            return None
+    elif not limit or not await _cad_enabled(session, project, settings):
+        return None
+    if not await _eligible_volume(session, project, revision):
+        return None
+    try:
+        await cad_monolith._check_current_revision(session, revision)
+    except DomainError:
+        return None
+    return project
+
+
+async def _pilot_slots(session: AsyncSession, project: Project, limit: int) -> int:
+    """В пилоте считаются все запуски за всё время, в том числе отказы и отмены."""
+    used = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.project_id == project.id,
+            (Job.job_type == JobType.CAD_PDF_CONVERT)
+            | (
+                (Job.job_type == JobType.CAD_MONOLITH)
+                & (Job.payload["stage_mode"].astext == "auto_masks")
+            ),
+        )
+    )
+    return limit - (used or 0)
+
+
+async def _start_volume(
+    session: AsyncSession,
+    job: Job,
+    project: Project,
+    revision: DocumentRevision,
+    settings: Settings,
+    pilot_limit: int | None,
+) -> None:
+    """Только событие геометрии своего PDF. Разбор паспортов не обходит старые тома КР."""
+    try:
+        async with session.begin_nested():
+            if not await _eligible_volume(session, project, revision):
+                return
+            if pilot_limit is not None and not await _cad_enabled(session, project, settings):
+                return
+            # Тот же порядок блокировок, что после паспортов: проект, затем лимит пространства.
+            await session.execute(
+                select(Project.id).where(Project.id == project.id).with_for_update()
+            )
+            budget = (
+                await _free_slots(session, project, settings)
+                if pilot_limit is None
+                else await _pilot_slots(session, project, pilot_limit)
+            )
+            if budget <= 0:
+                log.info("pipeline_auto_limit_reached", project_id=str(project.id))
+                return
+            await cad_monolith.schedule(
+                session,
+                project=project,
+                revision=revision,
+                page_indexes=None,
+                force=False,
+                settings=settings,
+                stage_mode="auto_masks",
+                auto_start=True,
+            )
+    except Exception as error:
+        log.warning("pipeline_auto_monolith_failed", job_id=str(job.id), kind=type(error).__name__)
+
+
 async def after_passports(session: AsyncSession, job: Job, settings: Settings) -> None:
     """Успех паспортов: поиск ответов на вопросы и CAD листов-планов (в пределах лимита)."""
-    project = await _project_of(session, job, settings)
-    current = pilot(settings)
-    if project is None or current is None:
+    if job.project_id is None:
+        return
+    limit = _pilot_limit(job.project_id, settings)
+    if limit is None:
         await _new_passports_ready(session, job, settings)
+        return
+    project = await session.get(Project, job.project_id)
+    if project is None or project.workspace_id != job.workspace_id:
         return
     try:
         async with session.begin_nested():
@@ -111,41 +298,33 @@ async def after_passports(session: AsyncSession, job: Job, settings: Settings) -
     except (DomainError, SQLAlchemyError):
         log.warning("pipeline_auto_search_failed", job_id=str(job.id))
     try:
-        await _schedule_cad(session, job, project, settings, current.max_cad_sheets_per_project)
+        async with session.begin_nested():
+            await _schedule_cad(session, job, project, settings, limit)
     except (DomainError, SQLAlchemyError):
         log.warning("pipeline_auto_cad_failed", job_id=str(job.id))
-
-
-def _pages_of(payload: dict[str, object]) -> list[int]:
-    params = payload.get("params")
-    pages = params.get("pages") if isinstance(params, dict) else None
-    return [page for page in pages if type(page) is int] if isinstance(pages, list) else []
 
 
 async def _schedule_cad(
     session: AsyncSession, job: Job, project: Project, settings: Settings, limit: int
 ) -> None:
-    payloads = list(
-        await session.scalars(
-            select(Job.payload).where(
-                Job.job_type == JobType.CAD_PDF_CONVERT, Job.project_id == project.id
-            )
-        )
-    )
-    budget = limit - len(payloads)
+    budget = await _pilot_slots(session, project, limit)
     if budget <= 0:
         return
-    done = {
-        (str(payload.get("revision_id")), page)
-        for payload in payloads
-        for page in _pages_of(payload)
-    }
     from app.services import sheet_passports  # позже верхнего уровня: цикл с sheet_passports
 
     revisions = await sheet_passports.latest_pdf_revisions(session, project_id=project.id)
+    done = await _converted_pages(session, project, [item.id for item in revisions])
+    documents = await session.execute(
+        select(Document.id, Document.display_name).where(
+            Document.project_id == project.id, Document.document_kind == DocumentKind.PDF
+        )
+    )
+    kr = {key for key, name in documents if document_section(name, DocumentKind.PDF) == "kr"}
     for revision in revisions:
         if budget <= 0:
             return
+        if revision.document_id in kr:
+            continue
         pages = await _plan_pages(session, revision)
         for page in pages:
             if budget <= 0:
@@ -161,6 +340,7 @@ async def _schedule_cad(
                         pages=[page],
                         settings=settings,
                         auto_scale=True,
+                        auto_start=True,
                     )
             except (DomainError, SQLAlchemyError):
                 log.warning("pipeline_auto_convert_failed", job_id=str(job.id), page_index=page)
@@ -197,39 +377,7 @@ async def auto_since(
         return None
     if enabled_for(project.id, settings) or ai_loop.pilot_for_project(project.id, settings):
         return None
-    flags = await feature_flags.evaluate_all(
-        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
-    )
-    return since if flags["cad.export"].value else None
-
-
-async def _new_revision_ready(session: AsyncSession, job: Job, settings: Settings) -> None:
-    """Готова геометрия новой версии файла: ставит разбор паспортов новых файлов проекта.
-
-    Остальные загрузки не ждём: разбор встаёт в очередь за ними и прочитает всё, что к его началу
-    загружено, а отказ последнего файла пачки остальные не остановит. Импорт пакета сам ставит
-    геометрию нового PDF, поэтому отдельно не учитывается.
-    """
-    from app.services import sheet_passports  # цикл с sheet_passports
-
-    if settings.pipeline_auto_scope != "all" or job.job_type is not JobType.PDF_GEOMETRY_EXTRACT:
-        return
-    if job.project_id is None:
-        return
-    project = await session.get(Project, job.project_id)
-    if project is None or (since := await auto_since(session, project, settings)) is None:
-        return
-    try:
-        async with session.begin_nested():
-            revision = await session.get(
-                DocumentRevision, uuid.UUID(str(job.payload.get("revision_id")))
-            )
-            if revision is not None and revision.created_at >= since:
-                await sheet_passports.schedule_extract(
-                    session, project=project, created_since=since
-                )
-    except (DomainError, SQLAlchemyError, ValueError):
-        log.warning("pipeline_auto_passports_failed", job_id=str(job.id))
+    return since if await _cad_enabled(session, project, settings) else None
 
 
 async def _new_passports_ready(session: AsyncSession, job: Job, settings: Settings) -> None:
@@ -298,9 +446,6 @@ async def _start_new_plans(
     revisions = await _new_revisions(session, project, since)
     if not revisions:
         return
-    # Два проекта одного пространства не должны одновременно насчитать один и тот же остаток.
-    lock = f"{_LIMIT_LOCK}:{project.workspace_id}"
-    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock, 0))))
     budget = await _free_slots(session, project, settings)
     started = await _converted_pages(session, project, [item.id for item in revisions])
     sheets = await cad_pipeline.load_sheets(session, revision_ids=[item.id for item in revisions])
@@ -352,12 +497,14 @@ async def _new_revisions(
 
 
 async def _free_slots(session: AsyncSession, project: Project, settings: Settings) -> int:
-    """Сколько ещё листов можно поставить: меньший из остатков проекта и пространства."""
+    """Один том КР или один лист АР занимает одно место. Лимит общий для двух хуков."""
+    lock = f"{_LIMIT_LOCK}:{project.workspace_id}"
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock, 0))))
     rows = await session.execute(
         select(Job.project_id, func.count())
         .where(
             Job.workspace_id == project.workspace_id,
-            Job.job_type == JobType.CAD_PDF_CONVERT,
+            Job.job_type.in_((JobType.CAD_PDF_CONVERT, JobType.CAD_MONOLITH)),
             Job.status.in_(_ACTIVE),
             Job.payload[AUTO_START_KEY].astext == "true",
         )

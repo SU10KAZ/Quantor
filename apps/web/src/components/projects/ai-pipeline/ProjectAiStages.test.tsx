@@ -73,12 +73,12 @@ const data = (over: Partial<ProjectAiPipelineRead> = {}): ProjectAiPipelineRead 
   ...over,
 });
 
-const renderStages = () =>
+const renderStages = (canRun = true, canOpen = true) =>
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <ProjectAiStages projectId="p-1" />
+      <ProjectAiStages projectId="p-1" canRun={canRun} canOpen={canOpen} />
     </QueryClientProvider>,
   );
 
@@ -94,7 +94,7 @@ describe('ProjectAiStages', () => {
     renderStages();
     const first = await screen.findByTestId('ai-stage-1');
     expect(within(first).getByText('Координатная база и разбор')).toBeInTheDocument();
-    expect(within(first).getByText('4 из 4 листов')).toBeInTheDocument();
+    expect(within(first).getByText('4 из 4 видов')).toBeInTheDocument();
     expect(within(first).getByText('Готово')).toBeInTheDocument();
     const second = screen.getByTestId('ai-stage-2');
     expect(within(second).getByText('ИИ-контроль и доводка')).toBeInTheDocument();
@@ -105,10 +105,21 @@ describe('ProjectAiStages', () => {
   });
 
   it('запуск ИИ-контроля вызывает этап review', async () => {
-    mocks.read.mockResolvedValue({ data: data() });
+    mocks.read.mockResolvedValue({
+      data: data({
+        sheets: [
+          sheet({
+            stage2: { state: 'not_started', rounds_done: 0, rounds_max: 3, exhausted: false },
+          }),
+        ],
+      }),
+    });
     mocks.run.mockResolvedValue({ data: { queued: 2, skipped: [] } });
     renderStages();
     fireEvent.click(await screen.findByRole('button', { name: 'Запустить ИИ-контроль' }));
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.codex).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить запуск' }));
     expect(await screen.findByText('Поставлено: 2, пропущено: 0.')).toBeInTheDocument();
     expect(mocks.run).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p-1', stage: 'review' } }),
@@ -122,6 +133,9 @@ describe('ProjectAiStages', () => {
     const select = await screen.findByLabelText('Чем верифицировать');
     expect(within(select).getByRole('option', { name: 'Codex (недоступен)' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Верифицировать' }));
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.codex).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить запуск' }));
     await screen.findByText('Поставлено: 1, пропущено: 0.');
     expect(mocks.run).toHaveBeenCalledWith(
       expect.objectContaining({ path: { project_id: 'p-1', stage: 'verify' } }),
@@ -140,6 +154,9 @@ describe('ProjectAiStages', () => {
     mocks.codex.mockResolvedValue({ data: { job_id: 'x' } });
     renderStages();
     fireEvent.click(await screen.findByRole('button', { name: 'Верифицировать' }));
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.codex).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Подтвердить запуск' }));
     expect(await screen.findByText('Проверка Codex: поставлено 1, отказов 0.')).toBeInTheDocument();
     expect(mocks.codex).toHaveBeenCalledWith(
       expect.objectContaining({ path: { job_id: 'walls-1' } }),
@@ -164,5 +181,40 @@ describe('ProjectAiStages', () => {
     mocks.read.mockResolvedValue({ data: data({ available: false }) });
     renderStages();
     expect(await screen.findByRole('button', { name: 'Запустить ИИ-контроль' })).toBeDisabled();
+  });
+
+  it('отмена платной проверки не ставит задание', async () => {
+    mocks.read.mockResolvedValue({ data: data() });
+    renderStages();
+    fireEvent.click(await screen.findByRole('button', { name: 'Верифицировать' }));
+    expect(await screen.findByText(/Проверка может быть платной/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(mocks.codex).not.toHaveBeenCalled();
+  });
+
+  it('наблюдатель видит результаты без команд запуска и без ссылок на недоступный документ', async () => {
+    mocks.read.mockResolvedValue({ data: data() });
+    renderStages(false, false);
+    const second = await screen.findByTestId('ai-stage-2');
+    fireEvent.click(within(second).getByRole('button', { name: /ИИ-контроль и доводка/ }));
+    expect(screen.getByText(/круг 1 из 3/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Открыть' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Запустить ИИ-контроль' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Верифицировать' })).not.toBeInTheDocument();
+  });
+
+  it('не предлагает повторный запуск после успешной правки', async () => {
+    mocks.read.mockResolvedValue({ data: data() });
+    renderStages();
+    expect(await screen.findByRole('button', { name: 'Запустить ИИ-контроль' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Верифицировать' })).toBeEnabled();
+  });
+
+  it('ошибка чтения не превращается в сообщение об отключённом пилоте', async () => {
+    mocks.read.mockRejectedValue(new Error('offline'));
+    renderStages();
+    expect(await screen.findByText('Не удалось получить этапы проекта')).toBeInTheDocument();
+    expect(screen.queryByText(/недоступен для этого проекта/)).not.toBeInTheDocument();
   });
 });

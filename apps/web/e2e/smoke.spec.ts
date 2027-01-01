@@ -859,7 +859,7 @@ test('Проверка IFC ведёт от непринятого листа к 
   await pending;
   try {
     await expect(exit).toBeVisible();
-    await expect(exit).toHaveAttribute('href', /ifc.*check=1/);
+    await expect(exit).toHaveAttribute('href', /building3d[?]check=1&status=focus&q=2&/);
     await expect(header.getByRole('status')).toBeVisible();
     await exit.focus();
     await expect(page.getByRole('complementary', { name: 'Список листов' })).toBeHidden();
@@ -874,6 +874,8 @@ test('Проверка IFC ведёт от непринятого листа к 
   await page.unroute(sheetsUrl);
   await exit.click();
   await expect(queue.getByRole('searchbox')).toHaveValue('2');
+  // Возврат сохранил поиск. Для прохода по остальной очереди очищаем его.
+  await queue.getByRole('searchbox').fill('');
   await queue.getByRole('button', { name: 'Проверить лист 2 →' }).click();
   await expect(ok).toBeEnabled({ timeout: 15000 });
   await ok.click();
@@ -889,7 +891,7 @@ test('Проверка IFC ведёт от непринятого листа к 
   await expect(exit).toBeDisabled();
   await expect(draft.getByRole('textbox')).toHaveValue('Сверить торец');
   await page.goBack();
-  await expect(queue.getByRole('searchbox')).toHaveValue('2');
+  await expect(queue.getByRole('searchbox')).toHaveValue('');
   await page.goForward();
   await expect(draft.getByRole('textbox')).toHaveValue('Сверить торец', { timeout: 15000 });
   await draft.getByRole('button', { name: /Сохранить/ }).click();

@@ -5,7 +5,6 @@
 
 import {
   readCadSheetBuilding,
-  type CadBuildingMasksRead,
   type CadMaskSourceRead,
   type CadSheetBuildingRead,
   type CadSheetOmittedRead,
@@ -51,6 +50,7 @@ export type ISheetBuildingWire = Pick<
 
 /** Том до загрузки модели: из реестра масок проекта. */
 export interface ISheetSource {
+  readonly approvedPages?: string;
   readonly revisionId: string;
   readonly jobId: string;
   readonly filename: string;
@@ -99,6 +99,8 @@ export interface ISheetStorey {
   readonly revisionId: string;
   readonly view: string;
   readonly page: number;
+  /** Лист принят человеком. Только `true` - принят; нет поля - на проверке. */
+  readonly sheetAccepted?: boolean;
   readonly title: string | null;
   readonly frame: SheetFrame;
   /** Как вид встал на оси, если не обычным путём. */
@@ -210,6 +212,7 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
       revisionId: wire.revision_id,
       view: floor.view,
       page: pageOf(floor.view),
+      sheetAccepted: view?.sheet_accepted === true,
       title: view?.title ?? null,
       frame: floor.frame,
       frameNote: view?.frame_note ?? null,
@@ -285,8 +288,8 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
 };
 
 /**
- * Выпуск сетки, на котором стоит общая сцена: у большинства загруженных томов. Координаты двух выпусков
- * несовместимы, том с другим выпуском в сцену не ставится.
+ * Выпуск сетки, на котором стоит общая сцена: у большинства загруженных томов. Геометрия другого выпуска
+ * показывается отдельно, в условном положении.
  */
 export const sharedRelease = (volumes: readonly ISheetVolume[]): string | null => {
   const counts = new Map<string, number>();
@@ -325,14 +328,6 @@ export const readSheetVolume = async (
   return toSheetVolume(wire);
 };
 
-/** Нужен ли черновик по листам: прежняя сборка (поэтажная, схема площадки, межтомовая) важнее. */
-export const needsSheetBuilding = (masks: CadBuildingMasksRead): boolean =>
-  masks.sources.length > 0 &&
-  !masks.preview &&
-  !masks.site &&
-  !masks.drafts?.length &&
-  !masks.assemblies?.length;
-
 /** Общее начало имён файлов до последнего разделителя: у томов одного раздела отличается только хвост. */
 const commonPrefix = (names: readonly string[]): string => {
   const [first = '', ...rest] = names;
@@ -344,7 +339,8 @@ const commonPrefix = (names: readonly string[]): string => {
 
 /** Тома проекта по порядку имён. Сейчас - из реестра масок; появится перечень томов - заменить источник здесь. */
 export const sheetSources = (
-  sources: readonly Pick<CadMaskSourceRead, 'revision_id' | 'job_id' | 'filename'>[],
+  sources: readonly (Pick<CadMaskSourceRead, 'revision_id' | 'job_id' | 'filename'> &
+    Partial<Pick<CadMaskSourceRead, 'sheets'>>)[],
 ): ISheetSource[] => {
   const stems = sources.map((source) => source.filename.replace(/\.pdf$/i, ''));
   const prefix = commonPrefix(stems);
@@ -353,6 +349,12 @@ export const sheetSources = (
       revisionId: source.revision_id,
       jobId: source.job_id,
       filename: source.filename,
+      // Приёмка меняет цвет и разбивку объёмов, но не id публикации КР.
+      approvedPages: (source.sheets ?? [])
+        .filter((s) => s.mask_status === 'approved')
+        .map((s) => s.page_index)
+        .sort((a, b) => a - b)
+        .join(','),
       name: stems[index]?.slice(prefix.length) || source.filename,
     }))
     .sort((a, b) => natural.compare(a.filename, b.filename));

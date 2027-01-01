@@ -20,6 +20,8 @@ import type { ISheetStorey, SheetSlabKind } from './sheet-building';
 export type SheetKind = SheetSlabKind | 'vertical' | 'beam';
 
 export interface ISheetFilter {
+  /** Непривязанные виды получают свою подпись, даже если в томе есть и общая сетка. */
+  readonly detached?: ReadonlyMap<string, string>;
   /** Включённые тома. */
   readonly volumes: ReadonlySet<string>;
   readonly kinds: ReadonlySet<SheetKind>;
@@ -181,7 +183,8 @@ export const createSheetPlanner = () => {
   ): ScenePlan | null => {
     const floors: SceneFloor[] = [];
     const hidden = new Map<string, HiddenPart>();
-    const shown = new Map<string, { spec: SceneFloor; box: IBox }[]>();
+    type Group = { revisionId: string; note?: string; items: { spec: SceneFloor; box: IBox }[] };
+    const shown = new Map<string, Group>();
     for (const storey of storeys) {
       const spec = specOf(storey, filter);
       if (!spec) {
@@ -202,10 +205,14 @@ export const createSheetPlanner = () => {
       if (part === 'all') continue;
       const box = boxes.get(spec) ?? boxOf(spec);
       boxes.set(spec, box);
-      shown.set(storey.revisionId, [...(shown.get(storey.revisionId) ?? []), { spec, box }]);
+      const note = filter.detached?.get(storey.key);
+      const key = note ? `${storey.revisionId}:${storey.frame}` : storey.revisionId;
+      const group: Group = shown.get(key) ?? { revisionId: storey.revisionId, note, items: [] };
+      group.items.push({ spec, box });
+      shown.set(key, group);
     }
     if (!floors.length) return null;
-    const visible = [...shown.values()].flat();
+    const visible = [...shown.values()].flatMap(({ items }) => items);
     const { x0, x1, y0, y1 } = visible.length
       ? union(visible.map((item) => item.box))
       : { x0: 0, x1: 0, y0: 0, y1: 0 };
@@ -217,13 +224,16 @@ export const createSheetPlanner = () => {
       hidden,
       center,
       siteModel: true,
+      // Вторая линия томов не должна скрываться за первой в исходном ракурсе.
+      startDirection: filter.detached?.size ? [-0.55, 0.9, 1] : undefined,
       zCenterMm: 0,
       size: { width: x1 - x0, depth: y1 - y0, height: visible.length ? high - low : 0 },
-      labels: [...shown].map(([revisionId, items]): IViewerGroupLabel => {
+      labels: [...shown].map(([key, { revisionId, items, note }]): IViewerGroupLabel => {
         const box = union(items.map((item) => item.box));
         const top = items.reduce((a, b) => (b.spec.volumeTop > a.spec.volumeTop ? b : a)).spec;
         return {
-          key: revisionId,
+          key,
+          note,
           text: nameOf(revisionId),
           compactText: nameOf(revisionId),
           floorKey: top.key,

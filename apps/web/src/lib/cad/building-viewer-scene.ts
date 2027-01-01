@@ -10,6 +10,8 @@ import {
   HOVER_TINT,
   MASK_BEAM_COLOR,
   readBuildingViewerColors,
+  REVIEW_TINT_SHARE,
+  REVIEW_TONE,
   SELECTED_TINT,
   type IBuildingViewerColors,
 } from './building-viewer-colors';
@@ -274,6 +276,8 @@ export const createBuildingViewer = (
   const highlight = createElementHighlight();
   const drawElement = (): void => highlight.draw(entries, elementId, colors.picked);
 
+  /** Снимок для главной - в обычных цветах: легенды «На проверке» рядом с ним нет. */
+  let paintReview = true;
   const applyStyle = (): void => {
     accentColor.set(colors.accent);
     ruler.setColor(colors.accent);
@@ -284,13 +288,16 @@ export const createBuildingViewer = (
       const dimmed = dimOthers && !selected;
       const ghost = entry.ghost && !selected ? GHOST_OPACITY : 1;
       const limit = Math.min(ghost, dimmed ? 0.3 : 1);
+      const review = paintReview && plan?.reviewKeys?.has(entry.key) === true;
+      const tintShare = review ? REVIEW_TINT_SHARE : 1;
       ar.style(entry.key, colors, {
         tint: lookTint(selected, hovered),
         limit: hovered && limit < 1 ? 0.6 : limit,
       });
       for (const [part, mesh] of entry.meshes) {
-        const base =
-          part === 'beam'
+        const base = review
+          ? colors[REVIEW_TONE]
+          : part === 'beam'
             ? MASK_BEAM_COLOR
             : part === 'interval'
               ? colors.disputed
@@ -300,7 +307,7 @@ export const createBuildingViewer = (
                   ? colors.masonry
                   : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base);
-        if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
+        if (part === 'sill' && !review) scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe =
           part === 'stairGap' ||
           part === 'addition' ||
@@ -308,8 +315,8 @@ export const createBuildingViewer = (
           part === 'thickening' ||
           part === 'estimate' ||
           part === 'edited';
-        if (selected && !probe) scratch.lerp(accentColor, SELECTED_TINT);
-        else if (hovered && !probe) scratch.lerp(accentColor, HOVER_TINT);
+        if (selected && !probe) scratch.lerp(accentColor, SELECTED_TINT * tintShare);
+        else if (hovered && !probe) scratch.lerp(accentColor, HOVER_TINT * tintShare);
         mesh.material.color.copy(scratch);
         let opacity =
           part === 'glass'
@@ -476,7 +483,9 @@ export const createBuildingViewer = (
         signature = next;
         ruler.clear();
         fit(
-          nextPlan.startDirection ? new THREE.Vector3(...nextPlan.startDirection) : START_DIRECTION,
+          nextPlan.startDirection
+            ? new THREE.Vector3(...nextPlan.startDirection).normalize()
+            : START_DIRECTION,
         );
       }
     },
@@ -549,6 +558,7 @@ export const createBuildingViewer = (
         selectedKey = null;
         hoverKey = null;
         factor = 0;
+        paintReview = false;
         applyOffsets();
         applyStyle();
         const box = new THREE.Box3();
@@ -556,11 +566,12 @@ export const createBuildingViewer = (
           for (const mesh of entry.meshes.values()) if (mesh.visible) box.expandByObject(mesh);
         if (box.isEmpty()) return Promise.resolve(null);
         const direction = plan.startDirection
-          ? new THREE.Vector3(...plan.startDirection)
+          ? new THREE.Vector3(...plan.startDirection).normalize()
           : START_DIRECTION;
         return captureScene(renderer, scene, snapshotCamera(box, direction, FOV_DEG));
       } finally {
         ({ selectedKey, hoverKey, factor } = shown);
+        paintReview = true;
         for (const item of extras) item.visible = true;
         applyOffsets();
         drawElement();

@@ -1,10 +1,8 @@
-import type { CadBuildingMasksRead } from '@quantor/api-client';
 import { client } from '@quantor/api-client/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { storeyQuantities, volumeQuantities } from './floor-quantities';
 import {
-  needsSheetBuilding,
   readSheetVolume,
   sharedRelease,
   sheetSources,
@@ -90,13 +88,6 @@ const wire = (patch: Partial<ISheetBuildingWire> = {}): ISheetBuildingWire => ({
   ...patch,
 });
 
-const masks = (patch: Partial<CadBuildingMasksRead> = {}): CadBuildingMasksRead => ({
-  project_id: 'p1',
-  sources: [{ filename: 'А.pdf', revision_id: 'r1', sha256: 'a', job_id: 'j1', sheets: [] }],
-  preview: null,
-  ...patch,
-});
-
 describe('черновик тома по листам: разбор ответа', () => {
   it('этаж получает лист, заголовок, систему координат, тела и недостающий объём', () => {
     const [storey] = toSheetVolume(wire()).storeys;
@@ -174,6 +165,20 @@ describe('черновик тома по листам: разбор ответа
       frame: 'volume',
       frameNote: 'Марки только по одной стороне',
     });
+  });
+
+  it('лист принят только при явном true; нет поля или вида - на проверке', () => {
+    const accepted = (views: ISheetBuildingWire['views']) =>
+      toSheetVolume(wire({ views })).storeys.map((storey) => storey.sheetAccepted);
+    const [first, second] = wire().views;
+    expect(accepted(wire().views)).toEqual([false, false]);
+    expect(
+      accepted([
+        { ...first!, sheet_accepted: true },
+        { ...second!, sheet_accepted: false },
+      ]),
+    ).toEqual([true, false]);
+    expect(accepted([])).toEqual([false, false]);
   });
 
   it('у ненарисованного число без объёма отделено от посчитанного', () => {
@@ -254,16 +259,7 @@ describe('черновик тома по листам: запрос', () => {
   });
 });
 
-describe('когда нужен черновик по листам', () => {
-  it('только если масок есть, а прежней сборки нет', () => {
-    expect(needsSheetBuilding(masks())).toBe(true);
-    expect(needsSheetBuilding(masks({ sources: [] }))).toBe(false);
-    expect(needsSheetBuilding(masks({ preview: {} as never }))).toBe(false);
-    expect(needsSheetBuilding(masks({ site: {} as never }))).toBe(false);
-    expect(needsSheetBuilding(masks({ drafts: [{} as never] }))).toBe(false);
-    expect(needsSheetBuilding(masks({ assemblies: [{} as never] }))).toBe(false);
-  });
-
+describe('тома общей модели', () => {
   it('имена томов - без общего начала, порядок - числовой', () => {
     const source = (filename: string) => ({ filename, revision_id: filename, job_id: 'j' });
     const files = ['00-КР2.ГЧ.К10.pdf', '00-КР2.ГЧ.К2.pdf', '00-КР2.ГЧ.СТ.PDF'];

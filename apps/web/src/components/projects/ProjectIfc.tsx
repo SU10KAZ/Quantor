@@ -269,8 +269,13 @@ const IfcExport = ({
   if (!source)
     return (
       <div role="status">
-        <p>Пока нет томов КР для выгрузки IFC. Проверьте обработку листов в разделе «Здание».</p>
-        <Link href={path + '&list=1'}>Здание и тома</Link>
+        <p>
+          Пока нет томов КР для выгрузки IFC. Проверьте на обзоре, загружены ли чертежи и запущен ли
+          расчёт листов.
+        </p>
+        <Link href={'/projects/' + projectId} className="q-ifc-go mr-2">
+          Открыть обзор
+        </Link>
         <button type="button" className="q-ifc-go" onClick={() => void masks.refetch()}>
           Обновить список томов
         </button>

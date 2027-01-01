@@ -32,6 +32,7 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
+  listCadMonolithVolumes: vi.fn(),
   listProjectDocuments: vi.fn(),
   listProjectRevisions: vi.fn(),
   listCadProjectRemarks: vi.fn(),
@@ -117,6 +118,7 @@ beforeEach(() => {
     'cad.export': true,
     'project.consistency': true,
   });
+  vi.mocked(client.listCadMonolithVolumes).mockReturnValue(ok([]));
   vi.mocked(client.listProjectDocuments).mockReturnValue(
     ok({
       items: [{ id: 'd1', display_name: 'АР1.pdf', document_kind: 'pdf', include_in_calc: true }],
@@ -212,7 +214,7 @@ describe('«Обзор» проекта', () => {
 
   it('снимка нет - так и сказано, ссылка на «Здание» остаётся', async () => {
     await mount();
-    expect(await screen.findByText('Модель ещё не построена')).toBeInTheDocument();
+    expect(await screen.findByText('Нет снимка модели')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Открыть здание' })).toHaveAttribute(
       'href',
       '/projects/p1/building3d',
@@ -223,9 +225,9 @@ describe('«Обзор» проекта', () => {
     vi.mocked(client.readCadBuildingSnapshot).mockRejectedValueOnce(new Error('сеть'));
     await mount();
     expect(await screen.findByText('Картинка не загрузилась')).toBeInTheDocument();
-    expect(screen.queryByText('Модель ещё не построена')).toBeNull();
+    expect(screen.queryByText('Нет снимка модели')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('Модель ещё не построена')).toBeInTheDocument();
+    expect(await screen.findByText('Нет снимка модели')).toBeInTheDocument();
   });
 
   it('проверять нечего, есть ошибки - кнопка показывает их список', async () => {

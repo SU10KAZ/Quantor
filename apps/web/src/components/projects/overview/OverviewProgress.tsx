@@ -89,7 +89,10 @@ export const OverviewProgress: FC<IOverviewProgressProps> = ({
             Посмотреть ошибки
           </Button>
         )}
-        {step.kind === 'compute' && (
+        {step.kind === 'compute' && !onUpload && (
+          <span>Запустить расчёт может участник с правом загрузки.</span>
+        )}
+        {step.kind === 'compute' && onUpload && (
           <Button variant={variant} onClick={() => onCompute(step.documentId)} className={MAIN}>
             Посчитать листы
           </Button>

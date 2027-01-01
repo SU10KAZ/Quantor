@@ -46,7 +46,7 @@ from app.contracts.cad_monolith import (
     MonolithStageMode,
 )
 from app.core.config import Settings
-from app.domain import JobStatus, JobType
+from app.domain import AUTO_START_KEY, JobStatus, JobType
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import Document, DocumentRevision, Job, Project
 from app.models.cad_monolith import CadMonolithSheet
@@ -321,6 +321,7 @@ async def schedule(
     max_iterations: int = 3,
     stage_mode: MonolithStageMode | None = None,
     previous_job_id: uuid.UUID | None = None,
+    auto_start: bool = False,
 ) -> Job:
     """Поставить задание `cad_monolith` по исходному PDF ревизии."""
     if not cad_service.is_pdf(revision):
@@ -329,6 +330,10 @@ async def schedule(
     current = await latest_job(
         session, workspace_id=project.workspace_id, project_id=project.id, revision_id=revision.id
     )
+    # Под той же блокировкой, что у ручного запуска. Любая предыдущая попытка,
+    # включая отказ и отмену, оставляет решение о повторе человеку.
+    if auto_start and current is not None:
+        return current
     published = await published_masks(session, current)
     if previous_job_id and (not published or previous_job_id != published.id):
         raise DomainError(
@@ -398,6 +403,7 @@ async def schedule(
         idempotency_key=key,
         payload={
             **refresh,
+            **({AUTO_START_KEY: True} if auto_start else {}),
             "revision_id": str(revision.id),
             "page_indexes": pages,
             "params_sha256": params.sha256,

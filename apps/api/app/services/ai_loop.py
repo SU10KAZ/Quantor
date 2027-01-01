@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -101,6 +101,23 @@ def pilot_for_project(project_id: uuid.UUID | None, settings: Settings) -> AiLoo
         log.error("cad_ai_loop_pilot_invalid")
         return None
     return pilot if pilot.project_id == project_id else None
+
+
+_MANUAL_PROFILES = TypeAdapter(list[AiLoopPilot])
+
+
+def review_profile(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
+    """Ручной доступ к проверке и ВОР. Автоход проверяет только pilot_for_project."""
+    pilot = pilot_for_project(project_id, settings)
+    if pilot is not None or project_id is None or not settings.cad_ai_manual_profiles:
+        return pilot
+    try:
+        profiles = _MANUAL_PROFILES.validate_json(settings.cad_ai_manual_profiles)
+    except ValidationError:
+        log.error("cad_ai_manual_profiles_invalid")
+        return None
+    matches = [profile for profile in profiles if profile.project_id == project_id]
+    return matches[0] if len(matches) == 1 else None
 
 
 # ------------------------------------------------------------------ чтение цепочки
