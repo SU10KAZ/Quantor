@@ -1,4 +1,5 @@
 import type { CadBuilding3dFloorRead } from '@quantor/api-client';
+import { themeTokenReader } from './theme-token';
 
 /**
  * Цвета здания в 3D - одна таблица на вкладки «Здания», 3D этажа в рабочей области, план маски и
@@ -52,12 +53,9 @@ const TOKENS = { ...siteTokens, accent: '--accent', picked: '--cad-pick', muted:
 const FALLBACK_COLOR = 'gray';
 
 export const readBuildingViewerColors = (): IBuildingViewerColors => {
-  const style = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+  const read = themeTokenReader();
   return Object.fromEntries(
-    Object.entries(TOKENS).map(([name, token]) => [
-      name,
-      style?.getPropertyValue(token).trim() || FALLBACK_COLOR,
-    ]),
+    Object.entries(TOKENS).map(([name, token]) => [name, read(token, FALLBACK_COLOR)]),
   ) as Record<keyof typeof TOKENS, string>;
 };
 

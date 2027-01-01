@@ -346,6 +346,7 @@ def _lifted(floor: CadBuilding3dFloorRead, dz: int) -> CadBuilding3dFloorRead:
     return floor.model_copy(
         update={
             "base_z_mm": floor.base_z_mm + dz,
+            "floor_z_mm": floor.floor_z_mm + dz,
             "walls": walls,
             "windows": b3d_windows.lift_windows(floor.windows, dz),
             "levels": levels,
@@ -467,9 +468,11 @@ def apply_project_levels(
             not floor.elevation_known or abs(floor.base_z_mm - target) > PROJECT_LEVEL_TOLERANCE_MM
         ):
             before = floor.base_z_mm if floor.elevation_known else None
-            floor = _lifted(floor, target - floor.base_z_mm).model_copy(
-                update={"elevation_known": True}
-            )
+            lifted: dict[str, object] = {"elevation_known": True}
+            # Отметка паспорта АР - чистый пол; схема КР даёт плиту, пирог над ней сохраняется.
+            if target == sheet.passport_elevation_mm:
+                lifted["floor_z_mm"] = target
+            floor = _lifted(floor, target - floor.base_z_mm).model_copy(update=lifted)
             text = f"{floor.label}: отметка этажа {target / 1000:+.3f} {why}"
             if before is not None:
                 text += f" вместо {before / 1000:+.3f} по знакам отметок плана"

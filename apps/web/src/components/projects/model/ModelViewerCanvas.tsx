@@ -10,6 +10,7 @@ import {
 } from '@/lib/model/model-scene';
 import { prefersReducedMotion } from '@/lib/motion';
 import { useTheme } from '@/lib/theme';
+import { themeTokenReader } from '@/lib/cad/theme-token';
 
 interface IModelViewerCanvasProps {
   readonly parts: readonly IModelPartInput[];
@@ -29,8 +30,8 @@ const readColors = (): IModelViewerColors => {
   if (typeof document === 'undefined') {
     return { accent: FALLBACK_COLOR, background: FALLBACK_COLOR };
   }
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
+  const read = themeTokenReader();
+  const token = (name: string): string => read(name, FALLBACK_COLOR);
   return { accent: token('--accent'), background: token('--bg') };
 };
 

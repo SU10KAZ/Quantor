@@ -119,6 +119,7 @@ class CadBuilding3dFloorRead(BaseModel):
     # Отметка этажа (верх плиты); не определена — 0 и `elevation_known = false`.
     elevation_known: bool
     base_z_mm: int
+    floor_z_mm: int = Field(description="Чистый пол этажа; пирога нет — равен base_z_mm")
     # Высота этажа и толщина плиты; не определены — значения для отрисовки и
     # `*_known = false` (значение не из документации и не от человека).
     floor_height_mm: int

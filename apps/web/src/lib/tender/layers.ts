@@ -106,12 +106,14 @@ export const tenderGeometryQuery = (input: ITenderGeometryInput) => ({
     input.pageIndex,
     input.view,
   ),
-  staleTime: STALE_MS,
-  queryFn: (): Promise<TenderCalcViewRead> =>
+  // Геометрия выпущенной версии не меняется.
+  staleTime: Infinity,
+  queryFn: ({ signal }: { signal?: AbortSignal } = {}): Promise<TenderCalcViewRead> =>
     GEOMETRY_GATE.run(async () =>
       unwrap(
         await readTenderCalcView({
           throwOnError: true,
+          ...(signal ? { signal } : {}),
           path: {
             project_id: input.projectId,
             version_id: input.versionId,

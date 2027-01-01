@@ -8,6 +8,8 @@ import type { IMepInfo } from '@/lib/cad/floor3d-mep-info';
 interface IBuildingCalcCardProps {
   readonly info: IMepInfo;
   readonly onClose: () => void;
+  /** Другие линии под тем же щелчком и кабели лотка. */
+  readonly nearby?: readonly { readonly label: string; readonly onSelect: () => void }[];
 }
 
 /**
@@ -16,7 +18,7 @@ interface IBuildingCalcCardProps {
  * сначала снимается объект, потом этаж. Ставить с `key` по объекту: фокус уходит на «Закрыть», при
  * закрытии возвращается туда, откуда карточку открыли.
  */
-export const BuildingCalcCard: FC<IBuildingCalcCardProps> = ({ info, onClose }) => {
+export const BuildingCalcCard: FC<IBuildingCalcCardProps> = ({ info, onClose, nearby = [] }) => {
   const close = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,6 +55,25 @@ export const BuildingCalcCard: FC<IBuildingCalcCardProps> = ({ info, onClose }) 
           <span aria-hidden="true">×</span>
         </button>
       </div>
+      {nearby.length > 0 && (
+        <div
+          role="group"
+          aria-label="Рядом"
+          className="flex flex-wrap items-center gap-x-[var(--s-3)]"
+        >
+          <span className="text-xs text-muted">Рядом:</span>
+          {nearby.map((item, index) => (
+            <button
+              key={`${index}:${item.label}`}
+              type="button"
+              onClick={item.onSelect}
+              className="press min-h-[44px] cursor-pointer text-xs text-accent underline [overflow-wrap:anywhere] md:min-h-[28px]"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
       <MepInfoBody info={info} />
     </div>
   );

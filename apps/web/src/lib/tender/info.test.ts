@@ -266,3 +266,52 @@ describe('карточка изделия', () => {
     expect(info.sections?.map((section) => section.title)).toEqual(['К чему относится', 'Изделие']);
   });
 });
+
+describe('карточка линии из нескольких кусков', () => {
+  const rowsOf = (line: ITenderRef['line']) =>
+    Object.fromEntries(
+      tenderInfo({
+        source: SOURCE,
+        object: { kind: 'polyline', data: polyline({ kind: 'cable' }) },
+        line,
+      }).rows.map((row) => [row.label, row.value]),
+    );
+  const whole = {
+    route: null,
+    single: false,
+    totalM: 12.5,
+    floorM: 4,
+    floors: '−1…10',
+    partial: undefined,
+  };
+
+  it('длины всей линии и этажа вместо длины куска', () => {
+    const rows = rowsOf({ ...whole, route: { from: 'ВРУ', to: 'Щит' } });
+    expect(rows).toMatchObject({
+      Откуда: 'ВРУ',
+      Куда: 'Щит',
+      'Вся линия': '12,5 м',
+      'На этом этаже': '4 м',
+      Этажи: '−1…10',
+    });
+    expect(rows['Длина']).toBeUndefined();
+  });
+
+  it('без разобранного пути строк «Откуда» и «Куда» нет; неполная загрузка помечена', () => {
+    const rows = rowsOf({ ...whole, partial: 'loading' });
+    expect(rows['Откуда']).toBeUndefined();
+    expect(rows['Куда']).toBeUndefined();
+    expect(rows['Вся линия']).toBe('12,5 м (загружены не все этажи)');
+  });
+
+  it('один кусок: «Длина» с пометкой и путём', () => {
+    const route = { from: 'ВРУ', to: 'Щит' };
+    const rows = rowsOf({ ...whole, single: true, partial: 'hidden', route });
+    expect(rows).toMatchObject({
+      Откуда: 'ВРУ',
+      Куда: 'Щит',
+      Длина: '12,5 м (показаны не все этажи)',
+    });
+    expect(rows['Вся линия']).toBeUndefined();
+  });
+});

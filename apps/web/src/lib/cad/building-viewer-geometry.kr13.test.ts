@@ -22,6 +22,7 @@ it.each(['default', 'derived_stack'] as const)(
       label: 'Этаж',
       elevation_known: true,
       base_z_mm: 1000,
+      floor_z_mm: 1000,
       floor_height_mm: source === 'default' ? 3000 : 3600,
       floor_height_known: false,
       floor_height_source: source,

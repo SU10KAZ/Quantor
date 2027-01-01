@@ -65,6 +65,7 @@ const floor = {
   label: '1 этаж',
   elevation_known: true,
   base_z_mm: 0,
+  floor_z_mm: 0,
   floor_height_mm: 3000,
   floor_height_known: true,
   slab_thickness_mm: 200,
@@ -88,13 +89,13 @@ const floor = {
 
 const onSelectionChange = vi.fn();
 
-const mount = () => {
+const mount = (group: string | null = null) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <BuildingViewer
         projectId="p1"
-        selection={{ group: null, floor: 'j1:0:0', detail: false }}
+        selection={{ group, floor: 'j1:0:0', detail: false }}
         onSelectionChange={onSelectionChange}
         onOpenSheet={vi.fn()}
       />
@@ -248,5 +249,116 @@ describe('Просмотрщик объекта: изделия расчётов
     fireEvent.click(screen.getByRole('button', { name: 'перебор скоб' }));
     expect(screen.getByText(/Держатели не показаны: их больше 40 000/)).toBeInTheDocument();
     expect(screen.getByTestId('canvas')).toHaveAttribute('data-everywhere', 'false');
+  });
+});
+
+describe('линия с этажами вне открытого корпуса', () => {
+  /** Второй этаж линии - в другой группе: в открытом корпусе его нет. */
+  const other = {
+    ...floor,
+    job_id: 'j2',
+    page_index: 1,
+    label: '-1 эт.',
+    base_z_mm: -3000,
+    floor_z_mm: -3000,
+    group_key: 'none',
+    group_label: 'Без корпуса',
+  };
+  const riser = (from: number) => ({
+    base_stale: false,
+    polylines: [
+      polyline({
+        id: 'L1',
+        kind: 'cable',
+        floors: null,
+        pts: [
+          [0, 0, from],
+          [0, 0, from + 3000],
+        ],
+      }),
+    ],
+    elements: [],
+    products: [],
+    ceilings: [{ zone: 'МОП', slab_mm: 3000, low_mm: 2700 }],
+  });
+  const card = () => screen.getByTestId('building-calc-card');
+
+  beforeEach(() => {
+    vi.mocked(client.readTenderCalcView).mockReset();
+    vi.mocked(client.readCadBuilding3D).mockResolvedValue({
+      data: {
+        floors: [floor, other],
+        groups: [
+          { key: 'g', label: 'Корпус', floor_count: 1 },
+          { key: 'none', label: 'Без корпуса', floor_count: 1 },
+        ],
+        warnings: [],
+      },
+    } as never);
+    vi.mocked(client.readTenderBuildingLayers).mockResolvedValue({
+      data: { layers: [{ ...layer({ title: 'ЭОМ' }), view_keys: ['r1:0:0', 'r1:1:0'] }] },
+    } as never);
+  });
+
+  const serve = (second: () => Promise<unknown>) =>
+    vi
+      .mocked(client.readTenderCalcView)
+      .mockImplementation(((options: { path: { page_index: number } }) =>
+        options.path.page_index === 0 ? Promise.resolve({ data: riser(0) }) : second()) as never);
+
+  it('догружается только по выбору; сначала «считаем…», затем вся длина', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    serve(() => new Promise((resolve) => (finish = resolve)));
+    mount('g');
+    await enable();
+    expect(client.readTenderCalcView).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'щелчок по лотку' }));
+    expect(await within(card()).findAllByText('считаем…')).toHaveLength(2);
+    finish({ data: riser(0) });
+    expect(await within(card()).findByText('6 м')).toBeInTheDocument();
+    expect(within(card()).getByText('−1, 1')).toBeInTheDocument();
+    expect(client.readTenderCalcView).toHaveBeenCalledTimes(2);
+  });
+
+  it('сбой догрузки - пометка «показаны не все этажи»', async () => {
+    serve(() => Promise.reject(new Error('нет сети')));
+    mount('g');
+    await enable();
+    fireEvent.click(screen.getByRole('button', { name: 'щелчок по лотку' }));
+    expect(await within(card()).findByText('3 м (показаны не все этажи)')).toBeInTheDocument();
+  });
+});
+
+describe('«Рядом» в карточке', () => {
+  beforeEach(() => {
+    vi.mocked(client.readTenderCalcView).mockResolvedValue({
+      data: {
+        base_stale: false,
+        polylines: [
+          polyline({
+            id: 'L1',
+            kind: 'tray',
+            floors: null,
+            product: 'tray',
+            contents: [{ product: 'tray', count: 1, mark: 'К4.РП1-3' }],
+          }),
+          polyline({ id: 'К4.РП1-3', kind: 'cable', floors: null }),
+        ],
+        elements: [],
+        products: [product()],
+        ceilings: [{ zone: 'МОП', slab_mm: 3000, low_mm: 2700 }],
+      },
+    } as never);
+  });
+
+  it('у лотка - его кабель; щелчок переходит к нему и обратно есть путь', async () => {
+    mount('g');
+    await enable();
+    fireEvent.click(screen.getByRole('button', { name: 'щелчок по лотку' }));
+    const near = await screen.findByRole('group', { name: 'Рядом' });
+    fireEvent.click(within(near).getByRole('button', { name: 'К4.РП1-3' }));
+    const back = await screen.findByRole('group', { name: 'Рядом' });
+    expect(within(back).getByRole('button', { name: 'Лоток L1' })).toBeInTheDocument();
   });
 });

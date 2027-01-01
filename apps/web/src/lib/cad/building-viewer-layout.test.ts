@@ -29,6 +29,7 @@ const floor = (patch: Partial<CadBuilding3dFloorRead> = {}): CadBuilding3dFloorR
   label: '1 этаж',
   elevation_known: true,
   base_z_mm: 0,
+  floor_z_mm: 0,
   floor_height_mm: 3000,
   floor_height_known: true,
   slab_thickness_mm: 200,

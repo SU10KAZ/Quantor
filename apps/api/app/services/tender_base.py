@@ -577,7 +577,7 @@ def build_view(source: ViewSource) -> ObjectBaseView:
             confirmed=frame.confirmed,
         ),
         level=ObjectBaseLevel(
-            floor_elevation_mm=floor.base_z_mm,
+            floor_elevation_mm=floor.floor_z_mm,
             floor_height_mm=floor.floor_height_mm,
             slab_thickness_mm=floor.slab_thickness_mm,
             elevation_known=floor.elevation_known,

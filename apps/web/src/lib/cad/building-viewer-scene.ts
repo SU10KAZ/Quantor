@@ -39,6 +39,24 @@ export interface IBuildingCalcPicking {
   readonly hasSelection: () => boolean;
   /** Попадание в тело расчёта; `null` - снять выбор объекта. */
   readonly onPick: (hit: THREE.Intersection | null) => void;
+  /** Тонкая линия под курсором: важнее точного попадания в лоток или щит. */
+  readonly thin?: (aim: ICalcThinAim) => ICalcThinHit | null;
+}
+
+export interface ICalcThinAim {
+  readonly camera: THREE.PerspectiveCamera;
+  readonly width: number;
+  readonly height: number;
+  readonly x: number;
+  readonly y: number;
+  /** Точка закрыта непрозрачной стеной или плитой. */
+  readonly hidden: (point: THREE.Vector3) => boolean;
+  readonly exact: (targets: readonly THREE.Object3D[], far: number) => THREE.Intersection | null;
+}
+
+export interface ICalcThinHit {
+  readonly point: THREE.Vector3;
+  readonly select: () => void;
 }
 
 export interface IBuildingViewerOptions {
@@ -99,6 +117,8 @@ const CALC_RING = Array.from({ length: 8 }, (_, i) => [
 ]);
 /** Порог, после которого нажатие считается перетаскиванием, px. */
 const CLICK_SLOP_PX = 6;
+/** Линия на самой поверхности стены не считается спрятанной, м. */
+const OCCLUSION_SLACK_M = 0.05;
 const DOUBLE_TAP_MS = 350;
 /** Сколько ждать из React выбор, вызванный щелчком. */
 const CLICK_ECHO_MS = 2000;
@@ -496,23 +516,61 @@ export const createBuildingViewer = (
   };
 
   /** Тело расчёта под точкой: ближе конструкций, а при скрытых стенах - любое. */
+  const bodyAt = (
+    targets: THREE.Object3D[],
+    x: number,
+    y: number,
+    far = Infinity,
+  ): THREE.Intersection | null => {
+    const wall = wallsHidden ? Infinity : (rayHit(x, y)?.distance ?? Infinity);
+    if (!aim(x, y)) return null;
+    raycaster.far = far;
+    const hit = raycaster.intersectObjects(targets, false).find((item) => mepPickOf(item));
+    raycaster.far = Infinity;
+    return hit !== undefined && hit.distance <= wall ? hit : null;
+  };
   const calcHitAt = (clientX: number, clientY: number): THREE.Intersection | null => {
     const targets = options.calc?.targets().filter(isEffectivelyVisible) ?? [];
     if (targets.length === 0) return null;
-    const at = (x: number, y: number): THREE.Intersection | null => {
-      const wall = wallsHidden ? Infinity : (rayHit(x, y)?.distance ?? Infinity);
-      if (!aim(x, y)) return null;
-      const hit = raycaster.intersectObjects(targets, false).find((item) => mepPickOf(item));
-      return hit !== undefined && hit.distance <= wall ? hit : null;
-    };
-    const exact = at(clientX, clientY);
+    const exact = bodyAt(targets, clientX, clientY);
     if (exact !== null) return exact;
     let best: THREE.Intersection | null = null;
     for (const [dx = 0, dy = 0] of CALC_RING) {
-      const hit = at(clientX + dx, clientY + dy);
+      const hit = bodyAt(targets, clientX + dx, clientY + dy);
       if (hit !== null && (best === null || hit.distance < best.distance)) best = hit;
     }
     return best;
+  };
+
+  /** Стены и плиты непрозрачны - линию за ними щелчком не выбрать. */
+  const hiddenBehind = (point: THREE.Vector3): boolean => {
+    if (wallsHidden) return false;
+    const direction = point.clone().sub(camera.position);
+    const distance = direction.length();
+    raycaster.set(camera.position, direction.normalize());
+    const opaque = pickTargets.filter(
+      (target) =>
+        target.visible &&
+        target instanceof THREE.Mesh &&
+        !(target.material as THREE.Material).transparent,
+    );
+    const wall = raycaster.intersectObjects(opaque, false)[0];
+    return wall !== undefined && wall.distance < distance - OCCLUSION_SLACK_M;
+  };
+  const thinAt = (clientX: number, clientY: number): ICalcThinHit | null => {
+    const rect = dom.getBoundingClientRect();
+    if (options.calc?.thin === undefined || rect.width === 0 || rect.height === 0) return null;
+    camera.updateMatrixWorld();
+    root.updateMatrixWorld(true);
+    return options.calc.thin({
+      camera,
+      width: rect.width,
+      height: rect.height,
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+      hidden: hiddenBehind,
+      exact: (targets, far) => bodyAt(targets.filter(isEffectivelyVisible), clientX, clientY, far),
+    });
   };
 
   const floorCentre = (key: string): THREE.Vector3 | null => {
@@ -565,6 +623,13 @@ export const createBuildingViewer = (
       const element = elementAtHits(hits);
       pivotAtClick(element === null ? null : (hits[0]?.point ?? null));
       options.onSelectElement(element);
+      return;
+    }
+    const thin = thinAt(event.clientX, event.clientY);
+    if (thin !== null) {
+      lastTap = null;
+      pivotAtClick(thin.point);
+      thin.select();
       return;
     }
     const calcHit = calcHitAt(event.clientX, event.clientY);

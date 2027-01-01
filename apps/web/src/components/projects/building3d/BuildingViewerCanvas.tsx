@@ -40,6 +40,8 @@ interface IBuildingViewerCanvasProps {
   readonly calcShells?: ShellMode;
   /** Выбранный объект расчёта: подсвечивается. */
   readonly calcSelection?: IBuildingCalcSelection | null;
+  /** Расчёты с догруженными этажами выбранной линии: для подсветки. */
+  readonly calcLineItems?: readonly IBuildingCalcItem[] | null;
   /** Содержимое труб и коробов на всех этажах (вкладка «ВИС»). */
   readonly calcContentsEverywhere?: boolean;
   /** Крепления расчётов не построены из-за предела. */
@@ -75,6 +77,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
   calcItems,
   calcShells = 'ghost',
   calcSelection = null,
+  calcLineItems = null,
   calcContentsEverywhere = false,
   onClipsOverflow,
   onCalcSelect,
@@ -118,6 +121,14 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
         calc: {
           targets: () => calcCache.current?.pickables() ?? [],
           hasSelection: () => state.current.calcSelection !== null,
+          thin: (aim) => {
+            const found = calcCache.current?.pickThin(aim);
+            if (!found) return null;
+            return {
+              point: found.point,
+              select: () => handlers.current.onCalcSelect?.(found.selection),
+            };
+          },
           onPick: (hit) =>
             handlers.current.onCalcSelect?.(
               hit === null ? null : (calcCache.current?.find(hit) ?? null),
@@ -154,6 +165,7 @@ export const BuildingViewerCanvas: FC<IBuildingViewerCanvasProps> = ({
     shells: calcShells,
     clipFloor: selectedKey,
     selection: calcSelection,
+    lineItems: calcLineItems,
     allContents: calcContentsEverywhere,
     onClipsOverflow,
   });

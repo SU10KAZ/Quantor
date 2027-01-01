@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import json
@@ -1455,6 +1456,11 @@ def test_view_and_candidate_carry_floor_rotation_for_object_base() -> None:
         page_size_pt=(1190.55, 841.89),
     )
     view = tender_base.build_view(source).model_dump(by_alias=True)
+    # Отметка этажа в базе - чистый пол (`docs/tender-exchange/01-format.md`), не верх плиты.
+    raised = dataclasses.replace(
+        source, floor=floor.model_copy(update={"floor_z_mm": floor.base_z_mm + 100})
+    )
+    assert tender_base.build_view(raised).level.floor_elevation_mm == floor.base_z_mm + 100
     assert view["placement"]["rotation_deg"] == 90.0
     assert view["placement"]["offset_mm"] == [round(floor.offset_mm[0]), round(floor.offset_mm[1])]
     assert tender_base.candidate_read(source).rotation_deg == 90.0

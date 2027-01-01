@@ -28,6 +28,8 @@ export interface ICalcGroupsOptions {
   /** Этаж с мелкими креплениями (выбранный). */
   readonly clipFloor?: string | null;
   readonly selection?: IBuildingCalcSelection | null;
+  /** Расчёты с догруженными этажами выбранной линии: только для связности, не рисуются. */
+  readonly lineItems?: readonly IBuildingCalcItem[] | null;
   /** Содержимое труб и коробов на всех этажах. */
   readonly allContents?: boolean;
   /** После каждой сборки: не построены ли крепления из-за предела. */
@@ -50,15 +52,16 @@ export const useCalcGroups = (
     shells = 'solid',
     clipFloor = null,
     selection = null,
+    lineItems = null,
     allContents = false,
     onClipsOverflow,
   }: ICalcGroupsOptions = {},
 ): void => {
   const own = useRef<IBuildingCalcCache | null>(null);
   const cache = shared ?? own;
-  const current = useRef({ shells, selection, onClipsOverflow });
+  const current = useRef({ shells, selection, lineItems, onClipsOverflow });
   useEffect(() => {
-    current.current = { shells, selection, onClipsOverflow };
+    current.current = { shells, selection, lineItems, onClipsOverflow };
   });
 
   useEffect(() => {
@@ -69,7 +72,7 @@ export const useCalcGroups = (
     const applyShells = (): void => built.setShells(current.current.shells);
     if (view.current?.updateCalc) view.current.updateCalc(applyShells);
     else applyShells();
-    built.highlight(current.current.selection);
+    built.highlight(current.current.selection, current.current.lineItems);
     const groups = built.sync(plan, calcItems, theme, clipFloor, allContents);
     view.current?.setCalcGroups(groups.size > 0 ? groups : null);
     current.current.onClipsOverflow?.(built.clipsOverflow());
@@ -80,9 +83,18 @@ export const useCalcGroups = (
   }, [view, cache, shells]);
 
   useEffect(() => {
-    view.current?.updateCalc?.(() => cache.current?.highlight(selection));
+    view.current?.updateCalc?.(() =>
+      cache.current?.highlight(selection, current.current.lineItems),
+    );
     view.current?.setPivotObject?.(cache.current?.highlightBox() ?? null);
   }, [view, cache, selection]);
+
+  // Догрузились этажи линии: только подсветка, точку вращения не трогаем.
+  useEffect(() => {
+    view.current?.updateCalc?.(() =>
+      cache.current?.highlight(current.current.selection, lineItems),
+    );
+  }, [view, cache, lineItems]);
 
   useEffect(
     () => () => {

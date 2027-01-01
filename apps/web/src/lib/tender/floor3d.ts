@@ -1,4 +1,4 @@
-import type { CalcElement, CalcPolyline } from '@quantor/api-client';
+import type { CalcElement, CalcPolyline, CalcProduct } from '@quantor/api-client';
 
 import type { IFloor3dMepElement } from '@/lib/cad/floor3d-mep-elements';
 import type { IFloor3dRoutePolyline } from '@/lib/cad/floor3d-routes';
@@ -23,7 +23,7 @@ import { tenderLayerKey } from './view-key';
  * Ключи изделий (ADR-0080) раскрываются здесь по справочнику слоя.
  *
  * Постановка в здание: точка объекта = `R(rotation_deg) · точка вида + offset_mm`, `z` - от чистого
- * пола этажа, отметка этажа прибавляется построителем (`baseZMm`).
+ * пола этажа, отметка чистого пола прибавляется построителем (`baseZMm`).
  */
 
 /** Постановка этажа в систему здания; у одного листа вне здания - тождественная. */
@@ -116,6 +116,16 @@ export const polylineOf = (
   };
 };
 
+/**
+ * Наружный диаметр круглой гильзы: у расчёта его нет отдельным полем. Равные стороны - стальная труба,
+ * разные - прямоугольная обойма (`null`), без сторон - диаметр изделия.
+ */
+const sleeveOuterD = (element: CalcElement, product: CalcProduct | null): number | null => {
+  if (element.type !== 'sleeve') return null;
+  if (element.w_mm == null && element.h_mm == null) return product?.od_mm ?? null;
+  return element.w_mm === element.h_mm ? (element.w_mm ?? null) : null;
+};
+
 export const elementOf = (
   element: CalcElement,
   source: ITenderSource,
@@ -125,9 +135,11 @@ export const elementOf = (
   const products = elementProducts(element, index);
   const ref: ITenderRef = { source, object: { kind: 'element', data: element }, products };
   // У крепления `w_mm` идёт вдоль `axis`, а ось уже повёрнута: стороны не меняются.
+  // У гильзы длина тоже идёт вдоль `axis`.
   const support = element.type === 'support';
+  const alongAxis = support || element.type === 'sleeve';
   const rotation = support ? 0 : bodyRotation(placement);
-  const swap = !support && rotation === 0 && quarterTurned(placement);
+  const swap = !alongAxis && rotation === 0 && quarterTurned(placement);
   return {
     type: element.type,
     subtype: element.subtype ?? '',
@@ -136,6 +148,7 @@ export const elementOf = (
     axis: placeAxis(placement, element.axis ?? DEFAULT_AXIS),
     rotation_deg: rotation,
     dn_mm: element.dn_mm ?? null,
+    outer_d_mm: sleeveOuterD(element, products.product),
     w_mm: swap ? (element.length_mm ?? null) : (element.w_mm ?? null),
     length_mm: swap ? (element.w_mm ?? null) : (element.length_mm ?? null),
     h_mm: element.h_mm ?? null,

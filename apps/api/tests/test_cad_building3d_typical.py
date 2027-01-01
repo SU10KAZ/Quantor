@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from app.contracts.cad_building3d import CadBuilding3dFloorRead
 from app.services import cad_building3d as b3d
+from app.services.cad_building3d_assembly import expand_typical
 from app.services.cad_building3d_typical import anchored, floor_deltas, needed
 
 
@@ -69,3 +70,20 @@ def test_kr_is_read_only_when_a_sheet_needs_it() -> None:
     assert needed([_sheet(8300, ("3",), marked=False)])
     assert needed([_sheet(8300, ("3", "5"), marked=True)])
     assert not needed([cast(Any, SimpleNamespace(floor=None, title_floors=("3",)))])
+
+
+def test_typical_copy_lifts_the_clean_floor_with_the_slab() -> None:
+    floor = CadBuilding3dFloorRead.model_construct(
+        label="2–4 эт.",
+        group_key="5",
+        elevation_known=True,
+        base_z_mm=3200,
+        floor_z_mm=3300,
+        walls=None,
+        windows=None,
+        levels=[],
+    )
+    item = SimpleNamespace(typical=SimpleNamespace(own="2 эт.", others=[("3 эт.", 3300)]))
+    real, ((copy, _),) = expand_typical([cast(Any, item)], [floor])
+    assert (real[0].base_z_mm, real[0].floor_z_mm) == (3200, 3300)
+    assert (copy.base_z_mm, copy.floor_z_mm) == (6500, 6600)

@@ -13,6 +13,7 @@ import type {
 } from './floor3d-geometry';
 import { itemAtTriangle, visibilityOf } from './floor3d-geometry';
 import type { CadLayerCategory } from './layer-categories';
+import { themeTokenReader } from './theme-token';
 
 /**
  * Сцена 3D-вида этажа (ADR-0039): three.js-объекты по плану из `floor3d-geometry`. Модуль грузится
@@ -78,13 +79,10 @@ export const floor3dTokens = (
 });
 
 export const readFloor3dColors = (slabTone?: SlabTone): IFloor3dColors => {
-  const style = typeof document === 'undefined' ? null : getComputedStyle(document.documentElement);
+  const read = themeTokenReader();
   const tokens = floor3dTokens(slabTone);
   return Object.fromEntries(
-    Object.entries(tokens).map(([name, token]) => [
-      name,
-      style?.getPropertyValue(token).trim() || FALLBACK_COLOR,
-    ]),
+    Object.entries(tokens).map(([name, token]) => [name, read(token, FALLBACK_COLOR)]),
   ) as Record<keyof IFloor3dColors, string>;
 };
 

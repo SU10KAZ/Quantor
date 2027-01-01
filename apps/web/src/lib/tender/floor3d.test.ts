@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { planMepElement } from '@/lib/cad/floor3d-mep-elements';
 
-import { element, layer, polyline } from './fixtures';
+import { element, layer, polyline, product } from './fixtures';
 import {
   elementOf,
   placementOf,
@@ -13,6 +13,7 @@ import {
 } from './floor3d';
 import { sourceOf } from './geometry';
 import { tenderInfo } from './info';
+import { productIndex } from './products';
 
 const SOURCE = sourceOf(layer());
 const MOVED: ITenderPlacement = { offsetMm: [5000, 7000], rotationDeg: 0 };
@@ -92,6 +93,37 @@ describe('геометрия расчёта -> вход построителей
     expect(converted.axis).toEqual([1000, 0, 0]);
     expect(converted.subtype).toBe('');
     expect(converted.pos).toEqual([10000, 9000, 100]);
+  });
+
+  it('гильза с равными сторонами - труба, с разными - обойма, без сторон - диаметр изделия', () => {
+    const frame = { baseZMm: 0, center: { x: 0, y: 0, z: 0 } };
+    const sleeve = { type: 'sleeve' as const, axis: [0, 0, 1000] as [number, number, number] };
+    const pipe = element({ ...sleeve, w_mm: 21.3, h_mm: 21.3, length_mm: 820 });
+    for (const placement of [MOVED, TURNED]) {
+      const converted = elementOf(pipe, SOURCE, placement);
+      expect(converted.outer_d_mm).toBe(21.3);
+      expect(converted.length_mm).toBe(820);
+      expect(planMepElement(converted, frame)?.kind).toBe('sleeve');
+    }
+
+    const rect = elementOf(
+      element({ ...sleeve, w_mm: 80, h_mm: 40, length_mm: 300 }),
+      SOURCE,
+      MOVED,
+    );
+    expect(rect.outer_d_mm).toBeNull();
+    expect(planMepElement(rect, frame)?.kind).toBe('box');
+
+    const index = productIndex([product({ key: 'dev.gilza', od_mm: 32 })]);
+    const bare = element({
+      ...sleeve,
+      w_mm: null,
+      h_mm: null,
+      length_mm: 300,
+      product: 'dev.gilza',
+    });
+    expect(elementOf(bare, SOURCE, MOVED, index).outer_d_mm).toBe(32);
+    expect(elementOf(element(), SOURCE, MOVED).outer_d_mm).toBeNull();
   });
 
   it('объект хранит источник: плашка 3D - та же, что на плане', () => {

@@ -175,8 +175,9 @@ def test_floor_base_is_the_slab_top_of_walls_json_v19_and_old_files_keep_the_she
         raw_document(floor_elevation_mm=50900, slab_top_elevation_mm=50800, floor_finish_mm=100),
         raw_extras(),
     )
-    assert (new.elevation_known, new.base_z_mm) == (True, 50800)
-    assert floor_of(raw_document(), raw_extras()).base_z_mm == BASE
+    assert (new.elevation_known, new.base_z_mm, new.floor_z_mm) == (True, 50800, 50900)
+    old = floor_of(raw_document(), raw_extras())
+    assert (old.base_z_mm, old.floor_z_mm) == (BASE, BASE)
     # Ручная отметка этажа - чистый пол: верх плиты ниже на пирог файла.
     document = WallsDocument.model_validate(
         raw_document(floor_elevation_mm=50900, slab_top_elevation_mm=50800)
@@ -187,7 +188,7 @@ def test_floor_base_is_the_slab_top_of_walls_json_v19_and_old_files_keep_the_she
     floor, _ = b3d.build_floor(
         sheet(overrides=levels), document, WallsFloorExtras.model_validate(raw_extras()), None
     )
-    assert floor.base_z_mm == 8900
+    assert (floor.base_z_mm, floor.floor_z_mm) == (8900, 9000)
 
 
 def test_floors_stack_on_the_slab_top_base() -> None:
@@ -1662,3 +1663,8 @@ def test_shift_and_turn_move_extra_outline_parts_with_the_floor() -> None:
     assert turned.outline_parts == [
         [[10.0, 8020.0], [10.0, 10020.0], [-2990.0, 10020.0], [-2990.0, 8020.0]]
     ]
+
+
+def test_finish_without_own_elevation_still_raises_the_clean_floor() -> None:
+    floor = floor_of(raw_document(floor_elevation_mm=None, floor_finish_mm=100), raw_extras())
+    assert (floor.elevation_known, floor.base_z_mm, floor.floor_z_mm) == (False, 0, 100)

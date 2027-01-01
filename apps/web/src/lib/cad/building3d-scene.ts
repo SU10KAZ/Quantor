@@ -9,6 +9,7 @@ import {
   type SlabTone,
 } from './building-viewer-colors';
 import type { IBuildingFloorSpec, IBuildingPlan } from './building3d-geometry';
+import { themeTokenReader } from './theme-token';
 
 /**
  * Рендер колонки «Здание»: ортографическая изометрия стопки этажей. Камера крутится вокруг
@@ -24,10 +25,7 @@ export interface IBuilding3dColors extends IBuildingViewerColors {
 
 export const readBuilding3dColors = (): IBuilding3dColors => ({
   ...readBuildingViewerColors(),
-  border:
-    typeof document === 'undefined'
-      ? 'gray'
-      : getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || 'gray',
+  border: typeof document === 'undefined' ? 'gray' : themeTokenReader()('--border', 'gray'),
 });
 
 export interface IBuilding3dOptions {

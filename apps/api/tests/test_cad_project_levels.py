@@ -90,9 +90,14 @@ def test_wrong_plan_mark_is_replaced_by_the_sheet_title_mark_from_the_passport()
         },
         (),
     )
+    item = dataclasses.replace(
+        item, floor=item.floor.model_copy(update={"floor_z_mm": -23160}) if item.floor else None
+    )
     ref = dataclasses.replace(sheet(), passport_elevation_mm=112950)
     (out,) = assembly.apply_project_levels([ref], [item], {})
     assert out.floor is not None and out.floor.base_z_mm == 112950
+    # Отметка паспорта АР - чистый пол: пирог плана поверх неё не добавляется.
+    assert out.floor.floor_z_mm == 112950
     assert [w.code for w in out.warnings] == ["floor_elevation_project"]
     assert "-23.260" in out.warnings[0].message
 
@@ -113,3 +118,12 @@ def test_sheet_with_title_marks_is_left_as_is() -> None:
     )
     (out,) = assembly.apply_project_levels([sheet()], [item], TABLE)
     assert out is item
+
+
+def test_kr_level_keeps_the_finish_above_the_slab() -> None:
+    item = _loaded(
+        {"corps": "7", "base_z_mm": 0, "floor_z_mm": 100, "elevation_known": False}, ("6",)
+    )
+    (out,) = assembly.apply_project_levels([sheet()], [item], TABLE)
+    assert out.floor is not None
+    assert (out.floor.base_z_mm, out.floor.floor_z_mm) == (25400, 25500)

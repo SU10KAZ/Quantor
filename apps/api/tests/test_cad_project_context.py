@@ -64,6 +64,7 @@ def _floor(
         label=label,
         elevation_known=True,
         base_z_mm=base_z_mm,
+        floor_z_mm=base_z_mm,
         floor_height_mm=floor_height_mm,
         floor_height_known=True,
         slab_thickness_mm=200,

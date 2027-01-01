@@ -611,6 +611,10 @@ def build_floor(
         label=format_floor_title(document.heights.title, sheet.label),
         elevation_known=levels.elevation_mm is not None,
         base_z_mm=levels.base_z_mm,
+        # Своей отметки нет, пирог в файле есть: чистый пол всё равно выше плиты на него.
+        floor_z_mm=levels.opening_floor_z_mm
+        if levels.elevation_mm is not None
+        else levels.base_z_mm + (levels.floor_finish_mm or 0),
         floor_height_mm=DEFAULT_FLOOR_HEIGHT_MM if floor_height is None else floor_height,
         floor_height_known=floor_height is not None,
         slab_thickness_mm=DEFAULT_SLAB_THICKNESS_MM if thickness is None else thickness,

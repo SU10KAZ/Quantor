@@ -1877,6 +1877,12 @@ export type CadBuilding3dFloorRead = {
      */
     floor_height_source?: 'derived_stack' | 'default' | null;
     /**
+     * Floor Z Mm
+     *
+     * Чистый пол этажа; пирога нет — равен base_z_mm
+     */
+    floor_z_mm: number;
+    /**
      * Group Key
      */
     group_key: string;

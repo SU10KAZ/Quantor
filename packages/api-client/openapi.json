@@ -3641,6 +3641,11 @@
             ],
             "title": "Floor Height Source"
           },
+          "floor_z_mm": {
+            "description": "Чистый пол этажа; пирога нет — равен base_z_mm",
+            "title": "Floor Z Mm",
+            "type": "integer"
+          },
           "group_key": {
             "title": "Group Key",
             "type": "string"
@@ -3808,6 +3813,7 @@
           "label",
           "elevation_known",
           "base_z_mm",
+          "floor_z_mm",
           "floor_height_mm",
           "floor_height_known",
           "slab_thickness_mm",

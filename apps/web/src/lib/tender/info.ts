@@ -3,6 +3,7 @@ import type { CalcElement, CalcPolyline, CalcProduct } from '@quantor/api-client
 import type { IMepInfo, IMepInfoRow, IMepInfoSection } from '@/lib/cad/floor3d-mep-info';
 import { formatNumber } from '@/lib/cad/view-format';
 
+import { lengthM, type CalcPartial, type ICalcLineSummary } from './calc-line';
 import type { ITenderProducts } from './products';
 import { disciplineLabel, systemLabel } from './systems';
 
@@ -38,6 +39,8 @@ export interface ITenderRef {
   readonly object: TenderObject;
   /** Изделия ADR-0080, раскрытые по справочнику вида; у старых расчётов пусто. */
   readonly products?: ITenderProducts | undefined;
+  /** Вся линия щёлкнутого куска, если кусков или этажей несколько (3D здания). */
+  readonly line?: ICalcLineSummary | undefined;
 }
 
 const KIND_LABELS: Readonly<Record<string, string>> = {
@@ -104,18 +107,6 @@ const rowOf = (label: string, value: string): IMepInfoRow => ({ label, value });
 export const versionTitle = (source: Pick<ITenderSource, 'number' | 'label'>): string =>
   `№${source.number} ${source.label}`.trim();
 
-/** Длина полилинии по 3D-сегментам, м (вершины в мм). */
-const lengthM = (pts: CalcPolyline['pts']): number => {
-  let total = 0;
-  for (let i = 1; i < pts.length; i += 1) {
-    const a = pts[i - 1];
-    const b = pts[i];
-    if (a === undefined || b === undefined) continue;
-    total += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  }
-  return total / 1000;
-};
-
 const sectionRow = (
   shape: string | null | undefined,
   dn: number | null | undefined,
@@ -126,6 +117,31 @@ const sectionRow = (
     return positive(w) && positive(h) ? rowOf('Сечение', `${w}×${h} мм`) : null;
   }
   return positive(dn) ? rowOf('Диаметр', `Ø ${dn} мм`) : null;
+};
+
+const metres = (value: number): string => formatNumber(value, 2, 'м');
+
+const PARTIAL_NOTES: Readonly<Record<Exclude<CalcPartial, 'pending'>, string>> = {
+  loading: ' (загружены не все этажи)',
+  hidden: ' (показаны не все этажи)',
+};
+
+/** Откуда и куда, затем длина куска или, если линия из нескольких, - длины всей линии. */
+const lengthRows = (line: CalcPolyline, whole: ICalcLineSummary | undefined): IMepInfoRow[] => {
+  if (whole === undefined) return [rowOf('Длина', metres(lengthM(line.pts)))];
+  const { route, single, totalM, floorM, floors, partial } = whole;
+  const pending = partial === 'pending';
+  const total = pending ? 'считаем…' : `${metres(totalM)}${partial ? PARTIAL_NOTES[partial] : ''}`;
+  return [
+    ...(route ? [rowOf('Откуда', route.from), rowOf('Куда', route.to)] : []),
+    ...(single
+      ? [rowOf('Длина', total)]
+      : [
+          rowOf('Вся линия', total),
+          rowOf('На этом этаже', metres(floorM)),
+          rowOf('Этажи', pending ? 'считаем…' : floors),
+        ]),
+  ];
 };
 
 const sourceRows = (source: ITenderSource): IMepInfoRow[] => [
@@ -235,7 +251,7 @@ export const tenderInfo = (ref: ITenderRef, options: ITenderInfoOptions = {}): I
     if (line.mark) about.push(rowOf('Марка', line.mark));
     if (line.apt) about.push(rowOf('Квартира', line.apt));
     if (line.laid_in) about.push(rowOf('Где лежит', line.laid_in));
-    about.push(rowOf('Длина', formatNumber(lengthM(line.pts), 2, 'м')));
+    about.push(...lengthRows(line, ref.line));
     const geometry = sectionRow(line.shape, line.dn_mm, line.w_mm, line.h_mm);
     // Наружный диаметр изделия точнее условного диаметра линии: одна строка вместо двух.
     const own = geometry !== null && !(geometry.label === 'Диаметр' && positive(product?.od_mm));

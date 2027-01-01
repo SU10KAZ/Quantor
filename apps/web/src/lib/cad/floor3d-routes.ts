@@ -38,6 +38,7 @@ import { createProductMaterials, type ShellMode } from './floor3d-product-materi
 import type { IRouteContent, IRouteJoint } from './floor3d-products';
 import { clipCountOf, clipStations, type IStation } from './floor3d-profiles';
 import { readMepColors } from './mep-layers';
+import { themeTokenReader } from './theme-token';
 
 /**
  * Трассы механики в 3D-виде этажа (ADR-0036, ADR-0039). Вершины приходят в мм DXF вида, Z - от
@@ -183,8 +184,8 @@ export const readFloor3dRouteColors = (
       background: FALLBACK_COLOR,
     };
   }
-  const style = getComputedStyle(document.documentElement);
-  const token = (name: string): string => style.getPropertyValue(name).trim() || FALLBACK_COLOR;
+  const read = themeTokenReader();
+  const token = (name: string): string => read(name, FALLBACK_COLOR);
   return {
     layers: {
       ...readMepColors(token),

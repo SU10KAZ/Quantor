@@ -31,6 +31,7 @@ import {
   sameCalcObject,
   type IBuildingCalcSelection,
 } from '@/lib/tender/building-calc-layer';
+import { neighboursOf } from '@/lib/tender/calc-near';
 import { tenderInfo } from '@/lib/tender/info';
 import { isElectrical, loadingPercent } from '@/lib/tender/mep-groups';
 
@@ -52,7 +53,7 @@ import { floorTones } from './ModelColors';
 import { useBuildingChrome } from './shell/building-chrome';
 import { BuildingShell } from './shell/BuildingShell';
 import { WholeCard } from './shell/WholeCard';
-import { useBuildingCalc } from './useBuildingCalc';
+import { useBuildingCalc, useCalcLine } from './useBuildingCalc';
 import { useFloorViewParams } from './useFloorViewParams';
 import { usePortions } from './usePortions';
 
@@ -124,8 +125,12 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   );
   const groupKey = resolveGroupKey(groups, selection.group, sheetGroup);
   // Одно здание - «всего объекта» не отличить от него: режим только при двух и более группах. Он же
-  // вид по умолчанию: без выбора (или с устаревшим корпусом в адресе) открывается весь объект.
-  const isAll = groups.length > 1 && !groups.some((group) => group.key === selection.group);
+  // вид по умолчанию: без выбора (или с устаревшим корпусом в адресе) открывается весь объект. На «ВИС»
+  // весь объект - только по выбору человека: сети всех корпусов строятся около минуты.
+  const isAll =
+    groups.length > 1 &&
+    !groups.some((group) => group.key === selection.group) &&
+    (!mep || selection.group === ALL_GROUPS_KEY);
   const floors = useMemo(
     () => (isAll ? (allFloors ?? []) : filterFloorsByGroup(allFloors ?? [], groupKey)),
     [allFloors, groupKey, isAll],
@@ -146,16 +151,23 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   const [inside, setInside] = useState(true);
   const [clipsOverflow, setClipsOverflow] = useState(false);
   const [calcPick, setCalcPick] = useState<IBuildingCalcSelection | null>(null);
+  // Выбрана линия расчёта: этажи вне открытого корпуса догружаются только данными.
+  const line = useCalcLine(projectId, floors, allFloors, calc, calcPick);
   // По всем загруженным расчётам, а не по порциям холста: иначе догрузка снимала бы выбор.
   const calcRef = useMemo(
-    () => (calcPick === null ? null : calcRefOf(calc.items, calcPick)),
-    [calc.items, calcPick],
+    () => (calcPick === null ? null : calcRefOf(line.items, calcPick)),
+    [line.items, calcPick],
   );
   // Расчёт выключен, корпус сменён или объект исчез из данных - выбор снят.
   if (calcPick !== null && calcRef === null) setCalcPick(null);
   const calcInfo = useMemo(
     () => (calcRef === null ? null : tenderInfo(calcRef, { joint: calcPick?.joint })),
     [calcRef, calcPick],
+  );
+  // «Рядом»: пучок под щелчком и кабели лотка.
+  const neighbours = useMemo(
+    () => (calcPick === null ? [] : neighboursOf(line.items, calcPick)),
+    [line.items, calcPick],
   );
   const floorItems = useMemo(
     () => calc.items.filter((item) => item.floorKey === selection.floor),
@@ -265,7 +277,9 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
           calcItems={calcItems}
           calcShells={inside ? 'ghost' : 'solid'}
           calcSelection={calcPick}
-          calcContentsEverywhere={mep}
+          calcLineItems={line.linkItems}
+          // Кабели в лотках всего объекта не различить, а строить их дольше всего: там - на выбранном этаже.
+          calcContentsEverywhere={mep && !isAll}
           onClipsOverflow={setClipsOverflow}
           onCalcSelect={pickCalc}
           snapshotVersion={snapshotVersion}
@@ -279,6 +293,10 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
             key={`${calcPick.floorKey}:${calcPick.calcId}:${calcPick.id}`}
             info={calcInfo}
             onClose={() => setCalcPick(null)}
+            nearby={neighbours.map(({ label, selection: next }) => ({
+              label,
+              onSelect: () => setCalcPick(next),
+            }))}
           />
         )}
       </>
