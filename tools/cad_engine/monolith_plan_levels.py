@@ -603,6 +603,55 @@ def _share_fill(plates: dict[str, Record], elements: Sequence[Record]) -> None:
             del row["reason"]
 
 
+def _signed_fill(
+    page: pymupdf.Page,
+    lines: Sequence[Line],
+    record: Record,
+    elements: Sequence[Record],
+    plates: dict[str, Record],
+) -> str | None:
+    """У одиночной заливки отметка в наименовании листа должна повториться внутри плиты."""
+    sheet = record["sheet"]
+    title = str(sheet.get("title") or "")
+    levels, short = title_levels(title)
+    if (
+        sheet.get("mode") != "vector_fill"
+        or sheet.get("kind") not in ("foundation", "horizontal")
+        or len(levels) != 1
+        or short
+        or not re.search(r"\bплит\w*\b.*\bверх\s+на\s+отм\b", title, re.IGNORECASE)
+        or _PACK.search(title)
+        or record["diagnostics"].get("plan_evidence")
+        or any(row.get("reason") != "no_evidence" for row in plates.values())
+    ):
+        return None
+    # Вырезы исключаем. Подпись в двух контурах не задаёт толщину ни одному из них.
+    solids = [
+        El(e["id"], e["class"], Polygon(r[0], r[1:]))
+        for e in elements
+        if e["class"] in PLATES
+        for r in e["polygons_pt"]
+    ]
+    tags = slab_labels(page, lines, solids)
+    for key in plates:
+        own = [tag for tag in tags if tag["slab"] == key]
+        depths = {tag["thickness_mm"] for tag in own}
+        if len(depths) != 1 or any(tag["top_mm"] != levels[0] for tag in own):
+            continue
+        (mm,) = depths
+        if mm <= 0:
+            continue
+        place = pymupdf.Rect(own[0]["bounds_pt"]) * page.derotation_matrix
+        plates[key] = {
+            "mm": mm,
+            "top_mm": levels[0],
+            "labels_mm": [mm],
+            "source": "label",
+            "label_pt": [round(c, 1) for c in place],
+        }
+    return title if any(row.get("mm") for row in plates.values()) else None
+
+
 def _view(
     page: pymupdf.Page,
     lines: Sequence[Line],
@@ -610,6 +659,8 @@ def _view(
     roi: int | None,
     elements: Sequence[Record],
     heads: Sequence[Heading],
+    *,
+    single_untitled: bool = False,
 ) -> Record:
     contours = _contours(elements)
     evidence = _evidence(record, roi, elements)
@@ -636,12 +687,14 @@ def _view(
     if evidence:
         _recover_labels(page, lines, elements, plates)
     _share_fill(plates, elements)
+    text = heads[0].text if len(heads) == 1 else None
+    if single_untitled and text is None and not evidence:
+        text = _signed_fill(page, lines, record, elements, plates)
     built = [c for c in contours if c.cls != "review"] or contours
     main = max(built, key=lambda c: c.geom.area).id if built else None
     mm = plates[main].get("mm") if main else None
     named = {tuple(t["bounds_pt"]) for t in labels if t["slab"] == main and t["thickness_mm"] == mm}
     stacks = [(line, depth, level_column(lines, line)) for line, depth, _ in depth_labels(lines)]
-    text = heads[0].text if len(heads) == 1 else None
     pack = len(title_floors(text or ""))
     # Подпись вне контура толщины не даёт, но её столбец может назвать все отметки пачки.
     columns = [c for line, _, c in stacks if line.bounds in named and c] or [
@@ -885,7 +938,15 @@ def plan_views(page: pymupdf.Page, lines: Sequence[Line], record: Record) -> Rec
             continue
         # Обрывок заголовка этажа не называет: пачка стала бы одной плитой.
         read = own if own and not any(h in cut for h in own) else []
-        view = _view(page, lines, record, roi, rows, read if own else [named] if named else [])
+        view = _view(
+            page,
+            lines,
+            record,
+            roi,
+            rows,
+            read if own else [named] if named else [],
+            single_untitled=alone and not heads and not named and roi is None,
+        )
         if not own and named:
             if _disputed(record, view):
                 view = _view(page, lines, record, roi, rows, []) | {"reason": "stamp_disputed"}

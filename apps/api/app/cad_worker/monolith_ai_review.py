@@ -347,7 +347,10 @@ def resolve_monolith_ai_pilot(project_id: uuid.UUID, settings: Settings) -> tupl
     ssh_config = settings.cad_review_ssh_config.strip()
     if not ssh_config:
         return None
-    return ssh_config, _review_model(settings)
+    from app.services.ai_loop import automatic_profile
+
+    enabled = automatic_profile(project_id, settings)
+    return ssh_config, enabled.model if enabled else _review_model(settings)
 
 
 async def run_monolith_ai_review(

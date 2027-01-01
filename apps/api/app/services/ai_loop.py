@@ -91,7 +91,7 @@ SIGNATURES_NAME: Final = "hatch_signatures.json"
 FALSE_WALL_IOU_THRESHOLD: Final = 0.5
 
 
-def pilot_for_project(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
+def _legacy_pilot(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
     """Пилот ИИ из настройки `cad_ai_loop`, если он включён для этого проекта; иначе None."""
     if project_id is None or not settings.cad_ai_loop:
         return None
@@ -107,8 +107,8 @@ _MANUAL_PROFILES = TypeAdapter(list[AiLoopPilot])
 
 
 def review_profile(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
-    """Ручной доступ к проверке и ВОР. Автоход проверяет только pilot_for_project."""
-    pilot = pilot_for_project(project_id, settings)
+    """Профиль для проверки и ВОР, включая ручные запуски."""
+    pilot = _legacy_pilot(project_id, settings)
     if pilot is not None or project_id is None or not settings.cad_ai_manual_profiles:
         return pilot
     try:
@@ -118,6 +118,18 @@ def review_profile(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPi
         return None
     matches = [profile for profile in profiles if profile.project_id == project_id]
     return matches[0] if len(matches) == 1 else None
+
+
+def automatic_profile(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
+    """Разрешение владельца на автоход по новым загрузкам с профилем своего проекта."""
+    if project_id is None or project_id not in settings.cad_ai_auto_projects:
+        return None
+    return review_profile(project_id, settings)
+
+
+def pilot_for_project(project_id: uuid.UUID | None, settings: Settings) -> AiLoopPilot | None:
+    """Автоход АР для разрешённых профилей и прежнего одиночного пилота."""
+    return automatic_profile(project_id, settings) or _legacy_pilot(project_id, settings)
 
 
 # ------------------------------------------------------------------ чтение цепочки

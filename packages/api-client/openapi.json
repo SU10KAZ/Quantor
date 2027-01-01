@@ -20585,6 +20585,13 @@
             "title": "Job Id",
             "type": "string"
           },
+          "local_previews": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetLocalPreviewRead"
+            },
+            "title": "Local Previews",
+            "type": "array"
+          },
           "masks_sha256": {
             "title": "Masks Sha256",
             "type": "string"
@@ -20602,6 +20609,13 @@
           "omitted_zones": {
             "$ref": "#/components/schemas/CadSheetOmittedRead",
             "description": "Участки плит другой толщины"
+          },
+          "plan_previews": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetPlanPreviewRead"
+            },
+            "title": "Plan Previews",
+            "type": "array"
           },
           "reference": {
             "anyOf": [
@@ -21134,6 +21148,74 @@
         "title": "CadSheetLevelsWrite",
         "type": "object"
       },
+      "CadSheetLocalPreviewRead": {
+        "description": "Отдельная сетка для просмотра. В смету, общие координаты и IFC не входит.",
+        "properties": {
+          "floors": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetFloorRead"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "shapes_m": {
+            "additionalProperties": {
+              "items": {
+                "items": {
+                  "items": {
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Shapes M",
+            "type": "object"
+          },
+          "verticals_m": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/CadSheetVerticalRead"
+              },
+              "type": "array"
+            },
+            "title": "Verticals M",
+            "type": "object"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetViewRead"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reference",
+          "views",
+          "floors",
+          "shapes_m",
+          "verticals_m"
+        ],
+        "title": "CadSheetLocalPreviewRead",
+        "type": "object"
+      },
       "CadSheetOmittedRead": {
         "description": "Что есть на листах, а телами не нарисовано.",
         "properties": {
@@ -21158,6 +21240,68 @@
           "without_volume"
         ],
         "title": "CadSheetOmittedRead",
+        "type": "object"
+      },
+      "CadSheetPlanPreviewRead": {
+        "description": "План без высотной привязки. Координаты XY в метрах только в осях листа.",
+        "properties": {
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "outlines_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Outlines M",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "title",
+          "floor",
+          "outlines_m"
+        ],
+        "title": "CadSheetPlanPreviewRead",
         "type": "object"
       },
       "CadSheetRisersOut": {
@@ -51537,6 +51681,11 @@
         "properties": {
           "active": {
             "title": "Active",
+            "type": "boolean"
+          },
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
             "type": "boolean"
           },
           "available": {

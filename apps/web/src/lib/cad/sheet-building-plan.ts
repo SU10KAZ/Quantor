@@ -206,7 +206,11 @@ export const createSheetPlanner = () => {
       const box = boxes.get(spec) ?? boxOf(spec);
       boxes.set(spec, box);
       const note = filter.detached?.get(storey.key);
-      const key = note ? `${storey.revisionId}:${storey.frame}` : storey.revisionId;
+      const key = storey.previewOf
+        ? `${storey.revisionId}:preview:${storey.previewOf}`
+        : note
+          ? `${storey.revisionId}:${storey.frame}`
+          : storey.revisionId;
       const group: Group = shown.get(key) ?? { revisionId: storey.revisionId, note, items: [] };
       group.items.push({ spec, box });
       shown.set(key, group);

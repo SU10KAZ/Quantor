@@ -353,6 +353,9 @@ async def _resolve_bindings(
     saved = await v2.list_bindings(session, project, revision_id)
     manual = {b.facade_view_id for b in saved if b.binding_status == "manual"}
     rows = await v2.binding_views(session, project, revision_id, manual)
+    # Архивная ручная привязка не должна резервировать ребро действующего фасада.
+    visible_ids = {row.id for row, _ in rows}
+    saved = [item for item in saved if item.facade_view_id in visible_ids]
     sources = [
         (row.revision_id, binding.Source(cad_facades.view_read(row), revision_at, row.created_at))
         for row, revision_at in rows

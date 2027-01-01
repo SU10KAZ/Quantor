@@ -105,8 +105,9 @@ class ProjectAiSheetRow(BaseModel):
 
 class ProjectAiPipelineRead(BaseModel):
     server_time: datetime
-    # Проект - пилот ИИ-проверки (`cad_ai_loop`): без него этапы 2-3 не запускаются.
     available: bool
+    # Автоматическая обработка новых загрузок с ИИ разрешена в настройках проекта.
+    automatic: bool = False
     max_iterations: int
     # Хотя бы у одного вида доступна проверка Codex.
     codex_available: bool

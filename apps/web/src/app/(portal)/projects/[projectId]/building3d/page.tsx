@@ -373,10 +373,14 @@ const Building3dPage = ({ params }: IPageProps) => {
                 });
                 router.push(`${pathname}?${params}`);
               }}
-              onOpen={(revision, page, mode) =>
+              onOpen={(revision, page, mode, frame) =>
                 mode === '3d'
                   ? void openMaskPage(page, revision, mode)
-                  : openSheet.open({ revision_id: revision, page_index: page - 1 }, mode === 'plan')
+                  : openSheet.open(
+                      { revision_id: revision, page_index: page - 1 },
+                      mode === 'plan',
+                      frame,
+                    )
               }
             />
           ) : showSite && site ? (

@@ -49,7 +49,7 @@ from app.errors import DomainError
 from app.models import CadRemark, DocumentRevision, Job, Project, Sheet
 from app.services import cad as cad_service
 from app.services import cad_pipeline, sheet_passports
-from app.services.ai_loop import STYLE_ROLE, review_profile
+from app.services.ai_loop import STYLE_ROLE, automatic_profile, review_profile
 
 _ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 _TITLES = {
@@ -534,6 +534,12 @@ async def build(
     return ProjectAiPipelineRead(
         server_time=datetime.now(UTC),
         available=pilot is not None,
+        automatic=(
+            automatic_profile(project.id, settings) is not None
+            and settings.pipeline_auto_scope == "all"
+            and settings.pipeline_auto_since is not None
+            and settings.pipeline_auto_kr_all
+        ),
         max_iterations=pilot.max_iterations if pilot is not None else 0,
         codex_available=any(
             row.stage3 is not None and row.stage3.codex_available for row in sheets

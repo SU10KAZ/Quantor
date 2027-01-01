@@ -35,6 +35,7 @@ from app.errors import DomainError
 from app.models import Document, DocumentRevision, Job, Project, Sheet, SheetPassport
 from app.services import (
     ai_loop,
+    cad_facades,
     cad_monolith,
     cad_pipeline,
     cad_summary,
@@ -75,6 +76,14 @@ def enabled_for(project_id: uuid.UUID | None, settings: Settings) -> bool:
 
 
 def _pilot_limit(project_id: uuid.UUID, settings: Settings) -> int | None:
+    # При явном переводе в общий режим применяем границу новых загрузок и общий
+    # бюджет очереди. Накопленный лимит старого пилота может быть давно исчерпан.
+    if (
+        settings.pipeline_auto_scope == "all"
+        and settings.pipeline_auto_since is not None
+        and ai_loop.automatic_profile(project_id, settings) is not None
+    ):
+        return None
     current = pilot(settings)
     if current is None or project_id not in current.project_ids:
         return None
@@ -375,7 +384,10 @@ async def auto_since(
     if since is None:
         log.error("pipeline_auto_since_missing")
         return None
-    if enabled_for(project.id, settings) or ai_loop.pilot_for_project(project.id, settings):
+    if enabled_for(project.id, settings) or (
+        ai_loop.pilot_for_project(project.id, settings)
+        and not ai_loop.automatic_profile(project.id, settings)
+    ):
         return None
     return since if await _cad_enabled(session, project, settings) else None
 
@@ -440,6 +452,66 @@ async def _missed_revision(session: AsyncSession, job: Job, since: datetime) -> 
     return found is not None
 
 
+def _facade_drawing(title: str | None) -> bool:
+    if not title:
+        return True
+    name = " ".join(title.lower().split())
+    if any(word in name for word in ("пояснительн", "оглавлени", "содержани тома")):
+        return False
+    return (
+        len(name) <= 23
+        or any(c.isdigit() for c in name)
+        or any(token in name for token in ("осях", "оси ", "корпус", "стилобат", "развёртк"))
+    )
+
+
+async def _start_facades(
+    session: AsyncSession,
+    project: Project,
+    settings: Settings,
+    revisions: list[DocumentRevision],
+    budget: int,
+) -> int:
+    """Отбираем новые АР по паспортам. Весь том нужен для легенд и смежных схем."""
+    flags = await feature_flags.evaluate_all(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    if not flags["cad.facades_v2"].value:
+        return 0
+    rows = await session.execute(
+        select(SheetPassport.revision_id, SheetPassport.title).where(
+            SheetPassport.project_id == project.id,
+            SheetPassport.revision_id.in_([r.id for r in revisions]),
+            SheetPassport.status != "rejected",
+            SheetPassport.sheet_kind == SheetKind.FACADE.value,
+        )
+    )
+    # В записках встречается единственная фраза об отделке. Штамп чертежа
+    # обычно содержит оси, номер корпуса, обозначение либо короткое название.
+    candidates = {revision_id for revision_id, title in rows if _facade_drawing(title)}
+    count = 0
+    for revision in revisions:
+        if count >= budget:
+            break
+        if revision.id not in candidates or is_text_volume(revision.source_filename):
+            continue
+        latest, _ = await cad_facades.latest_jobs(
+            session,
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            revision_id=revision.id,
+        )
+        if latest is not None:
+            continue
+        job = await cad_facades.schedule(
+            session, project=project, revision=revision, page_indexes=None, settings=settings
+        )
+        if job.status == JobStatus.QUEUED:
+            job.payload = {**job.payload, AUTO_START_KEY: True}
+            count += 1
+    return count
+
+
 async def _start_new_plans(
     session: AsyncSession, job: Job, project: Project, settings: Settings, since: datetime
 ) -> None:
@@ -449,6 +521,12 @@ async def _start_new_plans(
     budget = await _free_slots(session, project, settings)
     started = await _converted_pages(session, project, [item.id for item in revisions])
     sheets = await cad_pipeline.load_sheets(session, revision_ids=[item.id for item in revisions])
+    if settings.pipeline_auto_facades and budget > 0:
+        try:
+            async with session.begin_nested():
+                budget -= await _start_facades(session, project, settings, revisions, budget)
+        except (DomainError, SQLAlchemyError):
+            log.warning("pipeline_auto_facades_failed", project_id=str(project.id))
     left = 0
     for revision in revisions:
         plans = cad_pipeline.plan_pages_of(
@@ -504,7 +582,7 @@ async def _free_slots(session: AsyncSession, project: Project, settings: Setting
         select(Job.project_id, func.count())
         .where(
             Job.workspace_id == project.workspace_id,
-            Job.job_type.in_((JobType.CAD_PDF_CONVERT, JobType.CAD_MONOLITH)),
+            Job.job_type.in_((JobType.CAD_PDF_CONVERT, JobType.CAD_MONOLITH, JobType.CAD_FACADES)),
             Job.status.in_(_ACTIVE),
             Job.payload[AUTO_START_KEY].astext == "true",
         )

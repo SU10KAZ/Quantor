@@ -33,6 +33,7 @@ from app.models import (
     Job,
     Project,
 )
+from app.services.cad_facade_sources import latest_included_revisions
 
 FEATURE = "cad.facades_v2"
 
@@ -417,11 +418,16 @@ async def binding_views(
     )
     if revision_id is not None:
         query = query.where(CadFacadeView.revision_id == revision_id)
+    else:
+        # При явном выборе ревизии доступны и архивные материалы для ручной проверки.
+        revisions = await latest_included_revisions(session, project.id)
+        query = query.where(CadFacadeView.revision_id.in_(revisions))
     return [(view, date) for view, date in await session.execute(query)]
 
 
 async def section_jobs(session: AsyncSession, project: Project) -> dict[tuple[Job, UUID], set[int]]:
     """Окна есть только в артефакте. Номера уровней берём из действующих строк разрезов."""
+    revisions = await latest_included_revisions(session, project.id)
     rows = await session.execute(
         select(Job, CadSectionLevel.revision_id, CadSectionLevel.seq)
         .join(CadSectionLevel, Job.id == CadSectionLevel.job_id)
@@ -433,6 +439,7 @@ async def section_jobs(session: AsyncSession, project: Project) -> dict[tuple[Jo
             CadSectionLevel.workspace_id == project.workspace_id,
             CadSectionLevel.project_id == project.id,
             CadSectionLevel.status != "rejected",
+            CadSectionLevel.revision_id.in_(revisions),
         )
         .order_by(Job.id, CadSectionLevel.seq)
     )

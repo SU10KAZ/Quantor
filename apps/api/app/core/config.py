@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from pydantic import AliasChoices, AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -168,9 +169,12 @@ class Settings(BaseSettings):
     cad_ai_loop: str = ""
     # Отдельные профили ручного запуска. Права на автоход они не дают.
     cad_ai_manual_profiles: str = ""
+    # Отдельное разрешение на автоматические обращения. Без профиля проекта не действует.
+    cad_ai_auto_projects: frozenset[UUID] = frozenset()
     # В общем режиме для новых КР вместо накопительного бюджета пилота применяем
     # лимит одновременных заданий. Автоход платной проверки и планы АР не меняются.
     pipeline_auto_kr_all: bool = False
+    pipeline_auto_facades: bool = False
     cad_ai_timeout_seconds: int = Field(default=900, ge=60, le=3600)
     # Автопайплайн (S0-A): JSON пилота `PipelineAutoPilot`; пусто или невалидно - выключен.
     pipeline_auto: str = ""

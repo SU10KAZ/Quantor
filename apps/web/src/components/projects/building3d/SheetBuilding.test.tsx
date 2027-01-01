@@ -483,3 +483,50 @@ it('снимок для главной: пока грузится - нет, то
   fireEvent.click(within(row('Том b')).getByRole('button', { name: 'Повторить' }));
   await waitFor(() => expect(upload.mock.lastCall?.[1]).toMatchObject({ partial: false }));
 });
+
+it.each(['light', 'dark'])('независимая сетка и план подземного этажа · %s', async (theme) => {
+  document.documentElement.dataset.theme = theme;
+  try {
+    const data = model('a', 'volume');
+    data.views[0]!.title = 'План — Корпус 1';
+    data.local_previews = [
+      {
+        reference: '8',
+        views: [{ ...data.views[0]!, view: '8', title: 'План — Корпус 2' }],
+        floors: [{ ...data.floors[0]!, view: '8' }],
+        shapes_m: data.shapes_m,
+        verticals_m: {},
+      },
+    ];
+    data.plan_previews = [
+      { view: '5', title: 'Фундамент', floor: null, outlines_m: data.shapes_m.s! },
+      { view: '6', title: 'Подземная стоянка', floor: -2, outlines_m: data.shapes_m.s! },
+    ];
+    answers = { a: () => Promise.resolve(data) };
+    const { onOpen, reopen } = show(['a']);
+    await waitFor(() => expect(shownFloors()).toEqual(['a:0', 'a:preview:8:0']));
+    expect(scene.plan?.labels.map((item) => item.note)).toEqual([
+      'Корпус 1 · Отдельно · оси тома',
+      'Корпус 2 · Отдельно · оси листа 8',
+    ]);
+    const [main, local] = scene.plan!.labels;
+    expect([main?.x, main?.z]).not.toEqual([local?.x, local?.z]);
+    expect(screen.queryByRole('button', { name: 'Измерить' })).toBeNull();
+    expect(screen.getByText(/отдельные виды вне объёмов и IFC/)).toBeVisible();
+    fireEvent.click(screen.getByText(/Планы без 3D, 2 · подземные этажи/));
+    expect(screen.getByRole('img', { name: 'Контуры · Лист 6' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть лист 6' }));
+    expect(onOpen).toHaveBeenCalledWith(6, 'a');
+    fireEvent.change(screen.getByRole('combobox', { name: 'План без 3D' }), {
+      target: { value: 'a:5' },
+    });
+    expect(screen.getByRole('img', { name: 'Контуры · Лист 5' })).toBeVisible();
+    act(() => scene.select('a:preview:8:0'));
+    expect(await screen.findByText(/Локальная сетка по листу 8/)).toBeVisible();
+    reopen('a');
+    await waitFor(() => expect(shownFloors()).toEqual(['a:0']));
+    expect(screen.getByRole('button', { name: 'Измерить' })).toBeVisible();
+  } finally {
+    delete document.documentElement.dataset.theme;
+  }
+});

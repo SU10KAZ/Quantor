@@ -34,6 +34,7 @@ import { PanelGroup } from './shell/PanelGroup';
 import { SheetBuildingQuantities } from './SheetBuildingQuantities';
 import { WholeCard } from './shell/WholeCard';
 import { SheetBuildingFilters, type FloorChoice } from './SheetBuildingFilters';
+import { SheetPlanPreviews } from './SheetPlanPreviews';
 import { SheetBuildingGaps } from './SheetBuildingGaps';
 import { useBuildingFrame } from './useBuildingFrame';
 import { NO_IFC_CHOICE, SheetBuildingIfc } from './SheetBuildingIfc';
@@ -70,7 +71,9 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   // Единственный том в своих осях можно открыть сразу. Разные системы не совмещаем.
   const only = volumes.length === 1 ? volumes[0]?.volume : null;
   const local =
-    only?.storeys.length && only.storeys.every((storey) => storey.frame === 'volume')
+    only?.storeys.length &&
+    !only.previews?.length &&
+    only.storeys.every((storey) => storey.frame === 'volume')
       ? only.revisionId
       : null;
   const solo = sources.some((item) => item.revisionId === requested) ? requested : local;
@@ -294,6 +297,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
   const omittedBeams = shownVolumes
     .flatMap(({ volume }) => volume?.omitted ?? [])
     .reduce((sum, item) => sum + (item.kind === 'beams' ? item.count : 0), 0);
+  const hasPreview = storeys.some((item) => item.previewOf);
   const groups = [...names].flatMap(([id, name]) => {
     const own = storeys
       .filter((storey) => storey.revisionId === id)
@@ -342,6 +346,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           {detached.size > 0 && (
             <StatusBadge tone="warning" dot={false} wrap>
               Разные сетки · положение условное
+              {hasPreview && ' · отдельные виды вне объёмов и IFC'}
             </StatusBadge>
           )}
           {solo !== null && (
@@ -470,6 +475,7 @@ export const SheetBuilding: FC<ISheetBuildingProps> = ({
           )}
           {loaded > 0 && (
             <div className="px-[var(--s-5)] py-[var(--s-2)]">
+              <SheetPlanPreviews volumes={shownVolumes} onOpen={onOpen} />
               <Disclosure title={`Не построено видов, ${gaps}`}>
                 <SheetBuildingGaps projectId={projectId} volumes={shownVolumes} onOpen={onOpen} />
               </Disclosure>

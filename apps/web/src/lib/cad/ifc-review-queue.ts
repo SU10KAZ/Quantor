@@ -1,7 +1,7 @@
 import type { CadMaskSourceRead, CadProjectFloorsRead } from '@quantor/api-client';
 import { sheetKey } from '@/lib/overview/floor-groups';
 import { allSheets } from '@/lib/overview/document-counts';
-import { reviewState } from './manual-mask-review';
+import { reviewLabels, reviewState } from './manual-mask-review';
 import { priorities } from './review-groups';
 import { sheetPriority } from './site-review-groups';
 
@@ -233,6 +233,23 @@ export function reviewFocus(rows: readonly Row[]) {
   };
 }
 
+/** Один отбор для списка «Листы КР» и перехода к следующей проверке. */
+export function maskQueueRows(rows: readonly Row[], filter: string, focus = reviewFocus(rows)) {
+  if (filter === 'focus') return focus.rows;
+  if (filter === 'risks') return focus.risks;
+  return rows.filter(({ sheet, state }) => {
+    if (Object.hasOwn(reviewLabels, filter)) return state === filter;
+    if (filter === 'sample') return sheetPriority(sheet) === 6;
+    if (filter === 'review') return sheet.mask_status !== 'approved';
+    if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
+    if (filter === 'notes') return !!sheet.review_frames?.length;
+    if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
+    if (filter === 'missing') return !sheet.has_masks;
+    if (filter === 'no3d') return !sheet.has_mask_3d;
+    return !filter || (sheet.counts[filter] ?? 0) > 0;
+  });
+}
+
 // По номеру и названию можно найти и лист внутри группы. Без поиска виден один представитель.
 export function focusedRows(focus: ReturnType<typeof reviewFocus>, query: string) {
   if (!query.trim()) return focus.rows;
@@ -262,6 +279,8 @@ export function reviewScope(rows: readonly Row[], from: string | null, projectId
   const volume = searchParams.get(checking ? 'volume' : 'revision');
   const scoped = volume ? rows.filter((row) => row.revision_id === volume) : rows;
   const filter = checking ? (searchParams.get('status') ?? 'focus') : searchParams.get('filter');
+  if (!checking && searchParams.get('list') === '1')
+    return maskQueueRows(scoped, filter ?? 'focus');
   const query = checking ? searchParams.get('q') : null;
   if (filter === 'focus') return focusedRows(reviewFocus(scoped), query ?? '');
   const selected =

@@ -392,6 +392,19 @@ def validate_volume_profile_candidate(raw: object, *, fallback_name: str) -> dic
     }
 
 
+def automatic_hints(draft: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any] | None:
+    """Обогащаем профиль только недостающими числовыми подсказками цвета и штриховки."""
+    hints = {**candidate["hints"], **draft["hints"]}
+    if hints == draft["hints"] or not (
+        0 < hints.get("hatch_target_pen_pt", 1) <= 5
+        and 0 <= hints.get("hatch_target_angle_deg", 0) <= 180
+    ):
+        return None
+    return validate_volume_profile_candidate(
+        {**draft, "source": "ai_calibrated", "hints": hints}, fallback_name=draft["name"]
+    )
+
+
 def _profile_json_schema() -> dict[str, Any]:
     return {
         "type": "object",

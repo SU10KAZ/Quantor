@@ -254,7 +254,7 @@ async def accepted_facades(
     session: SessionDep, storage: StorageDep, project: Project
 ) -> list[cad_facade_takeoff.FacadeObjects]:
     """Привязки как у ведомости фасадов, включая автоматические и ручные решения."""
-    # Как binding_views: любая существующая ревизия, без фильтра по статусу задания.
+    # Предварительная проверка. Действующие ревизии отбирает _resolve_bindings для ВОР и IFC.
     # Иначе даже из-за одного кандидата _resolve_bindings соберёт всё здание со стенами.
     accepted_id = await session.scalar(
         select(CadFacadeView.id)

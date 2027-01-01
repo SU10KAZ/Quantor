@@ -89,6 +89,14 @@ describe('ProjectAiStages', () => {
     mocks.codex.mockReset();
   });
 
+  it('отличает автоматический режим от ручного доступа', async () => {
+    mocks.read.mockResolvedValue({ data: data({ automatic: true }) });
+    renderStages();
+    expect(await screen.findByText('Автозапуск включён')).toBeInTheDocument();
+    expect(screen.getByText(/Для новых томов КР/)).toBeInTheDocument();
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
+
   it('показывает счётчики, бейджи и расход этапов', async () => {
     mocks.read.mockResolvedValue({ data: data() });
     renderStages();

@@ -85,30 +85,59 @@ export function layoutSheetBuilding(
   const detached = new Map<string, string>();
   const groups = new Map<string, { box: IBox; indices: number[] }>();
   const main = emptyBox();
-  for (const { storeys: floors, gridReleaseId } of volumes) {
+  const names = new Map<string, Set<string>>();
+  for (const { storeys: floors, gridReleaseId, previews = [] } of volumes) {
     const grid = gridReleaseId?.trim() ? gridReleaseId : null;
-    for (const storey of floors) {
+    for (const storey of [...floors, ...previews]) {
       const index = storeys.push(storey) - 1;
-      const local = storey.frame === 'volume';
+      const preview = storey.previewOf;
+      const local = !!preview || storey.frame === 'volume';
       let box = main;
       if (local || !grid || grid !== release) {
-        const key = local
-          ? `volume:${storey.revisionId}`
-          : grid
-            ? `grid:${grid}`
-            : `unknown:${storey.revisionId}`;
+        const key = preview
+          ? `preview:${storey.revisionId}:${preview}`
+          : local
+            ? `volume:${storey.revisionId}`
+            : grid
+              ? `grid:${grid}`
+              : `unknown:${storey.revisionId}`;
         let group = groups.get(key);
         if (!group) {
           group = { box: emptyBox(), indices: [] };
           groups.set(key, group);
         }
         group.indices.push(index);
+        if (previews.length && local) {
+          const label = storey.title?.match(
+            /корпус\s*№?\s*\d+(?:[./-]\d+)*[а-яa-z]?(?![\dа-яa-z])/i,
+          )?.[0];
+          if (label) {
+            const found = names.get(key) ?? new Set<string>();
+            found.add(label);
+            names.set(key, found);
+          }
+        }
         box = group.box;
-        detached.set(storey.key, local ? 'Отдельно · оси тома' : 'Отдельно · другая сетка');
+        detached.set(
+          storey.key,
+          preview
+            ? `Отдельно · оси листа ${preview}`
+            : local
+              ? 'Отдельно · оси тома'
+              : 'Отдельно · другая сетка',
+        );
       }
       include(box, bounds(storey.slabs));
       include(box, bounds(storey.verticals));
       include(box, bounds(storey.beams));
+    }
+  }
+
+  for (const [key, labels] of names) {
+    if (labels.size !== 1) continue;
+    for (const index of groups.get(key)!.indices) {
+      const item = storeys[index]!;
+      detached.set(item.key, `${[...labels][0]} · ${detached.get(item.key)}`);
     }
   }
 

@@ -56,7 +56,7 @@ export const SheetBuildingStorey: FC<ISheetBuildingStoreyProps> = ({
   state,
   onOpen,
 }) => {
-  const rows = storeyQuantities(storey);
+  const rows = storey.previewOf ? [] : storeyQuantities(storey);
   return (
     <FloorCard
       title={storeyName(storey)}
@@ -68,7 +68,7 @@ export const SheetBuildingStorey: FC<ISheetBuildingStoreyProps> = ({
         <div className="flex flex-col gap-[var(--s-2)] text-xs text-muted [overflow-wrap:anywhere]">
           <p>{sheetName(storey.view)}</p>
           {storey.title && storey.floor !== null && <p>{storey.title}</p>}
-          {storey.frameNote && <p>{storey.frameNote}</p>}
+          {!storey.previewOf && storey.frameNote && <p>{storey.frameNote}</p>}
           {storey.slabs.map((slab, index) => (
             <p key={index} className="tabular">
               {slab.kind === 'foundation' ? 'Фундамент' : 'Плита'} {slab.thicknessMm} мм, площадь{' '}
@@ -93,6 +93,12 @@ export const SheetBuildingStorey: FC<ISheetBuildingStoreyProps> = ({
         </div>
       }
     >
+      {storey.previewOf && (
+        <p className="text-xs text-warning">
+          Локальная сетка по листу {storey.previewOf}. В объёмы и IFC не входит.
+          {storey.frameNote && ` ${storey.frameNote}`}
+        </p>
+      )}
       {storey.sheetAccepted !== true && (
         <ReviewMark>На проверке: лист {storey.page} не принят</ReviewMark>
       )}

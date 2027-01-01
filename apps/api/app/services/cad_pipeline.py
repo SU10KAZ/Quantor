@@ -41,6 +41,7 @@ from app.services import cad_quality, cad_sheet_state, cad_walls
 from app.services import documents as documents_service
 from app.services.cad_pins import PinnedVersions
 from app.services.cad_plan_sheets import is_plan_sheet
+from app.services.cad_walls_version import compatible_patch
 
 # История заданий: события попыток и итоги прошлых попыток. Состоянию листа она не нужна, а весит
 # больше половины `payload` (на 613 листах - 15 из 23 МБ).
@@ -129,7 +130,7 @@ def _stale(
             was = _version(cad_service.current_result(job).get("generator_version")) or _version(
                 job.payload.get("generator_version")
             )
-            if was != pinned.walls:
+            if was != pinned.walls and not compatible_patch(was, pinned.walls):
                 stale.append(
                     CadPipelineStaleRead(stage="walls", view=view, was=was, now=pinned.walls)
                 )

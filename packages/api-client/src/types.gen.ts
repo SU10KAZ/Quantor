@@ -10338,6 +10338,10 @@ export type CadSheetBuildingRead = {
      */
     job_id: string;
     /**
+     * Local Previews
+     */
+    local_previews?: Array<CadSheetLocalPreviewRead>;
+    /**
      * Masks Sha256
      */
     masks_sha256: string;
@@ -10351,6 +10355,10 @@ export type CadSheetBuildingRead = {
      * Участки плит другой толщины
      */
     omitted_zones: CadSheetOmittedRead;
+    /**
+     * Plan Previews
+     */
+    plan_previews?: Array<CadSheetPlanPreviewRead>;
     /**
      * Reference
      *
@@ -10609,6 +10617,41 @@ export type CadSheetLevelsWrite = {
 };
 
 /**
+ * CadSheetLocalPreviewRead
+ *
+ * Отдельная сетка для просмотра. В смету, общие координаты и IFC не входит.
+ */
+export type CadSheetLocalPreviewRead = {
+    /**
+     * Floors
+     */
+    floors: Array<CadSheetFloorRead>;
+    /**
+     * Reference
+     */
+    reference: string;
+    /**
+     * Shapes M
+     */
+    shapes_m: {
+        [key: string]: Array<Array<Array<[
+            number,
+            number
+        ]>>>;
+    };
+    /**
+     * Verticals M
+     */
+    verticals_m: {
+        [key: string]: Array<CadSheetVerticalRead>;
+    };
+    /**
+     * Views
+     */
+    views: Array<CadSheetViewRead>;
+};
+
+/**
  * CadSheetOmittedRead
  *
  * Что есть на листах, а телами не нарисовано.
@@ -10630,6 +10673,33 @@ export type CadSheetOmittedRead = {
      * Сколько из `count` без объёма: движок его не определил
      */
     without_volume: number;
+};
+
+/**
+ * CadSheetPlanPreviewRead
+ *
+ * План без высотной привязки. Координаты XY в метрах только в осях листа.
+ */
+export type CadSheetPlanPreviewRead = {
+    /**
+     * Floor
+     */
+    floor: number | null;
+    /**
+     * Outlines M
+     */
+    outlines_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Title
+     */
+    title: string | null;
+    /**
+     * View
+     */
+    view: string;
 };
 
 /**
@@ -26070,6 +26140,10 @@ export type ProjectAiPipelineRead = {
      * Active
      */
     active: boolean;
+    /**
+     * Automatic
+     */
+    automatic?: boolean;
     /**
      * Available
      */

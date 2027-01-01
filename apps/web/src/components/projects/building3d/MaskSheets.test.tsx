@@ -51,15 +51,16 @@ it('отличает открытые рамки от закрытых и диа
     <MaskSheets sources={sources} revision="r" preview={null} onOpen={onOpen} onStairs={vi.fn()} />,
   );
   fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'beam' } });
+  fireEvent.click(screen.getByText('Сводка и выгрузка'));
   expect(screen.getByText(/Показано: 1 из 3/)).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Проверить лист · 3' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить лист 3 →' }));
   expect(onOpen).toHaveBeenLastCalledWith('r', 3, 'plan');
   expect(location.search).toContain('filter=beam');
   expect(location.hash).toBe('#sheet-r-3');
-  fireEvent.click(screen.getByRole('button', { name: 'На доработке · 1' }));
+  fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'returned' } });
   expect(screen.getByText(/Показано: 1 из 3/)).toBeVisible();
   fireEvent.click(screen.getByText('Перепроверить лист 1 →'));
-  expect(onOpen).toHaveBeenCalledWith('r', 1, 'plan');
+  expect(onOpen).toHaveBeenLastCalledWith('r', 1, 'plan', { index: 0, version: 'v1' });
   fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'notes' } });
   expect(screen.getByText(/Показано: 2 из 3/)).toBeVisible();
   const csv = manualMaskReview({ sources, preview: null }, 'r');
@@ -88,8 +89,98 @@ it('отличает открытые рамки от закрытых и диа
   );
   fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: '' } });
   fireEvent.click(screen.getByText('Перепроверить лист 7 →'));
-  expect(onOpen).toHaveBeenLastCalledWith('r', 7, 'plan');
-  fireEvent.click(screen.getByRole('button', { name: 'Повторная сверка · 1' }));
+  expect(onOpen).toHaveBeenLastCalledWith('r', 7, 'plan', { index: 0, version: 'v1' });
+  fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'recheck' } });
   expect(screen.getByText(/Показано: 1 из 6/)).toBeVisible();
   expect(manualMaskReview({ sources: updated, preview: null }, 'r')).toContain('Повторная сверка');
+});
+
+const example = (patch: Partial<CadMonolithSheetRead> = {}): CadMonolithSheetRead => ({
+  id: 's1',
+  revision_id: 'r',
+  page_index: 8,
+  mask_status: 'needs_review',
+  title: 'План плиты',
+  building_keys: ['1'],
+  sheet_kind: 'horizontal',
+  extraction_mode: 'vector_fill',
+  elevation_m: null,
+  has_axes: true,
+  scale_confirmed: false,
+  has_masks: true,
+  has_mask_3d: true,
+  counts: { slab: 1, review: 68 },
+  areas_m2: { slab: 20 },
+  qa_notes: [],
+  updated_at: 'v2',
+  ...patch,
+});
+const queue = (sheets: CadMonolithSheetRead[], canWrite = true) => {
+  const onOpen = vi.fn();
+  render(
+    <MaskSheets
+      sources={[
+        { filename: 'КР.pdf', revision_id: 'r', job_id: 'j', sha256: 'a'.repeat(64), sheets },
+      ]}
+      onOpen={onOpen}
+      onStairs={vi.fn()}
+      canWrite={canWrite}
+      initialFilter="focus"
+      revision={null}
+      preview={null}
+    />,
+  );
+  return onOpen;
+};
+
+it('показывает один совет, подробности и ненулевые счётчики раскрываются по запросу', () => {
+  const onOpen = queue([example()]);
+  expect(screen.getByText('Сверьте масштаб каждого вида')).toBeVisible();
+  expect(screen.getByText(/Спорные фрагменты · 68/)).not.toBeVisible();
+  expect(screen.queryByText(/Вырезы · 0/)).toBeNull();
+  fireEvent.click(screen.getByText('Сведения о листе'));
+  expect(screen.getByText(/Спорные фрагменты · 68/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '3D листа · 8' }));
+  expect(onOpen).toHaveBeenCalledWith('r', 8, '3d');
+});
+
+it('не отправляет читателя на приёмку и не подменяет исходный PDF обещанием 3D', () => {
+  const onOpen = queue([example({ has_mask_3d: false, scale_confirmed: true })], false);
+  expect(screen.getByText('Проверьте привязку по высоте')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Проверить лист|3D листа/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть лист 8 →' }));
+  expect(onOpen).toHaveBeenCalledWith('r', 8, 'plan');
+});
+
+it('после первого прохода предлагает остальные листы и открывает нужную нерешённую рамку', () => {
+  const frame: CadMonolithFrameRead = {
+    bbox_norm: [0.1, 0.2, 0.4, 0.6],
+    comment: 'Уточнить край у оси А',
+    snapshot_id: 'j',
+  };
+  const onOpen = queue([
+    example({
+      review_frames: [{ ...frame, resolved: true }, frame, { ...frame, comment: 'Сверить опору' }],
+    }),
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Показать непринятые листы' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Перепроверить лист 8 →' }));
+  expect(onOpen).toHaveBeenLastCalledWith('r', 8, 'plan', { index: 1, version: 'v2' });
+  fireEvent.click(screen.getByText('Сведения о листе'));
+  fireEvent.click(screen.getByRole('button', { name: 'К рамке №3' }));
+  expect(onOpen).toHaveBeenLastCalledWith('r', 8, 'plan', { index: 2, version: 'v2' });
+});
+
+it('не придумывает привязку к рамке для счётчика возможных проёмов', () => {
+  const onOpen = queue([example({ counts: { shaft_review: 2 }, scale_confirmed: true })]);
+  expect(screen.getByText(/Найдите шахту/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить лист 8 →' }));
+  expect(onOpen).toHaveBeenCalledWith('r', 8, 'plan');
+});
+
+it('фильтр непринятых листов не создаёт ложное замечание о фрагментах', () => {
+  queue([example({ counts: { slab: 1 }, scale_confirmed: true })]);
+  fireEvent.change(screen.getByLabelText('Очередь проверки'), { target: { value: 'review' } });
+  expect(screen.getByText('Сверьте плиту с PDF')).toBeVisible();
+  expect(screen.queryByText('Проверьте спорные фрагменты')).toBeNull();
 });

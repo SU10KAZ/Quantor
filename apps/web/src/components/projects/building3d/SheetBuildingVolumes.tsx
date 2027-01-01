@@ -116,7 +116,7 @@ const Row: FC<
               : 'Показать на сетке здания'}
           </Button>
         )}
-        {available && (!single || (own > 0 && onGrid)) && (
+        {available && (!single || !!volume?.previews?.length || (own > 0 && onGrid)) && (
           <Button
             className="justify-self-start"
             aria-pressed={solo === id}
@@ -126,7 +126,9 @@ const Row: FC<
               ? 'Назад к зданию'
               : own > 0 && onGrid
                 ? 'Показать в осях тома'
-                : 'Открыть отдельно'}
+                : volume?.previews?.length
+                  ? 'Только основная сетка'
+                  : 'Открыть отдельно'}
           </Button>
         )}
       </div>

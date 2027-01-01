@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.cad_vor_collect import accepted_facades
 from app.auth.context import AuthContext
 from app.auth.resolver import get_auth_context
 from app.cad_worker.facades_handler import _verified_output
@@ -26,10 +27,10 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_session
 from app.domain import JobStatus, JobType
 from app.main import create_app
-from app.models import CadFacadeView, DocumentRevision, Job, Workspace
+from app.models import CadFacadeView, Document, DocumentRevision, Job, Project, Workspace
 from app.services import cad_facades
 from app.services.cad_facades_v2 import classify_facade_system
-from tests.conftest import clean_settings, make_context
+from tests.conftest import FakeObjectStorage, clean_settings, make_context
 from tests.test_cad_qa import BROKEN_PDF, _upload
 
 _FLAGS = "cad.export=true,cad.facades_v2=true"
@@ -296,7 +297,7 @@ async def test_publish_patch_bind_and_carry_manual_decisions(
     settings = clean_settings(feature_flags=_FLAGS)
     context = make_context()
     async with build_api(context, settings=settings) as api:
-        project, revision = await _upload(api, BROKEN_PDF)
+        project, revision = await _upload(api, BROKEN_PDF, "АР1.pdf")
         base = _base(project)
         url = f"{base}?revision_id={revision}"
         await _publish(db_session, project, revision)
@@ -402,3 +403,53 @@ async def test_tenant_and_project_isolation(
     stranger = make_context(platform_admin=False, workspace_id=second_workspace.id)
     async with build_api(stranger, settings=settings) as api:
         await _check_access(api, base, view, item, 404)
+
+
+@pytest.mark.parametrize("exclude", ["disabled", "superseded"])
+async def test_project_ignores_archived_manual_facade_but_keeps_revision_history(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    exclude: str,
+) -> None:
+    async with build_api(make_context(), settings=clean_settings(feature_flags=_FLAGS)) as api:
+        project_id, revision = await _upload(api, BROKEN_PDF, "АР1.pdf")
+        project = await db_session.get(Project, UUID(project_id))
+        old = await db_session.get(DocumentRevision, UUID(revision))
+        assert project is not None and old is not None
+        await _publish(db_session, project_id, revision)
+        base = _base(project_id)
+        [view] = (await api.get(base, params={"revision_id": revision})).json()["views"]
+        decision = await api.post(
+            f"{base}/views/decide", json={"view_ids": [view["id"]], "decision": "accept"}
+        )
+        assert decision.status_code == 200
+        manual = await api.put(f"{base}/views/{view['id']}/binding", json=_BINDING)
+        assert manual.status_code == 200
+        assert (await api.get(f"{base}/bindings")).json() == [manual.json()]
+        assert len(await accepted_facades(db_session, fake_storage, project)) == 1
+
+        if exclude == "disabled":
+            doc = await db_session.get(Document, old.document_id)
+            assert doc is not None
+            doc.include_in_calc_override = False
+        else:
+            db_session.add(
+                DocumentRevision(
+                    document_id=old.document_id,
+                    source_filename="АР1.pdf",
+                    source_mime="application/pdf",
+                    source_size=1,
+                    source_sha256="b" * 64,
+                    storage_key=f"test/{uuid4()}",
+                )
+            )
+        await db_session.commit()
+        assert (await api.get(f"{base}/bindings")).json() == []
+        assert (await api.get(f"{base}/takeoff")).json()["views"] == []
+        # ВОР и IFC пользуются общим сборщиком.
+        assert await accepted_facades(db_session, fake_storage, project) == []
+        params = {"revision_id": revision}
+        assert (await api.get(f"{base}/bindings", params=params)).json() == [manual.json()]
+        [historical] = (await api.get(base, params=params)).json()["views"]
+        assert historical["status"] == "accepted"

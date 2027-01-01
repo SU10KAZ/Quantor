@@ -376,6 +376,25 @@ class CadSheetBuildingSplitRead(BaseModel):
     beams_review_m3: float | None = None
 
 
+class CadSheetLocalPreviewRead(BaseModel):
+    """Отдельная сетка для просмотра. В смету, общие координаты и IFC не входит."""
+
+    reference: str
+    views: list[CadSheetViewRead]
+    floors: list[CadSheetFloorRead]
+    shapes_m: dict[str, list[list[list[tuple[float, float]]]]]
+    verticals_m: dict[str, list[CadSheetVerticalRead]]
+
+
+class CadSheetPlanPreviewRead(BaseModel):
+    """План без высотной привязки. Координаты XY в метрах только в осях листа."""
+
+    view: str
+    title: str | None
+    floor: int | None
+    outlines_m: list[list[list[tuple[float, float]]]]
+
+
 class CadSheetBuildingRead(BaseModel):
     """Черновая 3D-модель одного тома по маскам КР. Корпус не назначается."""
 
@@ -418,3 +437,5 @@ class CadSheetBuildingRead(BaseModel):
     omitted_zones: CadSheetOmittedRead = Field(description="Участки плит другой толщины")
     omitted_beams: CadSheetOmittedRead
     omitted_capitals: CadSheetOmittedRead
+    local_previews: list[CadSheetLocalPreviewRead] = Field(default_factory=list)
+    plan_previews: list[CadSheetPlanPreviewRead] = Field(default_factory=list)

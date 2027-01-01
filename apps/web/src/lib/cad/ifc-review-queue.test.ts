@@ -244,3 +244,15 @@ describe('Группы причин проверки', () => {
     expect(focus.risks).toHaveLength(11);
   });
 });
+
+it('в списке КР сохраняет фильтр для следующего листа и различает все листы и первый проход', () => {
+  const rows = reviewSheets([
+    batch(typed(1), typed(2), typed(3, { counts: { beam: 1 } }), typed(4, { counts: { beam: 2 } })),
+  ]);
+  const base = '/projects/p/building3d?source=masks&list=1&revision=a';
+  expect(reviewScope(rows, base + '&filter=beam', 'p').map((r) => r.sheet.page_index)).toEqual([
+    3, 4,
+  ]);
+  expect(reviewScope(rows, base + '&filter=', 'p')).toHaveLength(4);
+  expect(reviewScope(rows, base, 'p')).toHaveLength(3);
+});

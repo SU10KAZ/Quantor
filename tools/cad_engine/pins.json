@@ -6,7 +6,7 @@
     "version": "2026.12.26+bf8fc519e242",
     "archive_name": "Quantor_CAD_source_2026.12.26_bf8fc519e242.zip",
     "repo": "baldmaxim/CAD_engine",
-    "repo_ref": "fe0a18d6af49d80f3ac018868d65b3dc6017cca4",
+    "repo_ref": "7b3245221233647bf4991154b0188c730b3de62b",
     "archive_path": "engine/dist/Quantor_CAD_source_2026.12.26_bf8fc519e242.zip",
     "archive_sha256": "ba0bc4e15f4d6a2a3f05ca83ab8e31bfd6893704dd3b8d7e12acfa9cecaaaa9f",
     "manifest_sha256": "8d63cf6762597ba5dd115fc93cb346726f84bd5b8e6b6bc0677d43726e26a3f9",
@@ -49,7 +49,7 @@
       "supports_cad_checks": true
     },
     "cad_walls": {
-      "generator_version": "cad_walls.v1.38",
+      "generator_version": "cad_walls.v1.38.1",
       "params_path": "generators/cad_walls/params/v1.json",
       "params_sha256": "c33c94e57d797742024fefcc52beac80c19e88da4ea8868b8992adf0eb0ef73b",
       "params_canonical_sha256": "cd6236c801649a5713186f4a23f023dff87732cbc088a4e025f61586aff4e5a9",

@@ -768,13 +768,23 @@ def _argv(
         ]
     if out_dir is None:
         raise CadError(ErrorCode.CAD_PARAMS_INVALID, "не указана папка результата расчёта")
+    # Для штатного генератора обвязка дополняет только пустые сетки в режиме --plan-regions.
+    # Путь стороннего исполнителя и все остальные режимы остаются без изменений.
+    command = [str(runner)]
+    if (
+        regions_file is not None
+        and runner.name == cad_monolith.RUNNER_NAME
+        and (runner.parent / "cad_monolith" / "cli.py").is_file()
+    ):
+        script = _VIEW_MASKS_SCRIPT.with_name("monolith_indexed_axes.py")
+        command = [str(script), str(runner.parent)]
     scale_args: list[str] = []
     for page_num, scale_path in sorted((scale_files or {}).items()):
         scale_args.extend(("--scale", f"{page_num}={scale_path}"))
     return [
         python,
         "-I",
-        str(runner),
+        *command,
         "--pdf",
         str(source),
         *(["--pages", *(str(index) for index in pages)] if pages else []),
@@ -1181,6 +1191,23 @@ def _sync_auto_masks(out_dir: Path, document: MonolithPagesFile) -> dict[str, ob
     return {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def _automatic_calibration(job: Job, settings: Settings) -> bool:
+    """Не отправляем принятые, повторные или вручную выбранные тома."""
+    from app.services.ai_loop import automatic_profile
+
+    return (
+        job.payload.get("stage_mode") == "auto_masks"
+        and jobs_service.is_auto_start(job)
+        and not job.payload.get("previous_job_id")
+        and job.attempt == 1
+        and settings.pipeline_auto_kr_all
+        and settings.pipeline_auto_scope == "all"
+        and settings.pipeline_auto_since is not None
+        and bool(settings.cad_review_ssh_config.strip())
+        and automatic_profile(job.project_id, settings) is not None
+    )
+
+
 async def execute_cad_monolith(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> Job:
@@ -1395,6 +1422,7 @@ async def execute_cad_monolith(
         force_needs_review: set[int] | None = None
         profile_meta: dict[str, Any] | None = None
         ai_reviewed_pages: list[int] = []
+        calibration_status: str | None = None
         files: list[dict[str, Any]] = []
         document: MonolithPagesFile | None = None
         axes_execution: str | None = None
@@ -1488,7 +1516,8 @@ async def execute_cad_monolith(
             }
 
             ai_profile = None
-            if stage_mode == "calibrate_profile":
+            automatic = _automatic_calibration(job, settings)
+            if stage_mode == "calibrate_profile" or automatic:
                 job.payload = cad_progress.phase_event(
                     job.payload,
                     attempt,
@@ -1497,7 +1526,7 @@ async def execute_cad_monolith(
                     cad_progress.now(),
                 )
                 await session.commit()
-                ai_profile = await monolith_ai_calibrate.run_monolith_ai_calibrate(
+                calibration = monolith_ai_calibrate.run_monolith_ai_calibrate(
                     probe_path,
                     draft_path,
                     prompt_path,
@@ -1506,6 +1535,24 @@ async def execute_cad_monolith(
                     project_id=project_id,
                     settings=settings,
                 )
+                if automatic:
+                    # Один вызов на том. Доступны только подсказки оформления:
+                    # границы плана, выражения, размеры и масштаб выбирает движок.
+                    calibration_status = "fallback"
+                    try:
+                        candidate = await asyncio.wait_for(
+                            calibration,
+                            timeout=min(30.0, settings.worker_lease_seconds / 2),
+                        )
+                        if candidate is not None:
+                            ai_profile = monolith_ai_calibrate.automatic_hints(
+                                draft_profile, candidate
+                            )
+                            calibration_status = "applied" if ai_profile else "unchanged"
+                    except Exception as exc:
+                        log.warning("cad_auto_calibration_skipped", kind=type(exc).__name__)
+                else:
+                    ai_profile = await calibration
             if not await _still_owned(session, job, owner, attempt):
                 log.warning("cad_lease_lost", job_id=str(job.id))
                 return job
@@ -2165,6 +2212,8 @@ async def execute_cad_monolith(
         "artifacts": artifacts,
     }
     if stage_mode == "auto_masks":
+        if calibration_status is not None:
+            result["ai_calibration"] = calibration_status
         result["model_pages"] = sorted(model_pages)
         result["auto_notes"] = auto_notes
         # Сосед пересчитан — его публикация уже с другим хешем: край стоит проверить заново.

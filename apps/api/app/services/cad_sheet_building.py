@@ -24,6 +24,7 @@ from app.contracts.cad_slab_preview import (
     CadSheetBuildingRead,
     CadSheetBuildingSplitRead,
     CadSheetFloorRead,
+    CadSheetLocalPreviewRead,
     CadSheetVerticalRead,
     CadSheetViewRead,
     SheetFrame,
@@ -41,6 +42,7 @@ from app.services import (
     cad_sheet_axes,
     cad_sheet_bodies,
     cad_sheet_grid,
+    cad_sheet_previews,
     cad_sheet_volumes,
 )
 from app.services.cad_sheet_axes import AmbiguousError, Seat, SheetView, SkipError
@@ -435,6 +437,45 @@ def _build(
     return partial, built
 
 
+def _local_previews(
+    views: list[SheetView], approved: Collection[int]
+) -> list[CadSheetLocalPreviewRead]:
+    """Соседние сетки не попадают в геометрию, объёмы и IFC основной модели."""
+    result: list[CadSheetLocalPreviewRead] = []
+    for anchor, group in cad_sheet_previews.local_groups(views):
+        preview = CadSheetLocalPreviewRead(
+            reference=anchor, views=[], floors=[], shapes_m={}, verticals_m={}
+        )
+        for view, seat in group:
+            try:
+                _, built = _build(view, seat, "volume")
+            except ValueError:
+                continue
+            if not built.floors:
+                continue
+            notes = [_seat_note(seat)]
+            for code in (view.plan.note, view.plan.part_note):
+                if code:
+                    notes.append(cad_sheet_volumes._NOTES.get(code, "Нужна сверка с листом"))
+            preview.views.append(
+                CadSheetViewRead(
+                    view=view.key,
+                    title=view.plan.title,
+                    common_axes=seat.common,
+                    residual_mm=round(seat.residual, 1),
+                    frame="volume",
+                    frame_note=". ".join(note for note in notes if note) or None,
+                    sheet_accepted=int(view.key.partition(".")[0]) in approved,
+                )
+            )
+            preview.floors.extend(built.floors)
+            preview.shapes_m.update(built.shapes)
+            preview.verticals_m.update(built.verticals)
+        if preview.floors:
+            result.append(preview)
+    return result
+
+
 def _exclusions(view: SheetView, built: cad_sheet_bodies.Built) -> list[str]:
     """Малое кольцо, уже вырезанное в поставленной плите, не требует повторной проверки."""
     skipped = built.skipped.copy()
@@ -566,6 +607,9 @@ def assemble(
         zones = omitted["omitted_zones"]
         zones.count -= len(whole_zones)
         zones.volume_m3 -= math.fsum(whole_zones)
+    local = _local_previews([view for view in views if view.key not in seats], approved)
+    drawn = {floor.view for floor in floors}
+    drawn.update(floor.view for preview in local for floor in preview.floors)
     gaps = (gap.volume_gap_m3 for floor in floors for gap in floor.vertical_gaps)
     return CadSheetBuildingRead(
         revision_id=revision.id,
@@ -577,6 +621,8 @@ def assemble(
         generator_version=document.generator_version,
         note=f"{_NOTE} {grid_note}",
         grid_release_id=grid.release_id if grid and lines is not None else None,
+        local_previews=local,
+        plan_previews=cad_sheet_previews.plans(views, drawn),
         views_total=total,
         views_seated=len(seated),
         reference=anchor,
@@ -619,6 +665,7 @@ def _cache_key(
     revision, job = inputs.revision, inputs.job
     return cad_geometry_cache.fingerprint(
         (
+            "local-previews-v1",
             str(project.workspace_id),
             str(project.id),
             str(revision.id),

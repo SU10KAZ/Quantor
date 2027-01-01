@@ -147,6 +147,7 @@ export const ProjectAiStages: FC<IProjectAiStagesProps> = ({ projectId, canRun, 
       </header>
       <div className="space-y-2 border-b border-border px-[var(--s-5)] py-[var(--s-4)] text-sm text-muted">
         <div className="flex flex-wrap gap-2">
+          {data.automatic && <StatusBadge tone="success">Автозапуск включён</StatusBadge>}
           <StatusBadge tone={data.available ? 'accent' : 'neutral'}>
             {data.available
               ? `Claude · до ${data.max_iterations} кругов правки`
@@ -158,10 +159,17 @@ export const ProjectAiStages: FC<IProjectAiStagesProps> = ({ projectId, canRun, 
               : 'Codex · нет доступных видов'}
           </StatusBadge>
         </div>
-        <p>
-          Проверяем виды с конструкциями, например планы АР. На листе может быть несколько видов.
-          Связь с ИИ проверяется при запуске.
-        </p>
+        {data.automatic ? (
+          <p>
+            Для новых томов КР агент уточняет оформление. На планах АР он проверяет контуры и
+            предлагает исправления. Вручную можно запустить проверку ранее загруженных видов.
+          </p>
+        ) : (
+          <p>
+            Проверяем виды с конструкциями, например планы АР. На листе может быть несколько видов.
+            Связь с ИИ проверяется при запуске.
+          </p>
+        )}
         {canRun && data.available && data.sheets.length > 0 && !canReview && !canVerify && (
           <p>
             Сейчас нет видов для правки. Сверка доступна после успешной правки или исчерпания её

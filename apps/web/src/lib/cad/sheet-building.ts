@@ -29,6 +29,8 @@ export type ISheetBuildingWire = Pick<
   | 'job_id'
   | 'note'
   | 'grid_release_id'
+  | 'local_previews'
+  | 'plan_previews'
   | 'views_total'
   | 'views_seated'
   | 'views'
@@ -95,6 +97,8 @@ export interface ISheetGap {
 
 /** Этаж одного вида. Отметки балок заданы относительно общего нуля. */
 export interface ISheetStorey {
+  /** Только для просмотра. Привязан к своей опоре, в объёмы и IFC не входит. */
+  readonly previewOf?: string;
   readonly key: string;
   readonly revisionId: string;
   readonly view: string;
@@ -143,7 +147,17 @@ export interface ISheetSplit {
   readonly review: ISheetAmounts;
 }
 
+export interface ISheetPlan {
+  readonly view: string;
+  readonly page: number;
+  readonly title: string | null;
+  readonly floor: number | null;
+  readonly parts: readonly Rings[];
+}
+
 export interface ISheetVolume {
+  readonly previews?: readonly ISheetStorey[];
+  readonly plans?: readonly ISheetPlan[];
   readonly revisionId: string;
   readonly note: string;
   /** Выпуск сетки здания: на одной сцене стоят тома только одного выпуска. */
@@ -193,7 +207,11 @@ const isPoint = (point: readonly number[]): point is [number, number] =>
 
 const natural = new Intl.Collator('ru', { numeric: true });
 
-export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
+const readStoreys = (
+  wire: Pick<ISheetBuildingWire, 'views' | 'floors' | 'shapes_m' | 'verticals_m'>,
+  revisionId: string,
+  previewOf?: string,
+): ISheetStorey[] => {
   const views = new Map(wire.views.map((view) => [view.view, view]));
   // Этажи пачки ссылаются на один контур: общий массив - одна копия в памяти.
   const shapes = new Map(
@@ -205,11 +223,12 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
       items.map((item) => ({ parts: cleanParts(item.polygons_m), heightMm: item.height_mm })),
     ]),
   );
-  const storeys = wire.floors.map((floor, index): ISheetStorey => {
+  return wire.floors.map((floor, index): ISheetStorey => {
     const view = views.get(floor.view);
     return {
-      key: `${wire.revision_id}:${index}`,
-      revisionId: wire.revision_id,
+      key: previewOf ? `${revisionId}:preview:${previewOf}:${index}` : `${revisionId}:${index}`,
+      revisionId,
+      previewOf,
       view: floor.view,
       page: pageOf(floor.view),
       sheetAccepted: view?.sheet_accepted === true,
@@ -245,8 +264,15 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
       })),
     };
   });
+};
+
+export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
+  const storeys = readStoreys(wire, wire.revision_id);
+  const previews = (wire.local_previews ?? []).flatMap((group) =>
+    readStoreys(group, wire.revision_id, group.reference),
+  );
   // Вид на осях, но без единого тела, для человека не построен: в модели его не видно.
-  const drawn = new Set(storeys.map((storey) => storey.view));
+  const drawn = new Set([...storeys, ...previews].map((storey) => storey.view));
   const omission = (
     kind: ISheetOmission['kind'],
     { count, volume_m3, without_volume }: CadSheetOmittedRead,
@@ -276,6 +302,16 @@ export const toSheetVolume = (wire: ISheetBuildingWire): ISheetVolume => {
       : null,
     gapM3: wire.volume_gap_m3,
     storeys,
+    previews,
+    plans: (wire.plan_previews ?? [])
+      .map(({ view, title, floor, outlines_m }) => ({
+        view,
+        title,
+        floor,
+        page: pageOf(view),
+        parts: cleanParts(outlines_m),
+      }))
+      .filter(({ parts }) => parts.length > 0),
     notBuilt: Object.entries(wire.excluded)
       .map(([key, reasons]) => ({ key, page: pageOf(key), partial: drawn.has(key), reasons }))
       .sort((a, b) => natural.compare(a.key, b.key)),
