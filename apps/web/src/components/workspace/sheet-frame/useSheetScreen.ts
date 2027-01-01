@@ -39,6 +39,7 @@ import {
 } from '@/components/workspace/useMeasureDraftEscape';
 import { NEW_PARAM, useNewRemarkLink } from '@/components/workspace/useNewRemarkLink';
 import { cadEnabled } from '@/lib/cad/access';
+import { useFacadesV2Enabled } from '@/lib/cad/facades-v2-queries';
 import { CAD_REMARK_PERMISSION } from '@/lib/cad/remark-thread-queries';
 import { parseWorkspaceJob, sheetPosition } from '@/lib/cad/workspace-url';
 import {
@@ -92,6 +93,7 @@ export const useSheetScreen = (projectId: string) => {
   const features = useFeatures();
   const takeoff = takeoffAccess(features);
   const cadOn = cadEnabled(features);
+  const facadesV2 = useFacadesV2Enabled();
   const activeTab: LeftTab = resolveLeftTab(guided ? 'documents' : leftTab, {
     takeoff: takeoff.enabled,
     recognition: overlayVisible,
@@ -428,6 +430,7 @@ export const useSheetScreen = (projectId: string) => {
     decision,
     editControls,
     errorCode,
+    facadesV2,
     featuresLoaded: Object.keys(features).length > 0,
     floor3d,
     guided,

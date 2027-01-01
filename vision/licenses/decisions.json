@@ -133,12 +133,18 @@
     "numpy": {
       "decision": "allow",
       "spdx": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
-      "scope": "vision[mep-dxf] transitive dependency",
+      "scope": "vision[mep-dxf] transitive dependency, deploy/Dockerfile.structural (quantor-structural-worker)",
       "mep_dxf_review": {
         "version": "2.5.3",
         "spdx": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
         "evidence": "https://pypi.org/pypi/numpy/2.5.3/json",
         "checked": "2026-09-18"
+      },
+      "structural_worker_review": {
+        "version": "2.6.0",
+        "spdx": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
+        "evidence": "https://pypi.org/pypi/numpy/2.6.0/json",
+        "checked": "2027-01-01"
       }
     },
     "pyparsing": {

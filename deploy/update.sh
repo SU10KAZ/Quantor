@@ -23,7 +23,7 @@ cd "$(dirname "$0")"
 TAG="${1:-$(cat RELEASE 2>/dev/null || true)}"
 [ -n "$TAG" ] || { echo "Укажите выпуск: ./update.sh <git-sha>"; exit 1; }
 export IMAGE_TAG="$TAG"
-SERVICES=(api worker cad-worker web admin)
+SERVICES=(api worker cad-worker structural-worker web admin)
 # Повтор текущего выпуска — осознанный перезапуск, а не обновление.
 if [ "$TAG" = "$(cat RELEASE 2>/dev/null || true)" ]; then RESTART_ALL="${RESTART_ALL:-1}"; fi
 
@@ -95,7 +95,7 @@ rm -f "$tmp_compose" "$tmp_self"
 if [ "${SKIP_PULL:-0}" = 1 ]; then
   echo "   pull пропущен (SKIP_PULL=1): образы загружены на сервер"
 else
-  "${COMPOSE[@]}" pull minio api worker cad-worker web admin
+  "${COMPOSE[@]}" pull minio api worker cad-worker structural-worker web admin
 fi
 
 # Хранилище и база должны быть подняты до миграций и бакета.

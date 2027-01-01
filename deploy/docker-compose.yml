@@ -37,6 +37,7 @@ x-api-env: &api-env
   AUTH_MODE: local
   AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:?требуется AUTH_COOKIE_DOMAIN}
   CAD_BEAMS_SOCKET: /app/cad-ipc/beams.sock
+  CAD_REBAR_AUDIT_WORKER_URL: http://quantor-structural-worker:8091
   JOB_EXECUTOR: worker
   WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
   TENDERHUB_API_TOKEN: ${TENDERHUB_API_TOKEN:-}
@@ -219,6 +220,27 @@ services:
     mem_limit: ${CAD_WORKER_MEM_LIMIT:-4g}
     memswap_limit: ${CAD_WORKER_MEMSWAP_LIMIT:-6g}
     networks: [internal]
+
+  structural-worker:
+    image: ghcr.io/baldmaxim/quantor-structural-worker:${IMAGE_TAG:?запускайте через update.sh или compose.sh}
+    container_name: quantor-structural-worker
+    restart: unless-stopped
+    networks: [internal]
+    mem_limit: ${STRUCTURAL_WORKER_MEM_LIMIT:-512m}
+    cpus: 1.0
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, sys, urllib.request;
+          response = urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3);
+          sys.exit(0 if response.status == 200 and json.load(response).get('ok') is True else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   web:
     image: ghcr.io/baldmaxim/quantor-web:${IMAGE_TAG:?запускайте через update.sh или compose.sh}

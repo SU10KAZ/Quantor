@@ -35,6 +35,7 @@ from app.models import CadRemark, Job, Project
 from app.services import cad as cad_service
 from app.services import (
     cad_building3d_assembly,
+    cad_facades_ifc,
     cad_mep,
     cad_model_ifc,
     cad_project_context,
@@ -348,6 +349,7 @@ async def write_ifc(
     key: str,
     filename: str,
     view_definition: str = VIEW_COORDINATION,
+    include_facades: bool = False,
     description: str = model_ifc.DEFAULT_DESCRIPTION,
     empty_message: str | None = None,
 ) -> tuple[model_ifc.ModelIfc, StoredObject]:
@@ -363,6 +365,7 @@ async def write_ifc(
             description=description,
             file_name=filename,
             view_definition=view_definition,
+            include_facades=include_facades,
         )
         if not result.written:
             raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY, empty_message)
@@ -378,6 +381,26 @@ async def write_ifc(
         except StorageUnavailableError as error:
             raise DomainError(ErrorCode.STORAGE_UNAVAILABLE) from error
     return result, stored
+
+
+async def _facade_panels(
+    session: AsyncSession, storage: ObjectStorage, project: Project
+) -> cad_facades_ifc.FacadePanels:
+    # Автоматические привязки вычисляются при чтении ведомости и в БД не сохраняются.
+    from app.api.v1.cad_vor_collect import accepted_facades
+
+    data = await accepted_facades(session, storage, project)
+    return cad_facades_ifc.FacadePanels.combine(
+        *(
+            cad_facades_ifc.build_facade_panels(
+                item.view,
+                item.binding,
+                revision_id=item.revision_id,
+                legend_items=item.legend_items,
+            )
+            for item in data
+        )
+    )
 
 
 async def _export(
@@ -416,15 +439,18 @@ async def _export(
     )
     coordination = None if grid is None else grid.coordination
     groups = [] if coordination is None else coordination.groups
+    view_definition = job.payload.get("view_definition") or VIEW_COORDINATION
+    include_facades = view_definition == VIEW_REFERENCE_12 and cad_model_ifc.facades_enabled(flags)
     plan = cad_model_ifc.plan_model(
         building,
         approvals,
         {group.group_key: group.axes for group in groups},
         include_ar_elements=flags[FEATURE_AR_ELEMENTS],
+        include_facades=include_facades,
+        facade_panels=await _facade_panels(session, storage, project) if include_facades else (),
     )
     if not plan.buildings:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY)
-    view_definition = job.payload.get("view_definition") or VIEW_COORDINATION
     result, stored = await write_ifc(
         storage,
         job,
@@ -433,6 +459,7 @@ async def _export(
         key=model_ifc_key(project.id, job.id, job.attempt),
         filename=model_ifc.IFC_NAME,
         view_definition=view_definition,
+        include_facades=include_facades,
     )
     skipped = [
         CadModelIfcSkippedRead(

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import uuid
 from collections.abc import Sequence
@@ -15,11 +16,14 @@ from typing import Final
 
 from fastapi import HTTPException
 
+from app.api.v1 import cad_facades
 from app.api.v1.cad_constructions import _load_walls, _sheet, _totals
 from app.api.v1.deps import SessionDep, SettingsDep, StorageDep
-from app.auth.context import TenantScope
+from app.auth.context import AuthContext, TenantScope
+from app.auth.permissions import Permission
 from app.contracts.cad_building3d import CadBuilding3dServiceReason
 from app.contracts.cad_constructions import WallsDocument
+from app.contracts.cad_facades_v2 import FacadeLegendItemRead
 from app.contracts.cad_roof import CadRoofSheetRead
 from app.contracts.cad_waterproofing import CadWaterproofingTemplateRead
 from app.contracts.vor_fill import VorKindUnavailableRead, VorObjectRead
@@ -29,6 +33,8 @@ from app.services import (
     cad_building3d,
     cad_building3d_assembly,
     cad_building3d_overviews,
+    cad_facade_takeoff,
+    cad_facades_v2,
     cad_finish_templates,
     cad_finishes,
     cad_partitions,
@@ -40,6 +46,7 @@ from app.services import (
     cad_zones,
     cad_zones_review,
     calc_sheets,
+    feature_flags,
     vor_fill,
     vor_fill_underground,
     vor_fill_waterproofing,
@@ -147,6 +154,8 @@ class _Collected:
         self.sheets: list[vor_fill.SheetObjects] = []
         self.finishes: list[vor_fill.FinishObjects] = []
         self.roofs: list[vor_fill.RoofObjects] = []
+        self.facades: cad_facade_takeoff.FacadeTakeoff | None = None
+        self.facade_views_count = 0
         self.wet: list[vor_fill_waterproofing.WetObjects] = []
         self.underground: vor_fill_underground.UndergroundObjects | None = None
         self.wet_templates: list[CadWaterproofingTemplateRead] = []
@@ -242,6 +251,58 @@ def _exclusions_warning(collected: _Collected) -> str | None:
     return f"Не вошли в объёмы: {', '.join(parts)}. Перечень - в пропущенных листах."
 
 
+async def accepted_facades(
+    session: SessionDep, storage: StorageDep, project: Project
+) -> list[cad_facade_takeoff.FacadeObjects]:
+    """Привязки как у ведомости фасадов, включая автоматические и ручные решения."""
+    sources, bindings = await cad_facades._resolve_bindings(session, storage, project, None)
+    by_id = {binding.facade_view_id: binding for binding in bindings}
+    accepted = [
+        (revision, source.view)
+        for revision, source in sources
+        if source.view.status == "accepted"
+        and source.view.body == "vector"
+        and source.view.id in by_id
+    ]
+    if not accepted:
+        return []
+    legends: dict[tuple[uuid.UUID, uuid.UUID], list[FacadeLegendItemRead]] = {}
+    for item in await cad_facades_v2.list_legend(session, project):
+        if item.status == "accepted":
+            legends.setdefault((item.revision_id, item.job_id), []).append(item)
+    return [
+        cad_facade_takeoff.FacadeObjects(
+            revision, view, by_id[view.id], legends.get((revision, view.job_id), [])
+        )
+        for revision, view in accepted
+    ]
+
+
+async def _collect_facades(
+    session: SessionDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+    context: TenantScope,
+    project: Project,
+    collected: _Collected,
+) -> None:
+    # У фоновой сводки «Объёмов» нет пользователя и нет группы фасадов.
+    if not isinstance(context, AuthContext) or not context.has(Permission.DOCUMENT_READ):
+        return
+    if context.tenant != project.workspace_id:
+        return
+    # Роутер ВОР уже проверил cad.export. Используем его кеш до долгого обхода листов.
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=context.tenant)
+    )
+    if not flags["cad.export"] or not flags[cad_facades_v2.FEATURE]:
+        return
+    facades = await accepted_facades(session, storage, project)
+    if facades:
+        collected.facade_views_count = len(facades)
+        collected.facades = await asyncio.to_thread(cad_facade_takeoff.build_takeoff, facades)
+
+
 async def collect(
     session: SessionDep,
     storage: StorageDep,
@@ -251,6 +312,7 @@ async def collect(
 ) -> _Collected:
     """Листы проекта читаются строго по очереди (сессия не конкурентна); сбой листа - пропуск."""
     collected = _Collected()
+    await _collect_facades(session, storage, settings, context, project, collected)
     refs, _warnings, _slab = await cad_building3d.collect_sheets(
         session, workspace_id=context.tenant, project_id=project.id
     )
@@ -474,6 +536,8 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
     warnings.extend(vor_fill.roof_warnings(collected.roofs))
     warnings.extend(vor_fill_waterproofing.wet_warnings(collected.wet))
     warnings.extend(vor_fill_underground.underground_warnings(collected.underground))
+    if collected.facades is not None:
+        warnings.extend(collected.facades.warnings)
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:
         warnings.append(missing)
@@ -487,7 +551,9 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
 
 def collected_objects(collected: _Collected) -> list[VorObjectRead]:
     """Объекты сверки собранных листов; одни и те же у ВОР, «Объёмов» и ИИ-сопоставления."""
-    objects = vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
+    objects = vor_fill.build_objects(
+        collected.sheets, collected.finishes, collected.roofs, facades=collected.facades or ()
+    )
     objects += vor_fill_waterproofing.build_wet_objects(collected.wet, collected.wet_templates)
     return objects + vor_fill_underground.build_underground_objects(collected.underground)
 
@@ -506,6 +572,7 @@ async def build_project_objects(
         sheets_count=len(collected.sheets),
         mop_zones_count=collected.mop_zones,
         roof_areas_count=sum(len(roof.sheet.areas) for roof in collected.roofs),
+        facade_views_count=collected.facade_views_count,
     )
     unavailable += vor_fill_waterproofing.wet_unavailable(objects, collected.wet)
     unavailable += vor_fill_underground.underground_unavailable(collected.underground)

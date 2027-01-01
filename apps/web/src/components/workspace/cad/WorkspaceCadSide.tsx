@@ -15,6 +15,7 @@ import type { IWorkspaceCadWet } from '@/components/cad/wet/types';
 import { WetPanel } from '@/components/cad/wet/WetPanel';
 import { Button, SkeletonRows } from '@/components/ui';
 
+import { CadFacadesPanel } from './CadFacadesPanel';
 import { CadMonolithPanel } from './CadMonolithPanel';
 import { CadSectionsPanel } from './CadSectionsPanel';
 import { CadStylePanel } from './CadStylePanel';
@@ -39,6 +40,11 @@ export interface IWorkspaceCadSideJobs {
 /** Раздел «Мокрые помещения» (ADR-0072); `null` или нет - раздела нет. */
 export interface IWorkspaceCadSideWet {
   readonly wet?: IWorkspaceCadWet | null;
+}
+
+/** Флаг `cad.facades_v2` (ADR-0082): без него вкладки «Фасады» нет, даже если данные переданы. */
+export interface IWorkspaceCadSideFacades {
+  readonly facadesV2?: boolean;
 }
 
 /** Управление открытым разделом снаружи: страница открывает раздел по действию окна «Обработка». */
@@ -94,6 +100,7 @@ const HINT = 'p-[var(--s-5)] text-xs text-muted';
 export const WorkspaceCadSide: FC<
   IWorkspaceCadSideProps &
     IWorkspaceCadSideWet &
+    IWorkspaceCadSideFacades &
     IWorkspaceCadSideJobs &
     IWorkspaceCadSidePipeline &
     IWorkspaceCadSideMode
@@ -115,6 +122,8 @@ export const WorkspaceCadSide: FC<
   wet = null,
   finishes = null,
   sections = null,
+  facades = null,
+  facadesV2 = false,
   style = null,
   monolith = null,
   monolithVolume = null,
@@ -213,6 +222,8 @@ export const WorkspaceCadSide: FC<
     roof: shownView !== null && roof !== null,
     wet: shownView !== null && wet !== null,
     mep: shownView?.mep != null && (edit.available || edit.viewing),
+    // Фасады разбирают по PDF ревизии: преобразование листа в CAD им, как и разрезам, не нужно.
+    facades: facadesV2 && facades !== null,
     remarks: shownView !== null && !monolith?.review,
   };
   const idsOf = (mode: 'review' | 'edit') =>
@@ -384,6 +395,12 @@ export const WorkspaceCadSide: FC<
           }
         />
       ),
+    },
+    facades && {
+      id: 'facades',
+      label: 'Фасады',
+      // Только открытым: смонтированный раздел рисует разметку на листе и считает ведомость.
+      content: sideTab === 'facades' ? <CadFacadesPanel {...facades} /> : null,
     },
     shownView && {
       id: 'remarks',

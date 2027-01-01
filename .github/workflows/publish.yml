@@ -98,6 +98,47 @@ jobs:
           cache-from: type=gha,scope=quantor-api
           cache-to: type=gha,mode=max,scope=quantor-api
 
+  build-structural:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: reuse
+        name: Готовый образ с тем же содержимым
+        run: bash deploy/reuse-image.sh quantor-structural-worker
+
+      - id: meta
+        if: steps.reuse.outputs.reused != 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/quantor-structural-worker
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long,prefix=
+            type=raw,value=in-${{ steps.reuse.outputs.key }}
+
+      - uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          context: .
+          file: deploy/Dockerfile.structural
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=quantor-structural-worker
+          cache-to: type=gha,mode=max,scope=quantor-structural-worker
+
   build-next:
     runs-on: ubuntu-latest
     permissions:

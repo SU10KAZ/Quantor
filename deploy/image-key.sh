@@ -2,7 +2,7 @@
 #
 # Ключ образа — хеш всего, из чего он собирается (файлы коммита HEAD и адреса, вшитые в страницы).
 #
-#   deploy/image-key.sh quantor-api|quantor-web|quantor-admin|quantor-cad-worker
+#   deploy/image-key.sh quantor-api|quantor-web|quantor-admin|quantor-cad-worker|quantor-structural-worker
 #
 # Одинаковый ключ — одинаковое содержимое: publish.yml не собирает такой образ заново, а вешает
 # новый тег на готовый, и update.sh не перезапускает его контейнер. Списки ниже повторяют COPY в
@@ -43,6 +43,10 @@ cad_inputs() {
     | awk -F'\t' '$2 !~ /^tools\/cad_(engine|model)\/tests\//'
 }
 
+structural_inputs() {
+  files .dockerignore deploy/Dockerfile.structural tools/ifc_structural
+}
+
 # Всё, что Dockerfile копирует из контекста, обязано входить в ключ: иначе правка такого файла не
 # изменила бы ключ и на бой уехал бы прежний образ. deploy/cad-engine/ создаёт сборка по pins.json.
 check_copies() {
@@ -61,6 +65,7 @@ case "${1:-}" in
   quantor-web) inputs="$(next_inputs web)"; check_copies deploy/Dockerfile.next web ;;
   quantor-admin) inputs="$(next_inputs admin)"; check_copies deploy/Dockerfile.next admin ;;
   quantor-cad-worker) inputs="$(cad_inputs)"; check_copies deploy/Dockerfile.cad-worker '' ;;
+  quantor-structural-worker) inputs="$(structural_inputs)"; check_copies deploy/Dockerfile.structural '' ;;
   *) echo "image-key: неизвестный образ '${1:-}'" >&2; exit 1 ;;
 esac
 printf '%s\n' "$KEY_VERSION" "$1" "$inputs" | sha256sum | cut -c1-32

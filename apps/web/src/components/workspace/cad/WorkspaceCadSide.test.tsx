@@ -61,6 +61,8 @@ vi.mock('@/components/cad/MonolithLaunch', () => ({
   ),
 }));
 vi.mock('./CadStylePanel', () => ({ CadStylePanel: () => <p>панель профиля</p> }));
+// Фасады читают сервер; раздел проверяют CadFacadesPanel.test.tsx и CadFacadesV2.test.tsx.
+vi.mock('./CadFacadesPanel', () => ({ CadFacadesPanel: () => <p>панель фасадов</p> }));
 // Кровля читает сервер; её раздел проверяет RoofPanel.test.tsx.
 vi.mock('@/components/cad/roof/RoofPanel', async () => {
   const { useState } = await import('react');
@@ -94,6 +96,7 @@ import type {
 import {
   WorkspaceCadSide,
   type IWorkspaceCadSideEdit,
+  type IWorkspaceCadSideFacades,
   type IWorkspaceCadSideJobs,
   type IWorkspaceCadSidePipeline,
   type IWorkspaceCadSideWet,
@@ -179,6 +182,7 @@ const REVIEW: IWorkspaceCadSideEdit = { ...EDIT, editing: false };
 
 const mount = (
   patch: Partial<IWorkspaceCadSideProps> &
+    IWorkspaceCadSideFacades &
     IWorkspaceCadSideJobs &
     IWorkspaceCadSidePipeline & { edit?: IWorkspaceCadSideEdit } = {},
 ) =>
@@ -328,6 +332,45 @@ describe('WorkspaceCadSide', () => {
   it('без раздела фасадов вкладки «Фасады» нет', () => {
     mount();
     expect(screen.queryByRole('tab', { name: 'Фасады' })).toBeNull();
+  });
+
+  it('флаг `cad.facades_v2` и данные: «Фасады» перед «Замечаниями», смонтированы только открытыми', () => {
+    mount({ facades: FACADES, facadesV2: true });
+    expect(tabNames()).toEqual(['Слои', 'Фасады', 'Замечания', 'Лист']);
+    // Закрытый раздел не смонтирован: иначе его разметка осталась бы на листе.
+    expect(screen.getByRole('tab', { name: 'Слои' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('панель фасадов')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Фасады' }));
+    expect(screen.getByRole('tabpanel', { name: 'Фасады' })).toHaveTextContent('панель фасадов');
+    fireEvent.click(screen.getByRole('tab', { name: 'Слои' }));
+    expect(screen.queryByText('панель фасадов')).toBeNull();
+  });
+
+  it('«Фасады» доступны и без CAD листа, а открыт по умолчанию «Лист»', () => {
+    mount({ state: 'none', job: null, view: null, facades: FACADES, facadesV2: true });
+    expect(tabNames()).toEqual(['Фасады', 'Лист']);
+    expect(screen.getByRole('tab', { name: 'Лист' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('«Фасады» - раздел проверки: в правке вкладки нет и раздел не смонтирован', () => {
+    const facades = { facades: FACADES, facadesV2: true, sideTab: 'facades' };
+    const { unmount } = mount({ ...facades, edit: REVIEW });
+    expect(screen.getByText('панель фасадов')).toBeVisible();
+    unmount();
+    mount({ ...facades, zones: ZONES, edit: EDIT });
+    expect(tabNames()).toEqual(['Зоны', 'Слои']);
+    expect(screen.queryByText('панель фасадов')).toBeNull();
+  });
+
+  it.each([
+    ['флаг включён, данных нет', { facadesV2: true }],
+    ['флаг включён, раздел пуст', { facadesV2: true, facades: null }],
+    ['флаг выключен, данные есть', { facadesV2: false, facades: FACADES }],
+  ])('вкладки «Фасады» нет: %s', (_case, patch) => {
+    // Раздел, запрошенный адресом, вкладку тоже не открывает.
+    mount({ ...patch, sideTab: 'facades' });
+    expect(tabNames()).toEqual(['Слои', 'Замечания', 'Лист']);
+    expect(screen.queryByText('панель фасадов')).toBeNull();
   });
 
   it('лист плана: вкладки «Разрезы» нет', () => {

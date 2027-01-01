@@ -41,6 +41,8 @@ import type { ParkingType, ZoneKind } from '@/lib/cad/zones';
 import type { Camera, CameraState, Viewport } from '@/lib/viewer/camera';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
+import type { ICadFacadesPanelProps } from './facades-v2-types';
+
 /** Замечания вида: всё, что нужно разделу «Замечания» (тот же, что был на странице CAD). */
 export interface IWorkspaceCadRemarks {
   readonly binding: IRemarkBinding;
@@ -524,8 +526,8 @@ export interface IWorkspaceCadSideProps {
   readonly finishes?: IWorkspaceCadFinishes | null;
   /** Раздел «Разрезы»; `null` или нет - раздела нет. */
   readonly sections?: IWorkspaceCadSections | null;
-  /** Раздел «Фасады» (флаг `cad.export`); `null` или нет - раздела нет. */
-  readonly facades?: IWorkspaceCadFacades | null;
+  /** Данные раздела «Фасады»; вкладку открывает ещё и флаг `cad.facades_v2`. `null` или нет - раздела нет. */
+  readonly facades?: ICadFacadesPanelProps | null;
   /** Раздел «Профиль оформления» (флаг `cad.export`); `null` или нет - раздела нет. */
   readonly style?: IWorkspaceCadStyle | null;
   /** Маски монолита КР текущего листа (`cad_monolith_sheets`); `null` или нет - блока нет. */
