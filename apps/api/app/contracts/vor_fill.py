@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, Literal
 from uuid import UUID
@@ -90,6 +93,7 @@ class VorElementContribution(BaseModel):
     view: int | None = None
     sheet_label: str | None = None
     axes_label: str | None = None
+    view_key: str | None = None
     bbox_pt: Box | None = None
     evidence_id: str | None = None
     quantities: list[VorQuantityRead] = Field(default_factory=list)
@@ -271,3 +275,128 @@ class VorFillExportRead(BaseModel):
     size: int
     created_at: datetime
     download_url: str
+
+
+# Уровень листа: номер этажа (нет - уровень без номера) и подпись.
+Level = tuple[int | None, str]
+_STEP: Final = 10_000  # количества хранятся до 4 знаков
+
+
+def _by_floors(
+    levels: Sequence[Level], quantities: Sequence[VorQuantityRead]
+) -> list[VorSourceFloorRead]:
+    """Вклад листа по этажам поровну; остаток округления разнесён, чтобы сумма сошлась точно."""
+    count = len(levels)
+    totals = [(q.unit, round(q.value * _STEP)) for q in quantities]
+    return [
+        VorSourceFloorRead(
+            floor=floor,
+            label=label,
+            quantities=[
+                VorQuantityRead(
+                    unit=unit,
+                    value=(total * (index + 1) // count - total * index // count) / _STEP,
+                )
+                for unit, total in totals
+                if total
+            ],
+        )
+        for index, (floor, label) in enumerate(levels)
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class SheetSource:
+    label: str
+    job_id: UUID
+    page_index: int
+    view: int
+    note: str | None = None
+    floors: int = 1  # число этажей листа: количества типового листа умножаются на него
+    revision_id: UUID = field(kw_only=True)
+    # Сами этажи, ровно `floors` штук; пусто - не определены.
+    levels: tuple[Level, ...] = field(default=(), kw_only=True)
+
+    def read(self, quantities: Sequence[VorQuantityRead] = ()) -> VorObjectSourceRead:
+        """`quantities` - вклад листа со всеми его этажами."""
+        return VorObjectSourceRead(
+            label=self.label,
+            revision_id=self.revision_id,
+            job_id=self.job_id,
+            page_index=self.page_index,
+            view=self.view,
+            note=self.note,
+            floors=_by_floors(self.levels, quantities),
+        )
+
+
+def _status(customer: float | None, quantor: float) -> VorFillStatus:
+    if customer is None:
+        return "no_customer"
+    if abs(quantor - customer) <= MATCH_TOLERANCE * abs(customer) + 1e-9:
+        return "match"
+    return "differs"
+
+
+def _floors_in_unit(
+    sources: Sequence[VorObjectSourceRead], unit: VorQuantityUnit | None
+) -> list[VorSourceFloorRead]:
+    """Этажи одного листа с суммой его объектов в единице позиции.
+
+    Единицы нет или у части объектов этажи не определены - пусто: неполная раскладка врала бы.
+    """
+    if unit is None or not all(source.floors for source in sources):
+        return []
+    totals: dict[Level, float | None] = {}
+    for floor in (floor for source in sources for floor in source.floors):
+        level = (floor.floor, floor.label)
+        value = _in_unit(floor.quantities, unit)
+        known = totals.setdefault(level, None)
+        if value is not None:
+            totals[level] = (known or 0.0) + value
+    return [
+        VorSourceFloorRead(
+            floor=number,
+            label=label,
+            quantities=[] if value is None else [VorQuantityRead(unit=unit, value=round(value, 4))],
+        )
+        for (number, label), value in totals.items()
+    ]
+
+
+def _unique_sources(
+    objects: Sequence[VorObjectRead], unit: VorQuantityUnit | None
+) -> list[VorObjectSourceRead]:
+    """Листы объектов без повторов (ревизия, страница и вид); вклады объектов сложены в `unit`."""
+    found: dict[tuple[UUID, int, int | None], list[VorObjectSourceRead]] = defaultdict(list)
+    for obj in objects:
+        for source in obj.sources:
+            found[(source.revision_id, source.page_index, source.view)].append(source)
+    return [
+        sources[0].model_copy(update={"floors": _floors_in_unit(sources, unit)})
+        for sources in found.values()
+    ]
+
+
+def _in_unit(quantities: Iterable[VorQuantityRead], unit: VorQuantityUnit) -> float | None:
+    return next((q.value for q in quantities if q.unit == unit), None)
+
+
+def _part(
+    parts: Sequence[tuple[Sequence[VorQuantityRead], bool]], unit: VorQuantityUnit
+) -> float | None:
+    """Сумма одной части разбивки; ни одной величины, а часть неполна - неизвестна, а не 0."""
+    values = [value for part, _ in parts if (value := _in_unit(part, unit)) is not None]
+    if not values and any(incomplete for _, incomplete in parts):
+        return None
+    return round(sum(values), 4)
+
+
+def awaiting(obj: VorObjectRead) -> bool:
+    """Приёмка не подтверждена, если нет разбивки или есть вклад непринятого листа."""
+    if obj.split is None:
+        return True
+    # Неполнота кровли ставится обеим частям: сама по себе она непринятого листа не означает.
+    return bool(obj.split.review) or (
+        obj.split.review_incomplete and any(source.state != "done" for source in obj.sources)
+    )

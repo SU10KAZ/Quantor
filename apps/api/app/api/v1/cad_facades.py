@@ -47,6 +47,8 @@ from app.services import cad_facades, cad_sections, feature_flags
 from app.services import cad_facades_v2 as v2
 from app.services import projects as projects_service
 from app.services.cad_facade_geometry import Plan
+from app.services.cad_facade_takeoff import FacadeObjects
+from app.services.vor_fill_facades import FacadeTakeoffRead, takeoff_read
 
 router = APIRouter(
     prefix="/projects/{project_id}/cad/facades",
@@ -341,15 +343,23 @@ async def list_cad_facade_bindings(
     project: _ProjectDep,
     revision_id: _RevisionDep,
 ) -> list[FacadeBindingRead]:
+    _, bindings = await _resolve_bindings(session, storage, project, revision_id)
+    return bindings
+
+
+async def _resolve_bindings(
+    session: SessionDep, storage: StorageDep, project: Project, revision_id: uuid.UUID | None
+) -> tuple[list[tuple[uuid.UUID, binding.Source]], list[FacadeBindingRead]]:
     saved = await v2.list_bindings(session, project, revision_id)
     manual = {b.facade_view_id for b in saved if b.binding_status == "manual"}
     rows = await v2.binding_views(session, project, revision_id, manual)
-    if not any(row.status != "rejected" and row.id not in manual for row, _ in rows):
-        return [b for b in saved if b.binding_status == "manual"]
-    views = [
-        binding.Source(cad_facades.view_read(row), revision_at, row.created_at)
+    sources = [
+        (row.revision_id, binding.Source(cad_facades.view_read(row), revision_at, row.created_at))
         for row, revision_at in rows
     ]
+    if not any(row.status != "rejected" and row.id not in manual for row, _ in rows):
+        return sources, [b for b in saved if b.binding_status == "manual"]
+    views = [source for _, source in sources]
     model = await assembly.assemble_building3d(
         session,
         storage,
@@ -359,9 +369,32 @@ async def list_cad_facade_bindings(
     )
     plans = _plans(model)
     sections = await _section_pages(session, storage, project) if plans else []
-    return await asyncio.to_thread(
+    return sources, await asyncio.to_thread(
         binding.build_bindings, views, plans, saved=saved, sections=sections
     )
+
+
+@v2_router.get(
+    "/takeoff",
+    summary="Площади принятых фасадов и объекты сверки ВОР",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_cad_facade_takeoff(
+    session: SessionDep,
+    storage: StorageDep,
+    project: _ProjectDep,
+    revision_id: _RevisionDep,
+    reveal_depth_mm: Annotated[float | None, Query(gt=0, allow_inf_nan=False)] = None,
+) -> FacadeTakeoffRead:
+    sources, bindings = await _resolve_bindings(session, storage, project, revision_id)
+    by_id = {b.facade_view_id: b for b in bindings}
+    legend = await v2.list_legend(session, project, revision_id)
+    data = [
+        FacadeObjects(revision, source.view, by_id[source.view.id], legend, reveal_depth_mm)
+        for revision, source in sources
+        if source.view.id in by_id
+    ]
+    return await asyncio.to_thread(takeoff_read, data)
 
 
 @v2_router.put(

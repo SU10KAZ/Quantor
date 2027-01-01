@@ -40987,6 +40987,58 @@
         "title": "CorpusRef",
         "type": "object"
       },
+      "CurtainTotal": {
+        "properties": {
+          "l_mullions_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Mullions M"
+          },
+          "l_transoms_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Transoms M"
+          },
+          "m2": {
+            "default": 0,
+            "title": "M2",
+            "type": "number"
+          },
+          "spandrel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spandrel"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "system",
+          "spandrel"
+        ],
+        "title": "CurtainTotal",
+        "type": "object"
+      },
       "DataPolicy": {
         "description": "Куда позволено уходить данным.\n\nДля проектной документации это бывает жёстким требованием заказчика, а не\nпожеланием: чертёж объекта нельзя отправлять наружу ни при каких условиях.",
         "enum": [
@@ -43267,6 +43319,206 @@
         "title": "FacadeBindingRead",
         "type": "object"
       },
+      "FacadeElementQuantity": {
+        "properties": {
+          "deducted_element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deducted Element Ids",
+            "type": "array"
+          },
+          "element_id": {
+            "title": "Element Id",
+            "type": "string"
+          },
+          "element_kind": {
+            "enum": [
+              "window",
+              "curtain_wall",
+              "balcony",
+              "loggia",
+              "balcony_door",
+              "entrance_door",
+              "plinth",
+              "blind_area",
+              "belt_course",
+              "cornice",
+              "parapet",
+              "cladding_zone"
+            ],
+            "title": "Element Kind",
+            "type": "string"
+          },
+          "global_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id"
+          },
+          "l_drip_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Drip M"
+          },
+          "l_mullions_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Mullions M"
+          },
+          "l_reveals_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Reveals M"
+          },
+          "l_transoms_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Transoms M"
+          },
+          "length_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length M"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "pcs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pcs"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "s_deducted_m2": {
+            "title": "S Deducted M2",
+            "type": "number"
+          },
+          "s_gross_m2": {
+            "title": "S Gross M2",
+            "type": "number"
+          },
+          "s_net_m2": {
+            "title": "S Net M2",
+            "type": "number"
+          },
+          "s_reveals_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Reveals M2"
+          },
+          "spandrel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spandrel"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "window_type_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Type Key"
+          }
+        },
+        "required": [
+          "element_id",
+          "element_kind",
+          "global_id",
+          "system",
+          "material_label",
+          "s_gross_m2",
+          "s_deducted_m2",
+          "s_net_m2",
+          "deducted_element_ids"
+        ],
+        "title": "FacadeElementQuantity",
+        "type": "object"
+      },
       "FacadeElementReclassifyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -44160,6 +44412,51 @@
         "title": "FacadeMark",
         "type": "object"
       },
+      "FacadeTakeoffRead": {
+        "properties": {
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/VorObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/VorKindUnavailableRead"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeViewTakeoff"
+            },
+            "title": "Views",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "views",
+          "incomplete",
+          "warnings",
+          "objects",
+          "unavailable"
+        ],
+        "title": "FacadeTakeoffRead",
+        "type": "object"
+      },
       "FacadeViewRead": {
         "properties": {
           "axes": {
@@ -44415,6 +44712,182 @@
           "decided_at"
         ],
         "title": "FacadeViewRead",
+        "type": "object"
+      },
+      "FacadeViewTakeoff": {
+        "properties": {
+          "axes_label": {
+            "title": "Axes Label",
+            "type": "string"
+          },
+          "binding_status": {
+            "enum": [
+              "linked",
+              "weak",
+              "ambiguous",
+              "unlinked",
+              "conflict",
+              "manual"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "curtain_walls": {
+            "items": {
+              "$ref": "#/components/schemas/CurtainTotal"
+            },
+            "title": "Curtain Walls",
+            "type": "array"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeElementQuantity"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "l_drip_m": {
+            "title": "L Drip M",
+            "type": "number"
+          },
+          "l_reveals_m": {
+            "title": "L Reveals M",
+            "type": "number"
+          },
+          "multiplier": {
+            "const": 1,
+            "default": 1,
+            "title": "Multiplier",
+            "type": "integer"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "s_reveals_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Reveals M2"
+          },
+          "s_silhouette_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Silhouette M2"
+          },
+          "s_unclassified_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Unclassified M2"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "view_id": {
+            "format": "uuid",
+            "title": "View Id",
+            "type": "string"
+          },
+          "view_key": {
+            "title": "View Key",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WindowTotal"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision_id",
+          "job_id",
+          "page_index",
+          "view_id",
+          "view_key",
+          "seq",
+          "title",
+          "axes_label",
+          "section",
+          "group_key",
+          "binding_status",
+          "elements",
+          "windows",
+          "curtain_walls",
+          "s_silhouette_m2",
+          "s_unclassified_m2",
+          "l_reveals_m",
+          "l_drip_m",
+          "s_reveals_m2",
+          "incomplete",
+          "warnings"
+        ],
+        "title": "FacadeViewTakeoff",
         "type": "object"
       },
       "FacadeWindow": {
@@ -60352,6 +60825,17 @@
               }
             ],
             "title": "View Approved"
+          },
+          "view_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Key"
           }
         },
         "required": [
@@ -61553,6 +62037,29 @@
           "line"
         ],
         "title": "WallsRoomOpening",
+        "type": "object"
+      },
+      "WindowTotal": {
+        "properties": {
+          "m2": {
+            "default": 0,
+            "title": "M2",
+            "type": "number"
+          },
+          "pcs": {
+            "default": 0,
+            "title": "Pcs",
+            "type": "integer"
+          },
+          "window_type_key": {
+            "title": "Window Type Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_type_key"
+        ],
+        "title": "WindowTotal",
         "type": "object"
       },
       "WorkerRead": {
@@ -70675,6 +71182,83 @@
           }
         },
         "summary": "Исправить или проверить образец легенды фасада",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/takeoff": {
+      "get": {
+        "operationId": "read_cad_facade_takeoff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reveal_depth_mm",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reveal Depth Mm"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeTakeoffRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Площади принятых фасадов и объекты сверки ВОР",
         "tags": [
           "cad-facades"
         ]

@@ -20722,6 +20722,32 @@ export type CorpusRef = {
 };
 
 /**
+ * CurtainTotal
+ */
+export type CurtainTotal = {
+    /**
+     * L Mullions M
+     */
+    l_mullions_m?: number | null;
+    /**
+     * L Transoms M
+     */
+    l_transoms_m?: number | null;
+    /**
+     * M2
+     */
+    m2?: number;
+    /**
+     * Spandrel
+     */
+    spandrel: boolean | null;
+    /**
+     * System
+     */
+    system: string;
+};
+
+/**
  * DataPolicy
  *
  * Куда позволено уходить данным.
@@ -21826,6 +21852,92 @@ export type FacadeBindingRead = {
 };
 
 /**
+ * FacadeElementQuantity
+ */
+export type FacadeElementQuantity = {
+    /**
+     * Deducted Element Ids
+     */
+    deducted_element_ids: Array<string>;
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Element Kind
+     */
+    element_kind: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone';
+    /**
+     * Global Id
+     */
+    global_id: string | null;
+    /**
+     * L Drip M
+     */
+    l_drip_m?: number | null;
+    /**
+     * L Mullions M
+     */
+    l_mullions_m?: number | null;
+    /**
+     * L Reveals M
+     */
+    l_reveals_m?: number | null;
+    /**
+     * L Transoms M
+     */
+    l_transoms_m?: number | null;
+    /**
+     * Length M
+     */
+    length_m?: number | null;
+    /**
+     * Material Label
+     */
+    material_label: string | null;
+    /**
+     * Pcs
+     */
+    pcs?: number | null;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * S Deducted M2
+     */
+    s_deducted_m2: number;
+    /**
+     * S Gross M2
+     */
+    s_gross_m2: number;
+    /**
+     * S Net M2
+     */
+    s_net_m2: number;
+    /**
+     * S Reveals M2
+     */
+    s_reveals_m2?: number | null;
+    /**
+     * Spandrel
+     */
+    spandrel?: boolean | null;
+    /**
+     * Status
+     */
+    status?: 'accepted';
+    /**
+     * System
+     */
+    system: string;
+    /**
+     * Window Type Key
+     */
+    window_type_key?: string | null;
+};
+
+/**
  * FacadeElementReclassifyRequest
  */
 export type FacadeElementReclassifyRequest = {
@@ -22185,6 +22297,32 @@ export type FacadeMark = {
 };
 
 /**
+ * FacadeTakeoffRead
+ */
+export type FacadeTakeoffRead = {
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Objects
+     */
+    objects: Array<VorObjectRead>;
+    /**
+     * Unavailable
+     */
+    unavailable: Array<VorKindUnavailableRead>;
+    /**
+     * Views
+     */
+    views: Array<FacadeViewTakeoff>;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+};
+
+/**
  * FacadeViewRead
  */
 export type FacadeViewRead = {
@@ -22300,6 +22438,104 @@ export type FacadeViewRead = {
      * Windows
      */
     windows: Array<FacadeWindow>;
+};
+
+/**
+ * FacadeViewTakeoff
+ */
+export type FacadeViewTakeoff = {
+    /**
+     * Axes Label
+     */
+    axes_label: string;
+    /**
+     * Binding Status
+     */
+    binding_status: 'linked' | 'weak' | 'ambiguous' | 'unlinked' | 'conflict' | 'manual';
+    /**
+     * Curtain Walls
+     */
+    curtain_walls: Array<CurtainTotal>;
+    /**
+     * Elements
+     */
+    elements: Array<FacadeElementQuantity>;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * L Drip M
+     */
+    l_drip_m: number;
+    /**
+     * L Reveals M
+     */
+    l_reveals_m: number;
+    /**
+     * Multiplier
+     */
+    multiplier?: 1;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * S Reveals M2
+     */
+    s_reveals_m2: number | null;
+    /**
+     * S Silhouette M2
+     */
+    s_silhouette_m2: number | null;
+    /**
+     * S Unclassified M2
+     */
+    s_unclassified_m2: number | null;
+    /**
+     * Section
+     */
+    section: string | null;
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * Status
+     */
+    status?: 'accepted';
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * View Id
+     */
+    view_id: string;
+    /**
+     * View Key
+     */
+    view_key: string;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+    /**
+     * Windows
+     */
+    windows: Array<WindowTotal>;
 };
 
 /**
@@ -30654,6 +30890,10 @@ export type VorElementContribution = {
      * View Approved
      */
     view_approved?: boolean | null;
+    /**
+     * View Key
+     */
+    view_key?: string | null;
 };
 
 /**
@@ -31204,6 +31444,24 @@ export type WallsRoomOpening = {
      * Width Mm
      */
     width_mm: number;
+};
+
+/**
+ * WindowTotal
+ */
+export type WindowTotal = {
+    /**
+     * M2
+     */
+    m2?: number;
+    /**
+     * Pcs
+     */
+    pcs?: number;
+    /**
+     * Window Type Key
+     */
+    window_type_key: string;
 };
 
 /**
@@ -36785,6 +37043,45 @@ export type PatchCadFacadeLegendResponses = {
 };
 
 export type PatchCadFacadeLegendResponse = PatchCadFacadeLegendResponses[keyof PatchCadFacadeLegendResponses];
+
+export type ReadCadFacadeTakeoffData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Reveal Depth Mm
+         */
+        reveal_depth_mm?: number | null;
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/takeoff';
+};
+
+export type ReadCadFacadeTakeoffErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadFacadeTakeoffError = ReadCadFacadeTakeoffErrors[keyof ReadCadFacadeTakeoffErrors];
+
+export type ReadCadFacadeTakeoffResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeTakeoffRead;
+};
+
+export type ReadCadFacadeTakeoffResponse = ReadCadFacadeTakeoffResponses[keyof ReadCadFacadeTakeoffResponses];
 
 export type DecideCadFacadeViewsData = {
     body: FacadesDecide;
