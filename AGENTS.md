@@ -18,8 +18,8 @@
 4. **Перед концом:** `node scripts/ai.mjs check`.
 
 Перед работой в треке прочитать его правила: calc — [calc.md](docs/ai/rules/calc.md), пожаротушение —
-[calc.md](docs/ai/rules/calc.md) и [fire.md](docs/ai/rules/fire.md), MEP — [mep.md](docs/ai/rules/mep.md). Они обязательны
-наравне с этим файлом.
+[calc.md](docs/ai/rules/calc.md) и [fire.md](docs/ai/rules/fire.md), MEP — [mep.md](docs/ai/rules/mep.md),
+электрика и слаботочка — [eom-ss.md](docs/ai/rules/eom-ss.md). Они обязательны наравне с этим файлом.
 
 ## Общее для всех инструментов
 

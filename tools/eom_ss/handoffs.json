@@ -1,0 +1,84 @@
+{
+  "conditions": {
+    "title": "Лист условий корпуса",
+    "key": ["building"],
+    "required": [
+      "building",
+      "norms_date",
+      "expertise_date",
+      "fire_height_m",
+      "roof_height_m",
+      "fire_compartments",
+      "finishing",
+      "design_boundary"
+    ]
+  },
+  "floors": {
+    "title": "Этажи и виды",
+    "key": ["building", "floor"],
+    "required": ["building", "floor", "view", "level_mm", "slab_mm", "apartments"]
+  },
+  "places": {
+    "title": "Занятые места: щиты, стояки, лотки, полосы коридора",
+    "key": ["id"],
+    "required": [
+      "id",
+      "building",
+      "floor",
+      "kind",
+      "system",
+      "x_mm",
+      "y_mm",
+      "bottom_mm",
+      "top_mm",
+      "width_mm"
+    ]
+  },
+  "devices": {
+    "title": "Приборы и их питание",
+    "key": ["id"],
+    "required": [
+      "id",
+      "building",
+      "floor",
+      "room",
+      "kind",
+      "system",
+      "count",
+      "power",
+      "counted_by"
+    ]
+  },
+  "lines": {
+    "title": "Линии: состав назначен один раз",
+    "key": ["id"],
+    "required": [
+      "id",
+      "building",
+      "from",
+      "to",
+      "cable",
+      "section",
+      "count",
+      "laying",
+      "length_m",
+      "length_basis"
+    ]
+  },
+  "osnova": {
+    "title": "Основа: стены, двери, шахты и комнаты, которых нет в базе",
+    "key": ["id"],
+    "required": ["id", "building", "floors", "view_key", "type", "poly_mm", "sheet", "how"]
+  },
+  "nishi": {
+    "title": "Ниши и отверстия плит",
+    "named": ["niches"],
+    "key": ["id"],
+    "required": ["id", "building", "floor", "sheet", "site_mm", "x_mm", "y_mm"]
+  },
+  "otvetstvennye": {
+    "title": "Ответственный раздел и строка счёта каждой линии",
+    "key": ["building", "line_id"],
+    "required": ["line_id", "building", "razdel", "paket", "kak", "osnovanie", "status"]
+  }
+}
