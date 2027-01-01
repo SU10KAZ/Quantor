@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Annotated
 
@@ -36,12 +37,16 @@ from app.contracts.cad_facades_v2 import (
     FacadeLegendItemRead,
     FacadeLegendPatch,
 )
+from app.contracts.cad_sections import SectionPageFile, SectionsFile
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import DocumentRevision, Job, Project
 from app.services import cad as cad_service
-from app.services import cad_facades, feature_flags
+from app.services import cad_building3d_assembly as assembly
+from app.services import cad_facade_binding as binding
+from app.services import cad_facades, cad_sections, feature_flags
 from app.services import cad_facades_v2 as v2
 from app.services import projects as projects_service
+from app.services.cad_facade_geometry import Plan
 
 router = APIRouter(
     prefix="/projects/{project_id}/cad/facades",
@@ -281,6 +286,50 @@ async def reclassify_cad_facade_element(
     return result
 
 
+async def _section_pages(
+    session: SessionDep, storage: StorageDep, project: Project
+) -> list[SectionPageFile]:
+    result: list[SectionPageFile] = []
+    for (job, revision), active in (await v2.section_jobs(session, project)).items():
+        attempt = cad_service.result_of(job).get("attempt")
+        if type(attempt) is not int:
+            continue
+        raw = await _read_artifact_json(storage, job, revision, attempt, cad_sections.SECTIONS_JSON)
+        if not isinstance(raw, dict) or raw.get("schema") != cad_sections.SECTIONS_SCHEMA:
+            continue
+        try:
+            document = SectionsFile.model_validate(raw)
+        except ValidationError as error:
+            raise DomainError(ErrorCode.CAD_ENGINE_FAILED, "sections.json вне контракта") from error
+        start = 0
+        for page in document.sections:
+            levels = [
+                level for i, level in enumerate(page.levels, start) if i in active and level.windows
+            ]
+            start += len(page.levels)
+            if levels:
+                result.append(page.model_copy(update={"levels": levels}))
+    return result
+
+
+def _plans(model: assembly.Assembly) -> list[Plan]:
+    plans = []
+    for floor in model.building.floors:
+        sheet, item = model.sheets[floor.revision_id, floor.page_index, floor.view]
+        numbers = assembly.floor_numbers(
+            item.title_floors, sheet.passport_floor_from, sheet.passport_floor_to
+        )
+        if len(numbers) > 1:
+            numbers = [
+                n
+                for n in numbers
+                if f"{n} эт." == floor.label.partition(" (по листу")[0].split(" · ")[-1]
+            ]
+        number = numbers[0] if len(numbers) == 1 else None
+        plans.append(Plan(floor, item.axes, number, item.windows))
+    return plans
+
+
 @v2_router.get(
     "/bindings",
     summary="Привязки фасадов к зданию по проекту или ревизии",
@@ -288,10 +337,31 @@ async def reclassify_cad_facade_element(
 )
 async def list_cad_facade_bindings(
     session: SessionDep,
+    storage: StorageDep,
     project: _ProjectDep,
     revision_id: _RevisionDep,
 ) -> list[FacadeBindingRead]:
-    return await v2.list_bindings(session, project, revision_id)
+    saved = await v2.list_bindings(session, project, revision_id)
+    manual = {b.facade_view_id for b in saved if b.binding_status == "manual"}
+    rows = await v2.binding_views(session, project, revision_id, manual)
+    if not any(row.status != "rejected" and row.id not in manual for row, _ in rows):
+        return [b for b in saved if b.binding_status == "manual"]
+    views = [
+        binding.Source(cad_facades.view_read(row), revision_at, row.created_at)
+        for row, revision_at in rows
+    ]
+    model = await assembly.assemble_building3d(
+        session,
+        storage,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        include_walls=True,
+    )
+    plans = _plans(model)
+    sections = await _section_pages(session, storage, project) if plans else []
+    return await asyncio.to_thread(
+        binding.build_bindings, views, plans, saved=saved, sections=sections
+    )
 
 
 @v2_router.put(

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_facades import FacadesFile, FacadeViewFile
@@ -21,8 +22,17 @@ from app.contracts.cad_facades_v2 import (
     FacadeLegendItemRead,
     FacadeLegendPatch,
 )
+from app.domain import JobStatus, JobType
 from app.errors import not_found
-from app.models import CadFacadeBinding, CadFacadeLegendItem, CadFacadeView, Project
+from app.models import (
+    CadFacadeBinding,
+    CadFacadeLegendItem,
+    CadFacadeView,
+    CadSectionLevel,
+    DocumentRevision,
+    Job,
+    Project,
+)
 
 FEATURE = "cad.facades_v2"
 
@@ -380,3 +390,53 @@ async def save_manual_binding(
     row.updated_at = row.decided_at
     await session.flush()
     return FacadeBindingRead.model_validate(row)
+
+
+async def binding_views(
+    session: AsyncSession,
+    project: Project,
+    revision_id: UUID | None,
+    manual_ids: Collection[UUID] = (),
+) -> list[tuple[CadFacadeView, datetime]]:
+    active = (
+        or_(CadFacadeView.status != "rejected", CadFacadeView.id.in_(manual_ids))
+        if manual_ids
+        else CadFacadeView.status != "rejected"
+    )
+    query = (
+        select(CadFacadeView, DocumentRevision.created_at)
+        .join(DocumentRevision, DocumentRevision.id == CadFacadeView.revision_id)
+        .where(
+            CadFacadeView.workspace_id == project.workspace_id,
+            CadFacadeView.project_id == project.id,
+            active,
+        )
+        .order_by(
+            CadFacadeView.revision_id, CadFacadeView.page_index, CadFacadeView.seq, CadFacadeView.id
+        )
+    )
+    if revision_id is not None:
+        query = query.where(CadFacadeView.revision_id == revision_id)
+    return [(view, date) for view, date in await session.execute(query)]
+
+
+async def section_jobs(session: AsyncSession, project: Project) -> dict[tuple[Job, UUID], set[int]]:
+    """Окна есть только в артефакте. Номера уровней берём из действующих строк разрезов."""
+    rows = await session.execute(
+        select(Job, CadSectionLevel.revision_id, CadSectionLevel.seq)
+        .join(CadSectionLevel, Job.id == CadSectionLevel.job_id)
+        .where(
+            Job.workspace_id == project.workspace_id,
+            Job.project_id == project.id,
+            Job.job_type == JobType.CAD_SECTIONS,
+            Job.status == JobStatus.SUCCEEDED,
+            CadSectionLevel.workspace_id == project.workspace_id,
+            CadSectionLevel.project_id == project.id,
+            CadSectionLevel.status != "rejected",
+        )
+        .order_by(Job.id, CadSectionLevel.seq)
+    )
+    result: dict[tuple[Job, UUID], set[int]] = {}
+    for job, revision, seq in rows:
+        result.setdefault((job, revision), set()).add(seq)
+    return result
