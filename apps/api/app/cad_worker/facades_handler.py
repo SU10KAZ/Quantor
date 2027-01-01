@@ -5,7 +5,7 @@ CLI не импортируется: он работает подпроцесс�
 
     <python> -I run_facades.py --pdf [--pages i j ...] --params --out
 
-`--out` - файл `facades.json` (схема `cad_facades.v1`). Код выхода 2 - ошибка входа, причина -
+`--out` - файл `facades.json` (схема v1 или v2). Код выхода 2 - ошибка входа, причина -
 одной строкой JSON `{"code", "message"}` в stderr; `facades_not_found` - в PDF нет видов фасада с
 заголовком. Общие части (аренда, загрузка, отказ задания) - из `handler`. Параметры и версия -
 пин генератора `cad_facades` из pins.json.
@@ -40,6 +40,7 @@ from app.cad_worker.handler import (
 )
 from app.cad_worker.mep_handler import _generator_failure, _read_json_file
 from app.contracts.cad_facades import FACADES_SCHEMA, FacadesFile
+from app.contracts.cad_facades_v2 import FACADES_SCHEMA_V2, has_nul
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain import JobType
@@ -53,6 +54,8 @@ from app.storage.base import ObjectStorage
 log = get_logger(__name__)
 
 NOT_FOUND_MESSAGE = "В PDF не найдено видов фасада с заголовком"
+# Эту проверку также использует обработчик предпросмотра стиля.
+_has_nul = has_nul
 
 
 def _requested_pages(job: Job) -> list[int] | None:
@@ -98,17 +101,6 @@ def _failure(code: int, output: bytes) -> CadError:
     return failure
 
 
-def _has_nul(value: object) -> bool:
-    """Символ `\u0000` в любой строке (в том числе в ключах) - PostgreSQL его не принимает."""
-    if isinstance(value, str):
-        return "\x00" in value
-    if isinstance(value, list):
-        return any(_has_nul(item) for item in value)
-    if isinstance(value, dict):
-        return any(_has_nul(key) or _has_nul(item) for key, item in value.items())
-    return False
-
-
 def _verified_output(
     out: Path, revision: DocumentRevision, pages: list[int] | None, generator_version: object
 ) -> tuple[list[dict[str, Any]], FacadesFile]:
@@ -122,7 +114,7 @@ def _verified_output(
     if path.stat().st_size > cad_service.MAX_JSON_ARTIFACT_BYTES:
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json больше допустимого размера")
     raw = _read_json_file(path)
-    if raw.get("schema") != FACADES_SCHEMA or _has_nul(raw):
+    if raw.get("schema") not in (FACADES_SCHEMA, FACADES_SCHEMA_V2) or _has_nul(raw):
         raise CadError(ErrorCode.CAD_ENGINE_FAILED, "facades.json вне контракта")
     try:
         document = FacadesFile.model_validate(raw)

@@ -1,13 +1,14 @@
 """Сомнения сверки: тот ли лист КР взят на отметке этажа АР (ADR-0074).
 
-Ответ - причина «не сравнить» словами отчёта или `None`: сомнения нет.
+Для отчёта возвращаем текст, для автоматической сверки — код причины.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from app.services.monolith_pairs import ArFloor, KrView, Pairs, at_level
+from app.services.monolith_pairs import ArFloor, HoldReason, KrView, Pairs, at_level
+from app.services.plan_raster import PlanSizeError
 
 
 def _may_be_own(floor: ArFloor, view: KrView, pairs: Pairs) -> bool:
@@ -23,10 +24,16 @@ def _may_be_own(floor: ArFloor, view: KrView, pairs: Pairs) -> bool:
 def own_missing(
     floor: ArFloor, found: Sequence[KrView], views: Sequence[KrView], pairs: Pairs
 ) -> str | None:
-    """Свой лист этажа среди остальных есть или может быть, но в пару он не встал.
+    """Свой лист этажа среди остальных есть или может быть, но в пару он не встал."""
+    missing = _own_missing(floor, found, views, pairs)
+    return missing[1] if missing is not None else None
 
-    Прямо названный номер у взятых листов закрывает вопрос: посторонние непрочитанные листы тогда ни
-    при чём. Уровень без номера («техпространство») чужим нумерованному этажу считается сразу."""
+
+def _own_missing(
+    floor: ArFloor, found: Sequence[KrView], views: Sequence[KrView], pairs: Pairs
+) -> tuple[HoldReason, str] | None:
+    """Прямо названный номер у взятых листов закрывает вопрос: посторонние непрочитанные листы тогда
+    ни при чём. Уровень без номера («техпространство») чужим нумерованному этажу считается сразу."""
     if found and floor.number is not None and all(floor.number in v.floors for v in found):
         return None
     taken = {view.key for view in found}
@@ -38,13 +45,22 @@ def own_missing(
             continue
         if floor.number is not None and floor.number in view.numbers:
             if view.view is None:
-                return f"Лист КР этого этажа не прочитан ({view.name}): {view.unread}{other}"
+                return (
+                    HoldReason.UNREAD_KR_SHEET_OR_VOLUME,
+                    f"Лист КР этого этажа не прочитан ({view.name}): {view.unread}{other}",
+                )
             if view.unread is not None and pairs.here(floor.sheet, view):
-                return f"На листе КР этого этажа не прочитана отметка ({view.name}){other}"
+                return (
+                    HoldReason.LEVEL_MISSING_KR,
+                    f"На листе КР этого этажа не прочитана отметка ({view.name}){other}",
+                )
             if (view.unread is not None or at_level(floor, view)) and (
                 found or pairs.related(floor, view, surely=True)
             ):
-                return f"Лист КР этого этажа не встал на план АР ({view.name}){other}"
+                return (
+                    view.unread_reason or HoldReason.FLOOR_IDENTITY_CONFLICT,
+                    f"Лист КР этого этажа не встал на план АР ({view.name}){other}",
+                )
         elif nameless is None and view.unread is not None and _may_be_own(floor, view, pairs):
             nameless = view
     if not found:
@@ -53,13 +69,15 @@ def own_missing(
     level_only = f"Лист КР взят только по отметке, {why} ({names})"
     if nameless is not None:
         return (
+            nameless.unread_reason or HoldReason.UNREAD_KR_SHEET_OR_VOLUME,
             f"{level_only}, а среди непрочитанных листов может быть свой ({nameless.name}): "
-            f"{nameless.unread}"
+            f"{nameless.unread}",
         )
     if pairs.unread_volumes:
         return (
+            HoldReason.UNREAD_KR_SHEET_OR_VOLUME,
             f"{level_only}, а свой может быть в непрочитанном томе "
-            f"({'; '.join(pairs.unread_volumes)})"
+            f"({'; '.join(pairs.unread_volumes)})",
         )
     return None
 
@@ -92,4 +110,30 @@ def foreign(floor: ArFloor, view: KrView, pairs: Pairs) -> str | None:
             f"Номер этажа АР не прочитан, а лист КР относится к другому этажу здания "
             f"({', '.join(map(str, sorted(taken)))}; {view.name})"
         )
+    return None
+
+
+def hold_reason_for_doubt(
+    floor: ArFloor, found: Sequence[KrView], views: Sequence[KrView], pairs: Pairs
+) -> HoldReason | None:
+    """Первое сомнение в выборе листов в порядке проверок отчёта."""
+    if floor.level_mm is None:
+        return HoldReason.LEVEL_MISSING_AR
+    for view in found:
+        if view.unread_reason is not None:
+            return view.unread_reason
+        if not at_level(floor, view) or foreign(floor, view, pairs) is not None:
+            return HoldReason.FLOOR_IDENTITY_CONFLICT
+    try:
+        if missing := _own_missing(floor, found, views, pairs):
+            return missing[0]
+        if not found and (
+            pairs.unread_volumes
+            or any(view.view is None and pairs.related(floor, view) for view in views)
+        ):
+            return HoldReason.UNREAD_KR_SHEET_OR_VOLUME
+        if any(pairs.twin(floor, view) is not None for view in found):
+            return HoldReason.TWIN_SECTION_AMBIGUOUS
+    except PlanSizeError:
+        return HoldReason.INVALID_PLAN_EXTENT
     return None

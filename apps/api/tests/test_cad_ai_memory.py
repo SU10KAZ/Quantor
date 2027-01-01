@@ -1,4 +1,4 @@
-"""Тесты чистых функций кросс-листовой и кросс-проектной памяти ИИ-обводки (ADR-0056)."""
+"""Тесты изоляции памяти ИИ-обводки между проектами."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import cast
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import create_mock_engine
@@ -15,16 +16,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_convert_hints import CadHatchClass
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
-from app.models import CadRemark, CadStyleMemory, Job
+from app.models import CadRemark, CadReviewMemory, CadStyleMemory, Job
 from app.services import ai_loop, cad_walls
 from app.services import cad as cad_service
 from app.services.cad_ai_memory import (
     build_review_lesson_upsert_stmt,
     build_style_upsert_stmt,
     extract_hatch_signatures,
+    fetch_relevant_lessons,
     hatch_signature_key,
+    lookup_style_classes,
     make_lesson_key,
     match_style_classes_from_rows,
+    record_lessons_from_remarks,
 )
 from app.storage.base import ObjectNotFoundError, ObjectStorage
 
@@ -205,7 +209,7 @@ def test_match_prefers_same_project_over_other_projects() -> None:
     assert matched[0].signature_id == "sheet-sig-1"
 
 
-def test_match_cross_project_requires_verified_true() -> None:
+def test_match_excludes_other_projects_even_if_verified() -> None:
     ws_id = uuid.uuid4()
     own_proj = uuid.uuid4()
     other_proj_1 = uuid.uuid4()
@@ -242,9 +246,7 @@ def test_match_cross_project_requires_verified_true() -> None:
     ]
     matched, fully_covered = match_style_classes_from_rows(extracted, rows, project_id=own_proj)
     assert fully_covered is False
-    assert [(m.signature_id, m.class_) for m in matched] == [
-        ("sig-verified", "monolith"),
-    ]
+    assert matched == []
 
 
 def test_match_skips_cross_project_conflict() -> None:
@@ -533,11 +535,13 @@ def test_build_style_upsert_stmt_compiles_for_postgresql() -> None:
     assert "cad_style_memory.confirmations +" not in sql_verified_no_source
 
 
-def test_build_review_lesson_upsert_stmt_idempotent_and_updates_project_id() -> None:
+def test_build_review_lesson_upsert_stmt_idempotent_and_project_scoped() -> None:
     ws_id = uuid.uuid4()
     proj_id = uuid.uuid4()
     remark = CadRemark(
         id=uuid.uuid4(),
+        workspace_id=ws_id,
+        project_id=proj_id,
         job_id=uuid.uuid4(),
         attempt=1,
         page_index=0,
@@ -567,17 +571,94 @@ def test_build_review_lesson_upsert_stmt_idempotent_and_updates_project_id() -> 
     assert "ON CONFLICT ON CONSTRAINT uq_cad_review_memory_ws_key DO UPDATE" in sql
     assert "cad_review_memory.source_remark_id =" in sql
     assert "THEN cad_review_memory.occurrences ELSE cad_review_memory.occurrences +" in sql
-    assert "project_id =" in sql
+    assert "WHERE cad_review_memory.project_id =" in sql
+    assert "project_id =" not in sql.split("DO UPDATE SET")[1].split(" WHERE")[0]
 
-    stmt_no_proj = build_review_lesson_upsert_stmt(
+    other_id = uuid.uuid4()
+    other_remark = CadRemark(
+        id=uuid.uuid4(),
         workspace_id=ws_id,
-        project_id=None,
-        remark=remark,
-        lesson_text=remark.comment,
-        outcome="confirmed",
+        project_id=other_id,
+        type=remark.type,
+        comment=remark.comment,
     )
-    sql_no_proj = str(stmt_no_proj.compile(dialect=pg_dialect))
-    assert "project_id = cad_review_memory.project_id" in sql_no_proj
+    other_stmt = build_review_lesson_upsert_stmt(
+        workspace_id=ws_id,
+        project_id=other_id,
+        remark=other_remark,
+        lesson_text=other_remark.comment,
+    )
+    params = stmt.compile(dialect=pg_dialect).params
+    other_params = other_stmt.compile(dialect=pg_dialect).params
+    assert params is not None and other_params is not None
+    key = params["lesson_key"]
+    assert key == f"{proj_id}:{make_lesson_key(remark.type, remark.comment)}"
+    assert other_params["lesson_key"] != key
+
+
+@pytest.mark.asyncio
+async def test_memory_queries_restrict_workspace_and_project_before_limit() -> None:
+    ws_id, project_id = uuid.uuid4(), uuid.uuid4()
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = []
+    await lookup_style_classes(
+        session,
+        workspace_id=ws_id,
+        project_id=project_id,
+        raw_signatures={"schema": _SIGNATURES_SCHEMA, "signatures": [_sample_hatch("h-1")]},
+    )
+    style_query = session.scalars.call_args.args[0]
+    assert "cad_style_memory.workspace_id =" in str(style_query.whereclause)
+    assert "cad_style_memory.project_id =" in str(style_query.whereclause)
+
+    def lesson(pid: uuid.UUID | None) -> CadReviewMemory:
+        return CadReviewMemory(
+            workspace_id=ws_id,
+            project_id=pid,
+            lesson_key=f"{pid}:test",
+            lesson_text=str(pid),
+            remark_type="missing_wall",
+            outcome="confirmed",
+            occurrences=1,
+        )
+
+    legacy = lesson(project_id)
+    legacy.lesson_text = "Старый текст другого проекта"
+    legacy.lesson_key = make_lesson_key(legacy.remark_type, legacy.lesson_text)
+    session.scalars.return_value = [lesson(uuid.uuid4()), lesson(None), legacy, lesson(project_id)]
+    lessons = await fetch_relevant_lessons(session, workspace_id=ws_id, project_id=project_id)
+    query = session.scalars.call_args.args[0]
+    assert "cad_review_memory.workspace_id =" in str(query.whereclause)
+    assert "cad_review_memory.project_id =" in str(query.whereclause)
+    assert f"{project_id}:" in query.compile().params.values()
+    assert [row["lesson"] for row in lessons] == [str(project_id)]
+    assert lessons[0]["same_project"] is True
+
+
+@pytest.mark.asyncio
+async def test_lessons_skip_missing_project_and_foreign_remarks() -> None:
+    ws_id, project_id = uuid.uuid4(), uuid.uuid4()
+    session = AsyncMock(spec=AsyncSession)
+    remark = CadRemark(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        project_id=project_id,
+        type="missing_wall",
+        comment="Пропущена перегородка",
+    )
+    assert await fetch_relevant_lessons(session, workspace_id=ws_id, project_id=None) == []
+    session.scalars.assert_not_awaited()
+    for ws, pid in [(ws_id, None), (ws_id, uuid.uuid4()), (uuid.uuid4(), project_id)]:
+        count = await record_lessons_from_remarks(
+            session, workspace_id=ws, project_id=pid, remarks=[remark]
+        )
+        assert count == 0
+    session.execute.assert_not_awaited()
+    count = await record_lessons_from_remarks(
+        session, workspace_id=ws_id, project_id=project_id, remarks=[remark]
+    )
+    assert count == 1
+    session.execute.assert_awaited_once()
 
 
 class _NotFoundStorage:

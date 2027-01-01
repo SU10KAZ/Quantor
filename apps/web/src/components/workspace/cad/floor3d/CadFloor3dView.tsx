@@ -50,7 +50,6 @@ import { CadFloor3dLegend } from './CadFloor3dLegend';
 import { CadFloor3dMepPopover } from './CadFloor3dMepPopover';
 import { CadFloor3dPopover } from './CadFloor3dPopover';
 import { CadFloor3dWarnings } from './CadFloor3dWarnings';
-import { CadFloor3dBuildingSlot } from './CadFloor3dBuildingSlot';
 import { SCENE_3D_ROOT, Scene3dControls } from './Scene3dControls';
 import { ESC_OWNERS } from '../ConstructionCard';
 import { useFloor3dMepPick } from './useFloor3dMepPick';
@@ -91,7 +90,7 @@ export interface ICadFloor3dViewProps {
   readonly planBusy?: boolean;
   /** Режим «Рядом»: на плане начат обмер, Esc отменяет его, а не выбор конструкции. */
   readonly measureDraft?: () => boolean;
-  /** Колонка «Здание» для узкого экрана: места рядом нет, она открывается из панели «Вид 3D». */
+  /** Переход из локального вида листа к общей модели КР. */
   readonly building?: ReactNode;
 }
 
@@ -712,7 +711,7 @@ export const CadFloor3dView: FC<ICadFloor3dViewProps> = ({
           </div>
           {narrow && notices}
           {narrow && interactive && legend}
-          {narrow && building && <CadFloor3dBuildingSlot>{building}</CadFloor3dBuildingSlot>}
+          {building}
           {model !== null && readOnly && model.warnings.length > 0 && (
             <CadFloor3dInfoPanel label="Предупреждения модели этажа" inline={narrow}>
               <CadFloor3dWarnings warnings={model.warnings} />

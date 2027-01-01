@@ -2,6 +2,7 @@ import type { VorFillItemRead, VorObjectRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { cx } from '@/components/ui';
+import { TEXT_BUTTON } from '@/components/volumes/cells';
 import { vorItemTitle } from '@/lib/cad/vor';
 import { differenceText, quantityText, STATUS_CLASSES, STATUS_LABELS } from '@/lib/vor-fill/format';
 import { groupOnSheet } from '@/lib/vor-fill/sheet-links';
@@ -20,6 +21,10 @@ interface ITableProps {
   /** Объекты проекта: по ним видно, какая из групп позиции есть на листе. */
   readonly objects: readonly VorObjectRead[];
   readonly items: readonly VorFillItemRead[];
+  /** Вместо приглашения связать, когда строки скрыл фильтр. */
+  readonly emptyText?: string;
+  /** Открыть трассировку позиции; без обработчика кнопки нет. */
+  readonly onTrace?: (row: VorFillItemRead) => void;
 }
 
 const CELL =
@@ -44,14 +49,14 @@ const Quantor: FC<{ readonly row: VorFillItemRead }> = ({ row }) => (
   </>
 );
 
-export const VorFillTable: FC<ITableProps> = ({ projectId, objects, items }) => {
-  if (items.length === 0) {
-    return (
-      <p className="m-0 text-sm text-muted">
-        Связанных позиций пока нет: свяжите объекты Quantor со строками ВОР ниже.
-      </p>
-    );
-  }
+export const VorFillTable: FC<ITableProps> = ({
+  projectId,
+  objects,
+  items,
+  emptyText = 'Связанных позиций пока нет: свяжите объекты Quantor со строками ВОР ниже.',
+  onTrace,
+}) => {
+  if (items.length === 0) return <p className="m-0 text-sm text-muted">{emptyText}</p>;
   return (
     <table className="block w-full border-collapse text-left text-sm md:table">
       <thead className="sr-only md:not-sr-only md:table-header-group">
@@ -86,6 +91,17 @@ export const VorFillTable: FC<ITableProps> = ({ projectId, objects, items }) => 
                   <span className="block text-warning">
                     Связанных объектов нет в проекте: {row.missing_group_keys.length}
                   </span>
+                )}
+                {/* Ни одного связанного объекта в проекте нет - показывать нечего. */}
+                {onTrace && row.group_keys.length > row.missing_group_keys.length && (
+                  <button
+                    type="button"
+                    aria-label={`Трассировка: ${vorItemTitle(row.item)}`}
+                    onClick={() => onTrace(row)}
+                    className={TEXT_BUTTON}
+                  >
+                    Трассировка
+                  </button>
                 )}
               </td>
               <td className={cx(NUMBER, 'md:whitespace-nowrap')}>

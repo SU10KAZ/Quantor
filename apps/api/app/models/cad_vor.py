@@ -32,7 +32,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, uuid_pk
 
-GROUP_KEY_MAX = 64
+GROUP_KEY_MAX = 128
 
 
 class CadVorDocument(TimestampMixin, Base):
@@ -121,7 +121,7 @@ class CadVorLink(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         pg.UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    # `вид|толщина_мм|материал`; материал может быть пустым.
+    # Ключ объекта сверки, например «вид|толщина_мм|материал» у конструкций.
     group_key: Mapped[str] = mapped_column(String(GROUP_KEY_MAX), nullable=False)
     vor_item_id: Mapped[uuid.UUID] = mapped_column(
         pg.UUID(as_uuid=True),

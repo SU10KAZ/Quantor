@@ -120,7 +120,12 @@ export const useUploadQueue = () => {
           allSucceeded = false;
 
           if (error instanceof DOMException && error.name === 'AbortError') {
-            patch(id, { stage: 'отменено' });
+            // Следующие файлы этой попытки тоже не будут отправлены.
+            setItems((current) =>
+              current.map((item) =>
+                item.stage === 'ожидание' || item.id === id ? { ...item, stage: 'отменено' } : item,
+              ),
+            );
             break;
           }
 

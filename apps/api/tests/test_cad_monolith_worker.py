@@ -1220,8 +1220,31 @@ path('--out').write_text(json.dumps(data))
             "expected_updated_at": edit.json()["updated_at"],
             "add_frame": frame,
         }
-        marked = await api.patch(f"{base}/sheets/1", json=comment)
+        answer = {"snapshot_id": str(old.id), "question": "step:0", "expected_version": 0}
+        check = {
+            "mask_status": "needs_review",
+            "expected_updated_at": edit.json()["updated_at"],
+            "guide_answer": answer,
+        }
+        url = f"{base}/sheets/1"
+        assert (await api.patch(url, json={**check, "mask_status": "approved"})).status_code == 422
+        stale = {**answer, "snapshot_id": str(uuid.uuid4())}
+        assert (await api.patch(url, json={**check, "guide_answer": stale})).status_code == 409
+        saved = await api.patch(url, json=check)
+        assert saved.is_success, saved.text
+        actual = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        assert actual["updated_at"] == check["expected_updated_at"]
+        assert actual["qa_notes"] == edit.json()["qa_notes"]
+        assert actual["guide_progress"] == {
+            "snapshot_id": str(old.id),
+            "version": 1,
+            "answers": {"step:0": 0},
+        }
+        assert (await api.patch(url, json=check)).status_code == 409
+        flagged = {**answer, "question": "mask:1", "expected_version": 1}
+        marked = await api.patch(url, json={**comment, "guide_answer": flagged})
         assert marked.is_success, marked.text
+        assert marked.json()["guide_progress"]["answers"] == {"step:0": 0, "mask:1": 1}
         assert (await api.patch(f"{base}/sheets/1", json=comment)).status_code == 409
         queued = await api.post(
             f"{base}/jobs", json={"stage_mode": "auto_masks", "previous_job_id": str(old.id)}
@@ -1235,6 +1258,7 @@ path('--out').write_text(json.dumps(data))
         updated = (await api.get(f"{base}/sheets")).json()["sheets"][0]
         assert updated["mask_status"] == "needs_review"
         assert "Проверить отверстие" in updated["qa_notes"]
+        assert updated["guide_progress"] is None
         assert updated["review_frames"] == [{**frame, "resolved": False}]
         comment["expected_updated_at"] = updated["updated_at"]
         assert (await api.patch(f"{base}/sheets/1", json=comment)).status_code == 409

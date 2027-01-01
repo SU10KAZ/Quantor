@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory(prefix="quantor-vormap-") as directory:
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", model):
         sys.exit("Invalid model name")
     env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"
     home = Path.home()
     env["PATH"] = os.pathsep.join([str(home / ".local/bin"), env["PATH"]])
     schema = (root / "schema.json").read_text(encoding="utf-8")

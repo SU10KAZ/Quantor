@@ -28,6 +28,7 @@ from app.models import (
     CadSheetLevels,
     CadSlabHoleDecision,
     DocQuestionAnswer,
+    Document,
     DocumentRevision,
     Job,
     Workspace,
@@ -782,6 +783,16 @@ def facade_tools(tmp_path: Path) -> Path:
     return root
 
 
+async def _include_facade_document(db_session: AsyncSession, revision_id: str) -> Document:
+    """Синтетический План.pdf не имеет шифра АР, включаем его в расчёт вручную."""
+    revision = await db_session.get(DocumentRevision, uuid.UUID(revision_id))
+    assert revision is not None
+    document = await db_session.get(Document, revision.document_id)
+    assert document is not None
+    document.include_in_calc_override = True
+    return document
+
+
 def _facade_view(
     parent: Job, revision_id: str, project_id: str, *, status: str, seq: int = 0
 ) -> CadFacadeView:
@@ -842,6 +853,7 @@ async def test_facade_view_gives_window_heights_to_floor3d_and_accepted_ones_to_
         none = (await api.get(_floor(project_id, job_id))).json()
         assert none["windows"] == [] and "window_height_unknown" in _codes(none)
 
+        await _include_facade_document(db_session, revision_id)
         view = _facade_view(parent, revision_id, project_id, status="candidate")
         db_session.add(view)
         await db_session.commit()
@@ -896,6 +908,7 @@ async def test_only_the_latest_revision_of_a_document_gives_facade_views(
         parent = await db_session.get(Job, uuid.UUID(job_id))
         old = await db_session.get(DocumentRevision, uuid.UUID(revision_id))
         assert parent is not None and old is not None
+        document = await _include_facade_document(db_session, revision_id)
         new = DocumentRevision(
             document_id=old.document_id,
             source_filename="b.pdf",
@@ -909,7 +922,8 @@ async def test_only_the_latest_revision_of_a_document_gives_facade_views(
         db_session.add(_facade_view(parent, revision_id, project_id, status="accepted"))
         await db_session.commit()
         before = (await api.get(_floor(project_id, job_id))).json()
-        assert before["windows"][0]["accepted"] is True
+        # Даже пока в новой ревизии нет видов, высоту из старой подставлять нельзя.
+        assert before["windows"] == []
 
         # Новая ревизия с видом-кандидатом: виды старой не используются.
         db_session.add(_facade_view(parent, str(new.id), project_id, status="candidate", seq=1))
@@ -918,6 +932,10 @@ async def test_only_the_latest_revision_of_a_document_gives_facade_views(
         [window] = after["windows"]
         assert window["accepted"] is False
         assert window["facade_revision_id"] == str(new.id)
+
+        document.include_in_calc_override = False
+        await db_session.commit()
+        assert (await api.get(_floor(project_id, job_id))).json()["windows"] == []
 
 
 async def test_unreadable_sheet_frame_does_not_break_floor3d_and_constructions(
@@ -934,6 +952,7 @@ async def test_unreadable_sheet_frame_does_not_break_floor3d_and_constructions(
         )
         parent = await db_session.get(Job, uuid.UUID(job_id))
         assert parent is not None
+        await _include_facade_document(db_session, revision_id)
         db_session.add(_facade_view(parent, revision_id, project_id, status="accepted"))
         await db_session.commit()
         for key in [k for k in fake_storage.objects if k.endswith("/scale.json")]:

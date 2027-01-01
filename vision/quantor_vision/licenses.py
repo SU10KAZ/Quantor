@@ -41,6 +41,13 @@ GUARDED = (
     "pypdfium2",
     "onnxruntime",
     "vllm",
+    # IFC и конструктивный скрининг (Волна 12).
+    "ifcopenshell",
+    "scipy",
+    "gmsh",
+    "pynitefea",
+    "xdfem2d",
+    "structural-materials",
 )
 ALLOWED_DECISIONS = ("allow", "conditional")
 SKIP_DIRS = {"node_modules", ".venv", ".git", ".next", "dist", "build", "__pycache__", "_prompts"}

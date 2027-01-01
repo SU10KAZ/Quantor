@@ -16,7 +16,7 @@ from functools import partial
 from typing import IO, Final
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_building3d import CadBuilding3dRead
@@ -25,6 +25,7 @@ from app.contracts.cad_model_ifc import (
     CadModelIfcRead,
     CadModelIfcReport,
     CadModelIfcSkippedRead,
+    CadModelIfcVerificationRead,
 )
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -34,6 +35,7 @@ from app.models import CadRemark, Job, Project
 from app.services import cad as cad_service
 from app.services import (
     cad_building3d_assembly,
+    cad_facades_ifc,
     cad_mep,
     cad_model_ifc,
     cad_project_context,
@@ -48,7 +50,13 @@ from app.storage.keys import model_ifc_key
 log = get_logger(__name__)
 
 IFC_MEDIA_TYPE: Final = "application/x-step"
+REPORT_MEDIA_TYPE: Final = "text/html; charset=utf-8"
 FEATURE: Final = "cad.ifc_export"
+FEATURE_REFERENCE_VIEW: Final = "cad.ifc_reference_view"
+FEATURE_AR_ELEMENTS: Final = "cad.ifc_ar_elements"
+FEATURE_VERIFY: Final = "cad.ifc_verify"
+VIEW_COORDINATION: Final = "CoordinationView"
+VIEW_REFERENCE_12: Final = "ReferenceView_V1.2"
 _ACTIVE: Final = (JobStatus.QUEUED, JobStatus.RUNNING)
 _REPORT: Final = "report"
 _CHUNK: Final = 1024 * 1024
@@ -124,21 +132,64 @@ async def load_approvals(
     return result
 
 
-async def enabled(session: AsyncSession, settings: Settings, workspace_id: uuid.UUID) -> bool:
+async def _flags_enabled(
+    session: AsyncSession, settings: Settings, workspace_id: uuid.UUID, *extra: str
+) -> bool:
     flags = await feature_flags.evaluate_all(
         session, settings, feature_flags.EvaluationContext(workspace_id=workspace_id)
     )
-    return flags["cad.export"].value and flags[FEATURE].value
+    return all(flags[key].value for key in ("cad.export", FEATURE, *extra))
 
 
-async def schedule(session: AsyncSession, *, project: Project) -> Job:
-    """Ставит выгрузку; уже есть активная - возвращает её (проект под блокировкой)."""
+async def enabled(session: AsyncSession, settings: Settings, workspace_id: uuid.UUID) -> bool:
+    return await _flags_enabled(session, settings, workspace_id)
+
+
+async def export_flags(
+    session: AsyncSession,
+    settings: Settings,
+    workspace_id: uuid.UUID,
+    *,
+    require_enabled: bool = False,
+) -> tuple[str, bool]:
+    """Доступ, профиль и проверка выгрузки по одному снимку флагов пространства."""
+    flags = await feature_flags.evaluate_all(
+        session, settings, feature_flags.EvaluationContext(workspace_id=workspace_id)
+    )
+    if not all(flags[key].value for key in ("cad.export", FEATURE)):
+        if require_enabled:
+            raise DomainError(ErrorCode.FEATURE_DISABLED)
+        return VIEW_COORDINATION, False
+    view = VIEW_REFERENCE_12 if flags[FEATURE_REFERENCE_VIEW].value else VIEW_COORDINATION
+    return view, flags[FEATURE_VERIFY].value
+
+
+async def reference_view_enabled(
+    session: AsyncSession, settings: Settings, workspace_id: uuid.UUID
+) -> bool:
+    return await _flags_enabled(session, settings, workspace_id, FEATURE_REFERENCE_VIEW)
+
+
+async def verify_enabled(
+    session: AsyncSession, settings: Settings, workspace_id: uuid.UUID
+) -> bool:
+    return await _flags_enabled(session, settings, workspace_id, FEATURE_VERIFY)
+
+
+async def schedule(
+    session: AsyncSession, *, project: Project, view_definition: str = VIEW_COORDINATION
+) -> Job:
+    """Под блокировкой проекта повторно используем только задание того же профиля."""
+    if view_definition not in (VIEW_COORDINATION, VIEW_REFERENCE_12):
+        raise ValueError("unsupported_view_definition")
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     active = await session.scalar(
         select(Job)
         .where(
             Job.job_type == JobType.CAD_MODEL_IFC,
             Job.project_id == project.id,
+            func.coalesce(Job.payload["view_definition"].astext, VIEW_COORDINATION)
+            == view_definition,
             Job.status.in_(_ACTIVE),
         )
         .order_by(Job.created_at.desc())
@@ -151,7 +202,7 @@ async def schedule(session: AsyncSession, *, project: Project) -> Job:
         job_type=JobType.CAD_MODEL_IFC,
         workspace_id=project.workspace_id,
         project_id=project.id,
-        payload={"project_id": str(project.id)},
+        payload={"project_id": str(project.id), "view_definition": view_definition},
     )
 
 
@@ -192,11 +243,53 @@ def report_of(job: Job) -> CadModelIfcReport | None:
         return None
 
 
-def _file_of(job: Job | None) -> CadModelIfcFileRead | None:
+def _verifications(export_job: Job) -> Select[tuple[Job]]:
+    return select(Job).where(
+        Job.workspace_id == export_job.workspace_id,
+        Job.project_id == export_job.project_id,
+        Job.job_type == JobType.CAD_IFC_VERIFY,
+        Job.payload.contains(
+            {"export_job_id": str(export_job.id), "export_attempt": export_job.attempt}
+        ),
+    )
+
+
+async def find_verification(session: AsyncSession, project: Project, export_job: Job) -> Job | None:
+    if export_job.workspace_id != project.workspace_id or export_job.project_id != project.id:
+        return None
+    job: Job | None = await session.scalar(
+        _verifications(export_job).order_by(Job.created_at.desc(), Job.id.desc()).limit(1)
+    )
+    return job
+
+
+def _verification_of(job: Job) -> CadModelIfcVerificationRead:
+    summary = job.payload if job.status is JobStatus.SUCCEEDED else {}
+    return CadModelIfcVerificationRead.model_validate(
+        {
+            **summary,
+            "job_id": job.id,
+            "status": job.status,
+            "created_at": job.created_at,
+            "finished_at": job.finished_at,
+            "error_message": job.error_message,
+        }
+    )
+
+
+async def _file_of(
+    session: AsyncSession, project: Project, job: Job | None
+) -> CadModelIfcFileRead | None:
     report = None if job is None else report_of(job)
     if job is None or report is None:
         return None
-    return CadModelIfcFileRead(job_id=job.id, created_at=job.created_at, report=report)
+    verification = await find_verification(session, project, job)
+    return CadModelIfcFileRead(
+        job_id=job.id,
+        created_at=job.created_at,
+        report=report,
+        verification=None if verification is None else _verification_of(verification),
+    )
 
 
 async def read(session: AsyncSession, project: Project, job: Job) -> CadModelIfcRead:
@@ -207,7 +300,7 @@ async def read(session: AsyncSession, project: Project, job: Job) -> CadModelIfc
         status=job.status,
         created_at=job.created_at,
         error_message=job.error_message,
-        file=_file_of(ready),
+        file=await _file_of(session, project, ready),
     )
 
 
@@ -255,6 +348,8 @@ async def write_ifc(
     project: Project,
     key: str,
     filename: str,
+    view_definition: str = VIEW_COORDINATION,
+    include_facades: bool = False,
     description: str = model_ifc.DEFAULT_DESCRIPTION,
     empty_message: str | None = None,
 ) -> tuple[model_ifc.ModelIfc, StoredObject]:
@@ -269,6 +364,8 @@ async def write_ifc(
             moment=datetime.now(UTC),
             description=description,
             file_name=filename,
+            view_definition=view_definition,
+            include_facades=include_facades,
         )
         if not result.written:
             raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY, empty_message)
@@ -286,6 +383,26 @@ async def write_ifc(
     return result, stored
 
 
+async def _facade_panels(
+    session: AsyncSession, storage: ObjectStorage, project: Project
+) -> cad_facades_ifc.FacadePanels:
+    # Автоматические привязки вычисляются при чтении ведомости и в БД не сохраняются.
+    from app.api.v1.cad_vor_collect import accepted_facades
+
+    data = await accepted_facades(session, storage, project)
+    return cad_facades_ifc.FacadePanels.combine(
+        *(
+            cad_facades_ifc.build_facade_panels(
+                item.view,
+                item.binding,
+                revision_id=item.revision_id,
+                legend_items=item.legend_items,
+            )
+            for item in data
+        )
+    )
+
+
 async def _export(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> CadModelIfcReport:
@@ -296,7 +413,10 @@ async def _export(
         )
     if project is None:
         raise DomainError(ErrorCode.NOT_FOUND, "Проект удалён или не найден")
-    if not await enabled(session, settings, project.workspace_id):
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=project.workspace_id)
+    )
+    if not flags["cad.export"] or not flags[FEATURE]:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_FAILED, "Выгрузка IFC выключена")
     building = await cad_building3d_assembly.build_building3d(
         session,
@@ -319,8 +439,15 @@ async def _export(
     )
     coordination = None if grid is None else grid.coordination
     groups = [] if coordination is None else coordination.groups
+    view_definition = job.payload.get("view_definition") or VIEW_COORDINATION
+    include_facades = view_definition == VIEW_REFERENCE_12 and cad_model_ifc.facades_enabled(flags)
     plan = cad_model_ifc.plan_model(
-        building, approvals, {group.group_key: group.axes for group in groups}
+        building,
+        approvals,
+        {group.group_key: group.axes for group in groups},
+        include_ar_elements=flags[FEATURE_AR_ELEMENTS],
+        include_facades=include_facades,
+        facade_panels=await _facade_panels(session, storage, project) if include_facades else (),
     )
     if not plan.buildings:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY)
@@ -331,6 +458,8 @@ async def _export(
         project=project,
         key=model_ifc_key(project.id, job.id, job.attempt),
         filename=model_ifc.IFC_NAME,
+        view_definition=view_definition,
+        include_facades=include_facades,
     )
     skipped = [
         CadModelIfcSkippedRead(
@@ -351,6 +480,7 @@ async def _export(
         notes=[*plan.notes, *_grid_notes(result.without_grid), *_scope_notes(building)],
         size=stored.size,
         sha256=stored.sha256,
+        view_definition=view_definition,
     )
 
 
@@ -391,14 +521,55 @@ async def run_export(
         return result
 
 
+async def _enqueue_verification(session: AsyncSession, job: Job, settings: Settings) -> None:
+    if job.project_id is None or job.workspace_id is None:
+        return
+    if not await verify_enabled(session, settings, job.workspace_id):
+        return
+    report = report_of(job)
+    if report is None:
+        return
+    active = await session.scalar(_verifications(job).where(Job.status.in_(_ACTIVE)).limit(1))
+    if active is not None:
+        return
+    await jobs_service.enqueue(
+        session,
+        job_type=JobType.CAD_IFC_VERIFY,
+        workspace_id=job.workspace_id,
+        project_id=job.project_id,
+        idempotency_key=f"cad_ifc_verify:{job.id}:{job.attempt}",
+        payload={
+            "project_id": str(job.project_id),
+            "export_job_id": str(job.id),
+            "export_attempt": job.attempt,
+            "ifc_key": model_ifc_key(job.project_id, job.id, job.attempt),
+            "ifc_sha256": report.sha256,
+            "view_definition": report.view_definition,
+        },
+    )
+
+
 async def execute_cad_model_ifc(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> Job:
     """Тело задания. Отказ записывается с понятным сообщением, прежние файлы остаются."""
-    return await run_export(
+    result = await run_export(
         session,
         job,
         partial(_export, session, job, storage, settings),
         stage="model_ifc",
         event="cad_model_ifc_failed",
     )
+    if result.status is JobStatus.SUCCEEDED:
+        # Выгрузка уже зафиксирована. Сбой очереди проверки не отменяет выдачу файла.
+        job_id = result.id
+        try:
+            await _enqueue_verification(session, result, settings)
+            await session.commit()
+        except Exception as error:
+            log.warning(
+                "cad_ifc_verify_enqueue_failed", job_id=str(job_id), error_type=type(error).__name__
+            )
+            await session.rollback()
+            await session.refresh(result)
+    return result

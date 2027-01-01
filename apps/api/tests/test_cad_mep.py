@@ -320,6 +320,7 @@ def test_new_routes_are_in_openapi_and_job_type_is_registered() -> None:
         JobType.CAD_EOM_ROUTE,
         JobType.CAD_STYLE_PREVIEW,
         JobType.MODEL_IFC_IMPORT,
+        JobType.CAD_IFC_VERIFY,
     }
     assert JobType.CAD_MEP_ROUTE.value == "cad_mep_route"
 

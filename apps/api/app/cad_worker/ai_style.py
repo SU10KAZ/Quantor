@@ -206,6 +206,7 @@ async def _prepare(
     (root / "prompt.txt").write_bytes(prompt.text.encode())
     manifest = {
         **payload,
+        "project_id": str(job.project_id),
         **prompt_ref,
         "schema": "quantor.cad_ai_style.v1",
         "input_sha256": revision.source_sha256,

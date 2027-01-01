@@ -11,15 +11,25 @@ import { IconChevronRight } from '@/components/ui/icons';
 import { useStartPassportExtract } from '@/lib/consistency/sheet-passport-queries';
 import { errorMessage, extractCode } from '@/lib/errors';
 import { firstRunAction, firstRunHeading, firstRunSteps } from '@/lib/overview/first-run';
+import { modelLeads } from '@/lib/overview/first-run-model';
+import type { IProjectModel } from '@/lib/overview/first-run-model-queries';
 import { firstRunKey } from '@/lib/overview/queries';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { overviewReview, reviewSheets } from '@/lib/cad/ifc-review-queue';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useOverviewDocuments } from '@/lib/overview/use-overview-documents';
+import {
+  ifcCheckHref,
+  ifcExportHref,
+  isIfcEnabled,
+  PROJECT_SECTION_LABELS,
+} from '@/lib/project-sections';
 import { useHasPermission } from '@/lib/session';
 
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
-import { UploadFilesDialog } from '../UploadFilesDialog';
 import { FirstRunDocument } from './FirstRunDocument';
 import { FirstRunSteps } from './FirstRunSteps';
+import { ModelCard } from './ModelCard';
 
 const PAGE =
   'touch-scope mx-auto flex w-full max-w-[1168px] min-w-0 flex-1 flex-col gap-[var(--s-8)] px-[var(--s-5)] py-[var(--s-7)] md:px-[var(--s-6)] md:py-[48px]';
@@ -31,6 +41,8 @@ interface IFirstRunScreenProps {
   readonly project: ProjectSummary | undefined;
   readonly run: CadFirstRunRead;
   readonly floors: CadProjectFloorsRead;
+  readonly model: IProjectModel;
+  readonly onUpload: () => void;
   /** Обычная сводка проекта: база для TENDER, очередь и все документы - там. */
   readonly onOverview: () => void;
 }
@@ -41,12 +53,13 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
   project,
   run,
   floors,
+  model,
+  onUpload,
   onOverview,
 }) => {
   const client = useQueryClient();
-  const ifcEnabled = useFeatures()['cad.ifc_export'] === true;
+  const ifcEnabled = isIfcEnabled(useFeatures());
   const [openId, setOpenId] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
   const canUpload = useHasPermission('document.upload');
   const documents = useOverviewDocuments(projectId, true, floors);
   const findPlans = useStartPassportExtract(projectId);
@@ -55,14 +68,28 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
   const refresh = (): void => {
     void client.invalidateQueries({ queryKey: firstRunKey(projectId) });
   };
-  const next = floors.next_review;
+  const sources = useBuildingMasks(projectId, !!floors.next_review);
+  const { sheet: next, guide } = overviewReview(
+    floors,
+    ifcEnabled ? reviewSheets(sources.data?.sources ?? []) : [],
+  );
   const heading = firstRunHeading(run);
   const action = firstRunAction(run, { canReview: next !== null, canUpload });
   const selected = documents.items.find((document) => document.id === openId) ?? null;
+  const modelFirst = model.pending || modelLeads(model.view, canUpload);
 
   return (
     <>
       <main className={`q-first ${PAGE}`}>
+        <ModelCard
+          projectId={projectId}
+          model={model}
+          canUpload={canUpload}
+          quiet={selected !== null}
+          sources={sources.data?.sources}
+          onUpload={canUpload ? onUpload : undefined}
+        />
+
         <header className="flex flex-wrap items-center justify-between gap-[var(--s-5)]">
           <div className="min-w-0" role="status">
             <h2 className="m-0 text-[24px] leading-tight font-semibold md:text-[32px]">
@@ -72,11 +99,11 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
           </div>
           {action && (
             <Button
-              // Открыта обработка документа со своей кнопкой запуска: второй главной не нужно.
-              variant={selected ? 'default' : 'primary'}
+              // Главная кнопка одна: у обработки документа или у модели своя, эта тогда обычная.
+              variant={selected || modelFirst ? 'default' : 'primary'}
               disabled={findPlans.isPending || sheet.pending !== null}
               onClick={() => {
-                if (action.kind === 'review' && next) sheet.open(next);
+                if (action.kind === 'review' && next) sheet.open(next, guide);
                 if (action.kind === 'find-plans')
                   findPlans.mutate(undefined, { onSuccess: refresh });
                 if (action.kind === 'compute') setOpenId(action.documentId);
@@ -94,9 +121,14 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
             </Button>
           )}
           {ifcEnabled && (
-            <Link prefetch={false} className="q-ifc-go" href={'/projects/' + projectId + '/ifc'}>
-              Получить IFC
-            </Link>
+            <div className="q-ifc-links">
+              <Link prefetch={false} className="q-ifc-go" href={ifcCheckHref(projectId)}>
+                {PROJECT_SECTION_LABELS.ifc}
+              </Link>
+              <Link prefetch={false} className="q-ifc-go q-ifc-get" href={ifcExportHref(projectId)}>
+                Получить IFC
+              </Link>
+            </div>
           )}
         </header>
 
@@ -153,7 +185,7 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
           {canUpload && (
             <div className="border-t border-border p-[var(--s-5)]">
               <Button
-                onClick={() => setUploading(true)}
+                onClick={onUpload}
                 className="min-h-[48px] max-md:w-full max-md:justify-center"
               >
                 Добавить файлы или папку
@@ -166,15 +198,6 @@ export const FirstRunScreen: FC<IFirstRunScreenProps> = ({
           Обычный обзор проекта
         </button>
       </main>
-
-      <UploadFilesDialog
-        projectId={projectId}
-        open={uploading}
-        onClose={() => {
-          setUploading(false);
-          refresh();
-        }}
-      />
     </>
   );
 };

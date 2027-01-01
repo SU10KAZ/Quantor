@@ -5,21 +5,23 @@ import { TENDER_EXCHANGE_FEATURE } from '@/lib/tender/access';
 import { TENDER_VERSIONS_FEATURE } from '@/lib/tender-versions';
 
 /**
- * Страницы проекта: пять разделов и то, что лежит в «Ещё». Закрытое флагом не показывается.
+ * Страницы проекта: разделы и то, что лежит в «Ещё». Закрытое флагом не показывается.
  */
 
-export type ProjectSectionKey = 'summary' | 'sheets' | 'building' | 'volumes' | 'remarks';
+export type ProjectSectionKey = 'summary' | 'sheets' | 'building' | 'ifc' | 'volumes' | 'remarks';
 
 export const PROJECT_SECTION_LABELS: Readonly<Record<ProjectSectionKey, string>> = {
   summary: 'Обзор',
   sheets: 'Листы',
   building: 'Здание',
+  ifc: 'Проверка IFC',
   volumes: 'Объёмы',
   remarks: 'Замечания',
 };
 
 /** Название одно и в меню «Ещё», и в заголовке страницы. */
 export const PROJECT_MORE_LABELS = {
+  agents: 'Агенты и настройки',
   underground: 'Подземная гидроизоляция',
   frame: 'Этажи и корпуса',
   passports: 'Сведения о листах',
@@ -38,7 +40,21 @@ export interface IProjectLink {
 
 export interface IProjectSection extends IProjectLink {
   readonly key: ProjectSectionKey;
+  /** Подпись на телефоне, где полная не помещается; доступное имя ссылки - всегда `label`. */
+  readonly shortLabel?: string;
 }
+
+/** Страница IFC открыта там же, где выгрузка: оба флага. */
+export const isIfcEnabled = (features: Features): boolean =>
+  features[CAD_FEATURE] === true && features['cad.ifc_export'] === true;
+
+/** Выгрузка: «Получить IFC». */
+export const ifcExportHref = (projectId: string): string =>
+  `/projects/${projectId}/building3d?download=ifc`;
+
+/** «Проверка IFC»: один адрес для списка, обзора и разделов проекта. */
+export const ifcCheckHref = (projectId: string): string =>
+  `/projects/${projectId}/building3d?check=1`;
 
 export const projectSections = (
   projectId: string,
@@ -55,7 +71,15 @@ export const projectSections = (
     ['remarks', cad ? `${base}/remarks` : null],
   ];
   return hrefs.flatMap(([key, href]) =>
-    href === null ? [] : [{ key, label: PROJECT_SECTION_LABELS[key], href }],
+    href === null
+      ? []
+      : [
+          {
+            key,
+            label: PROJECT_SECTION_LABELS[key],
+            href,
+          },
+        ],
   );
 };
 
@@ -74,7 +98,7 @@ const versionsLink = (base: string, features: Features): readonly IProjectLink[]
     ? [{ label: PROJECT_MORE_LABELS.versions, href: `${base}/versions` }]
     : [];
 
-/** Пункты «Ещё»: страницы проекта вне пяти разделов, каждая - за своим флагом. */
+/** Пункты «Ещё»: страницы проекта вне разделов, каждая - за своим флагом. */
 export const projectMoreLinks = (
   projectId: string,
   features: Features,
@@ -83,6 +107,9 @@ export const projectMoreLinks = (
 ): readonly IProjectLink[] => {
   const base = `/projects/${projectId}`;
   return [
+    ...(features[CAD_FEATURE] === true
+      ? [{ label: PROJECT_MORE_LABELS.agents, href: `${base}/agents` }]
+      : []),
     ...undergroundLink(base, features),
     ...frameLink(base, features),
     ...(features[CONSISTENCY_FEATURE] === true
@@ -110,6 +137,7 @@ const SECTION_BY_SEGMENT: Readonly<Record<string, ProjectSectionKey>> = {
   '': 'summary',
   workspace: 'sheets',
   building3d: 'building',
+  ifc: 'building',
   vor: 'volumes',
   remarks: 'remarks',
 };

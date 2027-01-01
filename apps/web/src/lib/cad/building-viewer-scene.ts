@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
+import { createArLayer, lookTint } from './building-kinds';
 import { createElementHighlight, elementAtHits } from './building-viewer-element';
 import { isEffectivelyVisible, mepPickOf } from './floor3d-mep-pick';
-import { fitDistance, viewerBounds, type ScenePlan } from './building-viewer-geometry';
+import { fitDistance, floorBottom, viewerBounds, type ScenePlan } from './building-viewer-geometry';
 import { visibleMeshes, type IFloorEntry, type Part } from './building-viewer-floor';
 import { createFloorReconciler } from './building-viewer-reconcile';
 import {
   HOVER_TINT,
+  MASK_BEAM_COLOR,
   readBuildingViewerColors,
+  REVIEW_TINT_SHARE,
+  REVIEW_TONE,
   SELECTED_TINT,
   type IBuildingViewerColors,
   type SlabTone,
@@ -33,7 +37,7 @@ import { attachCameraNav } from './camera-nav';
  * вместо этажа. Щелчок мимо расчётов снимает выбор объекта, и только потом действует на этаж.
  */
 
-/** Выбор объектов расчётов щелчком (ADR-0080). */
+/** Выбор объектов расчётов щелчком (ADR-0087). */
 export interface IBuildingCalcPicking {
   readonly targets: () => readonly THREE.Object3D[];
   readonly hasSelection: () => boolean;
@@ -145,6 +149,7 @@ const XRAY_CALC_RENDER_ORDER = 1;
 /** Всё, что не плита: при скрытых стенах не показывается. */
 const NON_SLAB_PARTS: Readonly<Record<Exclude<Part, SlabTone>, true>> = {
   monolith: true,
+  beam: true,
   masonry: true,
   sill: true,
   glass: true,
@@ -388,11 +393,14 @@ export const createBuildingViewer = (
   };
 
   const reconcile = createFloorReconciler(root);
+  const ar = createArLayer();
 
   let elementId: string | null = null;
   const highlight = createElementHighlight();
   const drawElement = (): void => highlight.draw(entries, elementId, colors.picked);
 
+  /** Снимок для главной - в обычных цветах: легенды «На проверке» рядом с ним нет. */
+  let paintReview = true;
   const applyStyle = (): void => {
     accentColor.set(colors.accent);
     ruler.setColor(colors.accent);
@@ -401,17 +409,29 @@ export const createBuildingViewer = (
       const selected = entry.key === selectedKey;
       const hovered = !selected && entry.key === hoverKey;
       const dimmed = dimOthers && !selected;
+      const ghost = entry.ghost && !selected ? GHOST_OPACITY : 1;
+      const limit = Math.min(ghost, dimmed ? 0.3 : 1);
+      const review = paintReview && plan?.reviewKeys?.has(entry.key) === true;
+      const tintShare = review ? REVIEW_TINT_SHARE : 1;
+      ar.style(entry.key, colors, {
+        tint: lookTint(selected, hovered),
+        limit: hovered && limit < 1 ? 0.6 : limit,
+      });
+      ar.show(entry.key, !wallsHidden);
       for (const [part, mesh] of entry.meshes) {
-        const base =
-          part === 'interval'
-            ? colors.disputed
-            : part === 'volume'
-              ? colors.muted
-              : part === 'sill'
-                ? colors.masonry
-                : colors[part === 'glassCandidate' ? 'glass' : part];
+        const base = review
+          ? colors[REVIEW_TONE]
+          : part === 'beam'
+            ? MASK_BEAM_COLOR
+            : part === 'interval'
+              ? colors.disputed
+              : part === 'volume'
+                ? colors.muted
+                : part === 'sill'
+                  ? colors.masonry
+                  : colors[part === 'glassCandidate' ? 'glass' : part];
         scratch.set(base);
-        if (part === 'sill') scratch.lerp(WHITE, SILL_LIGHTEN);
+        if (part === 'sill' && !review) scratch.lerp(WHITE, SILL_LIGHTEN);
         const probe =
           part === 'stairGap' ||
           part === 'addition' ||
@@ -419,8 +439,8 @@ export const createBuildingViewer = (
           part === 'thickening' ||
           part === 'estimate' ||
           part === 'edited';
-        if (selected && !probe) scratch.lerp(accentColor, SELECTED_TINT);
-        else if (hovered && !probe) scratch.lerp(accentColor, HOVER_TINT);
+        if (selected && !probe) scratch.lerp(accentColor, SELECTED_TINT * tintShare);
+        else if (hovered && !probe) scratch.lerp(accentColor, HOVER_TINT * tintShare);
         mesh.material.color.copy(scratch);
         let opacity =
           part === 'glass'
@@ -428,7 +448,9 @@ export const createBuildingViewer = (
             : part === 'glassCandidate'
               ? GLASS_CANDIDATE_OPACITY
               : 1;
-        if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
+        // На схеме с балками оставляем видимыми контур плиты и конструкции под ней.
+        if (part === 'slab' && entry.meshes.has('beam') && !plan?.siteModel) opacity = 0.22;
+        else if (part === 'interval') opacity = selected || hovered ? 0.5 : dimmed ? 0.08 : 0.3;
         else if (part === 'estimate') opacity = dimmed ? 0.2 : selected || hovered ? 0.85 : 0.58;
         else if (part === 'volume')
           opacity = selected ? 0.3 : hovered ? 0.35 : dimmed ? 0.05 : 0.12;
@@ -620,7 +642,7 @@ export const createBuildingViewer = (
     }
     if (options.onSelectElement) {
       const hits = rayHits(event.clientX, event.clientY);
-      const element = elementAtHits(hits);
+      const element = elementAtHits(hits, entries);
       pivotAtClick(element === null ? null : (hits[0]?.point ?? null));
       options.onSelectElement(element);
       return;
@@ -686,12 +708,18 @@ export const createBuildingViewer = (
       if (disposed) return;
       highlight.clear();
       entries = reconcile(nextPlan);
-      pickTargets = entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden));
+      pickTargets = [
+        ...entries.flatMap((entry) => visibleMeshes(entry, nextPlan?.hidden)),
+        ...ar.set(nextPlan, entries),
+      ];
       shown = new Set(pickTargets);
       colors = nextColors;
       plan = nextPlan;
-      // В площадке КР проверяют также нижние грани плит и приямки.
-      controls.maxPolarAngle = nextPlan?.siteModel ? Math.PI - 0.03 : MAX_POLAR;
+      // Нижние грани доступны на площадке КР и на схеме с балками под плитой.
+      controls.maxPolarAngle =
+        nextPlan?.siteModel || nextPlan?.floors.some((f) => f.maskBeams?.length)
+          ? Math.PI - 0.03
+          : MAX_POLAR;
       labels.set((exploded ? nextPlan?.explodedLabels : undefined) ?? nextPlan?.labels ?? []);
       if (nextPlan === null) {
         anim = null;
@@ -704,7 +732,7 @@ export const createBuildingViewer = (
         nextPlan.cameraKey ??
         JSON.stringify([nextPlan.floors.map((spec) => spec.key).sort(), nextPlan.startDirection]);
       if (next !== signature) factor = exploded ? 1 : 0;
-      groundY = Math.min(...nextPlan.floors.map((spec) => spec.slabBottom));
+      groundY = Math.min(...nextPlan.floors.map(floorBottom));
       attachCalc();
       applyOffsets();
       drawElement();
@@ -714,7 +742,9 @@ export const createBuildingViewer = (
         signature = next;
         ruler.clear();
         fit(
-          nextPlan.startDirection ? new THREE.Vector3(...nextPlan.startDirection) : START_DIRECTION,
+          nextPlan.startDirection
+            ? new THREE.Vector3(...nextPlan.startDirection).normalize()
+            : START_DIRECTION,
         );
       }
     },
@@ -819,6 +849,7 @@ export const createBuildingViewer = (
         hoverKey = null;
         factor = 0;
         wallsHidden = false;
+        paintReview = false;
         applyOffsets();
         applyStyle();
         const box = new THREE.Box3();
@@ -826,11 +857,12 @@ export const createBuildingViewer = (
           for (const mesh of entry.meshes.values()) if (mesh.visible) box.expandByObject(mesh);
         if (box.isEmpty()) return Promise.resolve(null);
         const direction = plan.startDirection
-          ? new THREE.Vector3(...plan.startDirection)
+          ? new THREE.Vector3(...plan.startDirection).normalize()
           : START_DIRECTION;
         return captureScene(renderer, scene, snapshotCamera(box, direction, FOV_DEG));
       } finally {
         ({ selectedKey, hoverKey, factor, wallsHidden } = before);
+        paintReview = true;
         for (const item of extras) item.visible = true;
         applyOffsets();
         drawElement();
@@ -854,6 +886,7 @@ export const createBuildingViewer = (
       nav.dispose();
       controls.dispose();
       highlight.clear();
+      ar.clear();
       entries = reconcile(null);
       pickTargets = [];
       shown = new Set();

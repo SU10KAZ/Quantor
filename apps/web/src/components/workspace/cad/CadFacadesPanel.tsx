@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type FC } from 'react';
+import type { FacadesRead } from '@quantor/api-client';
+import { useEffect, useState, type FC, type ReactNode } from 'react';
 
 import { Button, ErrorState, SkeletonRows, StatusBadge } from '@/components/ui';
 import { cadCodeText } from '@/lib/cad/errors';
@@ -11,19 +12,28 @@ import {
   facadeReviewGroups,
   isFacadesJobActive,
 } from '@/lib/cad/facades';
+import { hasFacadesV2 } from '@/lib/cad/facades-v2';
 import type { ReviewFilter } from '@/lib/cad/sections';
 import { jobLabel, jobTone } from '@/lib/cad/stages';
 
 import { CadFacadesPage } from './CadFacadesPage';
+import { CadFacadesV2Section } from './CadFacadesV2Section';
 import { CadReviewFilter } from './CadReviewFilter';
-import type { IWorkspaceCadFacades } from './types';
+import type { ICadFacadesPanelProps, IFacadeViewExtras } from './facades-v2-types';
+
+/** Привязки, сохранённые человеком: они приходят вместе с видами. */
+const savedExtras = (data: FacadesRead): IFacadeViewExtras => ({
+  bindings: new Map((data.bindings ?? []).map((item) => [item.facade_view_id, item])),
+  takeoffs: new Map(),
+});
 
 /**
  * Вкладка «Фасады» (ADR-0048): сводка приёмки, один список видов (сначала открытый лист, затем
  * остальные страницы) и решения человека; первый запуск разбора - наверху, повторный - внизу.
- * Страницы не выбираются: генератор сам находит листы с заголовком фасада.
+ * Страницы не выбираются: генератор сам находит листы с заголовком фасада. Данные оболочки фасада
+ * (ADR-0082) добавляют слои, легенду и ведомость; без них вкладка прежняя.
  */
-export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
+export const CadFacadesPanel: FC<ICadFacadesPanelProps> = ({
   status,
   data,
   loadError,
@@ -38,6 +48,8 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
   onSelectView,
   onPanelShown,
   onOpenPage,
+  v2,
+  canEdit = true,
 }) => {
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
@@ -71,21 +83,42 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
   const groups = facadeReviewGroups(data.views, pageIndex, filter);
   const acceptable = acceptableFacadeCandidateIds(data.views);
   const common = data.issues.filter((issue) => issue.page_index === null);
+  const renderViews = (extras: IFacadeViewExtras): ReactNode =>
+    groups.map((group) => (
+      <CadFacadesPage
+        key={group.pageIndex}
+        pageIndex={group.pageIndex}
+        current={group.current}
+        views={group.views}
+        issues={facadeIssuesOfPage(data.issues, group.pageIndex)}
+        busy={deciding}
+        activeViewId={activeViewId}
+        onSelectView={onSelectView}
+        onOpenPage={onOpenPage}
+        onDecide={onDecide}
+        extras={extras}
+        canEdit={canEdit}
+      />
+    ));
 
   return (
     <div className="flex min-w-0 flex-col gap-[var(--s-4)]" data-testid="cad-facades">
       {!hasResult && (
         <div className="flex min-w-0 flex-col gap-[var(--s-3)]">
-          <Button
-            variant="primary"
-            loading={running}
-            onClick={onStart}
-            className="min-h-[44px] self-start max-md:h-[44px] max-md:w-full"
-          >
-            Разобрать фасады
-          </Button>
+          {canEdit && (
+            <Button
+              variant="primary"
+              loading={running}
+              onClick={onStart}
+              className="min-h-[44px] self-start max-md:h-[44px] max-md:w-full"
+            >
+              Разобрать фасады
+            </Button>
+          )}
           <p className="text-xs text-muted">
-            Фасады ещё не разбирались: запустите разбор, результат появится здесь.
+            {canEdit
+              ? 'Фасады ещё не разбирались: запустите разбор, результат появится здесь.'
+              : 'Фасады ещё не разбирались.'}
           </p>
         </div>
       )}
@@ -115,7 +148,7 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
           counts={countFacades(data.views)}
           filter={filter}
           onFilterChange={setFilter}
-          acceptableCount={acceptable.length}
+          acceptableCount={canEdit ? acceptable.length : 0}
           onAcceptAll={() => onDecide(acceptable, 'accept')}
           busy={deciding}
         />
@@ -133,19 +166,10 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
         <p className="text-xs text-muted">С таким статусом видов нет.</p>
       )}
       {hasResult &&
-        groups.map((group) => (
-          <CadFacadesPage
-            key={group.pageIndex}
-            pageIndex={group.pageIndex}
-            current={group.current}
-            views={group.views}
-            issues={facadeIssuesOfPage(data.issues, group.pageIndex)}
-            busy={deciding}
-            activeViewId={activeViewId}
-            onSelectView={onSelectView}
-            onOpenPage={onOpenPage}
-            onDecide={onDecide}
-          />
+        (v2 && hasFacadesV2(data) ? (
+          <CadFacadesV2Section v2={v2} data={data} canEdit={canEdit} renderViews={renderViews} />
+        ) : (
+          renderViews(savedExtras(data))
         ))}
 
       {common.length > 0 && (
@@ -167,7 +191,7 @@ export const CadFacadesPanel: FC<IWorkspaceCadFacades> = ({
       )}
 
       {/* Повторный запуск - редкое действие: внизу и вторичной кнопкой. */}
-      {hasResult && (
+      {hasResult && canEdit && (
         <Button compact loading={running} onClick={onStart} className="self-start max-md:h-[44px]">
           Разобрать заново
         </Button>

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property, partial
 from itertools import pairwise
@@ -128,19 +129,23 @@ class Plate:
         """Вертикаль стоит на участке без доказанной отметки, а толщины своей у плиты нет."""
         return self.zones_only and any(top is None and covers(z, area) for z, _, top in self.zones)
 
-    def at(self, area: BaseGeometry) -> tuple[int | None, int]:
-        """Толщина над вертикалью и сдвиг верха участка от основной отметки, мм."""
+    def _sections(self, area: BaseGeometry) -> set[tuple[int | None, int]]:
+        """Подписи всех участков над вертикалью, независимо от порядка масок."""
+        sections: set[tuple[int | None, int]] = set()
         for shape, mm, top in self.zones:
             if self.zones_only:
                 # Толщина остатка не названа: участок отвечает лишь за то, что целиком под ним.
                 if top is not None and self.level is not None and _shared(area, shape) is area:
-                    return mm, top - self.level
+                    sections.add((mm, top - self.level))
             elif covers(shape, area):
-                return (
-                    mm,
-                    0 if top is None or self.label_mm is None else top - self.label_mm,
-                )
-        return self.mm, 0
+                shift = 0 if top is None or self.label_mm is None else top - self.label_mm
+                sections.add((mm, shift))
+        return sections or {(self.mm, 0)}
+
+    def at(self, area: BaseGeometry) -> tuple[int | None, int]:
+        """Толщина над вертикалью и сдвиг верха участка от основной отметки, мм."""
+        sections = self._sections(area)
+        return sections.pop() if len(sections) == 1 else (None, 0)
 
 
 @dataclass
@@ -156,6 +161,8 @@ class Node:
     # Показывает ли план вертикали вообще: от плана плит их не ждут.
     shows: bool = True
     disputed: bool = False
+    # Маска есть, но элемент вне сетки или объём детали не определён.
+    uncounted: set[str] = field(default_factory=set, init=False)
 
     @property
     def tops(self) -> list[int]:
@@ -411,15 +418,33 @@ def _labels(axes: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(_norm(str(a)) for row in ("x_pt", "y_pt") for a in axes.get(row) or {})
 
 
-def _groups(pages: Sequence[Mapping[str, Any]], draw: Draw) -> list[Group]:
+def _unread(page: Mapping[str, Any]) -> list[Loose]:
+    """После сбоя геометрии ещё известны отметки прочитанных планов, даже без штампа."""
+    number = int(page["page"])
+    title = str((page.get("sheet") or {}).get("title") or "")
+    found: list[Loose] = []
+    for view in _views_of(page) or [{}]:
+        name = str(view.get("title") or title)
+        levels = view.get("tops_mm") or view.get("title_mm")
+        known = [z for z in levels if type(z) is int] if isinstance(levels, list) else []
+        place = part(name) or part(title)
+        for z in known or title_levels(name)[0] or [None]:
+            found.append(Loose(number, z, place, "sheet_unread"))
+    return found
+
+
+def _groups(
+    pages: Sequence[Mapping[str, Any]], draw: Draw, unread: Sequence[Loose] = ()
+) -> list[Group]:
     """Виды тома по группам с общими осями; схемы без масок и привязки — к листам своей группы."""
     rest = [
         (page, roi, axes, k, list(elements))
         for page in pages
+        if not (page["diagnostics"].get("plan_views") or {}).get("failed")
         for roi, axes, k, elements in page_views(page, framed=True)
     ]
     groups: list[Group] = []
-    loose: list[Loose] = []
+    loose = list(unread)
     for page, roi, axes, _, elements in rest:
         if tilt_of(axes) is None:
             loose += _unplaced(page, roi, elements, TILT_UNPROVED)
@@ -453,6 +478,17 @@ def _groups(pages: Sequence[Mapping[str, Any]], draw: Draw) -> list[Group]:
                 partial(draw, int(page["page"])),
             )
             node = Node(int(page["page"]), roi, view, shapes, plan)
+            for element in elements:
+                details = element.get("details") or {}
+                if (
+                    details.get("outside_grid")
+                    or (element["class"] == "beam" and not details.get("volume_below_slab_m3"))
+                    or (
+                        element["class"] == "capital"
+                        and not (details.get("evidence") or {}).get("extra_m3")
+                    )
+                ):
+                    node.uncounted.add(str(element["id"]))
             node.plates = _plates(node, elements, place)
             node.shows = _shows_uprights(view["title"], elements)
             nodes.append(node)
@@ -478,9 +514,7 @@ def _groups(pages: Sequence[Mapping[str, Any]], draw: Draw) -> list[Group]:
     known = {n.page for g in groups for n in g.nodes}
     for page in pages:
         if (page["diagnostics"].get("plan_views") or {}).get("failed"):
-            title = str(page["sheet"].get("title") or "")
-            levels = title_levels(title)[0] or [None]
-            loose += [Loose(int(page["page"]), z, part(title), "sheet_unread") for z in levels]
+            loose.extend(_unread(page))
     for group in groups:
         own = {n.page for n in group.nodes}
         parts = {n.part for n in group.nodes}
@@ -533,8 +567,76 @@ def _piece(shape: BaseGeometry, rest: BaseGeometry, whole: BaseGeometry) -> Base
     return rest if under else None
 
 
+def _plate_parts(
+    plates: Sequence[Plate], rest: BaseGeometry, whole: BaseGeometry
+) -> list[tuple[BaseGeometry, list[Plate]]]:
+    """Разбить стену по границам плит одного уровня, сохранив все опоры над каждой частью."""
+    # Кромку оцениваем у каждой плиты на одной и той же стене. После разреза
+    # даже узкий нахлёст двух опор должен дойти до проверки подписей в _support.
+    full: list[Plate] = []
+    cuts: list[tuple[bool, BaseGeometry, Plate]] = []
+    for plate in plates:
+        if not plate.shape.intersects(rest):
+            continue
+        piece = _piece(plate.shape, rest, whole)
+        if piece is rest:
+            full.append(plate)
+        elif piece is not None:
+            cuts.append((False, piece, plate))
+        elif (edge := rest.intersection(plate.shape)).area:
+            cuts.append((True, edge, plate))
+
+    parts: list[tuple[BaseGeometry, list[Plate]]] = [(rest, full)]
+    # Сначала делим по опорам, затем проверяем кромки. Порядок задаёт геометрия.
+    for is_edge, shape, plate in sorted(cuts, key=lambda cut: (cut[0], cut[1].bounds, cut[1].wkb)):
+        split: list[tuple[BaseGeometry, list[Plate]]] = []
+        for area, candidates in parts:
+            piece = shape if area is rest else area.intersection(shape)
+            if is_edge and piece.area:
+                # Кромка может оспорить высоту лишь на реальном нахлёсте.
+                # Сама по себе она не даёт опоры и не отменяет отказ.
+                support = _support(candidates, area)
+                if support is None or support[1] is None:
+                    split.append((area, candidates))
+                    continue
+                piece = union_all([piece.intersection(p.shape) for p in candidates])
+            if not piece.area:
+                split.append((area, candidates))
+                continue
+            split.append((piece, [*candidates, plate]))
+            outside = area.difference(piece)
+            if outside.area:
+                split.append((outside, candidates))
+        parts = split
+    return parts
+
+
+def _support(plates: Sequence[Plate], area: BaseGeometry) -> tuple[Plate, int | None, int] | None:
+    """Опора, толщина и отметка верха. Равноценные разные подписи дают отказ."""
+    options = []
+    for plate in plates:
+        if plate.level is None:
+            continue
+        assumed = plate.assumed(area)
+        for mm, shift in plate._sections(area):
+            if plate.disputed:
+                mm = None
+            # _dispute уже установил противоречие с другой подписанной отметкой.
+            # Ещё одна толщина на этом уровне не снимает его: остаётся только справка.
+            rank = (plate.confirmed, plate.disputed, mm is not None, not assumed)
+            options.append((rank, plate, mm, plate.level + shift))
+    if not options:
+        return None
+    best = max(row[0] for row in options)
+    winners = [(p, mm, top) for rank, p, mm, top in options if rank == best]
+    if len({(top, mm or p.candidate_mm) for p, mm, top in winners}) > 1:
+        return None
+    # Порядок листов определяет только ссылку при совпадающих данных.
+    return min(winners, key=lambda row: (row[0].sheet, row[0].key))
+
+
 def _above(
-    group: Group, start: int, area: BaseGeometry
+    group: Group, start: int, area: BaseGeometry, below: Node | None = None
 ) -> list[tuple[BaseGeometry, int | None, Record, Passed]]:
     """Части вертикали с листа отметки start: отметка верха каждой, основание и пройденные планы."""
     plates = [(p.level, p) for p in group.plates() if p.level is not None]
@@ -544,52 +646,78 @@ def _above(
     levels = sorted({z for z, _ in (*plates, *drawn) if z > floor})
     found: list[tuple[BaseGeometry, int | None, Record, Passed]] = []
     passed: Passed = ()
+    missing: list[Node] = []
+
+    def close(piece: BaseGeometry, top: int | None, proof: Record) -> None:
+        # Лишь с закрывающим планом можно доказать, что промежуточный фрагмент
+        # кончился раньше этой вертикали. Отсутствие масок рядом этого не доказывает.
+        if missing:
+            closing = next((n for n in group.nodes if n.name == proof.get("above")), None)
+            for intermediate in missing:
+                if below is not None and closing is not None:
+                    hidden = intermediate.plan.hidden(piece, below.plan, closing.plan)
+                    gap = _piece(piece.difference(hidden), piece, area)
+                    if gap is None:
+                        continue
+                else:
+                    gap = piece
+                reason = {"reason": "above_plate_missing", "above": intermediate.name}
+                found.append((gap, None, reason, passed))
+                if gap is piece:
+                    return
+                piece = piece.difference(gap)
+        found.append((piece, top, proof, passed))
+
     rest = area
     for level in levels:
         if level <= floor:
             continue
         floor = level + _SAME_MM
         same = [p for z, p in plates if level <= z <= floor]
-        for plate in sorted(same, key=lambda p: (not p.confirmed, p.level)):
-            piece = _piece(plate.shape, rest, area)
-            if piece is None:
+        uncovered = None
+        for piece, candidates in _plate_parts(same, rest, area):
+            if not candidates:
+                uncovered = piece
                 continue
-            mm, shift = plate.at(piece)
+            support = _support(candidates, piece)
+            if support is None:
+                close(piece, None, {"reason": DISPUTED_LEVEL})
+                continue
+            plate, mm, top = support
             proof: Record = {"above": plate.sheet}
             if not plate.confirmed:
                 proof["above_unconfirmed"] = True
-            top = (plate.level or 0) + shift
-            if plate.disputed:
-                mm = None
-            if mm is not None and plate.assumed(piece):
+            if plate.assumed(piece):
                 proof["above_same_fill"] = True
             if mm is None:
                 guess = {"candidate": top - plate.candidate_mm} if plate.candidate_mm else {}
                 why = DISPUTED_LEVEL if plate.disputed else "above_thickness_unknown"
                 proof = {"reason": why, **proof, **guess}
-            found.append((piece, None if mm is None else top - mm, proof, passed))
-            if piece is rest:
-                return found
-            rest = rest.difference(piece)
-        upper = [n for z, n in drawn if level <= z <= floor]
+            close(piece, None if mm is None else top - mm, proof)
+        if uncovered is None:
+            return found
+        rest = uncovered
+        upper = sorted((n for z, n in drawn if level <= z <= floor), key=lambda n: n.name)
         if upper and not any(p.confirmed for p in same):
-            proof = {"reason": "above_plate_missing", "above": upper[0].name}
-            return [*found, (rest, None, proof, passed)]
+            missing.extend(upper)
+            continue
         for node in upper:
             # Плиты здесь нет, но вертикаль начерчена и выше: дальше её считает тот лист.
             # Плита того же листа повыше накроет вертикаль сама.
             own = [p.shape for p in node.plates if p.confirmed and (p.level or 0) > floor]
-            place = union_all(list(node.uprights().values())).difference(union_all(own))
+            drawn_here = [g for k, g in node.uprights().items() if k not in node.uncounted]
+            place = union_all(drawn_here).difference(union_all(own))
             piece = _piece(place, rest, area)
             if piece is None:
                 continue
-            found.append((piece, level, {"above": node.name, "continues": True}, passed))
+            close(piece, level, {"above": node.name, "continues": True})
             if piece is rest:
                 return found
             rest = rest.difference(piece)
         if shown := tuple(n for n in upper if n.shows):
             passed = (*passed, (level, shown))
-    return [*found, (rest, None, {"reason": "no_plate_above"}, passed)]
+    close(rest, None, {"reason": "no_plate_above"})
+    return found
 
 
 def _base(group: Group, node: Node, area: BaseGeometry) -> int | None:
@@ -601,14 +729,19 @@ def _base(group: Group, node: Node, area: BaseGeometry) -> int | None:
     if not titled:
         return None
     low, high = min(titled) - _SAME_MM, max(titled) + _SAME_MM
-    under = {
-        p.sheet == node.name: p
+    under = [
+        p
         for p in group.plates()
         if p.confirmed and p.level is not None and low <= p.level <= high and covers(p.shape, area)
-    }
-    plate = under.get(True, under.get(False))
-    if plate is not None and plate.level is not None:
-        return None if plate.unlevelled(area) else plate.level + plate.at(area)[1]
+    ]
+    if under:
+        tops = {
+            p.level + shift
+            for p in under
+            if p.level is not None and not p.disputed and not p.unlevelled(area)
+            for _, shift in p._sections(area)
+        }
+        return tops.pop() if len(tops) == 1 else None
     return titled[0] if len(titled) == 1 else None
 
 
@@ -689,41 +822,50 @@ def _climb(
     low = None if node.disputed else _base(group, node, area)
     if low is None:
         return whole({"reason": node.view.get("reason") or DISPUTED_LEVEL})
+    disputed = bool(node.view.get("tops_disputed"))
+    why: Record = {"reason": "above_thickness_unknown", "above": node.name}
+    if disputed:
+        # Подписи плиты спорят: отметка заголовка — справка, у пачки не хватит и её.
+        why = {"reason": DISPUTED_LEVEL}
+        if len(node.view["floors"]) > 1:
+            return whole(why)
     climb = inner = 0
-    guessed = False
+    guessed = disputed
     assumed: Record = {}
     last = len(node.tops) - 1
     if last > 0:
         # Внутри пачки над вертикалью каждый раз та же плита этого листа.
-        own = next((p for p in node.plates if covers(p.shape, area)), None)
-        if own is None and not any(p.confirmed for p in node.plates):
-            return whole({"reason": "own_plate_missing"})
-        mm = own.at(area)[0] if own else 0
-        if mm is None and own:
+        plates = [p for p in node.plates if p.level == node.tops[0] and covers(p.shape, area)]
+        if not plates:
+            return whole(why if node.built else {"reason": "own_plate_missing"})
+        support = _support(plates, area)
+        if support is None:
+            return whole({"reason": DISPUTED_LEVEL})
+        own, mm, _ = support
+        if own.assumed(area):
+            assumed = {"above_same_fill": True}
+        if mm is None:
             mm, guessed = own.candidate_mm, True
         if mm is None:
-            return whole({"reason": "above_thickness_unknown", "above": node.name})
+            return whole({**why, **assumed})
         climb = node.tops[-1] - node.tops[0]
         steps = enumerate(pairwise(node.tops))
         inner = sum(b - a - mm for i, (a, b) in steps if i not in gone)
-        if own and inner and own.assumed(area):
-            assumed = {"above_same_fill": True}
-    why = {"reason": "above_thickness_unknown", "above": node.name}
-    if node.view.get("tops_disputed"):
-        # Подписи плиты спорят: отметка заголовка — справка, у пачки не хватит и её.
-        why, guessed = {"reason": "ambiguous_levels"}, True
-        if len(node.view["floors"]) > 1:
-            return whole(why)
+        if not inner:
+            assumed = {}
     if last > 0 and last in gone:
-        row: Record = {"above": node.name, **assumed}
-        return whole({**why, "candidate_mm": inner} if guessed else {"height_mm": inner, **row})
+        if guessed:
+            return whole({**why, "candidate_mm": inner, **assumed})
+        return whole({"height_mm": inner, "above": node.name, **assumed})
     # Приямок ниже своей плиты: сама плита следующим перекрытием не считается.
     start = max([low + climb, *(node.tops or node.view.get("title_mm") or [])])
     found: list[tuple[float, Record]] = []
-    for piece, top, proof, passed in _above(group, start, area):
+    for piece, top, proof, passed in _above(group, start, area, node):
         row = _height(group, node, start, low + climb, inner, top, proof)
+        if disputed and row.get("reason") == "above_thickness_unknown":
+            row["reason"] = DISPUTED_LEVEL
         if guessed and "height_mm" in row:
-            row = {**why, "candidate_mm": row["height_mm"]}
+            row = {**why, "candidate_mm": row["height_mm"], **assumed}
         elif "height_mm" in row:
             row |= assumed
         gap = None
@@ -831,12 +973,39 @@ def _repeated_plates(
 
 def _shared(shape: BaseGeometry, place: BaseGeometry) -> BaseGeometry | None:
     """Посчитанная раньше часть: вся, если вне её осталась только неточность обводки."""
+    if not shape.area or not place.area:
+        return None
     edge = min(_EDGE_MM, shape.area / shape.length / 2)
     rest = shape.difference(place).buffer(-edge)
     if covers(place, shape) and rest.area <= _SLIVER * shape.buffer(-edge).area:
         return shape
     common = shape.intersection(place)
     return common if common.area > _SLIVER * shape.area else None
+
+
+def _owner(node: Node, key: str, cls: str, top: int, shape: BaseGeometry) -> bool:
+    """Чужой отказ или уже вычтенный этаж не могут стать владельцем повтора."""
+    if key in node.uncounted or node.disputed or node.view.get("reason"):
+        return False
+    if cls in UPRIGHTS:
+        rows = node.view.get("uprights", {}).get(key, [])
+        if not any(r.get("height_mm") for r in rows):
+            # Без закрывающей плиты оставляем одну запись о пропуске лишь для
+            # совпадающих сечений. Часть другой стены такой пропуск не занимает.
+            old = node.shapes[key][1]
+            return (
+                top in node.tops
+                and bool(rows)
+                and all(r.get("reason") == "no_plate_above" for r in rows)
+                and _shared(shape, old) is shape
+                and _shared(old, shape) is old
+            )
+    repeated = node.view.get("repeats", {}).get(key, [])
+    return not any(
+        abs(row["top_mm"] - top) <= _SAME_MM
+        and row["area_m2"] >= round(node.shapes[key][1].area / 1e6, 3)
+        for row in repeated
+    )
 
 
 def _repeats(node: Node, before: Sequence[Node]) -> dict[str, dict[int, BaseGeometry]]:
@@ -859,21 +1028,32 @@ def _repeats(node: Node, before: Sequence[Node]) -> dict[str, dict[int, BaseGeom
             continue
         kin = UPRIGHTS if cls in UPRIGHTS else {cls} & {"beam", "capital"}
         for storey, top in enumerate(node.tops if kin else ()):
-            same = [
-                (n.name, g.intersection(shape))
-                for n in before
-                # Лист со спорной отметкой своих вертикалей и балок не считает.
-                if not n.disputed and any(abs(z - top) <= _SAME_MM for z in n.tops)
-                for c, g in n.shapes.values()
-                if c in kin and g.intersects(shape)
-            ]
+            same = []
+            for n in before:
+                if n.name == node.name or not any(abs(z - top) <= _SAME_MM for z in n.tops):
+                    continue
+                for old, (c, g) in n.shapes.items():
+                    if c not in kin or not g.intersects(shape) or not _owner(n, old, c, top, shape):
+                        continue
+                    # Короткая стена может быть частью длинной. У двух длинных
+                    # участков с малым нахлёстом должна совпасть и грань стены.
+                    common_area = g.intersection(shape)
+                    if common_area.area > 0 and (
+                        common_area.area >= _COVER * min(g.area, shape.area)
+                        or g.boundary.intersection(shape.boundary).length > 0
+                    ):
+                        same.append((n.name, common_area))
+            if not same:
+                continue
             whole = _shared(shape, union_all([g for _, g in same]))
-            if whole is not None:
+            if whole is not None and round(whole.area / 1e6, 3) > 0:
                 found.setdefault(key, []).append(_entry(top, same, whole.area))
                 if cls in UPRIGHTS:
                     counted.setdefault(key, {})[storey] = whole
     if found:
         node.view["repeats"] = found
+    else:
+        node.view.pop("repeats", None)
     return counted
 
 
@@ -893,7 +1073,11 @@ def add_heights(pages: Sequence[Mapping[str, Any]], draw: Draw = lambda _: None)
     Без чертежа `draw` остаются два довода за высоту через этаж: плита того же этажа и спорное
     сечение. Контур и фрагмент не доказать, поэтому готовые маски пересчитывают вместе с PDF.
     """
-    for group in _groups(pages, draw):
+    _fill_heights(_groups(pages, draw))
+
+
+def _fill_heights(groups: Sequence[Group]) -> None:
+    for group in groups:
         order = sorted(group.nodes, key=lambda n: (n.page, n.roi or 0))
         for node in [n for n in order if _doubted(group.seen_by(n), n)]:
             _dispute(node)
@@ -904,13 +1088,56 @@ def add_heights(pages: Sequence[Mapping[str, Any]], draw: Draw = lambda _: None)
             before = [n for n in order[:i] if not apart(node.part, n.part)]
             counted = _repeats(node, before)
             node.view["uprights"] = {
-                key: _upright(seen, node, area, counted.get(key, {}))
+                key: (
+                    [{"reason": "outside_grid"}]
+                    if key in node.uncounted
+                    else _upright(seen, node, area, counted.get(key, {}))
+                )
                 for key, area in node.uprights().items()
             }
 
 
 def _fail(record: Record, error: Exception) -> None:
     record["diagnostics"]["plan_views"] = {"views": [], "failed": type(error).__name__}
+
+
+def _working_copy(record: Record) -> Record:
+    """Маски только читаются. Высоты, повторы и снятие толщин меняют вложенные записи плана."""
+    diagnostics = record["diagnostics"]
+    plans = deepcopy(diagnostics["plan_views"])
+    return {**record, "diagnostics": {**diagnostics, "plan_views": plans}}
+
+
+def _calculate(pages: Sequence[Record], draw: Draw, missing: Sequence[Loose]) -> list[Record]:
+    """До успеха исходные планы остаются снимком чтения, включая вложенные записи плит."""
+    work = [_working_copy(p) for p in pages]
+    if missing:
+        # Отказавшие листы нужны только как препятствия между отметками.
+        _fill_heights(_groups(work, draw, missing))
+    else:
+        add_heights(work, draw)
+    return work
+
+
+def _failed_pages(
+    pages: list[Record], draw: Draw, missing: Sequence[Loose], fault: type[Exception]
+) -> list[Record]:
+    """Сузить отказ до листа или сочетания листов. Результаты проб в счёт не попадают."""
+    size = len(pages)
+    while size > 1:
+        size = (size + 1) // 2
+        for start in range(0, len(pages), size):
+            rest = pages[:start] + pages[start + size :]
+            if not rest:
+                continue
+            try:
+                _calculate(rest, draw, missing)
+            except _FAULTS as error:
+                if type(error) is fault:
+                    pages = rest
+                    size = len(pages)
+                    break
+    return pages
 
 
 def add_plan_views(
@@ -923,12 +1150,17 @@ def add_plan_views(
 
     Отказ чтения остаётся за своим листом, остальные листы тома считаются.
     """
+    ready: list[Record] = []
+    missing: list[Loose] = []
     for record in pages:
         try:
             page = pdf[record["page"] - 1]
             record["diagnostics"]["plan_views"] = plan_views(page, read(page), record)
         except _FAULTS as error:
             _fail(record, error)
+            missing.extend(_unread(record))
+        else:
+            ready.append(record)
 
     @cache
     def draw(number: int) -> Drawing | None:
@@ -938,9 +1170,16 @@ def add_plan_views(
         except _FAULTS:
             return None
 
-    try:
-        add_heights(pages, draw)
-    except _FAULTS as error:
-        # Без общей сетки не найти повторов: посчитанное дважды хуже непосчитанного.
-        for record in pages:
-            _fail(record, error)
+    # После отказа остальные листы считаются снова вместе, иначе потеряются повторы.
+    while ready:
+        try:
+            work = _calculate(ready, draw, missing)
+        except _FAULTS as error:
+            for record in _failed_pages(ready, draw, missing, type(error)):
+                missing.extend(_unread(record))
+                _fail(record, error)
+            ready = [p for p in ready if not p["diagnostics"]["plan_views"].get("failed")]
+            continue
+        for record, result in zip(ready, work, strict=True):
+            record["diagnostics"]["plan_views"] = result["diagnostics"]["plan_views"]
+        break

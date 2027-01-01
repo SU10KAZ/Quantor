@@ -132,10 +132,14 @@ def _construction_kind(kind: CadConstructionKind | str) -> VolumeKind:
     return "partition" if kind == "frame_partition" else "concrete"
 
 
-def _volume_kind(obj: VorObjectRead) -> VolumeKind:
-    if obj.kind == "construction":
-        return _construction_kind(obj.group_key.split("|", 1)[0])
-    return obj.kind
+def _volume_kind(obj: VorObjectRead) -> VolumeKind | None:
+    match obj.kind:
+        case "construction":
+            return _construction_kind(obj.group_key.split("|", 1)[0])
+        case "door" | "finish" | "roof" | "waterproofing" | "underground":
+            return obj.kind
+        case "kr_monolith" | "lift" | "stair" | "facade":
+            return None
 
 
 def _missing_reasons(sheets: Sequence[vor_fill.SheetObjects]) -> dict[VolumeKind, list[str]]:

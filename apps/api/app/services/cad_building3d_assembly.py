@@ -32,10 +32,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.cad import CadFrameRead
 from app.contracts.cad_building3d import (
     CadBuilding3dFloorRead,
     CadBuilding3dGroupRead,
@@ -46,31 +49,53 @@ from app.contracts.cad_building3d import (
     CadBuilding3dWallRead,
     CadBuilding3dWarningRead,
 )
+from app.contracts.cad_constructions import CadConstructionProps, CadSheetFloorTitle, WallsDocument
+from app.contracts.cad_floor3d import WallsFloorExtras
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
-from app.models import Job, SheetPassport
+from app.models import CadConstructionProps as PropsRow
+from app.models import (
+    CadSlabHoleDecision,
+    CadZone,
+    DocQuestionAnswer,
+    Job,
+    PageGeometry,
+    Sheet,
+    SheetPassport,
+)
 from app.services import (
     axes_proof,
     cad_axis_coordination_jobs,
     cad_building3d_grid,
     cad_building3d_overviews,
+    cad_building3d_shafts,
     cad_building3d_typical,
+    cad_constructions,
     cad_facade_windows,
+    cad_floor3d,
+    cad_lift_openings,
+    cad_partitions,
     cad_project_levels,
     cad_site_cores,
     cad_site_pins,
     cad_views,
     calc_sheets,
+    feature_flags,
     sheet_passports,
 )
 from app.services import cad as cad_service
 from app.services import cad_building3d as b3d
 from app.services import cad_building3d_heights as wall_heights
+from app.services import cad_building3d_openings as b3d_openings
 from app.services import cad_building3d_windows as b3d_windows
+from app.services import cad_geometry_cache as cache
+from app.services.cad_constructions import ProjectSlab
 from app.services.cad_floor_title import floors_text
 from app.services.cad_site_pins_math import SitePin
 from app.services.consistency.dictionaries import SheetKind
-from app.storage.base import ObjectStorage
+from app.services.consistency.doc_questions import DocQuestionCode
+from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 log = get_logger(__name__)
 
@@ -316,20 +341,13 @@ def merge_groups(
 
 def _lifted(floor: CadBuilding3dFloorRead, dz: int) -> CadBuilding3dFloorRead:
     """Та же геометрия на другой отметке: этаж типового листа."""
+    if floor.doors or floor.lintels:
+        floor = b3d_openings.lift_openings(floor, dz)
     walls = (
         None
         if floor.walls is None
         else [
-            wall
-            if wall.top_mm is None
-            else CadBuilding3dWallRead.model_construct(
-                id=wall.id,
-                kind=wall.kind,
-                shell=wall.shell,
-                holes=wall.holes,
-                top_mm=wall.top_mm + dz,
-                height_pending=wall.height_pending,
-            )
+            wall if wall.top_mm is None else wall.model_copy(update={"top_mm": wall.top_mm + dz})
             for wall in floor.walls
         ]
     )
@@ -347,6 +365,9 @@ def _lifted(floor: CadBuilding3dFloorRead, dz: int) -> CadBuilding3dFloorRead:
         update={
             "base_z_mm": floor.base_z_mm + dz,
             "floor_z_mm": floor.floor_z_mm + dz,
+            "opening_floor_z_mm": (
+                None if floor.opening_floor_z_mm is None else floor.opening_floor_z_mm + dz
+            ),
             "walls": walls,
             "windows": b3d_windows.lift_windows(floor.windows, dz),
             "levels": levels,
@@ -468,11 +489,19 @@ def apply_project_levels(
             not floor.elevation_known or abs(floor.base_z_mm - target) > PROJECT_LEVEL_TOLERANCE_MM
         ):
             before = floor.base_z_mm if floor.elevation_known else None
-            lifted: dict[str, object] = {"elevation_known": True}
+            floor = _lifted(floor, target - floor.base_z_mm)
+            # Схема КР задаёт только верх плиты. По ней одной чистый пол неизвестен.
+            opening_floor = floor.opening_floor_z_mm
+            if before is None and sheet.section == "ar":
+                opening_floor = sheet.passport_elevation_mm
+            lifted: dict[str, object] = {
+                "elevation_known": True,
+                "opening_floor_z_mm": opening_floor,
+            }
             # Отметка паспорта АР - чистый пол; схема КР даёт плиту, пирог над ней сохраняется.
             if target == sheet.passport_elevation_mm:
                 lifted["floor_z_mm"] = target
-            floor = _lifted(floor, target - floor.base_z_mm).model_copy(update=lifted)
+            floor = floor.model_copy(update=lifted)
             text = f"{floor.label}: отметка этажа {target / 1000:+.3f} {why}"
             if before is not None:
                 text += f" вместо {before / 1000:+.3f} по знакам отметок плана"
@@ -644,6 +673,31 @@ def _resolve_overviews(
     return result, overviews
 
 
+def _placed_walls(
+    original: CadBuilding3dFloorRead, placed: CadBuilding3dFloorRead
+) -> CadBuilding3dFloorRead:
+    """Совмещение по осям пересобирает кольца. Метаданные берём по id оставшихся стен."""
+    if not placed.walls or placed.walls is original.walls:
+        return placed
+    sources = {
+        wall.id: wall
+        for wall in original.walls or ()
+        if wall.height_basis is not None
+        or wall.material is not None
+        or wall.thickness_nominal_mm is not None
+        or wall.resolution_source is not None
+    }
+    if not sources:
+        return placed
+    walls = [
+        sources[wall.id].model_copy(update={"shell": wall.shell, "holes": wall.holes})
+        if wall.id in sources
+        else wall
+        for wall in placed.walls
+    ]
+    return placed.model_copy(update={"walls": walls})
+
+
 def build_stack(
     built: Sequence[b3d.BuiltFloor],
     pins: Sequence[SitePin] = (),
@@ -714,12 +768,33 @@ def build_stack(
         present = {floor.group_key for floor in aligned}
         placements = {k: p for k, p in placements.items() if k in present}
     placed = b3d.apply_placements(aligned, placements)
+    placed = [_placed_walls(item.floor, floor) for item, floor in zip(items, placed, strict=True)]
+    for i, floor in enumerate(placed):
+        if floor.slab_holes and (floor.rotation_deg or floor.offset_mm != (0.0, 0.0)):
+            # Как и двери, вырезы из walls.json проходят итоговое преобразование один раз.
+            transform = (floor.rotation_deg, *floor.offset_mm)
+            holes = [
+                [
+                    [b3d._round_mm(v) for v in cad_site_cores.transform_point(x, y, *transform)]
+                    for x, y in ring
+                ]
+                for ring in floor.slab_holes
+            ]
+            floor = floor.model_copy(update={"slab_holes": holes})
+            placed[i] = floor
+        if floor.doors:
+            maybe_overview = overviews.get(kept[i])
+            excluded = maybe_overview.excluded if maybe_overview is not None else frozenset()
+            placed[i] = b3d_openings.place_openings(floor, excluded)
     real, copies = expand_typical(items, placed)
     # Верх стены этажа известен только после высот по стопке: окна обрезаются по нему здесь.
     heights = [
         b3d_windows.finalize_windows(floor)
         for floor in stack_heights([*real, *(copy for copy, _item in copies)])
     ]
+    for i, floor in enumerate(heights):
+        if floor.doors:
+            heights[i] = b3d_openings.finalize_openings(floor)
     real = heights[: len(real)]
     floors = b3d.sort_floors(
         [
@@ -905,6 +980,7 @@ async def _with_windows(
     workspace_id: uuid.UUID,
     project_id: uuid.UUID,
     loaded: list[b3d._SheetFloor],
+    prepared_views: cad_facade_windows.LoadedViews | None = None,
 ) -> tuple[list[b3d._SheetFloor], list[b3d_windows.FloorWindows | None], bool]:
     """Окна этажей с высотами по фасадам и ручному вводу (ADR-0048 п. 6).
 
@@ -915,9 +991,9 @@ async def _with_windows(
     `views_failed` (последнее значение), ответ здания не падает.
     """
     has_sources = any(item.floor is not None and item.windows is not None for item in loaded)
-    views = cad_facade_windows.LoadedViews([])
+    views = prepared_views or cad_facade_windows.LoadedViews([])
     views_failed = False
-    if has_sources:
+    if has_sources and prepared_views is None:
         try:
             views = await cad_facade_windows.load_views(
                 session, workspace_id=workspace_id, project_id=project_id
@@ -1044,6 +1120,7 @@ async def build_building3d(
     project_id: uuid.UUID,
     include_walls: bool = False,
     all_sections: bool = False,
+    inputs: _Inputs | None = None,
 ) -> CadBuilding3dRead:
     """Здание проекта. `all_sections` - вместе с листами других разделов: кадры и привязки видов ВК
     и ОВ нужны контексту объекта, а в объёмы и показ идёт один раздел (`calc_sheets`)."""
@@ -1054,6 +1131,7 @@ async def build_building3d(
         project_id=project_id,
         include_walls=include_walls,
         all_sections=all_sections,
+        inputs=inputs,
     )
     return assembly.building
 
@@ -1066,8 +1144,252 @@ async def assemble_building3d(
     project_id: uuid.UUID,
     include_walls: bool = False,
     all_sections: bool = False,
+    inputs: _Inputs | None = None,
 ) -> Assembly:
     """То же, что `build_building3d`, вместе с листами: их оси нужны сверке с КР."""
+    resolved = (
+        inputs
+        if inputs is not None
+        else await _collect(session, storage, workspace_id, project_id, include_walls, all_sections)
+    )
+    return await _assemble(session, storage, resolved)
+
+
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    workspace_id: uuid.UUID
+    project_id: uuid.UUID
+    include_walls: bool
+    sheets: list[b3d.SheetRef]
+    excluded: list[calc_sheets.ExcludedSheet]
+    warnings: list[CadBuilding3dWarningRead]
+    missing: list[CadBuilding3dWarningRead]
+    project_slab: ProjectSlab | None
+    reference: cad_building3d_grid.ModelReference | None
+    project_levels: dict[tuple[str, int], cad_project_levels.ProjectLevel]
+    hints: dict[b3d.ViewKey, tuple[cad_axis_coordination_jobs.StoredCoordination, ...]]
+    pins: list[SitePin]
+
+    def version(self, views: cad_facade_windows.LoadedViews) -> str:
+        # Не используем repr ORM-объектов из wall_inputs: ключ листа уже учитывает
+        # контуры помещений, решения и ручные высоты. Остальные поля, включая
+        # порядок, паспорт и предупреждения, тоже влияют на совмещение или JSON.
+        sheets = [
+            (
+                dataclasses.replace(s, wall_inputs=None),
+                b3d._sheet_key(s, self.project_slab, self.include_walls),
+            )
+            for s in self.sheets
+        ]
+        return cache.fingerprint((dataclasses.replace(self, sheets=[]), sheets, views))
+
+
+async def prepared_json(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    include_walls: bool = True,
+) -> bytes:
+    """Тот же расчёт, что для сверки и IFC, с кешем готового ответа портала."""
+    inputs = await _collect(session, storage, workspace_id, project_id, include_walls, False)
+    views = cad_facade_windows.LoadedViews([])
+    if include_walls and inputs.sheets:
+        try:
+            views = await cad_facade_windows.load_views(
+                session, workspace_id=workspace_id, project_id=project_id
+            )
+        except Exception as error:
+            log.warning("building_cache_views_failed", error=type(error).__name__)
+            if isinstance(error, SQLAlchemyError):
+                with contextlib.suppress(Exception):
+                    await session.rollback()
+            # Штатный путь повторит чтение, только если в этажах действительно есть окна.
+            assembly = await _assemble(session, storage, inputs)
+            return await asyncio.to_thread(_encode, assembly)
+    key = await asyncio.to_thread(inputs.version, views)
+    raw = await cache.read("building", key)
+    if raw is not None:
+        return raw
+    async with cache.lock("building", key):
+        raw = await cache.read("building", key)
+        if raw is not None:
+            return raw
+        assembly = await _assemble(session, storage, inputs, views)
+        raw = await asyncio.to_thread(_encode, assembly)
+        if all(
+            not item.storage_failed
+            and (item.floor is not None or item.service is not None or sheet.walls_key is None)
+            for sheet, item in assembly.sheets.values()
+        ) and not any(
+            w.code in (b3d_windows.CODE_FAILED, b3d_windows.CODE_VIEWS_FAILED)
+            for w in assembly.building.warnings
+        ):
+            await cache.write("building", key, raw)
+        return raw
+
+
+def _encode(assembly: Assembly) -> bytes:
+    return assembly.building.model_dump_json(by_alias=True).encode()
+
+
+@dataclass(frozen=True, slots=True)
+class _ArInputs(wall_heights.WallInputs):
+    """У материала и источника ответа собственная версия даже при неизменной высоте."""
+
+    opening_answers: str | None = None
+    door_zones: tuple[cad_floor3d.DoorZoneNormalized, ...] = ()
+    disabled_holes: frozenset[str] = frozenset()
+
+    def cache_key(self) -> tuple[object, ...]:
+        return (
+            "ar-walls-v5",
+            wall_heights.WallInputs.cache_key(self),
+            self.opening_answers,
+            cache.fingerprint(self.door_zones),
+            tuple(sorted(self.disabled_holes)),
+            tuple(sorted((key, props.material) for key, (props, _) in self.props.items())),
+            tuple(a.height.source if a.height else None for a in self.answers),
+        )
+
+    def door_zones_mm(self, frame: CadFrameRead | None) -> list[cad_floor3d.DoorZoneMm]:
+        if (
+            not self.door_zones
+            or self.page_pt is None
+            or frame is None
+            or not frame.confirmed
+            or frame.origin_pt is None
+            or frame.mm_per_pdf_point is None
+        ):
+            return []
+        return cad_floor3d.door_zones_to_mm(
+            self.door_zones,
+            page_width_pt=self.page_pt[0],
+            page_height_pt=self.page_pt[1],
+            origin_pt=frame.origin_pt,
+            mm_per_pdf_point=frame.mm_per_pdf_point,
+        )
+
+
+async def _ar_inputs(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    views: set[wall_heights.View],
+    inputs: Mapping[wall_heights.View, wall_heights.WallInputs],
+) -> dict[wall_heights.View, wall_heights.WallInputs]:
+    """Дополняем снимок высот материалами, зонами дверей и версией ответов о проёмах."""
+    revisions = {key[0] for key in views}
+    props = {key: dict(item.props) for key, item in inputs.items()}
+    rows = await session.scalars(
+        select(PropsRow)
+        .where(
+            PropsRow.workspace_id == workspace_id,
+            PropsRow.revision_id.in_(revisions),
+            PropsRow.props["material"].astext.is_not(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    for row in rows:
+        key = (row.revision_id, row.page_index, row.view)
+        if key in views:
+            props.setdefault(key, {})[row.construction_key] = (
+                CadConstructionProps.model_validate(row.props),
+                row.accepted,
+            )
+    # Одним запросом на здание убираем вырезы, которые человек отметил «Не отверстие».
+    disabled: dict[wall_heights.View, set[str]] = {}
+    decisions = await session.scalars(
+        select(CadSlabHoleDecision).where(
+            CadSlabHoleDecision.workspace_id == workspace_id,
+            CadSlabHoleDecision.project_id == project_id,
+            CadSlabHoleDecision.revision_id.in_(revisions),
+            CadSlabHoleDecision.enabled.is_(False),
+        )
+    )
+    for decision in decisions:
+        key = (decision.revision_id, decision.page_index, decision.view)
+        disabled.setdefault(key, set()).add(decision.hole_key)
+    # Зона двери относится к странице, даже когда нет зон помещений. Порядок при равном
+    # расстоянии до двух зон тот же, что у cad_zones.list_zones в расчёте листа.
+    door_zones: dict[tuple[uuid.UUID, int], list[cad_floor3d.DoorZoneNormalized]] = {}
+    page_sizes: dict[tuple[uuid.UUID, int], tuple[float, float]] = {}
+    zone_rows = await session.execute(
+        select(CadZone, PageGeometry.display_width_pt, PageGeometry.display_height_pt)
+        .outerjoin(
+            Sheet,
+            (Sheet.revision_id == CadZone.revision_id) & (Sheet.page_index == CadZone.page_index),
+        )
+        .outerjoin(PageGeometry, PageGeometry.sheet_id == Sheet.id)
+        .where(
+            CadZone.workspace_id == workspace_id,
+            CadZone.project_id == project_id,
+            CadZone.revision_id.in_(revisions),
+            CadZone.kind == "door",
+            CadZone.door_height_mm.is_not(None),
+        )
+        .order_by(CadZone.created_at, CadZone.id)
+        .execution_options(populate_existing=True)
+    )
+    for zone, width, height in zone_rows:
+        if zone.door_height_mm is None:
+            continue
+        page = (zone.revision_id, zone.page_index)
+        points = tuple(tuple(point) for point in zone.points)
+        door_zones.setdefault(page, []).append(
+            cad_floor3d.DoorZoneNormalized(points, zone.door_height_mm)
+        )
+        if width is not None and height is not None:
+            page_sizes[page] = (float(width), float(height))
+
+    # Отделка и высота двери лифта меняются без нового walls.json. Версия входит
+    # и в ключ этажа, и в ключ готового JSON здания. Без зон эти ответы не применяются.
+    version = None
+    if any(item.rooms for item in inputs.values()):
+        answers = await session.execute(
+            select(
+                DocQuestionAnswer.question_code,
+                DocQuestionAnswer.scope_building,
+                DocQuestionAnswer.scope_section,
+                DocQuestionAnswer.source,
+                DocQuestionAnswer.value,
+            )
+            .where(
+                DocQuestionAnswer.project_id == project_id,
+                DocQuestionAnswer.question_code.in_(
+                    (
+                        DocQuestionCode.LIFT_DOOR_HEIGHT.value,
+                        DocQuestionCode.APARTMENT_FINISHING.value,
+                    )
+                ),
+            )
+            .order_by(DocQuestionAnswer.id)
+        )
+        version = cache.fingerprint(answers.all())
+    result: dict[wall_heights.View, wall_heights.WallInputs] = {}
+    for key in views:
+        item = inputs.get(key)
+        result[key] = _ArInputs(
+            props.get(key, {}),
+            item.rooms if item else (),
+            page_sizes.get(key[:2], item.page_pt if item else None),
+            item.answers if item else (),
+            version if item and item.rooms else None,
+            tuple(door_zones.get(key[:2], ())),
+            frozenset(disabled.get(key, ())),
+        )
+    return result
+
+
+async def _collect(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    include_walls: bool,
+    all_sections: bool,
+) -> _Inputs:
     sheets, warnings, project_slab = await b3d.collect_sheets(
         session, workspace_id=workspace_id, project_id=project_id
     )
@@ -1084,30 +1406,311 @@ async def assemble_building3d(
     if not all_sections:
         sheets = cad_building3d_overviews.mark_plan_sheets(sheets)
     if include_walls:
+        views = {(s.revision_id, s.page_index, s.view) for s in sheets if s.walls_key}
         inputs = await wall_heights.load_inputs(
-            session,
-            workspace_id=workspace_id,
-            project_id=project_id,
-            views={(s.revision_id, s.page_index, s.view) for s in sheets if s.walls_key},
+            session, workspace_id=workspace_id, project_id=project_id, views=views
         )
+        if views and isinstance(session, AsyncSession):
+            flags = await feature_flags.as_mapping(
+                session, get_settings(), feature_flags.EvaluationContext(workspace_id=workspace_id)
+            )
+            if flags["cad.ifc_ar_elements"]:
+                inputs = await _ar_inputs(session, workspace_id, project_id, views, inputs)
         sheets = [
             dataclasses.replace(s, wall_inputs=inputs.get((s.revision_id, s.page_index, s.view)))
             for s in sheets
         ]
-    gate = asyncio.Semaphore(b3d.READ_CONCURRENCY)
-    generation = b3d.floor_cache.begin()
-    loaded = await asyncio.gather(
-        *(
-            b3d._load_sheet_floor(storage, sheet, project_slab, include_walls, gate, generation)
-            for sheet in sheets
-        )
-    )
     # Отметки этажей по паспортам (заголовок листа, схемы КР) - до окон: окна ставятся от базы.
     # Утверждённая модель здания добавляет отметки этажей, которых в КР нет, и сетку осей.
     reference = await cad_building3d_grid.load_model_reference(
         session, storage, workspace_id=workspace_id, project_id=project_id
     )
     project_levels = await cad_project_levels.load_project_levels(session, project_id=project_id)
+    # Смещения из координации ИИ - один запрос на сборку, по заданию конструкций цели.
+    hints = await cad_axis_coordination_jobs.load_hints(
+        session, workspace_id=workspace_id, project_id=project_id
+    )
+    pins = await cad_site_pins.active_site_pins(session, project_id=project_id)
+    return _Inputs(
+        workspace_id,
+        project_id,
+        include_walls,
+        sheets,
+        selection.excluded,
+        warnings,
+        missing,
+        project_slab,
+        reference,
+        project_levels,
+        hints,
+        pins,
+    )
+
+
+def wall_resolution_source(basis: str | None, source: str | None) -> str | None:
+    """Источник числа не подтверждает назначение стены, определённое по геометрии."""
+    geometric = basis in ("shaft_enclosure", "bathroom_wall", "apartment_partition")
+    if geometric and source in ("confirmed", "auto_parsed"):
+        return "rule_derived"
+    return source
+
+
+def _slab_holes(extras: WallsFloorExtras, disabled: frozenset[str]) -> list[list[list[int]]]:
+    """Решения привязаны к исходной геометрии до округления и постановки вида."""
+    valid = [
+        hole
+        for hole in extras.slab_holes
+        if all(len(p) == 2 and all(map(math.isfinite, p)) for p in hole.shell)
+    ]
+    if disabled:
+        keys = cad_floor3d.hole_keys(extras.model_copy(update={"slab_holes": valid}))
+        valid = [hole for hole, key in zip(valid, keys, strict=True) if key not in disabled]
+    return [ring for hole in valid if (ring := b3d.wall_ring(hole.shell)) is not None]
+
+
+def _ar_sheet_floor(
+    sheet: b3d.SheetRef,
+    raw: object,
+    frame: CadFrameRead | None,
+    project_slab: ProjectSlab | None,
+    partition: cad_constructions.PartitionContext | None = None,
+) -> b3d._SheetFloor:
+    """Собираем геометрию и сведения о стенах из одного снимка walls.json до совмещения."""
+    item = b3d._sheet_floor(sheet, raw, frame, project_slab, True)
+    floor = item.floor
+    inputs = sheet.wall_inputs
+    if floor is None or not isinstance(inputs, _ArInputs):
+        return item
+    document = WallsDocument.model_validate(raw)
+    levels = cad_constructions.effective_levels(
+        document.heights, sheet.overrides, project_slab, enable_ar_classification=True
+    )
+    if partition is None:
+        zones = (
+            cad_partitions.partition_zones_mm(inputs.rooms, frame, *inputs.page_pt)
+            if frame is not None and inputs.page_pt is not None
+            else []
+        )
+        answer = cad_partitions.height_for_view(inputs.answers, document.heights.title)
+        partition = cad_constructions.PartitionContext(zones, answer)
+    classes = cad_constructions.classify_partitions(
+        document.constructions, inputs.props, partition.zones, enable_ar_classification=True
+    )
+    rules = cad_constructions.partition_heights_by_id(classes, partition)
+    by_id = {c.id: c for c in (*document.constructions, *document.frame_partitions)}
+    defaults = CadConstructionProps()
+    walls: list[CadBuilding3dWallRead] = []
+    for wall in floor.walls or ():
+        source = by_id[wall.id]
+        props = inputs.props.get(wall.id, (defaults, False))[0]
+        chosen = cad_constructions.construction_height(props, levels, rules.get(wall.id))
+        material = cad_constructions.effective_material(source, props)
+        nominal = source.thickness_nominal_mm
+        pending = wall.height_pending or chosen.basis == "partition_unresolved"
+        top = None if pending else wall.top_mm
+        # До совмещения явный верх, кроме ручной высоты и маячного ряда, взят из construction_tops.
+        by_mark = top is not None and chosen.basis not in ("manual", "apartment_partition")
+        resolution = "auto_parsed" if by_mark else cad_partitions.resolution_source(chosen.source)
+        walls.append(
+            wall.model_copy(
+                update={
+                    "height_pending": pending,
+                    "top_mm": top,
+                    "thickness_nominal_mm": (
+                        round(nominal) if nominal is not None and math.isfinite(nominal) else None
+                    ),
+                    "height_basis": chosen.basis,
+                    "material": material.value,
+                    "material_source": material.source,
+                    "resolution_source": wall_resolution_source(chosen.basis, resolution),
+                }
+            )
+        )
+    # В старом файле без пирога одна отметка могла означать только верх плиты.
+    clean_floor = (
+        levels.slab_top_mm is not None
+        or levels.elevation_source == "manual"
+        or document.heights.floor_elevation_basis == "clean_floor"
+        or (
+            levels.floor_finish_mm == 0
+            and document.heights.floor_finish_status in ("manual", "observed", "operator")
+        )
+    )
+    opening_floor = (
+        levels.opening_floor_z_mm
+        if clean_floor and levels.elevation_mm is not None and not levels.opening_floor_conflict
+        else None
+    )
+    extras = WallsFloorExtras.model_validate(raw)
+    holes = _slab_holes(extras, inputs.disabled_holes)
+    floor = floor.model_copy(
+        update={"walls": walls, "opening_floor_z_mm": opening_floor, "slab_holes": holes}
+    )
+    item = dataclasses.replace(item, cost=item.cost + sum(map(len, holes)))
+    if not any(o.kind in ("door", "gap") for o in document.openings):
+        return dataclasses.replace(item, floor=floor)
+    lifted = cad_lift_openings.apply_lift_door_heights(document, extras, partition)
+    zones_mm = inputs.door_zones_mm(frame)
+    if inputs.door_zones and not zones_mm:
+        warning = CadBuilding3dWarningRead(
+            code="door_zones_unmapped",
+            message=f"{sheet.label}: не удалось сопоставить зоны дверей с проёмами.",
+        )
+        item = dataclasses.replace(item, warnings=(*item.warnings, warning))
+    # ADR-0038: зона человека сильнее высоты листа и ответа о двери лифта.
+    document = cad_floor3d.apply_door_zones(lifted.document, zones_mm)
+    review = cad_constructions.review_openings(document, rules, inputs.props, levels)
+    without_finish = cad_constructions.finish_excluded_doors(
+        document, classes, partition, review.pending | review.marker_gaps
+    )
+    floor = b3d_openings.floor_openings(
+        floor,
+        dataclasses.replace(lifted, document=document),
+        extras,
+        levels,
+        marker_gaps=review.marker_gaps,
+        without_finish=without_finish,
+        pending=review.pending,
+        defer_to_stack=True,
+    )
+    points = sum(len(d.shell) + len(d.leaf_shell or ()) for d in floor.doors)
+    return dataclasses.replace(item, floor=floor, cost=item.cost + points)
+
+
+async def _opening_context(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    inputs: _Inputs,
+    sheet: b3d.SheetRef,
+    raw: Mapping[str, object],
+) -> cad_constructions.PartitionContext | None:
+    """Область ответов задаёт заголовок самого плана, включая корпус и секцию."""
+    heights = raw.get("heights")
+    title = None
+    if isinstance(heights, dict) and heights.get("title") is not None:
+        try:
+            title = CadSheetFloorTitle.model_validate(heights["title"])
+        except ValidationError:
+            return None
+    parent = await session.scalar(
+        select(Job).where(
+            Job.id == sheet.job_id,
+            Job.workspace_id == inputs.workspace_id,
+            Job.project_id == inputs.project_id,
+        )
+    )
+    if parent is None:
+        return None
+    return await cad_partitions.load_partition_context(
+        session,
+        storage,
+        project_id=inputs.project_id,
+        parent=parent,
+        revision_id=sheet.revision_id,
+        page_index=sheet.page_index,
+        view=sheet.view,
+        title=title,
+    )
+
+
+async def _load_ar_floor(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    sheet: b3d.SheetRef,
+    inputs: _Inputs,
+    session_lock: asyncio.Lock,
+    gate: asyncio.Semaphore,
+    generation: int,
+) -> b3d._SheetFloor:
+    project_slab = inputs.project_slab
+    has_rooms = sheet.wall_inputs is not None and bool(sheet.wall_inputs.rooms)
+    has_door_zones = isinstance(sheet.wall_inputs, _ArInputs) and bool(sheet.wall_inputs.door_zones)
+    key = b3d._sheet_key(sheet, project_slab, True)
+    item = b3d.floor_cache.get(key, generation)
+    if item is None:
+        try:
+            raw, problem = await b3d.read_walls(storage, sheet, gate)
+        except StorageUnavailableError:
+            return b3d._SheetFloor(
+                None, (b3d._walls_unreadable(sheet),), b3d.NO_AXES, storage_failed=True
+            )
+        if problem is not None:
+            return b3d._SheetFloor(None, (problem,), b3d.NO_AXES)
+        frame = None
+        cacheable = True
+        needs_frame = has_rooms or has_door_zones
+        if needs_frame or (isinstance(raw, dict) and isinstance(raw.get("axes"), dict)):
+            frame, cacheable = await b3d._read_frame(storage, sheet, gate)
+            if not cacheable and needs_frame:
+                warning = CadBuilding3dWarningRead(
+                    code="partition_frame_unavailable",
+                    message=f"{sheet.label}: кадр зон временно недоступен, лист пропущен.",
+                )
+                return b3d._SheetFloor(None, (warning,), b3d.NO_AXES, storage_failed=True)
+        partition = None
+        if (
+            has_rooms
+            and isinstance(raw, dict)
+            and isinstance(raw.get("openings"), list)
+            and any(
+                isinstance(o, dict) and o.get("kind") in ("door", "gap") for o in raw["openings"]
+            )
+        ):
+            # Чтение файлов параллельное, одна AsyncSession не допускает параллельных запросов.
+            async with session_lock:
+                try:
+                    partition = await _opening_context(session, storage, inputs, sheet, raw)
+                except (ObjectNotFoundError, StorageUnavailableError, HTTPException):
+                    partition = None
+            if partition is None:
+                warning = CadBuilding3dWarningRead(
+                    code="opening_context_unavailable",
+                    message=f"{sheet.label}: не удалось проверить область ответов, лист пропущен.",
+                )
+                return b3d._SheetFloor(None, (warning,), b3d.NO_AXES, storage_failed=True)
+        item = await asyncio.to_thread(_ar_sheet_floor, sheet, raw, frame, project_slab, partition)
+        if cacheable:
+            b3d.floor_cache.put(key, item, generation)
+        else:
+            item = dataclasses.replace(item, storage_failed=True)
+    if sheet.previous_run_note is None or item.floor is None:
+        return item
+    warning = CadBuilding3dWarningRead(code="floor_previous_run", message=sheet.previous_run_note)
+    return dataclasses.replace(item, warnings=(*item.warnings, warning))
+
+
+async def _assemble(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    inputs: _Inputs,
+    views: cad_facade_windows.LoadedViews | None = None,
+) -> Assembly:
+    workspace_id, project_id = inputs.workspace_id, inputs.project_id
+    include_walls, sheets = inputs.include_walls, inputs.sheets
+    reference, project_levels, hints, pins = (
+        inputs.reference,
+        inputs.project_levels,
+        inputs.hints,
+        inputs.pins,
+    )
+    warnings, missing = list(inputs.warnings), inputs.missing
+    gate = asyncio.Semaphore(b3d.READ_CONCURRENCY)
+    # Ограничиваем и число разобранных walls.json в очереди на одну сессию БД.
+    ar_gate = asyncio.Semaphore(b3d.READ_CONCURRENCY)
+    session_lock = asyncio.Lock()
+    generation = b3d.floor_cache.begin()
+
+    async def load(sheet: b3d.SheetRef) -> b3d._SheetFloor:
+        if include_walls and isinstance(sheet.wall_inputs, _ArInputs):
+            async with ar_gate:
+                return await _load_ar_floor(
+                    session, storage, sheet, inputs, session_lock, gate, generation
+                )
+        return await b3d._load_sheet_floor(
+            storage, sheet, inputs.project_slab, include_walls, gate, generation
+        )
+
+    loaded = await asyncio.gather(*(load(sheet) for sheet in sheets))
     loaded = apply_project_levels(
         sheets, loaded, cad_building3d_grid.merged_levels(project_levels, reference)
     )
@@ -1122,18 +1725,18 @@ async def assemble_building3d(
     views_failed = False
     if include_walls:
         loaded, window_results, views_failed = await _with_windows(
-            session, workspace_id=workspace_id, project_id=project_id, loaded=loaded
+            session,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            loaded=loaded,
+            prepared_views=views,
         )
-    # Смещения из координации ИИ - один запрос на сборку, по заданию конструкций цели.
-    hints = await cad_axis_coordination_jobs.load_hints(
-        session, workspace_id=workspace_id, project_id=project_id
-    )
     built: list[b3d.BuiltFloor] = []
     sources: list[tuple[b3d.SheetRef, tuple[CadBuilding3dWarningRead, ...]]] = []
     built_windows: list[b3d_windows.FloorWindows | None] = []
     service: list[CadBuilding3dServiceSheetRead] = [
         _service_sheet(item.sheet, item.reason, f"{item.message}.")
-        for item in selection.excluded
+        for item in inputs.excluded
         if item.sheet.walls_key is not None
     ]
     for position, (sheet, item) in enumerate(zip(sheets, loaded, strict=True)):
@@ -1164,7 +1767,6 @@ async def assemble_building3d(
     # Сохранённые пары координации ИИ - к текущим осям, смещение пересчитывает код.
     built = cad_axis_coordination_jobs.apply_hints(built, hints)
     # Совмещение, дубли и постановка по ядрам - чистый расчёт на тысячах точек: в потоке.
-    pins = await cad_site_pins.active_site_pins(session, project_id=project_id)
     grid_version = reference.number if reference is not None and reference.axes else None
     stack = await asyncio.to_thread(build_stack, built, pins, grid_version)
     for index, floor in zip(stack.kept, stack.real, strict=True):
@@ -1276,11 +1878,19 @@ async def assemble_building3d(
                 floors=stack.real,
             )
         )
+    if include_walls and any(floor.doors for floor in stack.floors):
+        warnings.extend(b3d_openings.summarize(stack.floors))
+    shafts = (
+        await asyncio.to_thread(cad_building3d_shafts.build_lift_shafts, stack.floors)
+        if include_walls and any(isinstance(sheet.wall_inputs, _ArInputs) for sheet in sheets)
+        else []
+    )
     warnings.extend(missing)
     return Assembly(
         CadBuilding3dRead(
             units="mm",
             floors=stack.floors,
+            lift_shafts=shafts,
             groups=stack.groups,
             warnings=warnings,
             service_sheets=service,
@@ -1290,5 +1900,5 @@ async def assemble_building3d(
             (sheet.revision_id, sheet.page_index, sheet.view): (sheet, item)
             for sheet, item in zip(sheets, loaded, strict=True)
         },
-        tuple(selection.excluded),
+        tuple(inputs.excluded),
     )

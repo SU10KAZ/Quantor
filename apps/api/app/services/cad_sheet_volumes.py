@@ -32,6 +32,7 @@ from app.contracts.cad_sheet_volumes import (
     CadSheetVolumesRead,
     SheetVolumeKind,
 )
+from app.contracts.cad_slab_preview import CadSheetBuildingRead, CadSheetFloorRead
 from app.errors import ErrorCode
 from app.services import cad_monolith_regions, cad_slab_preview
 
@@ -627,8 +628,61 @@ def _view_of(element: MonolithElementFile) -> str:
     return str(element.details.get("view", "")).rpartition(".")[2]
 
 
+def _model_beams(
+    sheet: _Sheet, parts: list[MonolithElementFile], floors: list[CadSheetFloorRead]
+) -> None:
+    """Объём каждого тела учитывается ровно раз, даже у балки с выступом."""
+    seen: dict[str, set[int]] = defaultdict(set)
+    for floor in floors:
+        if floor.view != sheet.name or not floor.beams:
+            continue
+        for slab in floor.slabs:
+            if not (delta := slab.beam_deduction_m3):
+                continue
+            key = slab.shape.removeprefix(f"{sheet.name}:").removesuffix(f":net:{floor.top_mm}")
+            row = next(
+                (
+                    r
+                    for r in sheet.rows
+                    if r.kind == "slab" and r.elements == [key] and not r.repeated_m2
+                ),
+                None,
+            )
+            if row is None or row.volume_m3 <= delta or row.area_m2 is None:
+                raise ValueError("Нет соответствующей плиты для вычета")
+            row.volume_m3 -= delta
+            row.area_m2 -= delta * 1000 / slab.thickness_mm / row.plates
+            if "без балок" not in row.basis:
+                row.basis += ", без балок"
+        for b in floor.beams:
+            seen[b.id].add(floor.top_mm)
+            sheet.row(
+                "beam",
+                [b.id],
+                b.volume_m3,
+                f"{b.width_mm}×{b.height_mm} мм, отметки {b.bottom_mm}…{b.top_mm} мм, {b.source}",
+                plates=1,
+            )
+    for e in parts:
+        if e.element_class != "beam":
+            continue
+        missing = set(sheet.view.tops_mm) - seen[e.id]
+        if not sheet.view.tops_mm or missing:
+            reason = "Не подтверждены сечение, отметки или положение балки"
+            if missing:
+                reason += ", уровни в мм — " + ", ".join(str(z) for z in sorted(missing))
+            sheet.gaps.append(
+                CadSheetVolumeGapRead(
+                    page=sheet.page, view=sheet.name, kind="beam", elements=[e.id], reason=reason
+                )
+            )
+
+
 def _count(
-    page: MonolithPageFile, view: MonolithPlanView, draft: tuple[str, str]
+    page: MonolithPageFile,
+    view: MonolithPlanView,
+    draft: tuple[str, str],
+    model: CadSheetBuildingRead | None = None,
 ) -> _Sheet | CadSheetVolumeGapRead:
     name = str(page.page) if view.roi is None else f"{page.page}.{view.roi}"
     own = [e for e in page.elements if view.roi is None or _view_of(e) == str(view.roi)]
@@ -639,7 +693,11 @@ def _count(
     try:
         parts = [e for e in own if e.element_class in _PARTS_OF_PLATE]
         _slabs(sheet, [e for e in own if e.element_class in _PLATES], parts)
-        _plate_parts(sheet, parts)
+        if model is not None:
+            _plate_parts(sheet, [e for e in parts if e.element_class != "beam"])
+            _model_beams(sheet, parts, model.floors)
+        else:
+            _plate_parts(sheet, parts)
         _uprights(sheet, [e for e in own if e.element_class in _UPRIGHTS])
         title = view.title or ""
         # Совмещённый лист и заголовок с плитой её обещают: без маски это пропуск.
@@ -672,8 +730,14 @@ def calculate(
     masks_sha256: str,
     masked: set[int],
     planned: Collection[int] = (),
+    *,
+    model: CadSheetBuildingRead | None = None,
 ) -> CadSheetVolumesRead:
     """Объёмы видов тома. `masked` — листы с масками, `planned` — с планом по распознаванию."""
+    if model is not None and (
+        model.masks_sha256 != masks_sha256 or model.generator_version != data.generator_version
+    ):
+        raise ValueError("Модель другой публикации")
     draft = (data.generator_version, masks_sha256)
     sheets: list[_Sheet] = []
     gaps: list[CadSheetVolumeGapRead] = []
@@ -705,7 +769,7 @@ def calculate(
             gaps.append(_hold(page.page, name, _OLD_ENGINE if plan is None else _unread(plan)))
         else:
             for view in plan.views:
-                counted = _count(page, view, draft)
+                counted = _count(page, view, draft, model)
                 if isinstance(counted, _Sheet):
                     sheets.append(counted)
                 else:

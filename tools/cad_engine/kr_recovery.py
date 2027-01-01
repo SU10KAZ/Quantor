@@ -94,14 +94,27 @@ def _policy(row, plan, other, proofs):
         len(other.tops_mm) != 1
         or len(plan.floors) != 1
         or len(other.floors) != 1
-        or other.floors[0] != plan.floors[0] + 1
+        or plan.floors[0] == 0
+        or other.floors[0] == 0
     ):
+        return "adjacency_unproved"
+    expected = 1 if plan.floors[0] == -1 else plan.floors[0] + 1
+    if other.floors[0] != expected:
         return "adjacency_unproved"
     if not proofs or any(not p or p["status"] != "confirmed" for p in proofs):
         return "plate_not_confirmed"
     if any(p["evidence"]["plate"]["zones"] for p in proofs):
         return "check_local_zone"
     return "review_height"
+
+
+def _plate_key(view: str, tag: object, top: int) -> tuple[str, str, int] | None:
+    if not isinstance(tag, str):
+        return None
+    fields = tag.rsplit(":", 2)
+    if len(fields) != 3 or fields[0] != view or not all(x.strip() for x in fields):
+        return None
+    return view, fields[1], top
 
 
 def recovery(
@@ -148,14 +161,21 @@ def recovery(
             e.id: e for e in view.elements if e.element_class in volumes._UPRIGHTS
         }
         for key, parts in plan.uprights.items():
-            if not any(x.height_mm is None for x in parts):
+            unknown = [part for part in parts if part.height_mm is None]
+            if not unknown:
                 continue
+            reasons = sorted(
+                {part.reason for part in unknown},
+                key=lambda reason: (reason is None, reason),
+            )
             row = {
                 "view": v.view,
                 "element": key,
                 "decision": "complex_parts",
-                "source_reason": parts[0].reason,
+                "source_reason": reasons[0],
             }
+            if len(reasons) > 1:
+                row["unknown_reasons"] = reasons
             rows.append(row)
             if len(parts) != 1 or parts[0].share != 1 or plan.repeats.get(key):
                 continue
@@ -166,7 +186,7 @@ def recovery(
                 continue
             z = plan.tops_mm[0]
             row["base_mm"] = z
-            if u.above not in targets or u.above == v.view:
+            if u.above not in targets or u.above not in views or u.above == v.view:
                 row["decision"] = "no_target_slab"
                 continue
             if key not in elements:
@@ -196,21 +216,28 @@ def recovery(
                 candidate_mm=u.candidate_mm,
             )
             ids = result["neighbors"]
+            if result["status"] == "supported" and not targets[u.above].issuperset(ids):
+                row["decision"] = "foreign_slab"
+                continue
             row["geometry"] = {**result, "neighbors": [records[i]["gid"] for i in ids]}
             if result["status"] != "supported":
                 row["decision"] = result["reason"]
                 continue
             proofs = [
-                plates.get(
-                    (u.above, records[i]["tag"].rsplit(":", 2)[-2], prisms[i].top)
-                )
+                plates.get(_plate_key(u.above, records[i].get("tag"), prisms[i].top))
                 for i in ids
             ]
             row["decision"] = _policy(row, plan, views[u.above].plan, proofs)
             if u.continues or u.above_unconfirmed or u.above_same_fill:
                 row["decision"] = "upper_source_disputed"
             if row["decision"] == "review_height":
-                row["proposed_height_mm"] = result["height_mm"]
+                height = result["height_mm"]
+                if type(height) is not int or height <= 0:
+                    row["decision"] = "invalid_height"
+                elif u.candidate_mm is not None and height != u.candidate_mm:
+                    row["decision"] = "candidate_mismatch"
+                else:
+                    row["proposed_height_mm"] = height
     return {
         "mode": "review_only",
         "height_checks": checks,

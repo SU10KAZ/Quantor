@@ -9,7 +9,10 @@ import { TopBar } from '@/components/shell/TopBar';
 import { EmptyState, ErrorState, SkeletonRows, cx } from '@/components/ui';
 import { ClearableInput } from '@/components/ui/ClearableInput';
 import { IconChevronRight, IconMore } from '@/components/ui/icons';
+import { isIfcEnabled } from '@/lib/project-sections';
+import { IfcRemarks } from './IfcRemarks';
 import { cadAccess } from '@/lib/cad/access';
+import { isClashesEnabled } from '@/lib/cad/clashes-queries';
 import { cadErrorText } from '@/lib/cad/errors';
 import {
   matchesRemarkFilter,
@@ -27,6 +30,7 @@ import { useFeatures, useMeta, useProject } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useCompact } from '@/lib/use-compact';
 
+import { ClashReportsPanel } from './ClashReportsPanel';
 import { NewRemarkButton } from './NewRemarkButton';
 import { RemarkCard } from './RemarkCard';
 import { RemarkFilters } from './RemarkFilters';
@@ -56,9 +60,14 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
   const features = useFeatures();
   const access = cadAccess(meta.isSuccess, features);
   const canAsk = consistencyAccess(meta.isSuccess, features) === 'open';
+  const ifc = isIfcEnabled(features);
+  const frames = ifc && params.get('tab') === 'ifc';
   const questions = canAsk && params.get('tab') === 'questions';
+  const canClash = isClashesEnabled(features);
+  const clashes = canClash && params.get('tab') === 'clashes';
+  const threads = !questions && !frames && !clashes;
   const project = useProject(projectId);
-  const remarks = useCadProjectRemarks(projectId, access === 'open');
+  const remarks = useCadProjectRemarks(projectId, access === 'open' && threads);
   const userId = useSession().data?.user?.id ?? null;
   const exporting = useExportCadRemarks(projectId);
   const [search, setSearch] = useState('');
@@ -94,7 +103,7 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
   // На широком экране карточка не пустует. Выбор пишется в адрес, чтобы после действия она не
   // перескочила на соседнее; на узком экране это увело бы со списка, поэтому там выбирает человек.
   const preselect =
-    !questions && !compact && selected === null && visible[0] ? remarkRef(visible[0]) : null;
+    threads && !compact && selected === null && visible[0] ? remarkRef(visible[0]) : null;
   const preselectHref = preselect === null ? null : hrefOf(filter, preselect);
   useEffect(() => {
     if (preselectHref !== null) router.replace(preselectHref, { scroll: false });
@@ -139,7 +148,7 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
     closed: counts?.closed ?? null,
   };
 
-  const cardOpen = card !== null && !questions;
+  const cardOpen = card !== null && threads;
 
   return (
     <>
@@ -151,10 +160,16 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
             cardOpen && 'max-lg:hidden',
           )}
         >
-          {canAsk && (
-            <RemarkTabs projectId={projectId} current={questions ? 'questions' : 'list'} />
+          {(ifc || canAsk || canClash) && (
+            <RemarkTabs
+              projectId={projectId}
+              ifc={ifc}
+              canAsk={canAsk}
+              clashes={canClash}
+              current={frames ? 'ifc' : clashes ? 'clashes' : questions ? 'questions' : 'list'}
+            />
           )}
-          {!questions && (
+          {threads && (
             <div className="ml-auto flex flex-wrap items-center gap-[var(--s-3)]">
               {items.length > 0 && (
                 <HeaderMenu label="Ещё по замечаниям" trigger={<IconMore />}>
@@ -175,19 +190,21 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
             </div>
           )}
         </div>
+        {frames && <IfcRemarks projectId={projectId} />}
+        {clashes && <ClashReportsPanel projectId={projectId} />}
         {questions && <RemarkQuestions projectId={projectId} />}
-        {!questions && exporting.isError && (
+        {threads && exporting.isError && (
           <p role="alert" className="px-[var(--s-5)] py-[var(--s-3)] text-xs text-danger">
             Не удалось выгрузить в Excel. {cadErrorText(exporting.error)}
           </p>
         )}
 
-        {!questions && remarks.isPending && (
+        {threads && remarks.isPending && (
           <div className={PAD}>
             <SkeletonRows rows={6} />
           </div>
         )}
-        {!questions && remarks.isError && (
+        {threads && remarks.isError && (
           <div className={PAD}>
             <ErrorState
               title="Замечания не загрузились"
@@ -197,15 +214,15 @@ export const RemarksScreen: FC<IScreenProps> = ({ projectId }) => {
             />
           </div>
         )}
-        {!questions && remarks.data && items.length === 0 && (
+        {threads && remarks.data && items.length === 0 && (
           <div className={PAD}>
             <EmptyState
-              title="Замечаний пока нет"
+              title={ifc ? 'В обсуждениях пока нет замечаний' : 'Замечаний пока нет'}
               description="Замечание ставится на листе: откройте лист и отметьте участок во вкладке «Замечания»."
             />
           </div>
         )}
-        {!questions && items.length > 0 && (
+        {threads && items.length > 0 && (
           <div className="grid min-w-0 grid-cols-1 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(280px,360px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
             <section
               aria-label="Список"

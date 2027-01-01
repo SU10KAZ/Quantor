@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import uuid
 from collections.abc import Sequence
@@ -14,24 +15,29 @@ from dataclasses import dataclass
 from typing import Final
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
-from app.api.v1.cad_constructions import _load_walls, _sheet, _totals
+from app.api.v1 import cad_facades
+from app.api.v1.cad_constructions import ProjectTotalsCache, _load_walls, _sheet, _totals
 from app.api.v1.deps import SessionDep, SettingsDep, StorageDep
-from app.auth.context import TenantScope
+from app.auth.context import AuthContext, TenantScope
+from app.auth.permissions import Permission
 from app.contracts.cad_building3d import CadBuilding3dServiceReason
 from app.contracts.cad_constructions import WallsDocument
+from app.contracts.cad_facades_v2 import FacadeLegendItemRead
 from app.contracts.cad_roof import CadRoofSheetRead
 from app.contracts.cad_waterproofing import CadWaterproofingTemplateRead
 from app.contracts.vor_fill import VorKindUnavailableRead, VorObjectRead
 from app.errors import DomainError
-from app.models import CadZone, Project
+from app.models import CadFacadeView, CadZone, DocumentRevision, Project
 from app.services import (
     cad_building3d,
     cad_building3d_assembly,
     cad_building3d_overviews,
+    cad_facade_takeoff,
+    cad_facades_v2,
     cad_finish_templates,
     cad_finishes,
-    cad_partitions,
     cad_plan_parts,
     cad_roof,
     cad_roof_templates,
@@ -39,7 +45,7 @@ from app.services import (
     cad_waterproofing_templates,
     cad_zones,
     cad_zones_review,
-    calc_sheets,
+    feature_flags,
     vor_fill,
     vor_fill_underground,
     vor_fill_waterproofing,
@@ -147,6 +153,8 @@ class _Collected:
         self.sheets: list[vor_fill.SheetObjects] = []
         self.finishes: list[vor_fill.FinishObjects] = []
         self.roofs: list[vor_fill.RoofObjects] = []
+        self.facades: cad_facade_takeoff.FacadeTakeoff | None = None
+        self.facade_views_count = 0
         self.wet: list[vor_fill_waterproofing.WetObjects] = []
         self.underground: vor_fill_underground.UndergroundObjects | None = None
         self.wet_templates: list[CadWaterproofingTemplateRead] = []
@@ -187,11 +195,15 @@ class _Repeats:
 
 
 async def _repeated_plans(
-    session: SessionDep, storage: StorageDep, context: TenantScope, project: Project
+    session: SessionDep,
+    storage: StorageDep,
+    context: TenantScope,
+    project: Project,
+    inputs: cad_building3d_assembly._Inputs,
 ) -> _Repeats:
     """Повторы этажей по сборке «Здания»: ВОР складывает те же листы и конструкции, что в 3D."""
     building = await cad_building3d_assembly.build_building3d(
-        session, storage, workspace_id=context.tenant, project_id=project.id
+        session, storage, workspace_id=context.tenant, project_id=project.id, inputs=inputs
     )
 
     def skipped(reason: CadBuilding3dServiceReason) -> dict[_ViewKey, str]:
@@ -215,13 +227,9 @@ async def _repeated_plans(
     )
 
 
-async def _mop_zones(
-    session: SessionDep, ref: cad_building3d.SheetRef
-) -> tuple[list[CadZone], list[CadZone]]:
+def _mop_zones(page_zones: Sequence[CadZone]) -> tuple[list[CadZone], list[CadZone]]:
     """Действующие зоны страницы и из них МОП: по ним считается отделка."""
-    zones = cad_zones_review.usable(
-        await cad_zones.list_zones(session, revision_id=ref.revision_id, page_index=ref.page_index)
-    )
+    zones = cad_zones_review.usable(page_zones)
     return zones, [zone for zone in zones if zone.kind == "room_mop"]
 
 
@@ -242,6 +250,73 @@ def _exclusions_warning(collected: _Collected) -> str | None:
     return f"Не вошли в объёмы: {', '.join(parts)}. Перечень - в пропущенных листах."
 
 
+async def accepted_facades(
+    session: SessionDep, storage: StorageDep, project: Project
+) -> list[cad_facade_takeoff.FacadeObjects]:
+    """Привязки как у ведомости фасадов, включая автоматические и ручные решения."""
+    # Предварительная проверка. Действующие ревизии отбирает _resolve_bindings для ВОР и IFC.
+    # Иначе даже из-за одного кандидата _resolve_bindings соберёт всё здание со стенами.
+    accepted_id = await session.scalar(
+        select(CadFacadeView.id)
+        .join(DocumentRevision, DocumentRevision.id == CadFacadeView.revision_id)
+        .where(
+            CadFacadeView.workspace_id == project.workspace_id,
+            CadFacadeView.project_id == project.id,
+            CadFacadeView.status == "accepted",
+            CadFacadeView.body == "vector",
+        )
+        .limit(1)
+    )
+    if accepted_id is None:
+        return []
+    sources, bindings = await cad_facades._resolve_bindings(session, storage, project, None)
+    by_id = {binding.facade_view_id: binding for binding in bindings}
+    accepted = [
+        (revision, source.view)
+        for revision, source in sources
+        if source.view.status == "accepted"
+        and source.view.body == "vector"
+        and source.view.id in by_id
+    ]
+    if not accepted:
+        return []
+    legends: dict[tuple[uuid.UUID, uuid.UUID], list[FacadeLegendItemRead]] = {}
+    for item in await cad_facades_v2.list_legend(session, project):
+        if item.status == "accepted":
+            legends.setdefault((item.revision_id, item.job_id), []).append(item)
+    return [
+        cad_facade_takeoff.FacadeObjects(
+            revision, view, by_id[view.id], legends.get((revision, view.job_id), [])
+        )
+        for revision, view in accepted
+    ]
+
+
+async def _collect_facades(
+    session: SessionDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+    context: TenantScope,
+    project: Project,
+    collected: _Collected,
+) -> None:
+    # У фоновой сводки «Объёмов» нет пользователя и нет группы фасадов.
+    if not isinstance(context, AuthContext) or not context.has(Permission.DOCUMENT_READ):
+        return
+    if context.tenant != project.workspace_id:
+        return
+    # Роутер ВОР уже проверил cad.export. Используем его кеш до долгого обхода листов.
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=context.tenant)
+    )
+    if not flags["cad.export"] or not flags[cad_facades_v2.FEATURE]:
+        return
+    facades = await accepted_facades(session, storage, project)
+    if facades:
+        collected.facade_views_count = len(facades)
+        collected.facades = await asyncio.to_thread(cad_facade_takeoff.build_takeoff, facades)
+
+
 async def collect(
     session: SessionDep,
     storage: StorageDep,
@@ -251,20 +326,32 @@ async def collect(
 ) -> _Collected:
     """Листы проекта читаются строго по очереди (сессия не конкурентна); сбой листа - пропуск."""
     collected = _Collected()
-    refs, _warnings, _slab = await cad_building3d.collect_sheets(
-        session, workspace_id=context.tenant, project_id=project.id
+    await _collect_facades(session, storage, settings, context, project, collected)
+    # Один снимок отбора, высот и плиты для поиска повторов и суммирования (ADR-0065).
+    # Сами файлы всех этажей между двумя проходами в памяти не держим.
+    inputs = await cad_building3d_assembly._collect(
+        session, storage, context.tenant, project.id, include_walls=False, all_sections=False
     )
-    selection = calc_sheets.select_calc_sheets(refs)
-    for item in selection.excluded:
+    for item in inputs.excluded:
         collected.skipped.append(item.message)
         if item.reason == "other_section":
             collected.other_sections += 1
         else:
             collected.not_in_calc += 1
-    repeats = await _repeated_plans(session, storage, context, project)
+    repeats = await _repeated_plans(session, storage, context, project, inputs)
     collected.overview_warnings.extend(repeats.warnings)
+    sheets = inputs.sheets
+    shared = ProjectTotalsCache(
+        context.tenant,
+        project.id,
+        inputs.project_slab,
+        {(s.revision_id, s.page_index, s.view): s.overrides for s in sheets},
+        quantities_only=True,
+    )
+    del inputs
     generator = current_walls_generator(settings)
-    without_finish = await cad_partitions.apartment_without_finish(session, project_id=project.id)
+    finishing = await shared.finishing(session, None)
+    without_finish = finishing is not None and finishing.without_finish
     templates = [
         cad_finish_templates.template_read(row)
         for row in await cad_finish_templates.list_templates(session, project_id=project.id)
@@ -277,13 +364,15 @@ async def collect(
         session, project_id=project.id
     )
     pages_done: set[tuple[uuid.UUID, int]] = set()
-    for ref in selection.sheets:
+
+    async def collect_sheet(ref: cad_building3d.SheetRef) -> None:
+        # Отдельный вызов освобождает локальные ссылки на JSON, задания и зоны даже при пропуске.
         if ref.walls_key is None:
             collected.skipped.append(f"{ref.label}: конструкций нет")
-            continue
+            return
         try:
             sheet = await _sheet(session, context, project.id, ref.job_id, ref.page_index, ref.view)
-            walls = await _load_walls(session, storage, sheet)
+            walls = await _load_walls(session, storage, sheet, cache_result=False)
             roof = await cad_roof.load_roof_sheet(
                 session,
                 storage,
@@ -336,7 +425,7 @@ async def collect(
                     if roof_objects.accepted_m2:
                         only_roof = " (в ВОР вошла только кровля)"
                 collected.skipped.append(f"{ref.label}: {problem}{only_roof}{wet_skipped}")
-                continue
+                return
             view_key = (ref.revision_id, ref.page_index, ref.view)
             covered = repeats.covered.get(view_key)
             duplicate = repeats.duplicates.get(view_key, covered)
@@ -355,17 +444,31 @@ async def collect(
                             f"{roof_objects.accepted_m2:.2f} м²."
                         )
                     if covered is not None:
-                        _zones, mop = await _mop_zones(session, ref)
+                        _zones, mop = _mop_zones(
+                            await cad_zones.list_zones(
+                                session, revision_id=ref.revision_id, page_index=ref.page_index
+                            )
+                        )
                         if mop:
                             duplicate += (
                                 f" Зоны МОП этого листа ({len(mop)}) в отделку не вошли: разметьте "
                                 "их на планах частей."
                             )
                     collected.skipped.append(duplicate + wet_skipped)
-                    continue
+                    return
             excluded, slab_left = repeats.reduced.get(view_key, (frozenset(), {}))
+            page_zones = await cad_zones.list_zones(
+                session, revision_id=ref.revision_id, page_index=ref.page_index
+            )
             result, _levels = await _totals(
-                session, storage, sheet, walls, excluded=excluded, slab_left=slab_left
+                session,
+                storage,
+                sheet,
+                walls,
+                excluded=excluded,
+                slab_left=slab_left,
+                shared=shared,
+                page_zones=page_zones,
             )
             collected.typical_sheets += 1 if floors.count > 1 else 0
             if floors.conflict is not None:
@@ -387,6 +490,7 @@ async def collect(
                 levels=floors.levels,
             )
             collected.sheets.append(vor_fill.SheetObjects.from_result(source, result))
+            del walls, result
             if roof_objects is not None:
                 collected.roofs.append(roof_objects)
             collected.wet.append(
@@ -396,12 +500,12 @@ async def collect(
             )
             page = (ref.revision_id, ref.page_index)
             if page in pages_done:
-                continue
+                return
             pages_done.add(page)
-            zones, mop = await _mop_zones(session, ref)
+            zones, mop = _mop_zones(page_zones)
             collected.mop_zones += len(mop)
             if not mop:
-                continue
+                return
             if view_key in repeats.reduced:
                 collected.overview_warnings.append(
                     f"{ref.label}: зоны МОП общего плана этажа ({len(mop)}) складываются целиком - "
@@ -436,6 +540,9 @@ async def collect(
                     f"{ref.label}: план части этажа не прочитан, а общий план мог быть уменьшен на "
                     "его участок - этот участок в объёмы не вошёл."
                 )
+
+    for ref in sheets:
+        await collect_sheet(ref)
     collected.wet = vor_fill_waterproofing.in_project(collected.wet, collected.wet_templates)
     collected.underground = await vor_fill_underground.load(
         session, project_id=project.id, templates=collected.wet_templates
@@ -474,6 +581,8 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
     warnings.extend(vor_fill.roof_warnings(collected.roofs))
     warnings.extend(vor_fill_waterproofing.wet_warnings(collected.wet))
     warnings.extend(vor_fill_underground.underground_warnings(collected.underground))
+    if collected.facades is not None:
+        warnings.extend(collected.facades.warnings)
     missing = vor_fill.missing_warning(collected.sheets)
     if missing is not None:
         warnings.append(missing)
@@ -487,7 +596,9 @@ def _warnings(collected: _Collected, objects: Sequence[VorObjectRead]) -> list[s
 
 def collected_objects(collected: _Collected) -> list[VorObjectRead]:
     """Объекты сверки собранных листов; одни и те же у ВОР, «Объёмов» и ИИ-сопоставления."""
-    objects = vor_fill.build_objects(collected.sheets, collected.finishes, collected.roofs)
+    objects = vor_fill.build_objects(
+        collected.sheets, collected.finishes, collected.roofs, facades=collected.facades or ()
+    )
     objects += vor_fill_waterproofing.build_wet_objects(collected.wet, collected.wet_templates)
     return objects + vor_fill_underground.build_underground_objects(collected.underground)
 
@@ -506,6 +617,7 @@ async def build_project_objects(
         sheets_count=len(collected.sheets),
         mop_zones_count=collected.mop_zones,
         roof_areas_count=sum(len(roof.sheet.areas) for roof in collected.roofs),
+        facade_views_count=collected.facade_views_count,
     )
     unavailable += vor_fill_waterproofing.wet_unavailable(objects, collected.wet)
     unavailable += vor_fill_underground.underground_unavailable(collected.underground)

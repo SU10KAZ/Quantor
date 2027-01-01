@@ -125,6 +125,7 @@ with tempfile.TemporaryDirectory(prefix="quantor-monolith-cal-") as directory:
     if not required.issubset(seen):
         sys.exit("Incomplete calibration package")
     env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"
     home = Path.home()
     env["PATH"] = os.pathsep.join([str(home / ".local/bin"), env["PATH"]])
     schema = (root / "schema.json").read_text(encoding="utf-8")
@@ -391,6 +392,19 @@ def validate_volume_profile_candidate(raw: object, *, fallback_name: str) -> dic
     }
 
 
+def automatic_hints(draft: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any] | None:
+    """Обогащаем профиль только недостающими числовыми подсказками цвета и штриховки."""
+    hints = {**candidate["hints"], **draft["hints"]}
+    if hints == draft["hints"] or not (
+        0 < hints.get("hatch_target_pen_pt", 1) <= 5
+        and 0 <= hints.get("hatch_target_angle_deg", 0) <= 180
+    ):
+        return None
+    return validate_volume_profile_candidate(
+        {**draft, "source": "ai_calibrated", "hints": hints}, fallback_name=draft["name"]
+    )
+
+
 def _profile_json_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -568,7 +582,7 @@ async def run_monolith_ai_calibrate(
             draft_path,
             prompt_path,
             preview_paths,
-            region_context,
+            {**region_context, "project_id": str(project_id)},
             fallback_name=fallback_name,
         )
     except (OSError, ValueError) as error:

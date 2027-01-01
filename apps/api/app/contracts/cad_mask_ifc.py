@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.contracts.cad_model_ifc import CadModelIfcSkippedRead
+from app.contracts.cad_model_ifc import CadModelIfcSkippedRead, CadModelIfcVerificationRead
 from app.contracts.cad_slab_preview import SheetFrame
 from app.domain import JobStatus
 
@@ -47,8 +47,11 @@ class CadMaskIfcReport(BaseModel):
     # Объём по маскам всего тома, а не тел файла.
     slabs_m3: float
     verticals_m3: float
+    beams_m3: float | None = None
     size: int
     sha256: str
+    # У записей, сделанных до появления профиля, поля нет.
+    view_definition: str = "CoordinationView"
 
 
 class CadMaskIfcFileRead(BaseModel):
@@ -57,6 +60,7 @@ class CadMaskIfcFileRead(BaseModel):
     job_id: UUID
     created_at: datetime
     report: CadMaskIfcReport
+    verification: CadModelIfcVerificationRead | None = None
 
 
 class CadMaskIfcRead(BaseModel):

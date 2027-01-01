@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import io
 import re
 import uuid
@@ -12,13 +14,14 @@ from typing import Any
 import pytest
 
 from app.contracts.cad_slab_preview import (
+    CadSheetBeamRead,
     CadSheetBuildingRead,
     CadSheetOmittedRead,
     SheetFrame,
 )
 from app.services import cad_mask_ifc
 from app.services.ifc_step import step_text
-from app.services.model_ifc import ModelIfc, ModelSolid, model_ifc
+from app.services.model_ifc import ModelIfc, ModelSolid, Point, Ring, model_ifc, prepare_solid
 from tests.test_cad_sheet_building import (
     SQUARE,
     Y_MARKS,
@@ -89,6 +92,289 @@ def test_parts_and_holes_become_separate_solids() -> None:
     assert (first.key, second.key) == ("1:s1:1", "1:s1:2")
     assert len(first.holes) == 1 and not second.holes
     assert not _write(plan).skipped
+
+
+SQUARE_MM: Ring = [(0, 0), (1000, 0), (1000, 1000), (0, 1000)]
+SPIKE_MM: Ring = [(0, 0), (500, 0), (500, -1), (500, 0), *SQUARE_MM[1:]]
+
+
+def _rect(x1: float, y1: float, x2: float, y2: float) -> Ring:
+    return [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+
+
+@pytest.fixture
+def without_shapely(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(name: str) -> None:
+        assert name.startswith("shapely.")
+        raise ImportError(name)
+
+    monkeypatch.setattr(cad_mask_ifc, "import_module", unavailable)
+
+
+def _metres(ring: Ring) -> list[Point]:
+    return [(x / 1000, y / 1000) for x, y in ring]
+
+
+def _slab_mm(outer: Ring, *holes: Ring) -> CadSheetBuildingRead:
+    model = _assemble(_page(1, axes=_axes(), elements=[_element("s1", "slab")]))
+    slab = model.floors[0].slabs[0]
+    slab.holes = len(holes)
+    model.shapes_m[slab.shape] = [[_metres(ring) for ring in (outer, *holes)]]
+    return model
+
+
+def _wall_and_beam_mm(outer: Ring) -> CadSheetBuildingRead:
+    model = _assemble(_page(1, axes=_axes(), elements=[_element("v1", "wall")]))
+    floor = model.floors[0]
+    assert floor.verticals is not None
+    model.verticals_m[floor.verticals][0].polygons_m = [[_metres(outer)]]
+    floor.beams.append(
+        CadSheetBeamRead(
+            id="b1",
+            polygons_m=[[_metres(outer)]],
+            top_mm=0,
+            bottom_mm=-400,
+            width_mm=1000,
+            height_mm=400,
+            volume_m3=0.4,
+            source="test",
+        )
+    )
+    return model
+
+
+def _net_mm2(solid: ModelSolid) -> float:
+    def area(ring: Ring) -> float:
+        return (
+            abs(sum(ring[i - 1][0] * y - ring[i - 1][1] * x for i, (x, y) in enumerate(ring))) / 2
+        )
+
+    return area(solid.shell) - sum(area(hole) for hole in solid.holes)
+
+
+def test_wall_and_beam_recover_one_mm_spike_without_area_loss() -> None:
+    raw = ModelSolid("wall", "monolith_wall", SPIKE_MM, 0, 3000)
+    with pytest.raises(ValueError, match="рёбра 1 и 2"):
+        prepare_solid(raw, 0)
+    plan = _plan_masks(_wall_and_beam_mm(SPIKE_MM))
+    beam, wall = _solids(plan)
+    assert not plan.skipped
+    assert (beam.key, wall.key) == ("1:beam:b1:-400:0:1", "1:v1:1")
+    for solid in (wall, beam):
+        assert _net_mm2(solid) == _net_mm2(raw) == 1_000_000
+        assert len(solid.shell) == 4
+        prepare_solid(solid, 0)
+    assert _write(plan).written == {"monolith_wall": 1, "beam": 1}
+
+
+def test_slab_removes_spikes_in_both_rings_including_across_the_seam() -> None:
+    hole = [(300, 199), (300, 200), (400, 200), (400, 400), (200, 400), (200, 200), (300, 200)]
+    raw = ModelSolid("slab", "floor_slab", SPIKE_MM, -200, 0, holes=[hole])
+    plan = _plan_masks(_slab_mm(SPIKE_MM, hole))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and slab.key == "1:s1:1"
+    assert len(slab.shell) == len(slab.holes[0]) == 4
+    assert _net_mm2(slab) == _net_mm2(raw) == 960_000
+    prepare_solid(slab, 0)
+
+
+def test_spike_cleanup_rejects_excessive_area_change_from_rounding() -> None:
+    # На длинной грани сдвиг на 0,4 мкм изменит площадь на 200 мм² при допуске 100 мм².
+    ring = [(0, 0), (50, 0), (50, -1), (50, 0), (100.0004, 0), (100.0004, 500000), (0, 500000)]
+    plan = _plan_masks(_slab_mm(ring))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "рёбра 1 и 2" in skipped.reason
+
+
+def test_touching_holes_and_edge_cut_split_slab_without_area_loss() -> None:
+    pytest.importorskip("shapely")
+    left = [(100, 100), (200, 100), (200, 200), (100, 200)]
+    right = [(200, 100), (300, 100), (300, 200), (200, 200)]
+    cut = [(400, 0), (500, 0), (500, 1000), (400, 1000)]
+    model = _slab_mm(SQUARE_MM, left, right, cut)
+    plan = _plan_masks(model)
+    first, second = _solids(plan)
+    assert not plan.skipped and first.key != second.key
+    assert len(first.holes) == 1 and not second.holes
+    assert _net_mm2(first) + _net_mm2(second) == 1_000_000 - 2 * 10_000 - 100_000
+    for solid in (first, second):
+        prepare_solid(solid, 0)
+    assert _write(plan).written == {"floor_slab": 2}
+    assert _plan_masks(model) == plan
+
+
+def test_coordination_view_bytes_match_original_export() -> None:
+    model = _slab_mm(SQUARE_MM, _rect(100, 100, 300, 300))
+    model.revision_id = uuid.UUID(int=1)
+    model.job_id = uuid.UUID(int=2)
+    out = io.BytesIO()
+    assert not _write(_plan_masks(model), out).skipped
+    assert b"ViewDefinition [CoordinationView]" in out.getvalue()
+    # SHA-256 синтетической выгрузки на 48d50ea4.
+    expected = "d802b2df2df9e02430827beb5691ceb9608fb398070b7e8806d6c8e73088da45"
+    assert hashlib.sha256(out.getvalue()).hexdigest() == expected
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize(
+    ("first", "second", "union"),
+    [
+        (_rect(100, 100, 200, 200), _rect(200, 100, 300, 200), 20_000),
+        (_rect(100, 100, 200, 200), _rect(200, 150, 300, 250)[::-1], 20_000),
+        (_rect(100, 100, 200, 200), _rect(200, 200, 300, 300), 20_000),
+        (_rect(100, 100, 300, 300), _rect(200, 200, 400, 400), 70_000),
+        (_rect(100, 100, 900, 900), _rect(100, 100, 900, 900)[::-1], 640_000),
+        # Два пересечения на третях микрона.
+        ([(100, 100), (400, 100), (100, 300)], _rect(200, 100, 300, 300), 40_000),
+    ],
+    ids=["edge", "partial_edge", "vertex", "overlap", "duplicate", "oblique"],
+)
+def test_exact_hole_union(first: Ring, second: Ring, union: int) -> None:
+    model = _slab_mm(SQUARE_MM, first, second)
+    plan = _plan_masks(model)
+    (slab,) = _solids(plan)
+    assert not plan.skipped and len(slab.holes) == 1
+    assert _net_mm2(slab) == 1_000_000 - union
+    prepare_solid(slab, 0)
+    assert _write(plan).written == {"floor_slab": 1}
+    assert _plan_masks(model) == plan
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_cluster_covers_a_nested_hole_and_reaches_slab_edge() -> None:
+    plan = _plan_masks(
+        _slab_mm(
+            SQUARE_MM,
+            _rect(200, 100, 500, 400),
+            _rect(300, 200, 400, 300),
+            _rect(350, 0, 450, 250),
+        )
+    )
+    (slab,) = _solids(plan)
+    assert not plan.skipped and not slab.holes
+    assert _net_mm2(slab) == 900_000
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_vertex_on_slab_edge_opens_without_protruding() -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, [(500, 0), (550, 100), (450, 100)]))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and not slab.holes
+    assert min(y for _, y in slab.shell) == 0
+    assert abs(_net_mm2(slab) - 995_000) < 0.00001
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize("start", [0, -0.001])
+def test_boundary_hole_is_cut_into_shell(start: float) -> None:
+    bite = _rect(200, start, 300, 100)
+    plan = _plan_masks(_slab_mm(SQUARE_MM[::-1], bite, _rect(500, 500, 600, 600)))
+    (slab,) = _solids(plan)
+    assert not plan.skipped and len(slab.holes) == 1
+    assert len(slab.shell) == 8 and (200, 100) in slab.shell
+    assert _net_mm2(slab) == 980_000
+    prepare_solid(slab, 0)
+
+
+@pytest.mark.usefixtures("without_shapely")
+@pytest.mark.parametrize(
+    "holes",
+    [
+        [_rect(400, 0, 500, 1000)],
+        [
+            _rect(100, 100, 400, 200),
+            _rect(100, 300, 400, 400),
+            _rect(100, 200, 200, 300),
+            _rect(300, 200, 400, 300),
+        ],
+        [_rect(100, -2, 200, 100)],
+        [_rect(100, -5, 105, 0)],
+        [
+            _rect(100, 100, 200, 200),
+            _rect(200, 100, 300, 200),
+            [(400, 400), (600, 600), (400, 600), (500, 400)],
+        ],
+    ],
+    ids=["split", "island", "area_loss", "outside", "hidden_bowtie"],
+)
+def test_unsafe_integer_cut_keeps_original_error(holes: list[Ring]) -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, *holes))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_degenerate_hole_is_never_dropped() -> None:
+    plan = _plan_masks(_slab_mm(SQUARE_MM, [(100, 0), (200, 0), (300, 0)]))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "отверстие вырождено" in skipped.reason
+
+
+def test_shapely_rejection_does_not_trigger_another_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cad_mask_ifc, "_cut_holes_mm", lambda outer, holes: None)
+    plan = _plan_masks(_slab_mm(SQUARE_MM, _rect(100, 0, 200, 100)))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
+@pytest.mark.parametrize(
+    ("outer", "holes"),
+    [
+        # Старый путь Shapely сравнивает площадь с суммой исходных вырезов.
+        pytest.param(
+            SQUARE_MM,
+            [
+                [(100, 100), (300, 100), (300, 300), (100, 300)],
+                [(200, 200), (400, 200), (400, 400), (200, 400)],
+            ],
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("shapely") is None, reason="Нужен Shapely"
+            ),
+        ),
+        # После вычитания правая часть меньше 1 мм². Левую отдельно выдавать нельзя.
+        (
+            [(0, 0), (1000, 0), (1000, 500), (0, 500)],
+            [[(800, 0), (999.999, 0), (999.999, 500), (800, 500)]],
+        ),
+    ],
+    ids=["area_mismatch", "invalid_second_part"],
+)
+def test_unsafe_cut_reports_original_error_for_whole_slab(outer: Ring, holes: list[Ring]) -> None:
+    plan = _plan_masks(_slab_mm(outer, *holes))
+    assert not plan.buildings
+    (skipped,) = plan.skipped
+    assert "касается или пересекает границу" in skipped.reason
+
+
+@pytest.mark.usefixtures("without_shapely")
+def test_real_bowtie_is_still_rejected_for_all_kinds() -> None:
+    bowtie = [(0, 0), (1000, 1000), (0, 1000), (500, 0)]
+    for model, labels in (
+        (_slab_mm(bowtie), ["Плита"]),
+        (_wall_and_beam_mm(bowtie), ["Балка", "Вертикаль"]),
+    ):
+        plan = _plan_masks(model)
+        assert not plan.buildings
+        assert [item.reason.split()[0] for item in plan.skipped] == labels
+        assert all("рёбра 0 и 2" in item.reason for item in plan.skipped)
+
+
+def test_valid_slab_keeps_original_vertices(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected(outer: Ring, holes: Sequence[Ring]) -> None:
+        pytest.fail("Для корректной плиты нормализация не вызывается")
+
+    monkeypatch.setattr(cad_mask_ifc, "_normalize_part_mm", unexpected)
+    ring = [(0, 0), (250.125, 0), *SQUARE_MM[1:], (0, 0)]
+    plan = _plan_masks(_slab_mm(ring))
+    (slab,) = _solids(plan)
+    assert slab.shell == ring and slab.key == "1:s1:1"
+    assert not plan.skipped and _write(plan).written == {"floor_slab": 1}
 
 
 def test_two_views_at_one_level_share_a_storey() -> None:
@@ -186,6 +472,50 @@ def test_view_without_solids_is_named() -> None:
         ("Лист 2", cad_mask_ifc.REASON_NO_SOLIDS),
         ("Лист 3", cad_mask_ifc.REASON_NO_SOLIDS),
     ]
+
+
+def test_repeat_is_a_note_only_when_the_source_is_in_the_file() -> None:
+    repeated = [{"top_mm": 0, "sheet": "1", "area_m2": 1.0}]
+    plan = _plan(uprights={"v1": []}, repeats={"s1": repeated, "v1": repeated})
+    copy = _page(2, axes=_axes(), plan=plan)
+    exported = _plan_masks(_assemble(_page(1, axes=_axes()), copy))
+    assert exported.views_exported == 1 and not exported.skipped
+    assert len(_solids(exported)) == 2
+    assert sum("Лист 2. Повтор:" in note for note in exported.notes) == 2
+    missing = _plan_masks(_assemble(copy))
+    assert not missing.buildings and len(missing.skipped) == 2
+    assert all(item.reason.startswith("Повтор:") for item in missing.skipped)
+
+
+def test_missing_height_is_reported_once_even_if_the_view_is_empty() -> None:
+    plan = _plan(uprights={"v1": [{"reason": "no_plate_above", "candidate_mm": 3200}]})
+    page = _page(1, axes=_axes(), plan=plan, elements=[_element("v1", "wall")])
+    model = _assemble(page)
+    exported = _plan_masks(model)
+    assert not exported.buildings
+    (missing,) = exported.skipped
+    assert missing.where == "Лист 1" and "без подтверждённой высоты" in missing.reason
+    assert not any("без подтверждённой высоты" in note for note in exported.notes)
+
+
+def test_explicit_slab_level_does_not_give_a_base_to_the_column() -> None:
+    plan = _plan(tops_mm=[], plates={"s1": {"mm": 250, "top_mm": -300}})
+    exported = _plan_masks(_assemble(_page(1, axes=_axes(), plan=plan)))
+    (slab,) = _solids(exported)
+    assert (slab.z_bottom, slab.z_top) == (-550, -300)
+    (missing,) = exported.skipped
+    assert "отметка основания" in missing.reason
+    assert _write(exported).written == {"floor_slab": 1}
+
+
+def test_small_real_height_gap_is_not_reported_as_zero() -> None:
+    parts = [{"share": 0.5, "height_mm": 3000}, {"share": 0.5, "height_mm": 3010}]
+    plan = _plan(uprights={"v1": parts})
+    model = _assemble(_page(1, axes=_axes(), plan=plan))
+    (gap,) = _plan_masks(model).skipped
+    assert model.volume_gap_m3 == pytest.approx(0.005)
+    assert "менее 0,1 м³" in gap.reason and "разной высоты" in gap.reason
+    assert gap.where == "Лист 1, отметка +0,000"
 
 
 def test_partly_counted_vertical_is_marked_in_the_file() -> None:

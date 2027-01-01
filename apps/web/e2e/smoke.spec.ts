@@ -1,5 +1,22 @@
 import { expect, test, type Page } from '@playwright/test';
 
+// Веб-тесты подменяют API через page.route. WebKit пропускает запросы из SW мимо этих подмен.
+test.use({ serviceWorkers: 'block' });
+
+// Для действий с проектами нужен явный сеанс инженера. Тесты других ролей задают свой ответ.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        auth_mode: 'local',
+        permissions: ['project.read', 'project.create', 'document.read', 'document.upload'],
+        user: { display_name: 'Инженер', email: 'engineer@example.invalid' },
+      },
+    }),
+  );
+});
+
 /**
  * Дымовые сценарии оболочки.
  *
@@ -618,6 +635,7 @@ test('Проверка IFC ведёт от непринятого листа к 
     mask_status: n === 1 ? 'approved' : 'needs_review',
     title: 'План',
     counts: { wall: 1 },
+    areas_m2: {},
     qa_notes: [],
     building_keys: [],
     updated_at: 'v1',
@@ -625,6 +643,10 @@ test('Проверка IFC ведёт от непринятого листа к 
   }));
   const source = { sheets, filename: doc.display_name, revision_id: rev, job_id: 'j' };
   const writes: string[] = [];
+  let readOnly = false;
+  const progress = { snapshot_id: 'j', version: 0, answers: {} as Record<string, number> };
+  const frames: unknown[] = [];
+  Object.assign(sheets[1]!, { guide_progress: progress, review_frames: frames });
   const shape = (key: string, x: number, reason?: string) => ({
     id: key,
     element_class: 'wall',
@@ -708,14 +730,33 @@ test('Проверка IFC ведёт от непринятого листа к 
       if (writes.length === 1)
         return r.fulfill({ status: 409, json: { code: 'CAD_RESULT_NOT_READY' } });
       const selected = sheets[1]!;
-      expect(r.request().postDataJSON()).toEqual({
-        mask_status: 'approved',
-        expected_updated_at: 'v1',
-      });
+      const body = r.request().postDataJSON();
+      expect(body.expected_updated_at).toBe(selected.updated_at);
+      if (body.guide_answer) {
+        expect(body.mask_status).toBe('needs_review');
+        const { question, snapshot_id, expected_version } = body.guide_answer;
+        expect(snapshot_id).toBe('j');
+        expect(expected_version).toBe(progress.version);
+        if (body.add_frame) {
+          frames.push({ ...body.add_frame, resolved: false });
+          selected.updated_at = 'v1b';
+        }
+        progress.answers[question] = body.add_frame ? frames.length : 0;
+        progress.version++;
+        return r.fulfill({ json: selected });
+      }
+      expect(body.mask_status).toBe('approved');
       selected.mask_status = 'approved';
       selected.updated_at = 'v2';
       return r.fulfill({ json: selected });
     }
+    if (readOnly && path === '/auth/session')
+      return r.fulfill({
+        json: {
+          ...Object(answers[path]),
+          permissions: ['document.read', 'project.read', 'jobs.read'],
+        },
+      });
     const match = path.match(/monolith\/sheets\/(\d+)\/masks$/);
     const json = match
       ? {
@@ -724,7 +765,11 @@ test('Проверка IFC ведёт от непринятого листа к 
           page_size_pt: [842, 595],
           rotation: 0,
           window_pt: null,
-          elements: [shape('W1', 120, 'edge_cut'), shape('W2', 370)],
+          elements: [
+            shape('W1', 120, 'edge_cut'),
+            shape('W1', 120, 'edge_cut'),
+            { ...shape('B1', 370), element_class: 'beam' },
+          ],
           axes: null,
           scale_confirmed: false,
         }
@@ -741,15 +786,101 @@ test('Проверка IFC ведёт от непринятого листа к 
   await page.route('**/e2e-sheet.pdf', (r) =>
     r.fulfill({ contentType: 'application/pdf', body: pdf }),
   );
-  await page.goto('/projects/' + id + '/ifc');
-  await page.getByRole('button', { name: 'Проверить лист 2 →' }).click();
+  const root = '/projects/' + id;
+  await page.goto(root + '/ifc?check=1');
+  const queue = page.getByRole('region', { name: 'Очередь проверки IFC' });
+  await queue.getByRole('searchbox').fill('2');
+  await queue.getByRole('button', { name: 'Проверить лист 2 →' }).click();
   const panel = page.getByRole('region', { name: 'Проверка IFC' });
-  await expect(panel).toContainText('Этап 1 из 4', { timeout: 15000 });
+  const header = page.getByRole('navigation', { name: 'Управление проверкой' });
+  const exit = header.getByLabel('Выйти из проверки', { exact: true });
+  const ok = panel.getByRole('button', { name: 'Сверено', exact: true });
+  await expect(ok).toBeEnabled({ timeout: 30000 });
+  await expect(header).toContainText('Вопрос 1 из 5');
+  await expect(panel.getByText('Весь лист')).toHaveCount(0);
+  const actions = header.getByRole('button', { name: 'Действия с листом' });
+  if (await actions.isVisible()) {
+    await actions.click();
+    await expect(page.getByRole('menuitem', { name: 'Весь лист' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(actions).toBeFocused();
+    expect(await header.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expect(page.getByTestId('scene3d-controls')).toBeVisible({ timeout: 15000 });
+  expect(
+    await page.getByTestId('scene3d-controls').evaluate((node) => !!node.closest('header')),
+  ).toBe(true);
+  await expect(page.getByText('Балки · 1', { exact: true }).first()).toBeAttached();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
   await expect(page.getByTestId('scene-pane')).toBeVisible();
   await expect(page.getByTestId('plan-pane')).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Список листов' })).toBeHidden();
-  await expect(panel.getByText('Дальше →')).toBeEnabled();
-  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await page.getByLabel('Режим просмотра').selectOption('plan');
+  await expect(page.getByTestId('scene-pane')).toBeHidden();
+  await page.getByRole('button', { name: 'Увеличить PDF' }).click();
+  await page.getByLabel('Режим просмотра').selectOption('split');
+  await ok.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+  await expect(panel.getByRole('button', { name: 'Принять лист' })).toBeDisabled();
+  expect(writes).toEqual([]);
+  await page.getByText('К пропущенному', { exact: true }).click();
+  await ok.click();
+  await expect(page.getByRole('alert').first()).toBeVisible();
+  await expect(header).toContainText('Вопрос 1 из 5');
+  await ok.click();
+  await expect(header).toContainText('Вопрос 2 из 5');
+  // С первого кадра перезагрузки видна только проверка, даже при медленном API.
+  await page.addInitScript(() => {
+    if (new URL(location.href).searchParams.get('guide') !== 'ifc') return;
+    const frame = () => {
+      if (new URL(location.href).searchParams.get('guide') !== 'ifc') return;
+      const normal = document.querySelectorAll(
+        'aside, [role="separator"], header:not(:has(nav[aria-label="Управление проверкой"]))',
+      );
+      if (Array.from(normal).some((el) => el.getClientRects().length))
+        document.documentElement.dataset.workspaceFlashed = 'yes';
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  const sheetsUrl = '**/cad/monolith/sheets';
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(sheetsUrl, async (route) => {
+    await wait;
+    await route.fallback();
+  });
+  const pending = page.waitForRequest(sheetsUrl);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await pending;
+  try {
+    await expect(exit).toBeVisible();
+    await expect(exit).toHaveAttribute('href', /building3d[?]check=1&status=focus&q=2&/);
+    await expect(header.getByRole('status')).toBeVisible();
+    await exit.focus();
+    await expect(page.getByRole('complementary', { name: 'Список листов' })).toBeHidden();
+    await page.keyboard.press('ArrowRight');
+    await expect(page).toHaveURL(/page=2/);
+  } finally {
+    release();
+  }
+  await expect(header).toContainText('Вопрос 2 из 5', { timeout: 15000 });
+  await expect(exit).toBeFocused();
+  await expect(page.locator('html')).not.toHaveAttribute('data-workspace-flashed', 'yes');
+  await page.unroute(sheetsUrl);
+  await exit.click();
+  await expect(queue.getByRole('searchbox')).toHaveValue('2');
+  // Возврат сохранил поиск. Для прохода по остальной очереди очищаем его.
+  await queue.getByRole('searchbox').fill('');
+  await queue.getByRole('button', { name: 'Проверить лист 2 →' }).click();
+  await expect(ok).toBeEnabled({ timeout: 15000 });
+  await ok.click();
+  await expect(header).toContainText('Вопрос 3 из 5');
+  await ok.click();
   await expect(panel).toContainText('Элемент W1');
   await expect(panel).toContainText('Сверьте синий контур');
   await page.keyboard.press('m');
@@ -757,21 +888,127 @@ test('Проверка IFC ведёт от непринятого листа к 
   await expect(draft).toBeVisible();
   await draft.getByRole('textbox').fill('Сверить торец');
   await page.keyboard.press('ArrowRight');
-  await expect(panel).toContainText('Этап 3 из 4');
-  await draft.getByText('Отмена').click();
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowRight');
-  await expect(panel.getByText('Принять лист', { exact: true })).toBeEnabled();
-  await page.keyboard.press('ArrowRight');
-  expect(writes).toEqual([]);
+  await expect(exit).toBeDisabled();
+  await expect(draft.getByRole('textbox')).toHaveValue('Сверить торец');
+  await page.goBack();
+  await expect(queue.getByRole('searchbox')).toHaveValue('');
+  await page.goForward();
+  await expect(draft.getByRole('textbox')).toHaveValue('Сверить торец', { timeout: 15000 });
+  await draft.getByRole('button', { name: /Сохранить/ }).click();
+  await expect(header).toContainText('Вопрос 5 из 5');
+  await ok.click();
+  await expect(panel).toContainText('Приёмка закроет замечания');
   await panel.getByText('Принять лист', { exact: true }).click();
-  await expect(panel.getByRole('alert')).toBeVisible();
-  expect(writes).toEqual(['/projects/' + id + '/revisions/' + rev + '/cad/monolith/sheets/2']);
-  await expect(page).toHaveURL(/page=2/);
-  await panel.getByText('Принять лист', { exact: true }).click();
+  expect(writes).toHaveLength(6);
+  await panel.getByText('Закрыть и принять').click();
   await expect(page).toHaveURL(/page=3/);
-  await expect(panel).toContainText('Лист 3');
-  await expect(panel).toContainText('Этап 1 из 4');
-  await expect(panel).toContainText('принято 2 из 3');
-  expect(writes).toHaveLength(2);
+  await expect(header).toContainText('Лист 3');
+  await expect(header).toContainText('Принято 2 из 3');
+  expect(writes).toHaveLength(7);
+  const direct =
+    root +
+    '/workspace?revision=' +
+    rev +
+    '&page=3&tab=cad&guide=ifc&screen=cad&from=https%3A%2F%2Fother.example';
+  readOnly = true;
+  // Прямой старый адрес без screen. Выходим до получения контуров, поздний ответ не возвращает проверку.
+  let resume = () => {};
+  const delayed = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await page.route(
+    sheetsUrl,
+    async (route) => {
+      await delayed;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  const started = page.waitForRequest(sheetsUrl);
+  await page.goto(direct.replace('&screen=cad', ''), { waitUntil: 'domcontentloaded' });
+  await started;
+  try {
+    await expect(exit).toHaveAttribute('href', /^\/projects\/[^/]+\/workspace\?/);
+    await expect(exit).not.toHaveAttribute('href', /guide=|from=|other.example/);
+    await exit.click();
+    await expect(page).not.toHaveURL(/guide=/);
+  } finally {
+    resume();
+  }
+  await expect(page.getByTestId('plan-pane')).toBeVisible();
+  await expect(header).toBeHidden();
+  await page.goto(direct);
+  await expect(header).toContainText('Только просмотр');
+  await expect(panel.getByRole('button')).toHaveCount(0);
+  await expect(exit).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).not.toHaveURL(/guide=/);
+  expect(new URL(page.url()).pathname).toBe(root + '/workspace');
+  expect(new URL(page.url()).searchParams.get('page')).toBe('3');
+  await expect(page.getByTestId('plan-pane')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Проверка IFC' })).toHaveCount(0);
+  expect(writes).toHaveLength(7);
+});
+
+test('Вход и регистрация сохраняют путь, показывают ошибки и оставляют доступ на одобрение', async ({
+  page,
+}) => {
+  const target = '/projects/p/ifc?check=1';
+  let sent = 0;
+  await page.route('**/api/v1/auth/password-login', (route) =>
+    route.fulfill({ status: 401, json: { code: 'INVALID_CREDENTIALS' } }),
+  );
+  await page.route('**/api/v1/auth/register', (route) => {
+    if (route.request().method() === 'POST') sent++;
+    return route.fulfill({ status: 200, json: {} });
+  });
+  await page.goto('/signed-out?next=' + encodeURIComponent(target));
+  const login = page.getByRole('button', { name: 'Войти', exact: true });
+  await expect(login).toBeDisabled();
+  const email = page.getByLabel('Почта', { exact: true });
+  await email.fill('test@example.invalid');
+  await page.getByRole('button', { name: 'Очистить поле «Почта»' }).click();
+  await expect(email).toHaveValue('');
+  await expect(email).toBeFocused();
+  await email.fill('test@example.invalid');
+  const password = page.getByLabel('Пароль', { exact: true });
+  await password.fill('example-12345');
+  await page.getByRole('button', { name: 'Показать поле «Пароль»' }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Скрыть поле «Пароль»' }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  await login.click();
+  await expect(page.getByText('Вход не выполнен')).toBeVisible();
+  await page.getByRole('link', { name: 'Регистрация' }).click();
+  await expect(page.getByRole('heading', { name: 'Заявка на доступ' })).toBeVisible();
+  await email.fill('test@example.invalid');
+  await page.getByLabel('Имя и фамилия', { exact: true }).fill('Тест Проекта');
+  await password.fill('example-12345');
+  const repeat = page.getByLabel('Пароль ещё раз', { exact: true });
+  await repeat.fill('example-1234');
+  const submit = page.getByRole('button', { name: 'Отправить заявку' });
+  await expect(submit).toBeDisabled();
+  await expect(page.getByText('Пароли не совпадают')).toBeVisible();
+  await repeat.fill('example-12345');
+  await submit.click();
+  await expect(page.getByText(/Заявка отправлена/)).toBeVisible();
+  expect(sent).toBe(1);
+  await page.getByRole('link', { name: 'Ко входу' }).click();
+  await expect(login).toBeDisabled();
+  expect(new URL(page.url()).searchParams.get('next')).toBe(target);
+  await page.route('**/api/v1/auth/password-login', (route) =>
+    route.fulfill({ json: { must_change_password: false } }),
+  );
+  await page.route('**/projects/p/ifc?check=1', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<main>IFC</main>' }),
+  );
+  await email.fill('test@example.invalid');
+  await password.fill('example-12345');
+  await login.click();
+  await expect(page).toHaveURL(target);
+  await page.goto('/signed-out?next=//external.example');
+  await expect(page.getByRole('link', { name: 'Регистрация' })).toHaveAttribute(
+    'href',
+    '/register',
+  );
 });

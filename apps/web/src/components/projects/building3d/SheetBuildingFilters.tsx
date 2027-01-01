@@ -2,16 +2,19 @@ import type { FC } from 'react';
 
 import { Button } from '@/components/ui';
 import { formatElevation } from '@/lib/cad/building3d-geometry';
+import { MASK_BEAM_COLOR } from '@/lib/cad/building-viewer-colors';
 import type { ScenePlan } from '@/lib/cad/building-viewer-geometry';
 import type { SheetKind } from '@/lib/cad/sheet-building-plan';
 
 import { ModelColors, planTones } from './ModelColors';
+import { ReviewMark } from './SheetBuildingStorey';
 import { modelSelect } from './model-select';
 
 const KINDS: readonly (readonly [SheetKind, string])[] = [
   ['slab', 'Плиты'],
   ['foundation', 'Фундаменты'],
   ['vertical', 'Стены и колонны'],
+  ['beam', 'Балки'],
 ];
 /** Шаг ползунка среза, мм. */
 const CUT_STEP = 100;
@@ -21,6 +24,8 @@ export type FloorChoice = number | null | undefined;
 
 interface ISheetBuildingFiltersProps {
   readonly plan: ScenePlan | null;
+  readonly hasBeams: boolean;
+  readonly reviewSheets: number;
   readonly kinds: ReadonlySet<SheetKind>;
   readonly onKinds: (next: ReadonlySet<SheetKind>) => void;
   /** Номера этажей сцены по возрастанию; `null` - есть этажи без номера. */
@@ -36,6 +41,8 @@ interface ISheetBuildingFiltersProps {
 /** Срез по высоте, один этаж, виды конструкций и цвета черновика. */
 export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
   plan,
+  hasBeams,
+  reviewSheets,
   kinds,
   onKinds,
   floors,
@@ -94,7 +101,7 @@ export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
       </label>
       <fieldset className="m-0 min-w-0 border-0 p-0">
         <legend className="p-0 font-medium">Конструкции</legend>
-        {KINDS.map(([kind, title]) => (
+        {KINDS.filter(([kind]) => kind !== 'beam' || hasBeams).map(([kind, title]) => (
           <label
             key={kind}
             className="flex min-h-[44px] cursor-pointer items-center gap-[var(--s-3)] lg:min-h-[34px]"
@@ -110,10 +117,18 @@ export const SheetBuildingFilters: FC<ISheetBuildingFiltersProps> = ({
               }}
             />
             {title}
+            {kind === 'beam' && plan?.floors.some((item) => item.maskBeams?.length) && (
+              <span
+                aria-hidden="true"
+                className="size-3 shrink-0 rounded-sm"
+                style={{ backgroundColor: MASK_BEAM_COLOR }}
+              />
+            )}
           </label>
         ))}
       </fieldset>
       <div className="border-t border-border pt-3 text-xs">
+        {reviewSheets > 0 && <ReviewMark>Листы на проверке</ReviewMark>}
         <ModelColors tones={planTones(plan)} labels={{ slab: 'Плиты и фундаменты' }} />
       </div>
     </div>

@@ -415,12 +415,17 @@ def _match(
 
 
 async def carry_links(
-    session: AsyncSession, *, previous: CadVorDocument, document: CadVorDocument
+    session: AsyncSession,
+    *,
+    previous: CadVorDocument,
+    document: CadVorDocument,
+    legacy_alias_map: Mapping[str, str] | None = None,
 ) -> CadVorLinksCarryRead:
     """Повторяет связи прежнего ВОР на совпавших позициях нового; прежние связи не меняются.
 
     Совпадение точное: номер, наименование и единица. Количество могло измениться - на связь не
-    влияет.
+    влияет. Подменяем только явно сопоставленные ключи. Несколько старых групп могут
+    объединиться в одну, тогда переносим связь с позицией один раз.
     """
     links = (
         (
@@ -458,6 +463,8 @@ async def carry_links(
     ):
         alike[row.document_id][key(row)].append(row)
     rows: list[dict[str, object]] = []
+    aliases = legacy_alias_map or {}
+    carried: set[tuple[uuid.UUID, str]] = set()
     for link, item in links:
         candidates = alike[document.id][key(item)]
         found = _match(item, alike[previous.id][key(item)], candidates)
@@ -470,12 +477,16 @@ async def carry_links(
                 )
             )
             continue
+        target = aliases.get(link.group_key, link.group_key)
+        if (found.id, target) in carried:
+            continue
+        carried.add((found.id, target))
         rows.append(
             {
                 "id": uuid.uuid4(),
                 "workspace_id": link.workspace_id,
                 "project_id": link.project_id,
-                "group_key": link.group_key,
+                "group_key": target,
                 "vor_item_id": found.id,
                 # Связь поставил человек, который её выбрал, а не тот, кто загрузил новый файл.
                 "created_by": link.created_by,

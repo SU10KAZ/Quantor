@@ -2,8 +2,11 @@
 
 import { register } from '@quantor/api-client';
 import Link from 'next/link';
+import { accessHref } from './AccessPanel';
+import styles from './access.module.css';
 import { useState, type FormEvent } from 'react';
 
+import { SubmitArrow } from './SubmitArrow';
 import { TextField } from '@/components/auth/TextField';
 import { Button, ErrorState } from '@/components/ui';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
@@ -18,7 +21,7 @@ import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
 
 const MIN_PASSWORD_LENGTH = 10;
 
-export const RegisterForm = () => {
+export const RegisterForm = ({ next }: { next: string }) => {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +49,8 @@ export const RegisterForm = () => {
         throwOnError: true,
         body: { email: email.trim(), display_name: name.trim(), password },
       });
+      setPassword('');
+      setRepeat('');
       setSent(true);
     } catch (error) {
       const code = extractCode(error);
@@ -57,12 +62,14 @@ export const RegisterForm = () => {
 
   if (sent) {
     return (
-      <div className="flex flex-col gap-[var(--s-5)] text-center">
+      <div role="status" className={styles.success}>
         <p className="text-sm">
-          Заявка отправлена. Администратор рассмотрит её и назначит рабочее пространство. После
-          одобрения войдите с этим адресом и паролем.
+          Заявка отправлена. После одобрения войдите с этим адресом и паролем.
         </p>
-        <Link href="/signed-out" className="text-sm text-text underline underline-offset-4">
+        <Link
+          href={accessHref('/signed-out', next)}
+          className="text-sm text-text underline underline-offset-4"
+        >
           Ко входу
         </Link>
       </div>
@@ -77,39 +84,46 @@ export const RegisterForm = () => {
         name="email"
         autoComplete="email"
         inputMode="email"
-        autoFocus
+        placeholder="name@company.ru"
         required
         value={email}
+        onClear={() => setEmail('')}
         disabled={pending}
         onChange={(event) => setEmail(event.target.value)}
       />
       <TextField
         label="Имя и фамилия"
+        placeholder="Иван Петров"
         name="name"
         autoComplete="name"
         required
         value={name}
+        onClear={() => setName('')}
         disabled={pending}
         onChange={(event) => setName(event.target.value)}
       />
       <TextField
         label="Пароль"
         type="password"
+        placeholder="Придумайте пароль"
         name="new-password"
         autoComplete="new-password"
-        hint={`Не короче ${MIN_PASSWORD_LENGTH} символов. Фраза из нескольких слов надёжнее.`}
+        hint={`Не менее ${MIN_PASSWORD_LENGTH} символов`}
         required
         value={password}
+        onClear={() => setPassword('')}
         disabled={pending}
         onChange={(event) => setPassword(event.target.value)}
       />
       <TextField
         label="Пароль ещё раз"
         type="password"
+        placeholder="Повторите пароль"
         name="repeat-password"
         autoComplete="new-password"
         required
         value={repeat}
+        onClear={() => setRepeat('')}
         disabled={pending}
         aria-invalid={mismatch || undefined}
         hint={mismatch ? 'Пароли не совпадают' : undefined}
@@ -129,14 +143,8 @@ export const RegisterForm = () => {
         className="max-md:h-[44px]"
       >
         Отправить заявку
+        <SubmitArrow />
       </Button>
-
-      <p className="text-center text-sm text-muted">
-        Уже есть доступ?{' '}
-        <Link href="/signed-out" className="text-text underline underline-offset-4">
-          Войти
-        </Link>
-      </p>
     </form>
   );
 };

@@ -8,14 +8,15 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Final
 from uuid import UUID
 
 from app.services import axes_proof, monolith_compare, plan_raster
 from app.services.cad_building3d import SITE_MIN_AXES, SITE_SAME_LEVEL_MM
 from app.services.cad_monolith_flags import Flagged
-from app.services.cad_sheet_axes import SheetView, SkipError
-from app.services.monolith_compare import ArSheet, Comparison, Concrete, Fit, Seated
+from app.services.cad_sheet_axes import AmbiguousError, SheetView, SkipError
+from app.services.monolith_compare import PARTIAL_SHARE, ArSheet, Comparison, Concrete, Fit, Seated
 from app.services.plan_raster import Mask
 
 # Марки осей без номера секции у типовых секций одинаковые: своя секция - та, где совпало не меньше
@@ -24,6 +25,58 @@ PROOF_SHARE: Final = 0.5
 
 # Год и месяц выпуска листа по штампу.
 Dated = tuple[int, int]
+
+
+class HoldReason(StrEnum):
+    """Причины, по которым нельзя автоматически сопоставить элементы АР и КР."""
+
+    AXES_TOO_FEW = "AXES_TOO_FEW"
+    AXES_ONE_DIRECTION = "AXES_ONE_DIRECTION"
+    AXES_UNCONFIRMED_AR = "AXES_UNCONFIRMED_AR"
+    AXES_UNCONFIRMED_KR = "AXES_UNCONFIRMED_KR"
+    AXES_RESIDUAL_EXCEEDED = "AXES_RESIDUAL_EXCEEDED"
+    AXES_AMBIGUOUS_SEAT = "AXES_AMBIGUOUS_SEAT"
+    AXES_SHARED_WITH_OTHER_BUILDING = "AXES_SHARED_WITH_OTHER_BUILDING"
+    SCALE_UNCONFIRMED = "SCALE_UNCONFIRMED"
+    MULTIPLE_CORPS_ON_VIEW = "MULTIPLE_CORPS_ON_VIEW"
+    UNSUPPORTED_ROTATION = "UNSUPPORTED_ROTATION"
+    SHEET_TEAR_AMBIGUOUS = "SHEET_TEAR_AMBIGUOUS"
+    LEVEL_MISSING_AR = "LEVEL_MISSING_AR"
+    LEVEL_MISSING_KR = "LEVEL_MISSING_KR"
+    FLOOR_IDENTITY_CONFLICT = "FLOOR_IDENTITY_CONFLICT"
+    UNREAD_KR_SHEET_OR_VOLUME = "UNREAD_KR_SHEET_OR_VOLUME"
+    PARTIAL_SHEET_COVERAGE = "PARTIAL_SHEET_COVERAGE"
+    TWIN_SECTION_AMBIGUOUS = "TWIN_SECTION_AMBIGUOUS"
+    INVALID_PLAN_EXTENT = "INVALID_PLAN_EXTENT"
+    TRACK_C_ELEMENT_MISSING = "TRACK_C_ELEMENT_MISSING"
+
+
+def hold_reason_for_fit_error(error: SkipError | plan_raster.PlanSizeError | str) -> HoldReason:
+    """Отказы посадки и чтения вида. В Pairs.fits и KrView.problem остался только текст."""
+    if isinstance(error, AmbiguousError):
+        return HoldReason.AXES_AMBIGUOUS_SEAT
+    if isinstance(error, plan_raster.PlanSizeError):
+        return HoldReason.INVALID_PLAN_EXTENT
+    text = str(error)
+    if text.startswith("Место неоднозначно"):
+        return HoldReason.AXES_AMBIGUOUS_SEAT
+    if text.startswith(("Общих марок осей", "На виде нет сетки осей")):
+        return HoldReason.AXES_TOO_FEW
+    if text.startswith(("Общие марки осей только по одной", "На виде нет марок осей по обеим")):
+        return HoldReason.AXES_ONE_DIRECTION
+    if text.startswith(("Общие марки осей не сходятся", "Сошлось марок осей")):
+        return HoldReason.AXES_RESIDUAL_EXCEEDED
+    if text.startswith("На виде сетки нескольких корпусов"):
+        return HoldReason.MULTIPLE_CORPS_ON_VIEW
+    if text.startswith("Масштаб вида"):
+        return HoldReason.SCALE_UNCONFIRMED
+    if text.startswith(("Неподдерживаемый поворот", "Поворот вида", "Поворот листа")):
+        return HoldReason.UNSUPPORTED_ROTATION
+    if text.startswith("Лист с разрывом"):
+        return HoldReason.SHEET_TEAR_AMBIGUOUS
+    if text.startswith("Габарит контуров"):
+        return HoldReason.INVALID_PLAN_EXTENT
+    return HoldReason.UNREAD_KR_SHEET_OR_VOLUME
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +141,13 @@ class KrView:
         if self.view is None:
             return self.problem or "Лист не прочитан"
         return None if self.levels_mm else "Не прочитана отметка плиты"
+
+    @property
+    def unread_reason(self) -> HoldReason | None:
+        """У непрочитанного листа нельзя судить об отсутствии отметки."""
+        if self.view is None:
+            return HoldReason.UNREAD_KR_SHEET_OR_VOLUME
+        return None if self.levels_mm else HoldReason.LEVEL_MISSING_KR
 
 
 def near_level(level_mm: int, view: KrView) -> int | None:
@@ -228,3 +288,61 @@ class Pairs:
         ):
             return f"На одном месте несколько листов КР: {'; '.join(v.name for v in views)}"
         return monolith_compare.compare(floor.sheet, seats, lambda label: self.single(floor, label))
+
+
+def hold_reasons_for_pair(
+    floor: ArFloor, view: KrView, pairs: Pairs, comparison: Comparison | None = None
+) -> tuple[HoldReason, ...]:
+    """Проверки одной пары. Покрытие проверяется по готовому сравнению всех видов этажа.
+
+    Сомнения в выборе листов среди остальных проверяет monolith_doubts.hold_reason_for_doubt.
+    """
+    reasons: set[HoldReason] = set()
+    if floor.level_mm is None:
+        reasons.add(HoldReason.LEVEL_MISSING_AR)
+    ar_axes = ((line.angle, line.label) for line in floor.sheet.lines if line.confirmed)
+    if (
+        not floor.axes_confirmed
+        or not floor.sheet.flagged
+        or not axes_proof.two_directions(ar_axes, axes_proof.MIN_LINES)
+    ):
+        reasons.add(HoldReason.AXES_UNCONFIRMED_AR)
+    if view.unread_reason is not None:
+        reasons.add(view.unread_reason)
+    elif floor.level_mm is not None and not at_level(floor, view):
+        reasons.add(HoldReason.FLOOR_IDENTITY_CONFLICT)
+    if view.view is None:
+        if view.problem:
+            reasons.add(hold_reason_for_fit_error(view.problem))
+    else:
+        kr_axes = (
+            (monolith_compare.as_line(label, line, confirmed).angle, label)
+            for label, (line, confirmed) in (view.flagged or {}).items()
+            if confirmed
+        )
+        if not axes_proof.two_directions(kr_axes, axes_proof.MIN_LINES):
+            reasons.add(HoldReason.AXES_UNCONFIRMED_KR)
+        fit = pairs.fit(floor.sheet, view)
+        if isinstance(fit, str):
+            reasons.add(hold_reason_for_fit_error(fit))
+        elif fit.seat.tear is not None:
+            reasons.add(HoldReason.SHEET_TEAR_AMBIGUOUS)
+
+    if comparison is not None:
+        if comparison.lost:
+            reasons.add(HoldReason.SHEET_TEAR_AMBIGUOUS)
+        if (
+            comparison.kr_slab_m2 is None
+            or comparison.uncovered_m2 > PARTIAL_SHARE * comparison.ar_monolith_m2
+            or comparison.kr_only.outside_m2 > PARTIAL_SHARE * comparison.kr_monolith_m2
+        ):
+            reasons.add(HoldReason.PARTIAL_SHEET_COVERAGE)
+        if comparison.axes_shared:
+            reasons.add(HoldReason.AXES_SHARED_WITH_OTHER_BUILDING)
+        elif (
+            not comparison.axes_confirmed
+            and comparison.stray is None
+            and HoldReason.AXES_UNCONFIRMED_AR not in reasons
+        ):
+            reasons.add(HoldReason.AXES_UNCONFIRMED_KR)
+    return tuple(reason for reason in HoldReason if reason in reasons)

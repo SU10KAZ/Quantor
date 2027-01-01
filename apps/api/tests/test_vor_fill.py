@@ -562,7 +562,7 @@ def _objects() -> dict[str, VorObjectRead]:
             2100,
         )
     ]
-    return objects_by_key(vor_fill.build_objects(sheets, []))
+    return _split_objects(sheets, "done")
 
 
 def test_compare_statuses() -> None:
@@ -638,7 +638,8 @@ def test_position_is_split_by_acceptance_and_floors_are_in_its_unit() -> None:
     ]
     rows = vor_fill.compare(links, _split_objects(sheets, "done", "review"))
     stenas, doors, tons = rows
-    assert (stenas.quantor_quantity, stenas.difference) == (20.0, -5.0)
+    assert stenas.quantor_quantity == 20.0
+    assert stenas.difference is None and stenas.difference_percent is None
     assert (stenas.accepted_quantity, stenas.review_quantity, stenas.awaiting) == (14.0, 6.0, True)
     # Кладка и монолит одного листа сложены: этажи дают вклад листа в позицию.
     assert [

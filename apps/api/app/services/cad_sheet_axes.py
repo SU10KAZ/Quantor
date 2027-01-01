@@ -27,6 +27,9 @@ from app.services.model_sheets import normalize_label
 
 Point = tuple[float, float]
 
+# Погрешность float на краю разрыва, мм: точка на самой крайней оси остаётся на своей части.
+_TEAR_EDGE_MM = 1e-6
+
 
 class SkipError(ValueError):
     """Вид или элемент не ставится; текст — причина для человека."""
@@ -34,6 +37,11 @@ class SkipError(ValueError):
 
 class AmbiguousError(SkipError):
     """Два места подходят одинаково: такой вид не ставится никуда."""
+
+    def __init__(self, message: str, *, details: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        # Чем места отличаются — для диагностики; на выбор места не влияет.
+        self.details = details
 
 
 @dataclass(frozen=True)
@@ -139,6 +147,49 @@ class Seat:
         c, s = _rotate((view.scale / 1000, 0.0), self.angle)
         dx, dy = self.shift[0] / 1000, self.shift[1] / 1000
         return [(round(c * x + s * y + dx, 3), round(s * x - c * y + dy, 3)) for x, y in ring]
+
+    def inverse_point(self, p_mm: Point, view: SheetView) -> Point | None:
+        """Точка опоры, мм, на листе: pt от левого верхнего угла, Y вниз — обратно к `ring`.
+
+        `None` — точка в разрыве листа, подходит обеим его частям или координаты не конечны.
+        """
+        if not (math.isfinite(view.scale) and view.scale > 0):
+            return None
+        found = self._unplaced(p_mm)
+        if self.tear is not None:
+            n = self.tear.n
+            edge = math.copysign(_TEAR_EDGE_MM, self.tear.far - self.tear.near)
+            other = self.moved(self.tear.by)._unplaced(p_mm)
+            # Каждая часть ставит точку на лист по-своему; верна та, на которой точка и окажется.
+            near, far = dot(n, found) - edge, dot(n, other) + edge
+            on_main = self.tear.beyond(near, near) is False
+            on_other = self.tear.beyond(far, far) is True
+            if on_main == on_other:
+                return None
+            found = found if on_main else other
+        x, y = found[0] / view.scale, -found[1] / view.scale
+        return (x, y) if math.isfinite(x) and math.isfinite(y) else None
+
+    def inverse_bbox(
+        self, box_mm: tuple[float, float, float, float], view: SheetView
+    ) -> tuple[float, float, float, float] | None:
+        """Габарит на листе, pt, по четырём углам рамки опоры; угол без места — `None`.
+
+        Проверяются только углы: рамка с углами на разных частях листа накрывает и разрыв.
+        """
+        x0, y0, x1, y1 = box_mm
+        found: list[Point] = []
+        for corner in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+            point = self.inverse_point(corner, view)
+            if point is None:
+                return None
+            found.append(point)
+        xs, ys = [x for x, _ in found], [y for _, y in found]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def _unplaced(self, p: Point) -> Point:
+        """Обратно к `point`: мм листа, Y вверх; разрыв не учитывается."""
+        return _rotate((p[0] - self.shift[0], p[1] - self.shift[1]), -self.angle)
 
 
 @dataclass(frozen=True)
@@ -357,7 +408,23 @@ def fit(view: SheetView, target: Lines) -> Seat:
         for other in best
         for p in view.corners
     ):
-        raise AmbiguousError(f"Место неоднозначно: {top} марок осей сходятся в двух местах")
+        # Кандидат — решение, а не место: одно место находят несколько пар осей. Углы и невязки
+        # стоят в одном порядке, по кандидатам.
+        ranked = sorted((round(s.angle, 3) % 360, round(s.residual, 3)) for s in best)
+        apart = max(math.dist(seat.point(p), s.point(p)) for s in best for p in view.corners)
+        details: dict[str, object] = {
+            "top": top,
+            "common_total": len(common),
+            "candidate_count": len(best),
+            "angles_deg": [angle for angle, _ in ranked],
+            "residuals_mm": [residual for _, residual in ranked],
+            "max_corner_distance_mm": round(apart, 3),
+            # Марки как на листе, отброшенные хотя бы одним кандидатом.
+            "dropped_labels": sorted({name for s in best for name in s.dropped}),
+        }
+        raise AmbiguousError(
+            f"Место неоднозначно: {top} марок осей сходятся в двух местах", details=details
+        )
     return _torn(seat, pairs)
 
 

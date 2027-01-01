@@ -3,25 +3,34 @@
 import type { CadBuildingMasksRead } from '@quantor/api-client';
 import { useState } from 'react';
 
-import { Button, StatusBadge } from '@/components/ui';
+import { useReturnRow } from '@/lib/overview/use-return-row';
 import {
-  manualMaskReview,
-  reviewLabels,
-  reviewOrder,
-  reviewState,
-} from '@/lib/cad/manual-mask-review';
-import { priorities } from '@/lib/cad/review-groups';
-import { sheetPriority } from '@/lib/cad/site-review-groups';
+  maskQueueRows,
+  reviewFocus,
+  reviewSheets,
+  type ReviewRow,
+} from '@/lib/cad/ifc-review-queue';
+import { Button, StatusBadge } from '@/components/ui';
+import { manualMaskReview, reviewLabels } from '@/lib/cad/manual-mask-review';
+import { sheetAdvice } from '@/lib/cad/mask-sheet-advice';
+import type { IWorkspaceCadTarget } from '@/lib/cad/workspace-url';
 
+import { ReviewGroup } from '../ReviewGroup';
 import { modelSelect } from './model-select';
 
 interface Props extends Pick<CadBuildingMasksRead, 'sources' | 'preview'> {
   revision: string | null;
-  onOpen: (revision: string, page: number, mode: 'plan' | '3d') => void;
+  initialFilter?: string;
+  canWrite?: boolean;
+  onOpen: (
+    revision: string,
+    page: number,
+    mode: 'plan' | '3d' | 'pdf',
+    frame?: IWorkspaceCadTarget['guideFrame'],
+  ) => void;
   onStairs: (grid: string, floor: number) => void;
 }
 
-const states = ['recheck', 'open', 'returned', 'approved', 'blocked'] as const;
 const tones = {
   recheck: 'warning',
   open: 'accent',
@@ -30,9 +39,35 @@ const tones = {
   blocked: 'neutral',
 } as const;
 
-export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Props) {
-  const [filter, setFilter] = useState('');
+export function MaskSheets({
+  sources,
+  revision,
+  preview,
+  onOpen,
+  onStairs,
+  canWrite = true,
+  initialFilter = '',
+}: Props) {
+  const [filter, setFilter] = useState(initialFilter);
   const [volume, setVolume] = useState(revision ?? '');
+  const open = (
+    row: ReviewRow,
+    mode: 'plan' | '3d' | 'pdf',
+    frame?: number,
+    anchor = row.sheet.page_index,
+  ) => {
+    const { revision_id: revisionId, sheet } = row;
+    const url = new URL(location.href);
+    if (volume) url.searchParams.set('revision', volume);
+    else url.searchParams.delete('revision');
+    // Пустой фильтр — «Все листы». Без параметра открывается первый проход.
+    url.searchParams.set('filter', filter);
+    url.hash = 'sheet-' + revisionId + '-' + anchor;
+    window.history.replaceState(null, '', url);
+    if (frame !== undefined && sheet.updated_at)
+      onOpen(revisionId, sheet.page_index, mode, { index: frame, version: sheet.updated_at });
+    else onOpen(revisionId, sheet.page_index, mode);
+  };
   const exportReview = () => {
     const csv = manualMaskReview({ sources, preview }, volume);
     const link = document.createElement('a');
@@ -41,217 +76,306 @@ export function MaskSheets({ sources, revision, preview, onOpen, onStairs }: Pro
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
-  const rows = sources
-    .filter((s) => !volume || s.revision_id === volume)
-    .flatMap((source) =>
-      source.sheets.map((sheet) => ({ sheet, source, status: reviewState(sheet, source.job_id) })),
-    );
+  const rows = reviewSheets(
+    sources.filter((s) => !volume || s.revision_id === volume),
+    true,
+  );
+  const focus = reviewFocus(rows);
   const counts = { recheck: 0, open: 0, returned: 0, approved: 0, blocked: 0 };
-  for (const { status } of rows) counts[status]++;
+  for (const { state } of rows) counts[state]++;
   const total = rows.length - counts.blocked;
-  const visible = rows
-    .filter(({ sheet, status }) => {
-      if (Object.hasOwn(reviewLabels, filter)) return status === filter;
-      if (filter === 'sample') return sheetPriority(sheet) === 6;
-      if (filter === 'review') return sheet.mask_status !== 'approved';
-      if (filter === 'fragments') return (sheet.counts.review ?? 0) > 0;
-      if (filter === 'notes') return !!sheet.review_frames?.length;
-      if (filter === 'axes') return !sheet.has_axes || !sheet.scale_confirmed;
-      if (filter === 'missing') return !sheet.has_masks;
-      if (filter === 'no3d') return !sheet.has_mask_3d;
-      return !filter || (sheet.counts[filter] ?? 0) > 0;
-    })
-    .sort(
-      (a, b) =>
-        states.indexOf(a.status) - states.indexOf(b.status) || reviewOrder(a.sheet, b.sheet),
-    );
-  const next = visible.find(({ status }) => status !== 'approved' && status !== 'blocked');
+  const visible = maskQueueRows(rows, filter, focus);
+  useReturnRow(visible.length > 0);
+  const next =
+    visible.find(({ state }) => state === 'recheck' || state === 'open') ??
+    visible.find(({ state }) => state === 'returned');
   return (
-    <section className="touch-scope min-h-0 flex-1 overflow-auto p-4 md:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0 flex-auto">
+    <section className="touch-scope min-h-0 min-w-0 flex-1 overflow-auto bg-bg text-text">
+      <div className="mx-auto max-w-[1080px] px-4 py-3 pb-8 md:px-6 md:py-5">
+        <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h1 className="text-lg font-semibold">Приёмка контуров КР</h1>
-          <p className="my-2 text-sm text-muted">
-            Сверьте слои с PDF. Примите лист или укажите, что исправить.
-          </p>
-          <div className="flex items-center gap-3 text-sm tabular-nums">
-            <progress
-              className="h-2 w-36 accent-accent"
-              aria-label="Принято листов с контурами"
-              value={counts.approved}
-              max={total || 1}
-            />
-            {total
-              ? `Принято ${counts.approved} из ${total} листов с контурами`
-              : 'Нет готовых контуров'}
+          <div className="flex items-center gap-2 text-sm text-muted tabular-nums">
+            {total > 0 && (
+              <progress
+                className="hidden h-1.5 w-20 accent-accent sm:block md:w-32"
+                aria-label="Принято листов с контурами"
+                value={counts.approved}
+                max={total}
+              />
+            )}
+            {total ? `Принято ${counts.approved} из ${total}` : 'Нет готовых контуров'}
           </div>
-        </div>
-        {next && (
-          <Button
-            variant="primary"
-            onClick={() => onOpen(next.source.revision_id, next.sheet.page_index, 'plan')}
-          >
-            {next.status === 'open' ? 'Проверить' : 'Перепроверить'} лист {next.sheet.page_index} →
-          </Button>
-        )}
-      </header>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {states.map((key) => (
-          <Button
-            compact
-            key={key}
-            aria-pressed={key === filter}
-            variant={key === filter ? 'primary' : 'default'}
-            onClick={() => setFilter(key === filter ? '' : key)}
-          >
-            {reviewLabels[key]} · {counts[key]}
-          </Button>
-        ))}
-      </div>
-      <div className="my-4 flex flex-wrap items-center gap-3 text-sm">
-        <select
-          aria-label="Том КР"
-          className={`${modelSelect} max-w-full`}
-          value={volume}
-          onChange={(e) => setVolume(e.target.value)}
-        >
-          <option value="">Все тома ({sources.length})</option>
-          {sources.map((s) => (
-            <option key={s.revision_id} value={s.revision_id}>
-              {s.filename}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Очередь проверки"
-          className={`${modelSelect} max-w-full`}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          <option value="">Все листы</option>
-          {Object.entries(reviewLabels).map(([key, title]) => (
-            <option key={key} value={key}>
-              {title}
-            </option>
-          ))}
-          <option value="review">Не приняты</option>
-          <option value="notes">С комментариями</option>
-          <option value="sample">Выборочная сверка</option>
-          <option value="missing">Без контуров</option>
-          <option value="no3d">Без 3D</option>
-          <option value="axes">Проверить оси и масштаб</option>
-          <option value="fragments">Фрагменты</option>
-          <option value="unresolved_zone">Спорные зоны</option>
-          <option value="capital">Капители</option>
-          <option value="shaft_review">Возможные проёмы</option>
-          <option value="side_slab">Соседние части плит</option>
-          <option value="stairs">Лестницы</option>
-        </select>
-        <span>
-          Показано: {visible.length} из {rows.length}
-        </span>
-        <Button compact variant="ghost" disabled={!rows.length} onClick={exportReview}>
-          Скачать решения CSV · все листы ({rows.length})
-        </Button>
-      </div>
-      {visible.map(({ source, sheet, status }) => {
-        const count = (...keys: string[]) =>
-          keys.reduce((sum, key) => sum + (sheet.counts[key] ?? 0), 0);
-        const floors =
-          preview?.revision_id === source.revision_id
-            ? preview.floors.filter((f) => f.view.startsWith(`${sheet.page_index}.`))
-            : [];
-        const flights =
-          preview?.stairs?.filter((s) =>
-            floors.some((f) => f.floor === s.floor && f.view === s.view && f.grid === s.grid),
-          ) ?? [];
-        const stair = flights[0];
-        return (
-          <article
-            key={sheet.id}
-            className="flex flex-wrap items-center gap-3 border-t border-border py-3 text-sm"
-          >
-            <div className="min-w-0 flex-[2_1_320px]">
-              <div className="truncate text-xs text-muted" title={source.filename}>
-                {source.filename}
-              </div>
-              <h2 className="my-1 flex flex-wrap items-center gap-2 font-medium">
-                <StatusBadge tone={tones[status]}>{reviewLabels[status]}</StatusBadge>
-                Лист {sheet.page_index} · {sheet.title || 'План'}
-              </h2>
-              <p className="text-xs">
-                {status === 'open' && `${priorities[sheetPriority(sheet)]} · `}
-                {sheet.building_keys.length
-                  ? `Корпус ${sheet.building_keys.join(', ')}`
-                  : 'Корпус не указан'}
-                {sheet.elevation_m != null && ` · ${sheet.elevation_m} м`}
-              </p>
-              <div className="text-xs text-muted">
-                {sheet.has_axes ? 'Оси найдены' : 'Проверить оси'} ·{' '}
-                {sheet.scale_confirmed ? 'Единый масштаб' : 'Проверить масштаб по видам'}
-                {floors.length > 0 && ` · 3D: этажи ${floors.map((f) => f.floor).join(', ')}`}
-                {count('stairs') > 0 &&
-                  !stair &&
-                  ' · Лестницы: сверить по PDF, нет перехода в пробе'}
-              </div>
-              {sheet.review_frames?.map((frame, i) => (
-                <p key={i} className="text-xs [overflow-wrap:anywhere]">
-                  №{i + 1}
-                  {frame.resolved ? ' ✓' : ''} · {frame.comment}
-                </p>
+        </header>
+        {!canWrite && <p className="text-sm text-muted">Только просмотр</p>}
+        <div className="mt-3 flex items-end gap-2 text-xs text-muted md:gap-4">
+          <label className="grid min-w-0 flex-[1_1_58%] gap-1 md:flex-none">
+            Очередь проверки
+            <select
+              aria-label="Очередь проверки"
+              className={`${modelSelect} w-full text-base lg:text-sm`}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">Все листы</option>
+              <option value="focus">В первую очередь</option>
+              <option value="risks">Требуют внимания</option>
+              {Object.entries(reviewLabels).map(([key, title]) => (
+                <option key={key} value={key}>
+                  {title} · {counts[key as keyof typeof counts]}
+                </option>
               ))}
-              {status === 'blocked' &&
-                sheet.qa_notes.map((note, i) => (
-                  <p key={i} className="text-xs text-warning">
-                    {note}
-                  </p>
+              <option value="review">Не приняты</option>
+              <option value="notes">С комментариями</option>
+              <option value="sample">Выборочная сверка</option>
+              <option value="missing">Без контуров</option>
+              <option value="no3d">Без 3D</option>
+              <option value="axes">Проверить оси и масштаб</option>
+              <option value="fragments">Фрагменты</option>
+              <option value="unresolved_zone">Спорные зоны</option>
+              <option value="beam">Балки</option>
+              <option value="capital">Капители</option>
+              <option value="shaft_review">Возможные проёмы</option>
+              <option value="side_slab">Соседние части плит</option>
+              <option value="stairs">Лестницы</option>
+            </select>
+          </label>
+          {(sources.length > 1 || (volume && !sources.some((s) => s.revision_id === volume))) && (
+            <label className="grid min-w-0 flex-[1_1_42%] gap-1 md:max-w-[45%]">
+              Том КР
+              <select
+                aria-label="Том КР"
+                className={`${modelSelect} w-full text-base lg:text-sm`}
+                value={volume}
+                onChange={(e) => setVolume(e.target.value)}
+              >
+                <option value="">Все тома</option>
+                {sources.map((s) => (
+                  <option key={s.revision_id} value={s.revision_id}>
+                    {s.filename}
+                  </option>
                 ))}
-            </div>
-            <div className="flex-[1_1_290px] text-xs tabular">
-              {status === 'blocked' ? (
-                <p className="text-muted">Сверьте исходный PDF и причину отказа.</p>
-              ) : (
-                <>
-                  <p>
-                    Плиты: {count('slab', 'foundation')} · Вырезы: {count('slab_hole')} · Стены и
-                    колонны:{' '}
-                    {count(
-                      'vertical',
-                      'column',
-                      'wall',
-                      'core',
-                      'core_candidate',
-                      'pillar',
-                      'perimeter_review',
-                    )}
-                  </p>
-                  <p>
-                    {count('shaft_review') > 0 && `Возможные проёмы: ${count('shaft_review')} · `}
-                    {count('side_slab') > 0 && `Соседние части плит: ${count('side_slab')} · `}
-                    Зоны: {count('zone')} · Балки: {count('beam')} · Капители: {count('capital')} ·
-                    Спорные:{' '}
-                    {count('review', 'unresolved_zone', 'stairs', 'frame', 'perimeter_review')}
-                  </p>
-                </>
-              )}
-            </div>
-            {stair && (
-              <Button compact onClick={() => onStairs(stair.grid, stair.floor)}>
-                Лестницы в 3D · {flights.length}
-              </Button>
+              </select>
+            </label>
+          )}
+        </div>
+        <details className="mb-1 text-sm text-muted">
+          <summary className="min-h-11 cursor-pointer content-center py-2 text-accent">
+            Сводка и выгрузка
+          </summary>
+          <div className="grid gap-2 pb-3">
+            <p>
+              Показано: {visible.length} из {rows.length}
+            </p>
+            {filter === 'focus' && (
+              <p>
+                Сначала идут замечания, затем примеры похожих листов. Каждый лист принимают
+                отдельно.
+              </p>
             )}
-            {sheet.has_mask_3d && (
-              <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, '3d')}>
-                3D листа · {sheet.page_index}
-              </Button>
+            {focus.groups.size > 0 && (
+              <p>
+                Групп замечаний · {focus.groups.size}. Листов в группах · {focus.grouped}.
+              </p>
             )}
-            <Button compact onClick={() => onOpen(source.revision_id, sheet.page_index, 'plan')}>
-              Открыть PDF · {sheet.page_index}
+            {focus.similar > 0 && (
+              <p>Похожих листов вне выборки · {focus.similar}. Их можно открыть в «Не приняты».</p>
+            )}
+            <Button className="w-fit min-h-11" disabled={!rows.length} onClick={exportReview}>
+              Скачать решения CSV · все листы
             </Button>
-          </article>
-        );
-      })}
-      {!visible.length && <p className="text-sm text-muted">По этому фильтру листов нет.</p>}
+          </div>
+        </details>
+        <div className="space-y-3">
+          {visible.map((row) => {
+            const { source, sheet, state: status } = row;
+            const advice = sheetAdvice(row, filter);
+            const first = row === next;
+            const page = sheet.page_index;
+            const titleId = 'title-' + sheet.id;
+            const count = (...keys: string[]) =>
+              keys.reduce((sum, key) => sum + (sheet.counts[key] ?? 0), 0);
+            const summary = [
+              ['Плиты', count('slab', 'foundation')],
+              ['Вырезы', count('slab_hole')],
+              [
+                'Стены и колонны',
+                count('vertical', 'column', 'wall', 'core', 'core_candidate', 'pillar'),
+              ],
+              ['Возможные проёмы', count('shaft_review')],
+              ['Соседние части плит', count('side_slab')],
+              ['Зоны', count('zone')],
+              ['Балки', count('beam')],
+              ['Капители', count('capital')],
+              ['Лестницы', count('stairs')],
+              [
+                'Спорные фрагменты',
+                count('review', 'unresolved_zone', 'frame', 'perimeter_review'),
+              ],
+            ] as const;
+            const floors =
+              preview?.revision_id === source.revision_id
+                ? preview.floors.filter((f) => f.view.startsWith(`${page}.`))
+                : [];
+            const flights =
+              preview?.stairs?.filter((s) =>
+                floors.some((f) => f.floor === s.floor && f.view === s.view && f.grid === s.grid),
+              ) ?? [];
+            const stair = flights[0];
+            const action =
+              status === 'blocked'
+                ? 'Открыть PDF'
+                : !canWrite || status === 'approved'
+                  ? 'Открыть лист'
+                  : status === 'open'
+                    ? 'Проверить лист'
+                    : 'Перепроверить лист';
+            return (
+              <article
+                id={'sheet-' + source.revision_id + '-' + page}
+                key={sheet.id}
+                aria-labelledby={titleId}
+                className={`min-w-0 rounded-[var(--radius-lg)] border bg-surface px-4 pt-4 text-sm [overflow-wrap:anywhere] md:px-5 ${first ? 'border-accent' : 'border-border'}`}
+              >
+                <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-6">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      <StatusBadge tone={tones[status]}>{reviewLabels[status]}</StatusBadge>
+                      {sheet.building_keys.length > 0 && (
+                        <span>Корпус {sheet.building_keys.join(', ')}</span>
+                      )}
+                      {sheet.elevation_m != null && <span>{sheet.elevation_m} м</span>}
+                      {sources.length > 1 && !volume && (
+                        <span className="min-w-0 truncate" title={source.filename}>
+                          {source.filename}
+                        </span>
+                      )}
+                    </div>
+                    <h2 id={titleId} className="mt-2 text-base font-semibold leading-snug">
+                      Лист {page}
+                      {sheet.title && ' · ' + sheet.title}
+                    </h2>
+                    {advice && (
+                      <div className="mt-3 border-l-2 border-accent pl-3">
+                        <p className="font-medium">{advice.title}</p>
+                        <p className="mt-1 max-w-[75ch] text-md text-muted">{advice.hint}</p>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex min-w-0 flex-wrap gap-2 md:flex-col">
+                    <Button
+                      variant={first ? 'primary' : 'default'}
+                      className="min-h-11 flex-auto"
+                      aria-describedby={titleId}
+                      onClick={() =>
+                        open(row, status === 'blocked' ? 'pdf' : 'plan', advice?.frame)
+                      }
+                    >
+                      {action} {page} →
+                    </Button>
+                    {sheet.has_mask_3d && (
+                      <Button
+                        variant="ghost"
+                        className="min-h-11"
+                        aria-label={'3D листа · ' + page}
+                        onClick={() => open(row, '3d')}
+                      >
+                        В 3D
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {first && canWrite && (
+                  <p className="mt-2 text-xs text-muted">
+                    Если контур расходится с PDF, обведите это место и оставьте замечание.
+                  </p>
+                )}
+                <details className="mt-1 text-sm text-muted">
+                  <summary className="min-h-11 cursor-pointer content-center py-2 text-accent">
+                    Сведения о листе
+                  </summary>
+                  <div className="space-y-2 border-t border-border py-3">
+                    <p>{source.filename}</p>
+                    <p>
+                      {sheet.has_axes ? 'Оси найдены' : 'Проверьте оси'} ·{' '}
+                      {sheet.scale_confirmed ? 'Масштаб подтверждён' : 'Проверьте масштаб по видам'}
+                    </p>
+                    {floors.length > 0 && (
+                      <p>Этажи в 3D · {floors.map((f) => f.floor).join(', ')}</p>
+                    )}
+                    {status !== 'blocked' && (
+                      <p>
+                        {summary
+                          .filter(([, n]) => n > 0)
+                          .map(([label, n]) => label + ' · ' + n)
+                          .join('   /   ')}
+                      </p>
+                    )}
+                    {sheet.qa_notes.map((note, i) => (
+                      <p key={i}>{note}</p>
+                    ))}
+                    {sheet.review_frames?.map((frame, i) => (
+                      <div className="flex flex-wrap items-center gap-x-2" key={i}>
+                        {!frame.resolved && status !== 'approved' && status !== 'blocked' ? (
+                          <Button className="min-h-11" onClick={() => open(row, 'plan', i)}>
+                            К рамке №{i + 1}
+                          </Button>
+                        ) : (
+                          <span>
+                            Рамка №{i + 1}
+                            {frame.resolved && ' · Закрыто'}
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-[1_1_180px]">{frame.comment}</span>
+                      </div>
+                    ))}
+                    {stair && (
+                      <Button
+                        className="min-h-11"
+                        onClick={() => onStairs(stair.grid, stair.floor)}
+                      >
+                        Лестницы в 3D
+                      </Button>
+                    )}
+                  </div>
+                </details>
+                {filter === 'focus' && (
+                  <ReviewGroup
+                    lead={row}
+                    others={focus.groups.get(row)}
+                    onOpen={(other) => open(other, 'plan', undefined, page)}
+                  />
+                )}
+              </article>
+            );
+          })}
+        </div>
+        {!visible.length && (
+          <div className="space-y-3 rounded-[var(--radius-lg)] border border-border bg-surface p-4 text-sm">
+            <p role="status">
+              {filter === 'focus'
+                ? total > counts.approved
+                  ? 'Первую проверку завершили. Осталось сверить другие листы или проверить замечания.'
+                  : total
+                    ? 'Все листы с контурами приняты.'
+                    : 'Готовых контуров пока нет. Проверьте исходные листы.'
+                : 'По этому фильтру листов нет.'}
+            </p>
+            {rows.length > 0 && filter && (
+              <Button
+                className="min-h-11"
+                onClick={() =>
+                  setFilter(filter === 'focus' && total > counts.approved ? 'review' : '')
+                }
+              >
+                {filter === 'focus' && total > counts.approved
+                  ? 'Показать непринятые листы'
+                  : 'Все листы'}
+              </Button>
+            )}
+            {volume && !rows.length && <Button onClick={() => setVolume('')}>Все тома</Button>}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

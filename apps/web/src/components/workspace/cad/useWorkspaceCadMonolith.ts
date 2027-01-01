@@ -5,6 +5,8 @@ import type {
   CadMonolithSheetUpdate,
   CadZoneMaskRef,
 } from '@quantor/api-client';
+import { useQueryClient } from '@tanstack/react-query';
+import { SESSION_QUERY_KEY } from '@/lib/shell-query-keys';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
@@ -63,6 +65,7 @@ export interface IWorkspaceCadMonolithState {
   readonly sheetsByPageIndex: ReadonlyMap<number, CadMonolithSheetRead>;
   /** Задание тома КР в очереди или идёт. */
   readonly jobActive: boolean;
+  readonly sheetsStatus: 'pending' | 'error' | 'success';
   /** Действующая публикация тома КР; нет - том построен прежним способом. */
   readonly publication?: string;
 }
@@ -218,6 +221,21 @@ export const useWorkspaceCadMonolith = ({
   const reviewKey = `${version}:${currentSheet?.updated_at}`;
   const pageKey = `${projectId}:${revisionId}:${pageIndex}`;
   const [selectedFrame, setSelectedFrame] = useState<{ key: string; index: number } | null>(null);
+  // Черновик живёт в памяти сеанса. Он не передаётся серверу до явного сохранения.
+  const client = useQueryClient();
+  const user = client.getQueryData<{ user?: { id?: string } }>(SESSION_QUERY_KEY)?.user?.id;
+  const draftKey = [
+    'ifc-frame-draft',
+    user,
+    projectId,
+    currentSheet?.id,
+    reviewKey,
+    currentSheet?.guide_progress?.version ?? 0,
+  ];
+  const recovered = user
+    ? client.getQueryData<{ rect: NormalizedRect; question: string; text: string }>(draftKey)
+    : undefined;
+  const clearDraft = () => client.removeQueries({ queryKey: draftKey, exact: true });
   const selectionKey = `${projectId}:${currentSheet?.id}:${reviewKey}`;
   if (selectedFrame && selectedFrame.key !== selectionKey) setSelectedFrame(null);
   const [frame, setFrame] = useState<{
@@ -227,6 +245,7 @@ export const useWorkspaceCadMonolith = ({
     rect: NormalizedRect | null;
     edges?: string[];
     rechecking?: boolean;
+    question?: string;
   } | null>(null);
   const editable =
     !!snapshotId &&
@@ -379,6 +398,7 @@ export const useWorkspaceCadMonolith = ({
       volume,
       sheetsByPageIndex,
       jobActive,
+      sheetsStatus: sheetsQuery.status,
       publication: snapshotId,
     };
   }
@@ -427,8 +447,8 @@ export const useWorkspaceCadMonolith = ({
       : undefined;
 
   const save = (
-    status: 'approved' | 'needs_review',
-    extra: Pick<CadMonolithSheetUpdate, 'add_frame' | 'clear_marks'> = {},
+    status: 'ready' | 'approved' | 'needs_review',
+    extra: Pick<CadMonolithSheetUpdate, 'add_frame' | 'clear_marks' | 'guide_answer'> = {},
     after?: () => void,
   ) => {
     const addition = extra.add_frame;
@@ -463,6 +483,7 @@ export const useWorkspaceCadMonolith = ({
           submitting.current = false;
         },
         onError: (error) => {
+          if (!addition && isFrameConflict(error)) void sheetsQuery.refetch();
           if (
             !addition ||
             !frame ||
@@ -479,11 +500,13 @@ export const useWorkspaceCadMonolith = ({
           if (
             updated.revision_id !== revisionId ||
             updated.page_index !== currentSheet.page_index ||
+            (extra.guide_answer && updated.guide_progress?.snapshot_id !== snapshotId) ||
             updated.mask_status !== status
           )
             return;
           if (addition && frame) {
             if (active.current.frame?.rect !== frame.rect) return;
+            clearDraft();
             setFrame((draft) => (draft?.rect === frame.rect ? null : draft));
             if (step !== null && active.current.version === version)
               setGuide({ key: `${version}:${updated.updated_at}`, step });
@@ -497,7 +520,16 @@ export const useWorkspaceCadMonolith = ({
     );
   };
 
-  const startFrameAt = (rect: NormalizedRect | null) => {
+  const answerFor = (question?: string) => {
+    if (!question || !snapshotId) return undefined;
+    const saved = sheet.guide_progress;
+    return {
+      snapshot_id: snapshotId,
+      question,
+      expected_version: saved?.snapshot_id === snapshotId ? saved.version : 0,
+    };
+  };
+  const startFrameAt = (rect: NormalizedRect | null, question?: string) => {
     if (
       frame ||
       !editable ||
@@ -508,7 +540,7 @@ export const useWorkspaceCadMonolith = ({
       return;
     onOpenPlan?.();
     if (updateMutation.isError) updateMutation.reset();
-    setFrame({ page: pageKey, sheet, key: reviewKey, rect });
+    setFrame({ page: pageKey, sheet, key: reviewKey, rect, question });
   };
 
   const showReview = maskMode || !!frame?.rect;
@@ -548,7 +580,23 @@ export const useWorkspaceCadMonolith = ({
           rechecking: frame?.rechecking,
           startFrame: () => startFrameAt(null),
           startFrameAt,
+          recovered,
+          rememberText: (text) => {
+            if (!user || !frame?.rect || frame.question === undefined || frame.key !== reviewKey)
+              return;
+            if (!text) clearDraft();
+            else
+              client.setQueryData(draftKey, { rect: frame.rect, question: frame.question, text });
+          },
+          startAnswerFrame: (question, rect) => startFrameAt(rect, question),
+          retryLoad: refresh,
+          answer: (question, after) => {
+            const guide_answer = answerFor(question);
+            if (!guide_answer || !editable || !canCompare) return;
+            save(sheet.mask_status === 'ready' ? 'ready' : 'needs_review', { guide_answer }, after);
+          },
           cancelFrame: () => {
+            clearDraft();
             if (updateMutation.isError) updateMutation.reset();
             setFrame(null);
           },
@@ -568,6 +616,8 @@ export const useWorkspaceCadMonolith = ({
             )
               return;
             save('needs_review', {
+              ...(frame.question &&
+                !frame.rechecking && { guide_answer: answerFor(frame.question) }),
               add_frame: {
                 bbox_norm: [...frame.rect],
                 comment: text.trim(),
@@ -670,7 +720,9 @@ export const useWorkspaceCadMonolith = ({
     updating: updateMutation.isPending,
     updateError:
       updateMutation.isError && (frame || !updateMutation.variables?.body.add_frame)
-        ? cadErrorText(updateMutation.error)
+        ? updateMutation.variables?.body.guide_answer && isFrameConflict(updateMutation.error)
+          ? 'Ответ не записан. Версия листа или ответы изменились. Обновите данные и сверьте текущий вопрос.'
+          : cadErrorText(updateMutation.error)
         : null,
     onSetStatus: (status, after) => save(status, {}, after),
     onClearMarks: () => save('needs_review', { clear_marks: true }),
@@ -703,6 +755,7 @@ export const useWorkspaceCadMonolith = ({
     volume: null,
     sheetsByPageIndex,
     jobActive,
+    sheetsStatus: sheetsQuery.status,
     publication: snapshotId,
     sourceSnap,
   };

@@ -223,6 +223,8 @@ def effective_levels(
     heights: WallsHeights,
     overrides: CadSheetLevelsRead,
     project_slab: ProjectSlab | None = None,
+    *,
+    enable_ar_classification: bool = False,
 ) -> EffectiveLevels:
     """Действующие высоты листа.
 
@@ -230,13 +232,26 @@ def effective_levels(
     Отметка этажа: переопределение листа, затем walls.json. Ручная отметка - чистый пол (у кровли -
     верх кровли), как отметка листа: верх плиты ниже неё на тот же пирог, что у файла.
     """
-    floor = _level(heights.floor_height_mm, heights.height_status, overrides.floor_height_mm)
+
+    def height_status(status: str) -> str:
+        # Допущение в любом из слагаемых высоты стены исключает её из принятого IFC.
+        if enable_ar_classification and status in ("norm_assumption", "inferred", "default"):
+            return "assumption"
+        return status
+
+    floor = _level(
+        heights.floor_height_mm, height_status(heights.height_status), overrides.floor_height_mm
+    )
     slab_ref: str | None = None
     if overrides.slab_thickness_mm is None and project_slab is not None:
         slab = LevelValue(project_slab.thickness_mm, "manual", heights.slab_thickness_mm)
         slab_ref = project_slab.sheet_ref
     else:
-        slab = _level(heights.slab_thickness_mm, heights.slab_status, overrides.slab_thickness_mm)
+        slab = _level(
+            heights.slab_thickness_mm,
+            height_status(heights.slab_status),
+            overrides.slab_thickness_mm,
+        )
     elevation: int | None
     elevation_source: CadValueSource | None
     slab_top: int | None = None
@@ -365,6 +380,8 @@ def effective_material(
 # Внутриквартирная перегородка: тонкая кладка между помещениями одной квартиры. Её выкладывает
 # подрядчик только «маячным рядом» (ПЗ АР), на всю высоту её возводит собственник.
 PARTITION_MAX_THICKNESS_MM: Final = 100.0
+# Более толстую перегородку нельзя автоматически отнести ни к шахте, ни к маячному ряду.
+PARTITION_REVIEW_MAX_MM: Final = 150.0
 # Зона «касается» конструкции, если расстояние между контурами не больше этого значения: контуры
 # зон идут по внутренним граням стен, перегородка до них не доходит на толщину отделки.
 PARTITION_ZONE_REACH_MM: Final = 150.0
@@ -604,10 +621,34 @@ def _point_in_any_zone(point: tuple[float, float], zones: Sequence[PartitionZone
     return False
 
 
+_SHAFT_TYPES: Final = frozenset({"shaft", "lift_shaft", "void"})
+_ROOM_KINDS: Final = frozenset({APARTMENT_ROOM_KIND, "room_mop", "apartment", "mop"})
+
+
+def _is_shaft_zone(zone: PartitionZone) -> bool:
+    return zone.room_type in _SHAFT_TYPES or zone.kind in _SHAFT_TYPES
+
+
+def _shaft_side(samples: Sequence[Sequence[PartitionZone]]) -> str | None:
+    """Все пробы грани должны принадлежать одной явно размеченной зоне."""
+    if not samples or any(len(hits) != 1 for hits in samples):
+        return None
+    zone = samples[0][0]
+    if any(hits[0] is not zone for hits in samples):
+        return None
+    if _is_shaft_zone(zone):
+        return "shaft"
+    return "room" if zone.kind in _ROOM_KINDS else None
+
+
 def _wall_side_coverage(
-    shell: list[list[float]], zones: Sequence[PartitionZone]
-) -> tuple[float, float, bool]:
-    """Длины граней с зонами и без них, наличие грани вдоль санузла.
+    shell: list[list[float]],
+    zones: Sequence[PartitionZone],
+    *,
+    check_shaft: bool,
+    manual_shaft: bool,
+) -> tuple[float, float, bool, bool]:
+    """Длины граней с зонами и без них, признаки санузла и обстройки шахты.
 
     Учитываются длинные грани (не короче `SIDE_MIN_EDGE_MM`); пробы лежат на 150 мм от грани
     наружу, по 25/50/75 % её длины. Грань «без зон» - большинство проб вне всех зон помещений.
@@ -616,6 +657,7 @@ def _wall_side_coverage(
     without_zone = 0.0
     wet = [zone for zone in zones if zone.room_type in WET_ROOM_TYPES]
     wet_face = False
+    faces: list[tuple[float, float, str | None]] = []
     n = len(shell)
     for i in range(n):
         ax, ay = shell[i][0], shell[i][1]
@@ -634,7 +676,12 @@ def _wall_side_coverage(
             )
             for fraction in SIDE_PROBE_FRACTIONS
         ]
-        empty = sum(1 for probe in probes if not _point_in_any_zone(probe, zones))
+        if check_shaft:
+            samples = [[zone for zone in zones if _in_ring(probe, zone.shell)] for probe in probes]
+            faces.append((nx, ny, _shaft_side(samples)))
+            empty = sum(not hits for hits in samples)
+        else:
+            empty = sum(1 for probe in probes if not _point_in_any_zone(probe, zones))
         if empty * 2 > len(probes):
             without_zone += length
         else:
@@ -646,7 +693,13 @@ def _wall_side_coverage(
                     sum(_in_ring(probe, zone.shell) for probe in probes) * 2 > len(probes)
                     for zone in wet
                 )
-    return with_zone, without_zone, wet_face
+    # Открытая ниша, торец и частичная разметка не доказывают шахту.
+    shaft = False
+    if len(faces) == 2:
+        (ax, ay, first), (bx, by, second) = faces
+        sides = {first, second}
+        shaft = ax * bx + ay * by < -0.99 and "room" in sides and (manual_shaft or "shaft" in sides)
+    return with_zone, without_zone, wet_face, shaft
 
 
 def _short_wet_wall(item: WallsConstruction, zones: Sequence[PartitionZone]) -> bool:
@@ -707,33 +760,52 @@ def classify_partition(
     construction: WallsConstruction,
     props: CadConstructionProps,
     zones: Sequence[PartitionZone],
+    *,
+    enable_ar_classification: bool = False,
 ) -> CadHeightBasis | None:
-    """Класс внутриквартирной перегородки или `None`, если конструкция - не она.
-
-    Кладка (не монолит и не каркасная перегородка) номинальной толщины не более 100 мм; все
-    помещения, которых касается её контур (с запасом 150 мм), - квартира с одним и тем же
-    непустым номером. Назначение, заданное человеком (наружная, межквартирная, МОП, шахта),
-    правило отменяет; «внутренняя» его не отменяет. Нет зон - не перегородка. Класс:
+    """Основание высоты кладочной перегородки. Явное назначение стены имеет приоритет.
 
     - `bathroom_wall` - грань вдоль санузла или ванной: полная высота стены листа;
-    - `partition_unresolved` - недостаточное покрытие сторон зонами. Отсутствие соседней
-      комнаты не подтверждает шахту; ответ о высоте маячного ряда тоже не применим;
-    - `apartment_partition` - остальные: маячный ряд.
+    - `shaft_enclosure` - в режиме АР напротив квартиры или МОП явно задана шахта;
+    - `partition_unresolved` - неполное покрытие сторон, в режиме АР также 100 < t ≤ 150 мм;
+    - `apartment_partition` - между комнатами одной квартиры с известным номером: маячный ряд.
     """
     if construction.kind != "masonry":
         return None
     nominal = construction.thickness_nominal_mm
-    if nominal is None or nominal > PARTITION_MAX_THICKNESS_MM:
+    if nominal is None or (enable_ar_classification and not 0 < nominal <= PARTITION_REVIEW_MAX_MM):
         return None
-    if props.purpose in _NOT_PARTITION_PURPOSES:
+    manual_shaft = enable_ar_classification and props.purpose == "shaft"
+    if props.purpose in _NOT_PARTITION_PURPOSES and not manual_shaft:
         return None
+    if nominal > PARTITION_MAX_THICKNESS_MM:
+        return "partition_unresolved" if enable_ar_classification else None
     touched = _touched_zones(construction.polygon.shell, zones)
-    if not touched or any(zone.kind != APARTMENT_ROOM_KIND for zone in touched):
+    if not touched:
         return None
+    apartment = all(zone.kind == APARTMENT_ROOM_KIND for zone in touched)
     numbers = {(zone.apartment_no or "").strip() for zone in touched}
-    if len(numbers) != 1 or "" in numbers:
+    same_apartment = apartment and len(numbers) == 1 and "" not in numbers
+    if not enable_ar_classification and not same_apartment:
         return None
-    with_zone, without_zone, wet_face = _wall_side_coverage(construction.polygon.shell, touched)
+    check_shaft = enable_ar_classification and (
+        manual_shaft or any(_is_shaft_zone(zone) for zone in touched)
+    )
+    with_zone, without_zone, wet_face, shaft = _wall_side_coverage(
+        construction.polygon.shell,
+        touched,
+        check_shaft=check_shaft,
+        manual_shaft=manual_shaft,
+    )
+    if check_shaft:
+        if shaft and 0 < construction.thickness_measured_mm <= PARTITION_MAX_THICKNESS_MM:
+            return "shaft_enclosure"
+        return "partition_unresolved"
+    incomplete = without_zone >= UNRESOLVED_SIDE_SHARE * (with_zone + without_zone)
+    if enable_ar_classification and with_zone > 0 and incomplete:
+        return "partition_unresolved"
+    if not same_apartment:
+        return None
     if wet_face:
         return "bathroom_wall"
     if any(zone.room_type in WET_ROOM_TYPES for zone in touched):
@@ -742,7 +814,7 @@ def classify_partition(
         return "partition_unresolved"
     if without_zone > 0 and with_zone == 0:
         return None  # все грани без зон: не квартирная стена
-    if without_zone >= UNRESOLVED_SIDE_SHARE * (with_zone + without_zone):
+    if incomplete:
         return "partition_unresolved"
     return "apartment_partition"
 
@@ -760,14 +832,20 @@ def classify_partitions(
     items: Sequence[WallsConstruction],
     props_by_key: PropsByKey,
     zones: Sequence[PartitionZone],
+    *,
+    enable_ar_classification: bool = False,
 ) -> dict[str, CadHeightBasis]:
     """Класс перегородок листа по адресам (по геометрии и зонам, без учёта ответа)."""
-    if not zones:
+    if not zones and not enable_ar_classification:
         return {}
     result: dict[str, CadHeightBasis] = {}
+    defaults = CadConstructionProps()
     for item in items:
         basis = classify_partition(
-            item, props_by_key.get(item.id, (CadConstructionProps(), False))[0], zones
+            item,
+            props_by_key.get(item.id, (defaults, False))[0],
+            zones,
+            enable_ar_classification=enable_ar_classification,
         )
         if basis is not None:
             result[item.id] = basis
@@ -1632,21 +1710,29 @@ def compute_sheet(
     slabs: Sequence[SlabInput] = (),
     partition: PartitionContext | None = None,
     window_heights: Mapping[str, FacadeWindowHeight] | None = None,
+    *,
+    enable_ar_classification: bool = False,
 ) -> SheetResult:
     """Конструкции листа с величинами и итоги по группам (вид x толщина x материал).
 
     `slabs` — части плиты перекрытия листа (одна, а у листа из двух корпусов несколько); их
     добавляют в конец списка и считают как конструкции. Без них (3D-вид, общий вид здания)
     поведение прежнее. `partition` — зоны помещений и принятая высота маячного ряда;
-    без него высота перегородок - как у остальных стен листа.
+    без него высота перегородок по умолчанию как у остальных стен листа.
+    Только в режиме АР кладка свыше 100 до 150 мм ждёт решения даже на листе без зон.
     `window_heights` — высоты окон без `opening_height_mm` по видам фасадов (ADR-0048): в объём
     входят только окна с ПРИНЯТЫМ видом (вычитается пустота `head - sill`); окно с высотой только
     из непринятого вида считается как без высоты, а в предупреждения листа идёт кандидат.
     """
-    levels = effective_levels(document.heights, overrides, project_slab)
+    levels = effective_levels(
+        document.heights, overrides, project_slab, enable_ar_classification=enable_ar_classification
+    )
     items_all = [*document.constructions, *document.frame_partitions]
     classes = classify_partitions(
-        document.constructions, props_by_key, () if partition is None else partition.zones
+        document.constructions,
+        props_by_key,
+        () if partition is None else partition.zones,
+        enable_ar_classification=enable_ar_classification,
     )
     partition_heights = partition_heights_by_id(classes, partition)
     # Неизвестный откос имеет приоритет даже при доказанном маячном ряде с другой стороны.

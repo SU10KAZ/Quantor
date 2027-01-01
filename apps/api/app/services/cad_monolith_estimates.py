@@ -38,19 +38,16 @@ from app.services import (
     cad_slab_preview,
     sheet_passports,
 )
+from app.services.document_sections import is_text_volume
 from app.storage.base import ObjectNotFoundError, ObjectStorage, StorageUnavailableError
 
 _KR = re.compile(r"(?<![а-яa-z])(?:кр|kr|кж|kzh)(?:\d+)?(?![а-яa-z])|конструктивные решения", re.I)
-_TEXT_VOLUME = re.compile(
-    r"(?<![а-яёa-z])(?:р?пз|рр)(?![а-яёa-z])|пояснительн\w*[\s_]+записк|узлы[\s_]+и[\s_]+детали",
-    re.I,
-)
 _PARTS = TypeAdapter(list[cad_slab_preview.Part])
 
 
 def _suggested(discipline: str | None, name: str, filename: str) -> bool:
     title = f"{name} {filename}"
-    return bool(_KR.search((discipline or "").strip() or title) and not _TEXT_VOLUME.search(title))
+    return bool(_KR.search((discipline or "").strip() or title) and not is_text_volume(title))
 
 
 async def volumes(session: AsyncSession, project: Project) -> list[CadMonolithVolumeRead]:
@@ -101,7 +98,8 @@ async def volumes(session: AsyncSession, project: Project) -> list[CadMonolithVo
                 revision_id=rev.id,
                 filename=rev.source_filename,
                 source_sha256=rev.source_sha256,
-                suggested=_suggested(doc.discipline, doc.display_name, rev.source_filename),
+                suggested=doc.include_in_calc_override is not False
+                and _suggested(doc.discipline, doc.display_name, rev.source_filename),
                 can_start=not active and not count and not published,
                 status=job.status.value if job else None,
                 published_job_id=published.id if published else None,
@@ -829,12 +827,28 @@ async def estimate(
             models = {s.page_index for s in sheets.sheets if s.has_mask_3d and s.has_masks}
             document = await asyncio.to_thread(_document, raw, sha, pages)
             rows, excluded, review_plans = await asyncio.to_thread(plan_rows, document, models)
+            from app.services import cad_beam_model, cad_sheet_building, cad_sheet_grid
+
+            masked = {s.page_index for s in sheets.sheets if s.has_masks}
+            planned = {s.page_index for s in sheets.sheets if s.has_plan_region}
+            model = None
+            async with cad_beam_model.source(storage, revision, document) as pdf_path:
+                if pdf_path:
+                    grid, grid_note = await cad_sheet_grid.active(session, storage, project)
+                    model = await asyncio.to_thread(
+                        cad_sheet_building.assemble,
+                        document,
+                        masked,
+                        revision=revision,
+                        job_id=job.id,
+                        masks_sha256=sha,
+                        planned=planned,
+                        grid=grid,
+                        grid_note=grid_note,
+                        pdf_path=pdf_path,
+                    )
             sheet_volumes = await asyncio.to_thread(
-                cad_sheet_volumes.calculate,
-                document,
-                sha,
-                {s.page_index for s in sheets.sheets if s.has_masks},
-                {s.page_index for s in sheets.sheets if s.has_plan_region},
+                cad_sheet_volumes.calculate, document, sha, masked, planned, model=model
             )
             if any(row.floor and row.level_source for row in rows):
                 projected = await asyncio.to_thread(

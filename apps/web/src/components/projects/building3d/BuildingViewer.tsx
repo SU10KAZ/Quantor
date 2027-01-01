@@ -18,10 +18,17 @@ import {
   splitFloors,
 } from '@/lib/cad/building3d-geometry';
 import { useCadBuilding3dWalls } from '@/lib/cad/building3d-queries';
-import { withoutKinds, type BuildingKind } from '@/lib/cad/building-kinds';
+import {
+  arKindsOf,
+  withLiftShafts,
+  withoutKinds,
+  type BuildingKind,
+  type IArFloor,
+} from '@/lib/cad/building-kinds';
 import { sheetFloorTone } from '@/lib/cad/building-viewer-colors';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
+import { withFacadeShells } from '@/lib/cad/facade-shell';
 import { shortFloorName } from '@/lib/cad/floor-names';
 import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
 import { floorState, placeOf } from '@/lib/cad/sheet-places';
@@ -54,6 +61,7 @@ import { useBuildingChrome } from './shell/building-chrome';
 import { BuildingShell } from './shell/BuildingShell';
 import { WholeCard } from './shell/WholeCard';
 import { useBuildingCalc, useCalcLine } from './useBuildingCalc';
+import { useBuildingFacades } from './useBuildingFacades';
 import { useFloorViewParams } from './useFloorViewParams';
 import { usePortions } from './usePortions';
 
@@ -93,7 +101,7 @@ const Message: FC<{ children: ReactNode; alert?: boolean }> = ({ children, alert
  * корпуса на своих местах; не поставленные на объект стоят отдельным блоком, полупрозрачные, причина и
  * ручная привязка - в «Настроить модель». Повторный щелчок по выбранному этажу, щелчок в пустоту или Esc
  * снимают выбор. Конструкции выбираются только в подробном виде этажа. Щелчок по изделию расчёта
- * открывает его карточку (ADR-0080).
+ * открывает его карточку (ADR-0087).
  */
 export const BuildingViewer: FC<IBuildingViewerProps> = ({
   projectId,
@@ -117,7 +125,10 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   const ifcEnabled = useModelIfcEnabled();
 
   const groups = useMemo(() => query.data?.groups ?? [], [query.data]);
-  const allFloors = query.data?.floors;
+  const allFloors = useMemo(
+    () => query.data && withLiftShafts(query.data.floors, query.data.lift_shafts),
+    [query.data],
+  );
   // Здание выбранного этажа из адреса важнее умолчания, но не ручного выбора.
   const sheetGroup = useMemo(
     () => (allFloors ?? []).find((item) => floorKey(item) === selection.floor)?.group_key ?? null,
@@ -131,7 +142,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     groups.length > 1 &&
     !groups.some((group) => group.key === selection.group) &&
     (!mep || selection.group === ALL_GROUPS_KEY);
-  const floors = useMemo(
+  const floors = useMemo<readonly IArFloor[]>(
     () => (isAll ? (allFloors ?? []) : filterFloorsByGroup(allFloors ?? [], groupKey)),
     [allFloors, groupKey, isAll],
   );
@@ -139,8 +150,13 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     () => floors.find((item) => floorKey(item) === selection.floor) ?? null,
     [floors, selection.floor],
   );
-  const drawn = useMemo(() => withoutKinds(floors, off), [floors, off]);
+  const facades = useBuildingFacades(projectId, floors);
+  const drawn = useMemo(
+    () => withFacadeShells(withoutKinds(floors, off), facades.shells, facades.on),
+    [floors, off, facades.shells, facades.on],
+  );
   const tones = useMemo(() => floorTones(drawn), [drawn]);
+  const arKinds = useMemo(() => arKindsOf(floors), [floors]);
   const hasKnown = useMemo(() => splitFloors(floors).known.length > 0, [floors]);
   const calc = useBuildingCalc(projectId, floors, mep ? isElectrical : undefined);
   const calcItems = usePortions(
@@ -189,8 +205,14 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   // Состояние листа неизвестно - значит, принятым его не называем.
   const unverified = floors.some((floor) => placeOf(places, floor)?.state !== 'done');
   const canvasReady = hasKnown && canvasError === null;
-  // Снимок для главной - только когда здание пришло целиком и в нём ничего не скрыто; «ВИС» - не он.
-  const complete = !mep && !wallsHidden && query.isSuccess && !query.isFetching && off.size === 0;
+  // Снимок для главной - только когда здание пришло целиком, в нём ничего не скрыто и не добавлено; «ВИС» - не он.
+  const complete =
+    !mep &&
+    !wallsHidden &&
+    query.isSuccess &&
+    !query.isFetching &&
+    off.size === 0 &&
+    facades.on.size === 0;
   const snapshotVersion = complete ? `ar:${query.dataUpdatedAt}` : null;
 
   // `null` - выбор снят (повторный щелчок по этажу, щелчок в пустоту).
@@ -408,6 +430,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
               inside={inside}
               onInside={setInside}
               tones={tones}
+              arKinds={arKinds}
+              facades={facades}
             />
           )
         }

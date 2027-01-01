@@ -1,6 +1,5 @@
 'use client';
 
-import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import type { FC, ReactNode } from 'react';
 
 import { CadTenderPicker, type ICadTenderPicker } from '@/components/cad/tender/CadTenderPicker';
@@ -40,6 +39,8 @@ export type SheetControl = ReturnType<typeof useFloorCheck>;
 
 interface ISheetCanvasProps {
   readonly guided?: boolean;
+  readonly guideTools?: HTMLElement | null;
+  readonly guideView?: 'plan' | 'split' | '3d';
   readonly projectId: string;
   readonly revisionId: string | null;
   readonly backend: RenderBackend | null;
@@ -68,7 +69,6 @@ interface ISheetCanvasProps {
   readonly scanning: boolean;
   /** Идёт отметка участка: на узком экране подсказка и отмена стоят на плане. */
   readonly marking: boolean;
-  readonly onSelectFloor: (floor: CadBuilding3dFloorRead) => void;
   readonly onZoomChange: (percent: number) => void;
   readonly onError: (code: string) => void;
   readonly look: IDrawingLook;
@@ -84,6 +84,8 @@ interface ISheetCanvasProps {
 export const SheetCanvas: FC<ISheetCanvasProps> = ({
   projectId,
   guided,
+  guideTools,
+  guideView,
   revisionId,
   backend,
   page,
@@ -106,7 +108,6 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
   canCalibrate,
   scanning,
   marking,
-  onSelectFloor,
   onZoomChange,
   onError,
   look,
@@ -120,6 +121,7 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
   return (
     <CanvasPanes
       guided={guided}
+      guideView={guideView}
       beside={cad.beside}
       overlay={overlay}
       sceneTools={sceneTools}
@@ -127,17 +129,20 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
       scene={
         control || mode !== 'cad' ? null : cad.mask3d ? (
           <MaskSheet3dLazy
+            backend={revisionId === cad.mask3d.sheet.revision_id ? backend : null}
             key={`${cad.mask3d.latestJob?.job_id}:${cad.mask3d.sheet.id}`}
             projectId={projectId}
-            state={guided ? { ...cad.mask3d, layers: DEFAULT_MONOLITH_VISIBLE_LAYERS } : cad.mask3d}
+            state={
+              guided
+                ? { ...cad.mask3d, guideTools, layers: DEFAULT_MONOLITH_VISIBLE_LAYERS }
+                : cad.mask3d
+            }
           />
         ) : cad.floor3d || cad.floor3dPending ? (
           <CadFloor3dOverlay
             projectId={projectId}
             params={cad.floor3d?.params ?? null}
             link={cad.floor3d?.link ?? null}
-            compact={cad.beside}
-            onSelectFloor={onSelectFloor}
             onExit={() => cad.floor3dPending?.onExit()}
           />
         ) : null
@@ -200,6 +205,8 @@ export const SheetCanvas: FC<ISheetCanvasProps> = ({
             !!control ||
             (!cad.beside && (!!cad.mask3d || !!cad.floor3d || !!cad.floor3dPending))
           }
+          initialText={guided ? mask.review.recovered?.text : undefined}
+          onText={guided ? mask.review.rememberText : undefined}
           onSave={mask.review.saveFrame}
           onCancel={mask.review.cancelFrame}
         />

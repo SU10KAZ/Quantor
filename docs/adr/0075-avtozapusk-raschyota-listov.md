@@ -4,6 +4,8 @@
 начинается сам у всех проектов. Дополняет [ADR-0045](0045-avtomasshtab-cad-po-razmernym-cepochkam.md) и
 [ADR-0057](0057-avtomaticheskaya-obvodka-bez-ruchnyh-shagov.md).
 
+Пункты 5–7 уточняет [ADR-0083](0083-model-kr-posle-zagruzki.md) для автоматической сборки томов КР.
+
 ## Контекст
 
 Сам расчёт начинается только у проектов из списка `PIPELINE_AUTO`: загрузка → паспорта листов → ответы на вопросы к

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { projectMoreLinks, projectRoute, projectSections } from './project-sections';
+import {
+  ifcCheckHref,
+  ifcExportHref,
+  projectMoreLinks,
+  projectRoute,
+  projectSections,
+} from './project-sections';
 
 /** Разделы проекта и меню «Ещё» по флагам: закрытое флагом не показывается. */
 
@@ -23,6 +29,17 @@ describe('projectSections', () => {
     ]);
   });
 
+  it('проверка и скачивание IFC входят в «Здание»', () => {
+    expect(keys({ 'cad.export': true, 'cad.ifc_export': true })).toEqual([
+      'summary',
+      'sheets',
+      'building',
+      'volumes',
+      'remarks',
+    ]);
+    expect(ifcCheckHref('p1')).toBe('/projects/p1/building3d?check=1');
+    expect(ifcExportHref('p1')).toBe('/projects/p1/building3d?download=ifc');
+  });
   it('model.import раздела не добавляет: база для TENDER - в «Ещё»', () => {
     expect(keys({ 'model.import': true, 'cad.export': false })).toEqual(['summary', 'sheets']);
   });
@@ -51,9 +68,12 @@ describe('projectMoreLinks', () => {
   const links = (features: Record<string, boolean>, canReadCalcs = true) =>
     projectMoreLinks('p1', features, canReadCalcs).map((link) => [link.label, link.href]);
 
-  it('без флагов меню пустое, cad.export даёт подземную гидроизоляцию', () => {
+  it('без флагов меню пустое, cad.export открывает агентов и гидроизоляцию', () => {
     expect(links({})).toEqual([]);
-    expect(links({ 'cad.export': true, 'project.consistency': false })).toEqual([UNDERGROUND]);
+    expect(links({ 'cad.export': true, 'project.consistency': false })).toEqual([
+      ['Агенты и настройки', '/projects/p1/agents'],
+      UNDERGROUND,
+    ]);
   });
 
   it('каждый пункт открывается своим флагом', () => {
@@ -80,6 +100,7 @@ describe('projectRoute', () => {
     ['/projects/p1/', 'summary'],
     ['/projects/p1/workspace', 'sheets'],
     ['/projects/p1/building3d', 'building'],
+    ['/projects/p1/ifc', 'building'],
     ['/projects/p1/vor', 'volumes'],
     ['/projects/p1/remarks', 'remarks'],
     ['/projects/p1/sheets', null],

@@ -20,6 +20,11 @@ from tests.test_cad_constructions_api import PARAMS, _ready_sheet, walls_setting
 from tests.test_cad_constructions_api import _url as view_url
 from tests.test_cad_floor3d_api import BASE, FLOOR_STUB, SECTION, _apartment_zones
 from tests.test_cad_mep import _parent
+from tests.test_cad_monolith_refresh import _auto_volume, _settings
+from tests.test_cad_monolith_worker import monolith_tools
+from tests.test_cad_sheet_building_grid import _url as sheets_url
+
+__all__ = ["monolith_tools"]
 
 
 @pytest.fixture
@@ -77,6 +82,83 @@ async def test_unknown_project_is_404_and_foreign_workspace_sees_nothing(
     stranger = make_context(platform_admin=False, workspace_id=second_id)
     async with build_api(stranger, settings=settings) as foreign:
         assert (await foreign.get(_url(project_id))).status_code == 404
+
+
+async def test_sheet_building_etag_is_checked_after_project_and_revision_access(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    second_workspace: Workspace,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(monolith_tools, tmp_path)
+    stranger = make_context(platform_admin=False, workspace_id=second_workspace.id)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, base, job = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        url = sheets_url(project_id, job.payload["revision_id"])
+        monkeypatch.delenv("QUANTOR_GEOMETRY_CACHE_VERSION", raising=False)
+        plain = await api.get(url, headers={"If-None-Match": "*"})
+        assert plain.status_code == 200 and "etag" not in plain.headers
+
+        monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_DIR", str(tmp_path / "geometry"))
+        monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_VERSION", "test")
+        first = await api.get(url)
+        assert first.status_code == 200 and first.json() == plain.json()
+        assert first.headers["content-type"] == "application/json"
+        assert first.headers["cache-control"] == "private, no-cache"
+        etag = first.headers["etag"]
+        for value in (etag, f"W/{etag}", f'"other", W/{etag}, "last"', "*"):
+            same = await api.get(url, headers={"If-None-Match": value})
+            assert same.status_code == 304 and same.content == b""
+            assert same.headers["etag"] == etag
+            assert same.headers["cache-control"] == "private, no-cache"
+        for value in ("", '"other"'):
+            fresh = await api.get(url, headers={"If-None-Match": value})
+            assert fresh.status_code == 200 and fresh.content == first.content
+            assert fresh.headers["etag"] == etag
+
+        wrong = sheets_url(project_id, uuid.uuid4())
+        assert (await api.get(wrong, headers={"If-None-Match": "*"})).status_code == 404
+        sheet = (await api.get(f"{base}/sheets")).json()["sheets"][0]
+        accept = {"mask_status": "approved", "expected_updated_at": sheet["updated_at"]}
+        assert (await api.patch(f"{base}/sheets/1", json=accept)).status_code == 200
+        changed = await api.get(url, headers={"If-None-Match": etag})
+        assert changed.status_code == 200 and changed.headers["etag"] != etag
+
+    async with build_api(stranger, settings=settings) as foreign:
+        for value in (changed.headers["etag"], "*"):
+            denied = await foreign.get(url, headers={"If-None-Match": value})
+            assert denied.status_code == 404 and "etag" not in denied.headers
+
+
+async def test_sheet_building_etag_changes_with_geometry_cache_version(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    monolith_tools: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(monolith_tools, tmp_path)
+    async with build_api(make_context(), settings=settings) as api:
+        project_id, _, job = await _auto_volume(
+            db_session, fake_storage, api, settings, monolith_tools
+        )
+        url = sheets_url(project_id, job.payload["revision_id"])
+        monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_DIR", str(tmp_path / "geometry"))
+        monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_VERSION", "v1")
+        first = await api.get(url)
+        assert first.status_code == 200
+        etag = first.headers["etag"]
+
+        monkeypatch.setenv("QUANTOR_GEOMETRY_CACHE_VERSION", "v2")
+        fresh = await api.get(url, headers={"If-None-Match": etag})
+        assert fresh.status_code == 200
+        assert fresh.headers["etag"] != etag
 
 
 async def test_floor_of_a_ready_sheet_follows_project_levels_for_viewer(

@@ -1,9 +1,4 @@
-"""Настройки, флаги и журнал: порядок старшинства, права и следы.
-
-Порядок старшинства проверяется по ступеням отдельно, а не одним «работает»: ошибка в
-нём проявляется не отказом, а тихо неправильным значением, и обнаруживается по жалобе
-пользователя через недели.
-"""
+"""Настройки, флаги и журнал. Проверяем каждую ступень старшинства отдельно."""
 
 from __future__ import annotations
 
@@ -228,20 +223,22 @@ def test_every_stage1_flag_key_survived() -> None:
         "tender.exchange",
         "cad.mep_engine",
         "cad.ifc_export",
+        "cad.ifc_reference_view",
+        "cad.ifc_ar_elements",
+        "cad.facades_v2",
+        "cad.ifc_facades",
+        "cad.clashes",
+        "cad.ifc_assumptions_draft",
+        "cad.ifc_verify",
+        "cad.rebar_audit",
         "model.import",
+        "vor.kr_authority",
     }
     assert set(FLAG_REGISTRY) == expected
 
 
 def test_unfinished_features_cannot_be_enabled_from_the_console() -> None:
-    """Незавершённое остаётся закрытым: включение флага не создаёт функциональность.
-
-    `takeoff.manual` отсюда ушёл осознанно: после закрытия Stage 2A это пилотная возможность,
-    которую владелец включает на пространство (ADR-0023). Проверки пилота — test_pilot_flag.py.
-
-    `calc.portal` здесь до PASS инженерного гейта стадии П после PROMPT 06 (ADR-0030).
-    `cad.export` отсюда ушёл: ADR-0036 открыл CAD в бою как пилотный флаг пространства.
-    """
+    """Незавершённое закрыто, включая `calc.portal` до инженерного гейта (ADR-0030)."""
     for key in (
         "takeoff.ai",
         "models.gateway",
@@ -249,12 +246,24 @@ def test_unfinished_features_cannot_be_enabled_from_the_console() -> None:
         "bim.import",
         "drawing.compare",
         "calc.portal",
+        "cad.ifc_assumptions_draft",
     ):
         assert not FLAG_REGISTRY[key].admin_editable, key
 
 
-def test_cad_export_is_an_admin_editable_pilot_flag() -> None:
-    flag = FLAG_REGISTRY["cad.export"]
+@pytest.mark.parametrize(
+    "key",
+    [
+        "cad.export",
+        "cad.ifc_ar_elements",
+        "cad.facades_v2",
+        "cad.ifc_facades",
+        "cad.clashes",
+        "vor.kr_authority",
+    ],
+)
+def test_cad_export_is_an_admin_editable_pilot_flag(key: str) -> None:
+    flag = FLAG_REGISTRY[key]
     assert flag.admin_editable is True and flag.workspace_scoped is True
     assert flag.default is False
 

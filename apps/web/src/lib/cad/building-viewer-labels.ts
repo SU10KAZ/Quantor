@@ -28,7 +28,7 @@ export interface IGroupLabels {
 }
 
 export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
-  let items: { label: IViewerGroupLabel; element: HTMLDivElement }[] = [];
+  let items: { label: IViewerGroupLabel; element: HTMLDivElement; title: Text }[] = [];
   const point = new THREE.Vector3();
 
   const clear = (): void => {
@@ -39,12 +39,17 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
   return {
     set: (labels) => {
       clear();
-      items = labels.map((label) => {
+      // При наложении первой остаётся подпись с предупреждением.
+      const ordered = labels.some((label) => label.note && label.compactText)
+        ? [...labels].sort((a, b) => Number(!!b.note) - Number(!!a.note))
+        : labels;
+      items = ordered.map((label) => {
         const element = document.createElement('div');
         element.className = label.note === undefined ? LABEL_CLASS : `${LABEL_CLASS} ${NOTE_CLASS}`;
         if (label.compactText) element.dataset.levelLabel = '';
         element.style.visibility = 'hidden';
-        element.textContent = label.text;
+        const title = document.createTextNode(label.text);
+        element.appendChild(title);
         element.title = label.text;
         if (label.note !== undefined) {
           const note = document.createElement('span');
@@ -53,12 +58,12 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
           element.appendChild(note);
         }
         host.appendChild(element);
-        return { label, element };
+        return { label, element, title };
       });
     },
     update: (camera, width, height, shiftOf) => {
-      const placed: { x: number; y: number }[] = [];
-      for (const { label, element } of items) {
+      const placed: { x: number; y: number; height: number }[] = [];
+      for (const { label, element, title } of items) {
         point.set(label.x, label.y + shiftOf(label.floorKey), label.z).project(camera);
         // За камерой или далеко за краем кадра плашка не нужна.
         const hidden = point.z > 1 || Math.abs(point.x) > 1.5 || Math.abs(point.y) > 1.5;
@@ -70,15 +75,19 @@ export const createGroupLabels = (host: HTMLElement): IGroupLabels => {
           // При отдалении и взгляде сверху отметки могут проецироваться друг на друга.
           // Не измеряем DOM во время вращения: ширина плашки ограничена LABEL_CLASS.
           const compact = width < 520;
-          const gap = compact ? 20 : 24;
-          if (placed.some((p) => Math.abs(x - p.x) < 200 && Math.abs(y - p.y) < gap)) {
+          const gap = (compact ? 20 : 24) + (label.note ? 16 : 0);
+          if (
+            placed.some(
+              (p) => Math.abs(x - p.x) < 200 && Math.abs(y - p.y) < (y > p.y ? gap : p.height),
+            )
+          ) {
             element.style.visibility = 'hidden';
             continue;
           }
-          placed.push({ x, y });
+          placed.push({ x, y, height: gap });
           const text = compact ? label.compactText : label.text;
-          if (element.textContent !== text) {
-            element.textContent = text;
+          if (title.data !== text) {
+            title.data = text;
             element.classList.toggle('py-[var(--s-1)]', !compact);
             element.classList.toggle('py-0', compact);
           }

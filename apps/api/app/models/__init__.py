@@ -6,9 +6,11 @@ from app.models.artifact import RecognitionArtifact
 from app.models.audit import AuditEvent
 from app.models.building_model import BuildingModelVersion, ModelPart, ModelStorey
 from app.models.cad_ai_memory import CadReviewMemory, CadStyleMemory
+from app.models.cad_clash_decision import CadClashDecision
 from app.models.cad_construction import CadConstructionProps, CadSheetLevels
 from app.models.cad_decision import CadDecision
 from app.models.cad_draft_height import CadDraftHeight
+from app.models.cad_facade_v2 import CadFacadeBinding, CadFacadeLegendItem
 from app.models.cad_facade_view import CadFacadeView
 from app.models.cad_finish_template import CadFinishTemplate
 from app.models.cad_floor_review import CadFloorReview
@@ -70,9 +72,12 @@ __all__ = [
     "AuditEvent",
     "AuthSession",
     "BuildingModelVersion",
+    "CadClashDecision",
     "CadConstructionProps",
     "CadDecision",
     "CadDraftHeight",
+    "CadFacadeBinding",
+    "CadFacadeLegendItem",
     "CadFacadeView",
     "CadFinishTemplate",
     "CadFloorReview",

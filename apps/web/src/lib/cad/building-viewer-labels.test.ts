@@ -30,6 +30,29 @@ describe('подписи групп над зданием', () => {
     host.remove();
   });
 
+  it('при сжатии подписи тома остаётся предупреждение об отдельных осях', () => {
+    const host = document.createElement('div');
+    const labels = createGroupLabels(host);
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    labels.set([
+      {
+        key: 'a',
+        floorKey: 'a:0',
+        text: 'Том 1',
+        compactText: '1',
+        note: 'Отдельно',
+        x: 0,
+        y: 0,
+        z: -1,
+      },
+    ]);
+    for (const width of [320, 1024]) {
+      labels.update(camera, width, 480, () => 0);
+      expect(host.querySelector('span')).toHaveTextContent('Отдельно');
+    }
+    labels.dispose();
+  });
+
   it('у не поставленного на объект здания - вторая строка с пометкой и пунктирная рамка', () => {
     const host = document.createElement('div');
     const labels = createGroupLabels(host);

@@ -7,6 +7,8 @@
 `ensure-bucket` — бакет файлов в хранилище, если его ещё нет. Выполняется при каждой
 выкладке и ничего не меняет, когда бакет на месте.
 
+`prewarm-building-cache` — прогрев кеша 3D по опубликованным маскам без записи в БД.
+
     docker compose -p quantor run --rm api python -m app.cli create-admin --email owner@example.ru
     docker compose -p quantor run --rm api python -m app.cli ensure-bucket
 
@@ -32,13 +34,25 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 from pathlib import Path
+
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.db.session import dispose_engine, get_session_factory
 from app.errors import DomainError
-from app.services import cad_mask_import, cad_ops, local_auth
+from app.models import Project
+from app.services import (
+    cad_geometry_cache,
+    cad_mask_import,
+    cad_monolith,
+    cad_ops,
+    cad_sheet_building,
+    local_auth,
+)
+from app.storage import get_object_storage
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
 from app.storage.s3 import S3ObjectStorage
 
@@ -73,6 +87,63 @@ async def _ensure_bucket() -> None:
 
 def _print_json(data: object) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+
+
+def _limit(value: str) -> int:
+    limit = int(value)
+    if limit < 0:
+        raise argparse.ArgumentTypeError("Лимит должен быть неотрицательным")
+    return limit
+
+
+async def _prewarm_building_cache(limit_projects: int, limit_revisions: int) -> None:
+    if not cad_geometry_cache.enabled():
+        _print_json({"cache_enabled": False, "warmed": 0, "failed": 0, "elapsed_ms": 0.0})
+        return
+
+    started = time.perf_counter()
+    warmed = failed = 0
+    storage = get_object_storage()
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            query = select(Project).order_by(Project.created_at.desc()).limit(limit_projects)
+            projects = list(await session.scalars(query))
+        for project in projects:
+            if not limit_revisions:
+                break
+            revisions: list[uuid.UUID] = []
+            try:
+                async with factory() as session:
+                    sheets = cad_monolith.project_mask_sheets(session, project)
+                    async for job, revision, _ in sheets:
+                        if job.payload.get("stage_mode") == "auto_masks":
+                            revisions.append(revision.id)
+                            if len(revisions) == limit_revisions:
+                                break
+            except Exception as exc:
+                # Перечисление тоже проверяет публикацию каждой ревизии.
+                failed += 1
+                print(type(exc).__name__, file=sys.stderr)
+            for revision_id in revisions:
+                try:
+                    # Ошибка запроса не должна прервать транзакции следующих ревизий.
+                    async with factory() as session:
+                        await cad_sheet_building.read_json(session, storage, project, revision_id)
+                    warmed += 1
+                except Exception as exc:
+                    failed += 1
+                    print(type(exc).__name__, file=sys.stderr)
+    finally:
+        await dispose_engine()
+    _print_json(
+        {
+            "cache_enabled": True,
+            "warmed": warmed,
+            "failed": failed,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+        }
+    )
 
 
 async def _cad_remarks(
@@ -219,9 +290,15 @@ def main(argv: list[str] | None = None) -> int:
     create_admin.add_argument("--name", default=None, help="Отображаемое имя")
 
     commands.add_parser("ensure-bucket", help="Создать бакет файлов, если его нет")
+    warm = commands.add_parser("prewarm-building-cache", help="Прогреть кеш 3D по маскам")
+    warm.add_argument("--limit-projects", type=_limit, default=20, help="Число последних проектов")
+    warm.add_argument("--limit-revisions", type=_limit, default=3, help="Число ревизий на проект")
     _add_ops_commands(commands)
 
     args = parser.parse_args(argv)
+    if args.command == "prewarm-building-cache":
+        asyncio.run(_prewarm_building_cache(args.limit_projects, args.limit_revisions))
+        return 0
     if args.command == "cad-mask-inputs":
         try:
             asyncio.run(_publish_masks(args, sys.stdin.buffer.read(cad_mask_import.MAX_BYTES + 1)))

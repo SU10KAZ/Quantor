@@ -40,6 +40,7 @@ export const ProjectsGrid: FC<{
         <ProjectCard
           key={project.id}
           project={project}
+          cadEnabled={cadOn}
           ifcEnabled={cadOn && features['cad.ifc_export'] === true}
           counts={counts.byProject.get(project.id) ?? null}
           waiting={

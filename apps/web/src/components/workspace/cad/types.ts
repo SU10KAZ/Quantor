@@ -41,6 +41,8 @@ import type { ParkingType, ZoneKind } from '@/lib/cad/zones';
 import type { Camera, CameraState, Viewport } from '@/lib/viewer/camera';
 import type { NormalizedRect } from '@/lib/viewer/coordinates';
 
+import type { ICadFacadesPanelProps } from './facades-v2-types';
+
 /** Замечания вида: всё, что нужно разделу «Замечания» (тот же, что был на странице CAD). */
 export interface IWorkspaceCadRemarks {
   readonly binding: IRemarkBinding;
@@ -236,6 +238,7 @@ export interface IWorkspaceCadConstructionCard {
 
 /** Блок масок для 3D листа: выбор элемента из сцены (`null` - щелчок в пустоту). */
 export type IWorkspaceCadMask3d = IWorkspaceCadMonolith & {
+  readonly guideTools?: HTMLElement | null;
   readonly onPickElement: (id: string | null) => void;
 };
 
@@ -276,7 +279,7 @@ export interface IWorkspaceSheetApproval {
   readonly error: string | null;
   /** Что одобрено перед переходом сюда («Лист 6»); `null` - пометки нет. */
   readonly justApproved: string | null;
-  readonly onApprove: () => void;
+  readonly onApprove: (afterMask?: () => void) => void;
   readonly onNext: () => void;
   readonly onBack: () => void;
   readonly onOpenRemarks: () => void;
@@ -523,8 +526,8 @@ export interface IWorkspaceCadSideProps {
   readonly finishes?: IWorkspaceCadFinishes | null;
   /** Раздел «Разрезы»; `null` или нет - раздела нет. */
   readonly sections?: IWorkspaceCadSections | null;
-  /** Раздел «Фасады» (флаг `cad.export`); `null` или нет - раздела нет. */
-  readonly facades?: IWorkspaceCadFacades | null;
+  /** Данные раздела «Фасады»; вкладку открывает ещё и флаг `cad.facades_v2`. `null` или нет - раздела нет. */
+  readonly facades?: ICadFacadesPanelProps | null;
   /** Раздел «Профиль оформления» (флаг `cad.export`); `null` или нет - раздела нет. */
   readonly style?: IWorkspaceCadStyle | null;
   /** Маски монолита КР текущего листа (`cad_monolith_sheets`); `null` или нет - блока нет. */
@@ -547,6 +550,7 @@ export interface IWorkspaceMonolithVolume {
 
 /** Блок управления маской монолита КР текущего листа в боковой панели CAD. */
 export interface IWorkspaceCadMonolith {
+  readonly onOpenGuide?: () => void;
   readonly sheet: CadMonolithSheetRead;
   /** Том для кнопки построения масок и метки версии; нет — блок не показывается. */
   readonly launch?: IWorkspaceMonolithVolume | null;
@@ -590,6 +594,11 @@ export interface IWorkspaceCadMonolith {
     readonly startFrameAt?: (rect: NormalizedRect | null) => void;
     readonly cancelFrame: () => void;
     readonly drawFrame: (rect: NormalizedRect) => void;
+    readonly recovered?: { rect: NormalizedRect; question: string; text: string };
+    readonly rememberText?: (text: string) => void;
+    readonly startAnswerFrame?: (question: string, rect: NormalizedRect | null) => void;
+    readonly answer?: (key: string, after: () => void) => void;
+    readonly retryLoad?: () => void;
     readonly saveFrame: (comment: string) => void;
     readonly selectedFrame?: number;
     readonly comparison?: FrameTrialControls;

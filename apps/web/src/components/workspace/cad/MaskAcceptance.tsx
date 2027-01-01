@@ -26,6 +26,7 @@ export function MaskAcceptance({
   visible,
   onVisibleChange,
   onSetStatus,
+  onOpenGuide,
   onClearMarks,
   focusId,
   sourcePreview,
@@ -176,7 +177,11 @@ export function MaskAcceptance({
                 number={selected + 1}
               />
             )}
-            {step === null ? (
+            {onOpenGuide ? (
+              <Button variant="primary" disabled={busy || !loaded || draft} onClick={onOpenGuide}>
+                {sheet.guide_progress ? 'Продолжить проверку IFC' : 'Проверка IFC · PDF и 3D'}
+              </Button>
+            ) : step === null ? (
               <>
                 <strong>Проверка по PDF · {reviewSteps.length} шага</strong>
                 <p>

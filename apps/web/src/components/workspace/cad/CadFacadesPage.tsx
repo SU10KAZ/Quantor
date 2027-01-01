@@ -4,6 +4,7 @@ import type { FacadeIssueRead, FacadeViewRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { CadFacadeViewRow } from './CadFacadeViewRow';
+import type { IFacadeViewExtras } from './facades-v2-types';
 import type { IWorkspaceCadFacades } from './types';
 
 interface ICadFacadesPageProps {
@@ -17,6 +18,9 @@ interface ICadFacadesPageProps {
   onSelectView: IWorkspaceCadFacades['onSelectView'];
   onOpenPage: IWorkspaceCadFacades['onOpenPage'];
   onDecide: IWorkspaceCadFacades['onDecide'];
+  extras?: IFacadeViewExtras;
+  /** `false` - виды без кнопок решений. */
+  canEdit?: boolean;
 }
 
 const HEADING = 'text-micro font-semibold tracking-[0.06em] text-muted uppercase';
@@ -35,6 +39,8 @@ export const CadFacadesPage: FC<ICadFacadesPageProps> = ({
   onSelectView,
   onOpenPage,
   onDecide,
+  extras,
+  canEdit = true,
 }) => (
   <section
     aria-label={current ? 'На этом листе' : `Страница ${pageIndex + 1}`}
@@ -66,6 +72,8 @@ export const CadFacadesPage: FC<ICadFacadesPageProps> = ({
           onSelect={onSelectView}
           onOpenPage={onOpenPage}
           onDecide={onDecide}
+          extras={extras}
+          canEdit={canEdit}
         />
       ))}
     </ul>

@@ -505,3 +505,41 @@ async def test_sheet_without_style_jobs_has_no_style_field(
     async with build_api(make_context(), settings=_settings(plan.project_id)) as api:
         body = (await api.get(_url(plan.project_id))).json()
     assert body["sheets"][0]["style"] is None
+
+
+async def test_manual_profile_is_project_local_without_automatic_charges(
+    db_session: AsyncSession,
+    build_api: Callable[..., AsyncClient],
+    fake_storage: FakeObjectStorage,
+    workspace_id: uuid.UUID,
+) -> None:
+    from app.cad_worker import ai_vor_map
+    from app.services import ai_loop
+
+    settings = _settings(str(uuid.uuid4()))
+    async with build_api(make_context(), settings=settings) as api:
+        plan = await _plan(db_session, fake_storage, api, workspace_id, 1)
+    first = uuid.UUID(plan.project_id)
+    profile = AiLoopPilot(
+        project_id=first, sources={"guide": "/manual/guide.md"}, model="claude-opus-5-6"
+    )
+    settings = settings.model_copy(
+        update={"cad_ai_manual_profiles": "[" + profile.model_dump_json() + "]"}
+    )
+    assert ai_loop.pilot_for_project(first, settings) is None
+    assert ai_vor_map.pilot_for_project(first, settings) == profile
+    assert ai_loop.review_profile(uuid.uuid4(), settings) is None
+    async with build_api(make_context(), settings=settings) as api:
+        summary = (await api.get(_url(plan.project_id))).json()
+        assert summary["available"] and summary["sheets"][0]["review_available"]
+        assert (await api.post(_url(plan.project_id, "/stages/review/run"))).json()["queued"] == 1
+    job = await db_session.scalar(
+        select(Job).where(Job.project_id == first, Job.job_type == JobType.CAD_AI_REVIEW)
+    )
+    assert (
+        job and job.payload["sources"] == profile.sources and job.payload["model"] == profile.model
+    )
+    for invalid in ("{}", "[" + profile.model_dump_json() + "," + profile.model_dump_json() + "]"):
+        assert not ai_loop.review_profile(
+            first, settings.model_copy(update={"cad_ai_manual_profiles": invalid})
+        )

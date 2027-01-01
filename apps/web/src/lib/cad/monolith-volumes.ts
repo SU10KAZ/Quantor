@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { unwrap } from '@/lib/queries';
 
+import { cadSummaryKey } from './queue-queries';
 import { cadMonolithSheetsKey, isMonolithJobActive, MONOLITH_POLL_MS } from './monolith-queries';
 
 export const monolithVolumesKey = (project: string) =>
@@ -34,6 +35,7 @@ export function useMonolithVolumes(project: string, enabled = true) {
         data.some((v) => v.published_job_id && current.get(v.revision_id) !== v.published_job_id)
       ) {
         void client.invalidateQueries({ queryKey: ['cad-building3d', project, 'masks'] });
+        if (old) void client.invalidateQueries({ queryKey: cadSummaryKey(project) });
       }
       return data;
     },

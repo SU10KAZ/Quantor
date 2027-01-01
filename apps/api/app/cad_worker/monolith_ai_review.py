@@ -73,6 +73,7 @@ with tempfile.TemporaryDirectory(prefix="quantor-monolith-ai-") as directory:
     if names:
         sys.exit("Incomplete review package")
     env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"
     home = Path.home()
     env["PATH"] = os.pathsep.join([str(home / ".local/bin"), env["PATH"]])
     schema = (root / "schema.json").read_text(encoding="utf-8")
@@ -346,7 +347,10 @@ def resolve_monolith_ai_pilot(project_id: uuid.UUID, settings: Settings) -> tupl
     ssh_config = settings.cad_review_ssh_config.strip()
     if not ssh_config:
         return None
-    return ssh_config, _review_model(settings)
+    from app.services.ai_loop import automatic_profile
+
+    enabled = automatic_profile(project_id, settings)
+    return ssh_config, enabled.model if enabled else _review_model(settings)
 
 
 async def run_monolith_ai_review(
@@ -372,7 +376,7 @@ async def run_monolith_ai_review(
     tar_bytes = build_review_tar(
         clean_png,
         overlay_png,
-        sheet_summary,
+        {**sheet_summary, "project_id": str(project_id)},
         iteration=iteration,
         max_iterations=max_iterations,
     )

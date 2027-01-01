@@ -2,35 +2,50 @@
 
 import type { ProjectSummary } from '@quantor/api-client';
 import Link from 'next/link';
-import { useState, type FC } from 'react';
+import type { FC } from 'react';
 
 import { ErrorState, Skeleton, StatusBadge, cx } from '@/components/ui';
 import { CAD_FEATURE } from '@/lib/cad/access';
 import { extractCode } from '@/lib/errors';
 import { projectStatus } from '@/lib/format';
 import { documentOpenState, noTargetReason, type OpenState } from '@/lib/openability';
+import { modelLeads } from '@/lib/overview/first-run-model';
+import type { IProjectModel } from '@/lib/overview/first-run-model-queries';
 import { nextStep } from '@/lib/overview/next-step';
 import { useProjectFloors } from '@/lib/overview/queries';
 import { useOpenSheet } from '@/lib/overview/use-open-sheet';
 import { useOverviewDocuments } from '@/lib/overview/use-overview-documents';
 import { useOverviewPanel } from '@/lib/overview/use-overview-panel';
 import { projectOpenTarget, revisionWorkspaceHref } from '@/lib/project-open-target';
+import {
+  ifcCheckHref,
+  ifcExportHref,
+  isIfcEnabled,
+  PROJECT_SECTION_LABELS,
+} from '@/lib/project-sections';
 import { useFeatures, useMeta } from '@/lib/queries';
 import { useCompact } from '@/lib/use-compact';
 
 import { useCadScaleNeeded } from '../CadScaleNeededCard';
 import { DocumentPipelinePanel } from '../DocumentPipelinePanel';
 import { ProjectVolumes } from '../ProjectVolumes';
-import { UploadFilesDialog } from '../UploadFilesDialog';
+import { useHasPermission } from '@/lib/session';
+import { useBuildingMasks } from '@/lib/cad/useBuildingMasks';
+import { overviewReview, reviewSheets } from '@/lib/cad/ifc-review-queue';
+import { ModelCard } from './ModelCard';
 import { OverviewDocuments } from './OverviewDocuments';
 import { OverviewHouse } from './OverviewHouse';
 import { OverviewPanel } from './OverviewPanel';
 import { OverviewProgress, OverviewProgressSkeleton } from './OverviewProgress';
 import { ProjectProcessing } from './ProjectProcessing';
 
+type JourneyStep = 'upload' | 'model' | 'review' | 'volumes' | 'processing';
+
 interface IProjectOverviewProps {
   readonly projectId: string;
   readonly project: ProjectSummary | undefined;
+  readonly model: IProjectModel;
+  readonly onUpload: () => void;
   /** Ещё не ясно, сводка ли это: данные грузятся, а на экране одни заготовки. */
   readonly undecided?: boolean;
 }
@@ -43,9 +58,11 @@ interface IProjectOverviewProps {
 export const ProjectOverview: FC<IProjectOverviewProps> = ({
   projectId,
   project,
+  model,
+  onUpload,
   undecided = false,
 }) => {
-  const [uploading, setUploading] = useState(false);
+  const canUpload = useHasPermission('document.upload');
   const review = useOpenSheet(projectId);
   const compact = useCompact();
   const { panel, show } = useOverviewPanel();
@@ -65,24 +82,44 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
 
   // Флаг закрыт - листов расчёта нет; ответ о флагах ещё не пришёл - это не «закрыт».
   const known = undecided ? undefined : cadOn ? floors.data : meta.isPending ? undefined : null;
-  const step = nextStep({
+  const planned = nextStep({
     documents: documents.pending || documents.failed ? null : documents.items.length,
     floors: known,
     sheetsHref: target ? revisionWorkspaceHref(projectId, target.revision.id) : null,
     blockedReason: noTargetReason(states),
   });
-  const ifcEnabled = cadOn && features['cad.ifc_export'] === true;
-  const current =
-    step.kind === 'volumes'
-      ? 4
-      : step.kind === 'review' || step.kind === 'errors' || step.kind === 'open'
-        ? 3
-        : step.kind === 'upload' || step.kind === 'blocked'
-          ? 1
-          : 2;
+  const ifcEnabled = isIfcEnabled(features);
+  const sources = useBuildingMasks(projectId, cadOn && planned.kind === 'review');
+  const targetReview =
+    planned.kind === 'review' && known && ifcEnabled
+      ? overviewReview(known, reviewSheets(sources.data?.sources ?? []))
+      : null;
+  const step = targetReview?.sheet
+    ? { kind: 'review' as const, sheet: targetReview.sheet }
+    : planned;
+  const reviewGuide = targetReview?.guide ?? false;
+  // Новые тома или разбор без готовой модели держат проект на шаге «Модель», что бы ни было с АР.
+  const modelWaits =
+    model.view !== null &&
+    (model.view.fresh.length > 0 || (model.view.running > 0 && !model.view.hasModel));
+  const current: JourneyStep =
+    step.kind === 'upload'
+      ? 'upload'
+      : modelWaits
+        ? 'model'
+        : step.kind === 'volumes'
+          ? 'volumes'
+          : step.kind === 'review' || step.kind === 'errors' || step.kind === 'open'
+            ? 'review'
+            : step.kind === 'blocked'
+              ? 'upload'
+              : 'processing';
+  const modelFirst =
+    cadOn && step.kind !== 'upload' && (model.pending || modelLeads(model.view, canUpload));
   const reviewSheet =
     step.kind === 'review' ? step.sheet : step.kind === 'errors' ? step.sheets[0] : null;
-  const floorsFailed = cadOn && floors.isError && floors.data === undefined;
+  const floorsFailed =
+    cadOn && (floors.isError || floors.errorUpdatedAt > 0) && floors.data === undefined;
   const counts = known && known.sheets_total > 0 ? known : null;
 
   const selected =
@@ -126,6 +163,17 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
 
   const hasHouse = known === undefined ? !floorsFailed : (known?.groups.length ?? 0) > 0;
   const hasLeft = hasHouse || (known?.unknown_floor.length ?? 0) > 0;
+  const modelCard = cadOn && !undecided && (
+    <ModelCard
+      projectId={projectId}
+      model={model}
+      canUpload={canUpload}
+      quiet={panelOpen}
+      empty={step.kind === 'upload'}
+      sources={sources.data?.sources}
+      onUpload={canUpload ? onUpload : undefined}
+    />
+  );
 
   return (
     <>
@@ -167,59 +215,7 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
               : 'mx-auto w-full max-w-[820px]',
           )}
         >
-          {cadOn && !undecided && step.kind !== 'wait' && (
-            <div role="group" aria-label="Этапы проекта" className="q-journey">
-              <button
-                type="button"
-                aria-current={current === 1 ? 'step' : undefined}
-                onClick={() => setUploading(true)}
-              >
-                <b>1</b>Загрузка
-              </button>
-              <button
-                type="button"
-                aria-expanded={projectOpen}
-                aria-current={current === 2 ? 'step' : undefined}
-                onClick={() => show(projectOpen ? null : { kind: 'project' })}
-              >
-                <b>2</b>Обработка
-              </button>
-              {reviewSheet || !target ? (
-                <button
-                  type="button"
-                  aria-current={current === 3 ? 'step' : undefined}
-                  disabled={!reviewSheet || review.pending !== null}
-                  onClick={() => {
-                    if (reviewSheet) review.open(reviewSheet);
-                  }}
-                >
-                  <b>3</b>Проверка
-                </button>
-              ) : (
-                <Link
-                  aria-current={current === 3 ? 'step' : undefined}
-                  href={revisionWorkspaceHref(projectId, target.revision.id)}
-                >
-                  <b>3</b>Проверка
-                </Link>
-              )}
-              <Link
-                href={'/projects/' + projectId + '/building3d'}
-                aria-current={current === 4 ? 'step' : undefined}
-              >
-                <b>4</b>3D
-              </Link>
-              {ifcEnabled && (
-                <Link
-                  className="q-ifc-go"
-                  href={'/projects/' + projectId + '/ifc'}
-                  prefetch={false}
-                >
-                  <b aria-hidden="true">5</b>Получить IFC
-                </Link>
-              )}
-            </div>
-          )}
+          {step.kind !== 'upload' && modelCard}
           <div>
             {floorsFailed ? (
               <ErrorState
@@ -234,12 +230,75 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
                 projectId={projectId}
                 counts={counts}
                 step={step}
-                quiet={panelOpen}
-                onUpload={() => setUploading(true)}
+                quiet={panelOpen || modelFirst}
+                guide={reviewGuide}
+                onUpload={canUpload ? onUpload : undefined}
                 onCompute={(id) => show({ kind: 'document', id })}
               />
             )}
           </div>
+          {step.kind === 'upload' && modelCard}
+          {cadOn && !undecided && step.kind !== 'wait' && step.kind !== 'upload' && !modelWaits && (
+            <div role="group" aria-label="Этапы проекта" className="q-journey">
+              {canUpload && (
+                <button
+                  type="button"
+                  aria-current={current === 'upload' ? 'step' : undefined}
+                  onClick={onUpload}
+                >
+                  Загрузка
+                </button>
+              )}
+              {model.view?.hasModel && (
+                <Link
+                  href={'/projects/' + projectId + '/building3d'}
+                  aria-current={current === 'model' ? 'step' : undefined}
+                >
+                  Модель
+                </Link>
+              )}
+              {reviewSheet || !target ? (
+                <button
+                  type="button"
+                  aria-current={current === 'review' ? 'step' : undefined}
+                  disabled={!reviewSheet || review.pending !== null}
+                  onClick={() => {
+                    if (reviewSheet) review.open(reviewSheet, reviewGuide);
+                  }}
+                >
+                  Проверка листов
+                </button>
+              ) : (
+                <Link
+                  aria-current={current === 'review' ? 'step' : undefined}
+                  href={revisionWorkspaceHref(projectId, target.revision.id)}
+                >
+                  Листы
+                </Link>
+              )}
+              {ifcEnabled && (
+                <Link className="q-ifc-go" href={ifcCheckHref(projectId)} prefetch={false}>
+                  {PROJECT_SECTION_LABELS.ifc}
+                </Link>
+              )}
+              <Link
+                href={`/projects/${projectId}/vor`}
+                aria-current={current === 'volumes' ? 'step' : undefined}
+              >
+                {PROJECT_SECTION_LABELS.volumes}
+              </Link>
+              {ifcEnabled && (
+                <Link
+                  className="q-ifc-go q-ifc-get"
+                  href={ifcExportHref(projectId)}
+                  prefetch={false}
+                >
+                  Получить IFC
+                </Link>
+              )}
+            </div>
+          )}
+
           {undecided && (
             <div role="status" aria-label="Загружается обзор">
               <Skeleton className="h-[240px] w-full" />
@@ -249,12 +308,13 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
           <div className={undecided ? 'hidden' : 'contents'}>
             {cadOn && step.kind !== 'upload' && <ProjectVolumes projectId={projectId} />}
 
+            {review.error && <p role="alert">{review.error}</p>}
             <OverviewDocuments
               documents={documents}
               openId={selected?.id ?? null}
               status={status && <StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
               onToggle={(id) => show(selected?.id === id ? null : { kind: 'document', id })}
-              onAdd={() => setUploading(true)}
+              onAdd={canUpload ? onUpload : undefined}
               onShowAll={() => show({ kind: 'project' })}
               details={aside ? null : documentPanel}
             />
@@ -273,12 +333,6 @@ export const ProjectOverview: FC<IProjectOverviewProps> = ({
           </div>
         </div>
       </main>
-
-      <UploadFilesDialog
-        projectId={projectId}
-        open={uploading}
-        onClose={() => setUploading(false)}
-      />
     </>
   );
 };

@@ -6,7 +6,7 @@
     "version": "2026.12.28+9bda65dc5d0d",
     "archive_name": "Quantor_CAD_source_2026.12.28_9bda65dc5d0d.zip",
     "repo": "baldmaxim/CAD_engine",
-    "repo_ref": "d546bd1258231d6a071304febd79ad6a0e9ce0a4",
+    "repo_ref": "fdb5669c2dc0b6477ad97ccb0c5817813ec80b2d",
     "archive_path": "engine/dist/Quantor_CAD_source_2026.12.28_9bda65dc5d0d.zip",
     "archive_sha256": "a40c0e7554d7469c89d695cb1a77e986ea5147d00852f4fc5b7c0f78e692cef9",
     "manifest_sha256": "16dc8b7c9b32911aa5a6d4ca49dcb1df54b4fdebbfef66d0ddfc50b2d6001e30",
@@ -36,6 +36,12 @@
     "pyparsing": "3.3.3",
     "typing-extensions": "4.16.0"
   },
+  "cad_beams": {
+    "generator_version": "cad_beams.v1",
+    "repo_ref": "669dc6277ce526dd004197420126554ec9ec2c64",
+    "params_path": "generators/cad_beams/params/v1.json",
+    "params_sha256": "8d5761ed42ffc06d8d4008b56824d049c02ce858dd98289300a881f9977d00ff"
+  },
   "generators": {
     "path": "generators",
     "cad_mep": {
@@ -46,7 +52,7 @@
       "supports_cad_checks": true
     },
     "cad_walls": {
-      "generator_version": "cad_walls.v1.38.1",
+      "generator_version": "cad_walls.v1.38.2",
       "params_path": "generators/cad_walls/params/v1.json",
       "params_sha256": "1341fb0d2303f6c0c84b362bd75d7e953f47086ac1634c69731e73eccbd502af",
       "params_canonical_sha256": "f1e94da05737ef2109399cc7850bd196376fb0a43611876c847d7210525a16d8",

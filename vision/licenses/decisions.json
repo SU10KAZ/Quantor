@@ -133,12 +133,18 @@
     "numpy": {
       "decision": "allow",
       "spdx": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
-      "scope": "vision[mep-dxf] transitive dependency",
+      "scope": "vision[mep-dxf] transitive dependency, deploy/Dockerfile.structural (quantor-structural-worker)",
       "mep_dxf_review": {
         "version": "2.5.3",
         "spdx": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
         "evidence": "https://pypi.org/pypi/numpy/2.5.3/json",
         "checked": "2026-09-18"
+      },
+      "structural_worker_review": {
+        "version": "2.6.0",
+        "spdx": "BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0",
+        "evidence": "https://pypi.org/pypi/numpy/2.6.0/json",
+        "checked": "2027-01-01"
       }
     },
     "pyparsing": {
@@ -186,6 +192,46 @@
       "decision": "allow",
       "scope": "образ quantor-cad-worker (ADR-0036)",
       "evidence": "https://github.com/python-pillow/Pillow/blob/main/LICENSE; PyPI 12.3.0"
+    },
+    "scipy": {
+      "spdx": "BSD-3-Clause",
+      "decision": "allow",
+      "scope": "tools/ifc_structural (офлайн / R&D, Волна 12a); CI; deploy/Dockerfile.structural (отдельный образ исполнителя Волны 12c, не quantor-api)",
+      "evidence": "https://pypi.org/project/scipy/ — проверен scipy-1.18.1.dist-info/LICENSE.txt (sha256:17e7db9ffa4913121fa2df484633a362456a482da736c99db4711a98473770ea). Linux manylinux wheel содержит динамически связанную scipy.libs/libquadmath*.so (LGPL-2.1-or-later). Допустимо только в изолированном расчётном воркере и CI, НЕ в quantor-api."
+    },
+    "structural-materials": {
+      "spdx": "MIT",
+      "decision": "allow",
+      "scope": "офлайн-проверки СП 63 (Волна 12b); использовать с long_term=False и явным gamma_b",
+      "evidence": "https://pypi.org/project/structural-materials/ — проверен structural_materials-0.3.0.dist-info/licenses/LICENSE (MIT, sha256:fc05a46610c370063fb198fcabc843f1f31445d9130fc97204ed0e9bc9ee11de)."
+    },
+    "ifcopenshell": {
+      "spdx": "LGPL-3.0-or-later",
+      "decision": "conditional",
+      "scope": "изолированный воркер quantor-cad-worker (ADR-0035) и офлайн-инструменты tools/ifc_skills",
+      "evidence": "https://pypi.org/project/ifcopenshell/ ; в манифестах tools/cad_model и tools/model_package закреплён 0.8.5; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "не импортировать в процесс apps/api; соблюдать LGPL-3.0 при распространении"
+    },
+    "pynitefea": {
+      "spdx": "MIT",
+      "decision": "conditional",
+      "scope": "только контрольный эталон в CI и офлайн-сверке (tools/ifc_structural), не в прод-образе",
+      "evidence": "https://pypi.org/project/PyNiteFEA/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "не добавлять в производственные образы"
+    },
+    "gmsh": {
+      "spdx": "GPL-2.0-or-later",
+      "decision": "blocked",
+      "scope": "запрещён в прод-образе (Волна 12); вместо него используется своя 4-угольная сетка",
+      "evidence": "https://pypi.org/project/gmsh/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "допускается только офлайн после отдельного решения владельца по лицензии GPL"
+    },
+    "xdfem2d": {
+      "spdx": "LGPL-3.0-or-later",
+      "decision": "blocked",
+      "scope": "не используется в Волне 12a (ошибка адаптера Node id)",
+      "evidence": "https://pypi.org/project/xdfem2d/ ; SPDX по заданию Волны 12a; файл LICENSE и его sha256 не сверялись",
+      "condition": "пересмотреть после исправления адаптера и отдельного решения по LGPL"
     }
   },
   "weights": {

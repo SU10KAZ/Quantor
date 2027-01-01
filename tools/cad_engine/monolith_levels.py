@@ -47,7 +47,9 @@ def section_candidate(
     pairs = section_pairs(outside, thickness, controls)
     if not pairs or (top := pairs[0][0].z_mm) is None:
         return None
-    return SectionCandidate(grid, marks, floor, top, [(a.bounds, b.bounds) for a, b in pairs])
+    return SectionCandidate(
+        grid, marks, floor, top, [(a.bounds, b.bounds) for a, b in pairs]
+    )
 
 
 def section_levels(
@@ -72,7 +74,9 @@ def section_levels(
     if not headings:
         return {}
     axes = [
-        s for s in lines if s.text in marks and s.text.endswith(f"/{grid}") and s.bounds[1] > bottom
+        s
+        for s in lines
+        if s.text in marks and s.text.endswith(f"/{grid}") and s.bounds[1] > bottom
     ]
     rows: list[list[Line]] = []
     for axis in sorted(axes, key=lambda s: s.bounds[1]):
@@ -82,7 +86,8 @@ def section_levels(
     baselines = [
         row
         for row in rows
-        if len(row) >= 3 and min(s.bounds[0] for s in row) < mid < max(s.bounds[2] for s in row)
+        if len(row) >= 3
+        and min(s.bounds[0] for s in row) < mid < max(s.bounds[2] for s in row)
     ]
     if len(baselines) != 1:
         return {}
@@ -165,11 +170,24 @@ def check_sections(
     grids: dict[str, set[str]] | None = None,
     sections: dict[str, dict[str, object]] | None = None,
 ) -> dict[int, dict[str, object]]:
-    """Один проход по тому для восстановления отметок и независимой диагностики."""
+    """Один проход по тому для восстановления отметок и независимой диагностики.
+
+    Совпавшие разрезы подтверждают друг друга: берётся один, страницы всех — в
+    `confirmed_pages`. Любое расхождение между ними по-прежнему снимает доказательство.
+    """
     if not candidates and not grids:
         return {}
-    matches: dict[int, list[dict[str, object]]] = {n: [] for n in candidates}
-    found: dict[str, list[dict[str, object]]] = {}
+    # Планы одного этажа с одной отметкой согласны. Разные отметки остаются
+    # списком, и confirmed_interval такую опору отклоняет.
+    tops = {
+        grid: {floor: sorted(set(values)) for floor, values in floors.items()}
+        for grid, floors in known.items()
+    }
+    # Рядом с каждым свидетельством — отметки, по которым сверяются разрезы.
+    matches: dict[int, list[tuple[list[int], dict[str, object]] | None]] = {
+        n: [] for n in candidates
+    }
+    found: dict[str, list[tuple[dict[int, int], dict[str, object]]]] = {}
     for i in range(len(pdf)):
         if i + 1 in plans:
             continue
@@ -190,36 +208,59 @@ def check_sections(
             labels = {z: list(pair) for z, pair in paired.items()}
             labels.update({z: [box] for z, box in singles.items()})
             w, h = page.rect.width, page.rect.height
+            row: dict[str, object] = {
+                "page": i + 1,
+                "labels": {
+                    str(z): [(a / w, b / h, c / w, d / h) for a, b, c, d in boxes]
+                    for z, boxes in labels.items()
+                    if all(0 <= a < c <= w and 0 <= b < d <= h for a, b, c, d in boxes)
+                },
+            }
+            # Сверяются все прочитанные отметки, в том числе не попавшие в показ.
             found.setdefault(grid, []).append(
-                {
-                    "page": i + 1,
-                    "labels": {
-                        str(z): [(a / w, b / h, c / w, d / h) for a, b, c, d in boxes]
-                        for z, boxes in labels.items()
-                        if all(0 <= a < c <= w and 0 <= b < d <= h for a, b, c, d in boxes)
-                    },
-                }
+                ({z: len(b) for z, b in labels.items()}, row)
             )
         for n, c in candidates.items():
             controls = section_levels(lines, c.grid, c.marks)
             if not controls:
                 continue
-            interval = confirmed_interval(c, controls, known.get(c.grid, {}))
+            anchors = tops.get(c.grid, {})
+            interval = confirmed_interval(c, controls, anchors)
             if interval is None:
-                matches[n].append({})
+                matches[n].append(None)
                 continue
-            matches[n].append(
-                {
-                    "page": i + 1,
-                    "grid": c.grid,
-                    "anchor_floors": interval,
-                    "labels_pt": controls[c.top],
-                    "pairs_pt": c.pairs,
-                }
-            )
+            lo, hi = anchors[interval[0]][0], anchors[interval[1]][0]
+            proof: dict[str, object] = {
+                "page": i + 1,
+                "grid": c.grid,
+                "anchor_floors": interval,
+                "labels_pt": controls[c.top],
+                "pairs_pt": c.pairs,
+            }
+            matches[n].append((sorted(z for z in controls if lo <= z <= hi), proof))
+    proofs: dict[int, dict[str, object]] = {}
+    for n, choices in matches.items():
+        agreed = [choice for choice in choices if choice is not None]
+        # Разрез того же корпуса без подтверждения — возможное противоречие.
+        if not agreed or len(agreed) != len(choices):
+            continue
+        if all(band == agreed[0][0] for band, _ in agreed):
+            proofs[n] = _merged([p for _, p in agreed], set())
     if sections is not None:
-        sections.update({g: rows[0] for g, rows in found.items() if len(rows) == 1})
-    return {n: choices[0] for n, choices in matches.items() if len(choices) == 1 and choices[0]}
+        for grid, rows in found.items():
+            if all(levels == rows[0][0] for levels, _ in rows):
+                # Сборка сверяет страницу разреза со страницей доказательства.
+                used = {p["page"] for p in proofs.values() if p["grid"] == grid}
+                sections[grid] = _merged([r for _, r in rows], used)
+    return proofs
+
+
+def _merged(rows: list[dict[str, object]], preferred: set[object]) -> dict[str, object]:
+    """Одно из согласованных свидетельств; при нескольких — со страницами всех."""
+    main = next((r for r in rows if r["page"] in preferred), rows[0])
+    if len(rows) == 1:
+        return main
+    return {**main, "confirmed_pages": [r["page"] for r in rows]}
 
 
 def axis_centers(
@@ -237,7 +278,9 @@ def axis_centers(
         if len(rings) != sum(w[4] == label for w in words):
             continue
         result[label] = sorted(
-            (b.x, b.y, b.radius) if page.rotation == 0 else (page.rect.width - b.y, b.x, b.radius)
+            (b.x, b.y, b.radius)
+            if page.rotation == 0
+            else (page.rect.width - b.y, b.x, b.radius)
             for b in rings
         )
     return result
@@ -267,7 +310,9 @@ def main() -> None:
 
     bundle = json.loads(args.masks.read_bytes())
     document = bundle.get("document", bundle)
-    expected = bundle["pdf"] if "document" in bundle else document["source"]["pdf_sha256"]
+    expected = (
+        bundle["pdf"] if "document" in bundle else document["source"]["pdf_sha256"]
+    )
     with args.pdf.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("different_pdf")
@@ -277,7 +322,9 @@ def main() -> None:
         with pymupdf.open(args.pdf) as pdf:
             probes = build(pdf, document["pages"], json.loads(args.site.read_bytes()))
         with args.out.open("x", encoding="utf-8") as sink:
-            json.dump(probes, sink, allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+            json.dump(
+                probes, sink, allow_nan=False, separators=(",", ":"), ensure_ascii=False
+            )
         return
     if args.axis_page is not None:
         from monolith_openings import inspect
@@ -285,7 +332,9 @@ def main() -> None:
         (record,) = (p for p in document["pages"] if p["page"] == args.axis_page)
         diag = record["diagnostics"]
         (slab,) = (
-            e for e in record["elements"] if e.get("class", e.get("element_class")) == "slab"
+            e
+            for e in record["elements"]
+            if e.get("class", e.get("element_class")) == "slab"
         )
         (part,) = slab["polygons_pt"]
         (view,) = (
@@ -294,14 +343,17 @@ def main() -> None:
             if f"{args.axis_page}.{r['roi']}" == slab["details"]["view"]
         )
         names = {
-            name for r in diag["region_candidates"] for name in r.get("line_confirmed_marks", [])
+            name
+            for r in diag["region_candidates"]
+            for name in r.get("line_confirmed_marks", [])
         }
         with pymupdf.open(args.pdf) as pdf:
             page = pdf[args.axis_page - 1]
             if (
                 page.rotation not in (0, 90)
                 or page.rotation != diag["rotation"]
-                or [round(page.rect.width, 2), round(page.rect.height, 2)] != diag["page_size_pt"]
+                or [round(page.rect.width, 2), round(page.rect.height, 2)]
+                != diag["page_size_pt"]
             ):
                 raise ValueError("different_frame")
             if args.zones:

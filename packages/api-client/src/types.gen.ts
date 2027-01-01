@@ -1138,7 +1138,7 @@ export type AiVorMapObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Linked
      */
@@ -1162,7 +1162,7 @@ export type AiVorMapObjectRef = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Title
      */
@@ -1799,6 +1799,66 @@ export type CadBaseSlabRead = {
 };
 
 /**
+ * CadBuilding3dDoorRead
+ *
+ * Проём и полотно в мм этажа. У исключённой двери нет тела для выгрузки.
+ */
+export type CadBuilding3dDoorRead = {
+    /**
+     * Excluded Reason
+     */
+    excluded_reason?: 'marker_row' | 'without_finish' | 'no_gap' | 'height_missing' | null;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Kind
+     */
+    kind?: 'door' | 'lift_door';
+    /**
+     * Leaf Shell
+     */
+    leaf_shell?: Array<Array<number>> | null;
+    /**
+     * Mark
+     */
+    mark?: string | null;
+    /**
+     * Opening Height Mm
+     */
+    opening_height_mm: number;
+    /**
+     * Opening Id
+     */
+    opening_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell
+     */
+    shell: Array<Array<number>>;
+    /**
+     * Swing Direction
+     */
+    swing_direction?: 'in' | 'out' | 'left' | 'right' | 'sliding' | 'unknown';
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
  * CadBuilding3dFloorRead
  *
  * Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.
@@ -1861,6 +1921,10 @@ export type CadBuilding3dFloorRead = {
      */
     document_id: string | null;
     /**
+     * Doors
+     */
+    doors?: Array<CadBuilding3dDoorRead>;
+    /**
      * Elevation Known
      */
     elevation_known: boolean;
@@ -1907,12 +1971,20 @@ export type CadBuilding3dFloorRead = {
      */
     levels?: Array<CadBuilding3dLevelZoneRead>;
     /**
+     * Lintels
+     */
+    lintels?: Array<CadBuilding3dLintelRead>;
+    /**
      * Offset Mm
      */
     offset_mm: [
         number,
         number
     ];
+    /**
+     * Opening Floor Z Mm
+     */
+    opening_floor_z_mm?: number | null;
     /**
      * Outline
      */
@@ -1949,6 +2021,10 @@ export type CadBuilding3dFloorRead = {
      * Slab Thickness Mm
      */
     slab_thickness_mm: number;
+    /**
+     * Stairs
+     */
+    stairs?: Array<CadBuilding3dStairRead>;
     /**
      * Typical Of
      */
@@ -2069,6 +2145,94 @@ export type CadBuilding3dLevelZoneRead = {
 };
 
 /**
+ * CadBuilding3dLiftShaftRead
+ *
+ * Пустота шахты в системе здания. Неизвестная отметка приямка остаётся пустой.
+ */
+export type CadBuilding3dLiftShaftRead = {
+    /**
+     * Continuous
+     */
+    continuous?: boolean;
+    /**
+     * Enclosing Wall Ids
+     */
+    enclosing_wall_ids?: Array<string>;
+    /**
+     * Height Assumed
+     */
+    height_assumed?: boolean;
+    /**
+     * Lift Door Ids
+     */
+    lift_door_ids?: Array<string>;
+    /**
+     * Missing Slab Openings
+     */
+    missing_slab_openings?: Array<string>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shaft Id
+     */
+    shaft_id: string;
+    /**
+     * Storey Keys
+     */
+    storey_keys?: Array<string>;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+    /**
+     * Zone Shell
+     */
+    zone_shell: Array<Array<number>>;
+};
+
+/**
+ * CadBuilding3dLintelRead
+ *
+ * Надпроёмная часть до верха стены. В монолите входит в тело стены.
+ */
+export type CadBuilding3dLintelRead = {
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Is Monolith
+     */
+    host_is_monolith?: boolean;
+    /**
+     * Opening Id
+     */
+    opening_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell
+     */
+    shell: Array<Array<number>>;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
  * CadBuilding3dRead
  */
 export type CadBuilding3dRead = {
@@ -2080,6 +2244,10 @@ export type CadBuilding3dRead = {
      * Groups
      */
     groups: Array<CadBuilding3dGroupRead>;
+    /**
+     * Lift Shafts
+     */
+    lift_shafts?: Array<CadBuilding3dLiftShaftRead>;
     /**
      * Reduced Sheets
      */
@@ -2181,11 +2349,153 @@ export type CadBuilding3dServiceSheetRead = {
 };
 
 /**
+ * CadBuilding3dStairFlightRead
+ */
+export type CadBuilding3dStairFlightRead = {
+    /**
+     * End Xy Mm
+     */
+    end_xy_mm: Array<number>;
+    /**
+     * Flight Id
+     */
+    flight_id: string;
+    /**
+     * Inferred Step Indices
+     */
+    inferred_step_indices?: Array<number>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Riser Count
+     */
+    riser_count: number;
+    /**
+     * Role
+     */
+    role: 'lower' | 'upper' | 'single';
+    /**
+     * Start Xy Mm
+     */
+    start_xy_mm: Array<number>;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Tread Count
+     */
+    tread_count: number;
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
+ * CadBuilding3dStairLandingRead
+ */
+export type CadBuilding3dStairLandingRead = {
+    /**
+     * Landing Id
+     */
+    landing_id: string;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Shell Mm
+     */
+    shell_mm: Array<Array<number>>;
+    /**
+     * Thickness Mm
+     */
+    thickness_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
+ * CadBuilding3dStairRead
+ *
+ * Лестница от нижнего этажа к верхнему, все координаты в системе здания.
+ */
+export type CadBuilding3dStairRead = {
+    /**
+     * Accepted
+     */
+    accepted?: boolean;
+    /**
+     * Assumptions
+     */
+    assumptions?: Array<{
+        [key: string]: string;
+    }>;
+    /**
+     * Flights
+     */
+    flights?: Array<CadBuilding3dStairFlightRead>;
+    /**
+     * From Storey Key
+     */
+    from_storey_key: string;
+    /**
+     * Landings
+     */
+    landings?: Array<CadBuilding3dStairLandingRead>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string;
+    /**
+     * Rule Package Sha256
+     */
+    rule_package_sha256?: string | null;
+    /**
+     * Slab Opening Verified
+     */
+    slab_opening_verified?: boolean;
+    /**
+     * Stair Id
+     */
+    stair_id: string;
+    /**
+     * To Storey Key
+     */
+    to_storey_key: string;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm: number;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm: number;
+};
+
+/**
  * CadBuilding3dWallRead
  *
  * Конструкция этажа для общего вида: кольца в целых мм системы DXF.
  */
 export type CadBuilding3dWallRead = {
+    /**
+     * Height Basis
+     */
+    height_basis?: string | null;
     /**
      * Height Pending
      */
@@ -2203,9 +2513,25 @@ export type CadBuilding3dWallRead = {
      */
     kind: 'masonry' | 'monolith_wall' | 'monolith_pylon' | 'monolith_column' | 'frame_partition' | 'floor_slab';
     /**
+     * Material
+     */
+    material?: string | null;
+    /**
+     * Material Source
+     */
+    material_source?: string | null;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string | null;
+    /**
      * Shell
      */
     shell: Array<Array<number>>;
+    /**
+     * Thickness Nominal Mm
+     */
+    thickness_nominal_mm?: number | null;
     /**
      * Top Mm
      */
@@ -5325,6 +5651,48 @@ export type CadGapAxesRead = {
 };
 
 /**
+ * CadGuideAnswer
+ *
+ * Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой.
+ */
+export type CadGuideAnswer = {
+    /**
+     * Expected Version
+     */
+    expected_version: number;
+    /**
+     * Question
+     */
+    question: string;
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+};
+
+/**
+ * CadGuideProgress
+ *
+ * Ноль — сверено, положительное число — номер сохранённой рамки.
+ */
+export type CadGuideProgress = {
+    /**
+     * Answers
+     */
+    answers: {
+        [key: string]: number;
+    };
+    /**
+     * Snapshot Id
+     */
+    snapshot_id: string;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
  * CadHeightsRead
  *
  * Высоты листа с источниками. Не определилось — `None` («требует ввода»), не 0.
@@ -5796,6 +6164,7 @@ export type CadMaskIfcFileRead = {
      */
     job_id: string;
     report: CadMaskIfcReport;
+    verification?: CadModelIfcVerificationRead | null;
 };
 
 /**
@@ -5826,6 +6195,10 @@ export type CadMaskIfcRead = {
  * Отчёт выгрузки одного тома: по нему видно, насколько файл полон.
  */
 export type CadMaskIfcReport = {
+    /**
+     * Beams M3
+     */
+    beams_m3?: number | null;
     /**
      * Elements
      */
@@ -5892,6 +6265,10 @@ export type CadMaskIfcReport = {
      * Verticals M3
      */
     verticals_m3: number;
+    /**
+     * View Definition
+     */
+    view_definition?: string;
     /**
      * Views Exported
      */
@@ -6277,6 +6654,7 @@ export type CadModelIfcFileRead = {
      */
     job_id: string;
     report: CadModelIfcReport;
+    verification?: CadModelIfcVerificationRead | null;
 };
 
 /**
@@ -6341,6 +6719,10 @@ export type CadModelIfcReport = {
      * Unmapped Kinds
      */
     unmapped_kinds?: Array<string>;
+    /**
+     * View Definition
+     */
+    view_definition?: string;
 };
 
 /**
@@ -6365,6 +6747,67 @@ export type CadModelIfcSkippedRead = {
      * Reason
      */
     reason: string;
+};
+
+/**
+ * CadModelIfcVerificationRead
+ *
+ * Проверка готового файла. Успех задания допускает замечания к файлу.
+ */
+export type CadModelIfcVerificationRead = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Disallowed Entities
+     */
+    disallowed_entities?: Array<string>;
+    /**
+     * Error Message
+     */
+    error_message?: string | null;
+    /**
+     * Finished At
+     */
+    finished_at?: string | null;
+    /**
+     * Issues
+     */
+    issues?: Array<string>;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Moscow Content Verified
+     */
+    moscow_content_verified?: boolean | null;
+    /**
+     * Moscow Entities Ok
+     */
+    moscow_entities_ok?: boolean | null;
+    /**
+     * Moscow Reference View Ok
+     */
+    moscow_reference_view_ok?: boolean | null;
+    /**
+     * Moscow Schema Ok
+     */
+    moscow_schema_ok?: boolean | null;
+    /**
+     * Report Ready
+     */
+    report_ready?: boolean;
+    /**
+     * Schema Issues
+     */
+    schema_issues?: Array<string>;
+    status: JobStatus;
+    /**
+     * Submission Ready
+     */
+    submission_ready?: false;
 };
 
 /**
@@ -6941,6 +7384,7 @@ export type CadMonolithSheetRead = {
      * Extraction Mode
      */
     extraction_mode: string;
+    guide_progress?: CadGuideProgress | null;
     /**
      * Has Axes
      */
@@ -7022,6 +7466,7 @@ export type CadMonolithSheetUpdate = {
      * Expected Updated At
      */
     expected_updated_at?: string | null;
+    guide_answer?: CadGuideAnswer | null;
     /**
      * Mask Status
      */
@@ -9849,6 +10294,49 @@ export type CadSectionCheckRead = {
 };
 
 /**
+ * CadSheetBeamRead
+ *
+ * Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия.
+ */
+export type CadSheetBeamRead = {
+    /**
+     * Bottom Mm
+     */
+    bottom_mm: number;
+    /**
+     * Height Mm
+     */
+    height_mm: number;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Polygons M
+     */
+    polygons_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Top Mm
+     */
+    top_mm: number;
+    /**
+     * Volume M3
+     */
+    volume_m3: number;
+    /**
+     * Width Mm
+     */
+    width_mm: number;
+};
+
+/**
  * CadSheetBuildingRead
  *
  * Черновая 3D-модель одного тома по маскам КР. Корпус не назначается.
@@ -9858,6 +10346,10 @@ export type CadSheetBuildingRead = {
      * Accepted
      */
     accepted?: false;
+    /**
+     * Beams M3
+     */
+    beams_m3?: number;
     /**
      * Document Id
      */
@@ -9891,6 +10383,10 @@ export type CadSheetBuildingRead = {
      */
     job_id: string;
     /**
+     * Local Previews
+     */
+    local_previews?: Array<CadSheetLocalPreviewRead>;
+    /**
      * Masks Sha256
      */
     masks_sha256: string;
@@ -9904,6 +10400,10 @@ export type CadSheetBuildingRead = {
      * Участки плит другой толщины
      */
     omitted_zones: CadSheetOmittedRead;
+    /**
+     * Plan Previews
+     */
+    plan_previews?: Array<CadSheetPlanPreviewRead>;
     /**
      * Reference
      *
@@ -9980,6 +10480,14 @@ export type CadSheetBuildingRead = {
  */
 export type CadSheetBuildingSplitRead = {
     /**
+     * Beams Accepted M3
+     */
+    beams_accepted_m3?: number | null;
+    /**
+     * Beams Review M3
+     */
+    beams_review_m3?: number | null;
+    /**
      * Slabs Accepted M3
      */
     slabs_accepted_m3: number | null;
@@ -10003,6 +10511,10 @@ export type CadSheetBuildingSplitRead = {
  * Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх.
  */
 export type CadSheetFloorRead = {
+    /**
+     * Beams
+     */
+    beams?: Array<CadSheetBeamRead>;
     /**
      * Floor
      *
@@ -10150,6 +10662,41 @@ export type CadSheetLevelsWrite = {
 };
 
 /**
+ * CadSheetLocalPreviewRead
+ *
+ * Отдельная сетка для просмотра. В смету, общие координаты и IFC не входит.
+ */
+export type CadSheetLocalPreviewRead = {
+    /**
+     * Floors
+     */
+    floors: Array<CadSheetFloorRead>;
+    /**
+     * Reference
+     */
+    reference: string;
+    /**
+     * Shapes M
+     */
+    shapes_m: {
+        [key: string]: Array<Array<Array<[
+            number,
+            number
+        ]>>>;
+    };
+    /**
+     * Verticals M
+     */
+    verticals_m: {
+        [key: string]: Array<CadSheetVerticalRead>;
+    };
+    /**
+     * Views
+     */
+    views: Array<CadSheetViewRead>;
+};
+
+/**
  * CadSheetOmittedRead
  *
  * Что есть на листах, а телами не нарисовано.
@@ -10171,6 +10718,33 @@ export type CadSheetOmittedRead = {
      * Сколько из `count` без объёма: движок его не определил
      */
     without_volume: number;
+};
+
+/**
+ * CadSheetPlanPreviewRead
+ *
+ * План без высотной привязки. Координаты XY в метрах только в осях листа.
+ */
+export type CadSheetPlanPreviewRead = {
+    /**
+     * Floor
+     */
+    floor: number | null;
+    /**
+     * Outlines M
+     */
+    outlines_m: Array<Array<Array<[
+        number,
+        number
+    ]>>>;
+    /**
+     * Title
+     */
+    title: string | null;
+    /**
+     * View
+     */
+    view: string;
 };
 
 /**
@@ -10219,6 +10793,12 @@ export type CadSheetSlabRead = {
      * Area M2
      */
     area_m2: number;
+    /**
+     * Beam Deduction M3
+     *
+     * Часть бетона плиты, уже отнесённая к полному сечению балок
+     */
+    beam_deduction_m3?: number;
     /**
      * Holes
      */
@@ -16789,7 +17369,7 @@ export type CalcPrimitiveRef = {
 /**
  * CalcProduct
  *
- * Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0080).
+ * Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0087).
  */
 export type CalcProduct = {
     /**
@@ -19961,6 +20541,386 @@ export type CheckCode = 'ar_plan_per_level' | 'scheme_per_system' | 'level_seque
 export type CheckStatus = 'match' | 'mismatch' | 'not_run';
 
 /**
+ * ClashDecisionRead
+ */
+export type ClashDecisionRead = {
+    /**
+     * Clash Fingerprint
+     */
+    clash_fingerprint: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Dismiss Reason
+     */
+    dismiss_reason: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Remark Key
+     */
+    remark_key: string | null;
+    /**
+     * Remark Revision Id
+     */
+    remark_revision_id: string | null;
+    state: ClashDecisionState;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * ClashDecisionState
+ */
+export type ClashDecisionState = 'draft' | 'promoted' | 'dismissed';
+
+/**
+ * ClashDismissWrite
+ */
+export type ClashDismissWrite = {
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
+ * ClashHoldEntryRead
+ */
+export type ClashHoldEntryRead = {
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    reason: HoldReason;
+    /**
+     * Registration Status
+     */
+    registration_status?: 'HOLD_DO_NOT_GUESS';
+    /**
+     * Status
+     */
+    status?: 'hold';
+};
+
+/**
+ * ClashInputSnapshotRead
+ */
+export type ClashInputSnapshotRead = {
+    /**
+     * Ar Revision Ids
+     */
+    ar_revision_ids?: Array<string>;
+    /**
+     * Input Counts
+     */
+    input_counts?: Array<number>;
+    /**
+     * Kr Revision Ids
+     */
+    kr_revision_ids?: Array<string>;
+};
+
+/**
+ * ClashItemRead
+ */
+export type ClashItemRead = {
+    /**
+     * Ar Bbox Pt
+     */
+    ar_bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    /**
+     * Area M2
+     */
+    area_m2?: number | null;
+    /**
+     * Axes Label
+     */
+    axes_label?: string | null;
+    /**
+     * Bbox Mm
+     */
+    bbox_mm?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Clash Fingerprint
+     */
+    clash_fingerprint: string;
+    /**
+     * Clash Id
+     */
+    clash_id: string;
+    clash_type: ClashType;
+    /**
+     * Cx Mm
+     */
+    cx_mm: number;
+    /**
+     * Cy Mm
+     */
+    cy_mm: number;
+    decision_state?: ClashDecisionState;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Global Id Ar
+     */
+    global_id_ar?: string | null;
+    /**
+     * Global Id Kr
+     */
+    global_id_kr?: string | null;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Bbox Pt
+     */
+    kr_bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    /**
+     * Measured Value
+     */
+    measured_value?: number | null;
+    /**
+     * Previous Fingerprint
+     */
+    previous_fingerprint?: string | null;
+    /**
+     * Recommendation
+     */
+    recommendation: string;
+    /**
+     * Registration Status
+     */
+    registration_status?: 'PROVEN';
+    severity: ClashSeverity;
+    /**
+     * Status
+     */
+    status?: 'confirmed';
+    /**
+     * Tolerance Value
+     */
+    tolerance_value?: number | null;
+};
+
+/**
+ * ClashReportRead
+ */
+export type ClashReportRead = {
+    /**
+     * Clashes
+     */
+    clashes: Array<ClashItemRead>;
+    /**
+     * Computed At
+     */
+    computed_at?: string | null;
+    /**
+     * Holds
+     */
+    holds: Array<ClashHoldEntryRead>;
+    inputs: ClashInputSnapshotRead;
+    /**
+     * Notes
+     */
+    notes?: Array<string>;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Schema Version
+     */
+    schema_version?: 'cad_clash_report.v1';
+    /**
+     * Skipped Checks
+     */
+    skipped_checks: Array<ClashSkippedCheckRead>;
+    /**
+     * Stale
+     */
+    stale?: boolean;
+    /**
+     * Stored Version
+     */
+    stored_version?: 1;
+    /**
+     * Submission Ready
+     */
+    submission_ready?: false;
+    summary: ClashSummaryRead;
+};
+
+/**
+ * ClashRunRead
+ */
+export type ClashRunRead = {
+    /**
+     * Accepted
+     */
+    accepted?: true;
+    /**
+     * Project Id
+     */
+    project_id: string;
+    /**
+     * Queued
+     */
+    queued?: false;
+};
+
+/**
+ * ClashSeverity
+ */
+export type ClashSeverity = 'blocker' | 'major' | 'minor' | 'info';
+
+/**
+ * ClashSkippedCheckRead
+ */
+export type ClashSkippedCheckRead = {
+    /**
+     * Ar Sheet Ref
+     */
+    ar_sheet_ref: string | null;
+    clash_type: ClashType;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm: number | null;
+    /**
+     * Floor Label
+     */
+    floor_label: string;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kr Sheet Ref
+     */
+    kr_sheet_ref: string | null;
+    /**
+     * Reason
+     */
+    reason?: 'SKIPPED_NO_INPUT';
+    /**
+     * Status
+     */
+    status?: 'skipped_no_input';
+};
+
+/**
+ * ClashSummaryRead
+ */
+export type ClashSummaryRead = {
+    /**
+     * By Severity
+     */
+    by_severity: {
+        [key in ClashSeverity]?: number;
+    };
+    /**
+     * By Type
+     */
+    by_type: {
+        [key in ClashType]?: number | null;
+    };
+    /**
+     * Confirmed
+     */
+    confirmed: number | null;
+    /**
+     * Held Floors
+     */
+    held_floors: number;
+    /**
+     * Proven Floors
+     */
+    proven_floors: number;
+};
+
+/**
+ * ClashType
+ */
+export type ClashType = 'MONOLITH_CONCRETE_OFFSET' | 'MASONRY_IN_KR_CONCRETE' | 'MASONRY_UNSUPPORTED' | 'AXIS_OFFSET' | 'LEVEL_OR_SLAB_THICKNESS_MISMATCH' | 'KR_OLDER_THAN_AR' | 'DOOR_IN_KR_CONCRETE' | 'DOOR_OPENING_MISMATCH' | 'SHAFT_BLOCKED_BY_SLAB' | 'SHAFT_VERTICAL_DISCONTINUITY' | 'STAIR_OPENING_MISMATCH' | 'OPENING_LEVEL_MISMATCH';
+
+/**
  * ClassDef
  *
  * Класс элемента. Слой evidence и слой сети описываются раздельно даже для одного объекта.
@@ -20123,6 +21083,32 @@ export type CorpusRef = {
      * Split Sha256
      */
     split_sha256: string;
+};
+
+/**
+ * CurtainTotal
+ */
+export type CurtainTotal = {
+    /**
+     * L Mullions M
+     */
+    l_mullions_m?: number | null;
+    /**
+     * L Transoms M
+     */
+    l_transoms_m?: number | null;
+    /**
+     * M2
+     */
+    m2?: number;
+    /**
+     * Spandrel
+     */
+    spandrel: boolean | null;
+    /**
+     * System
+     */
+    system: string;
 };
 
 /**
@@ -21108,6 +22094,342 @@ export type FacadeAxis = {
 };
 
 /**
+ * FacadeBindingManualRequest
+ */
+export type FacadeBindingManualRequest = {
+    /**
+     * Axis Transform
+     */
+    axis_transform?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Covered Edge Ids
+     */
+    covered_edge_ids?: Array<string> | null;
+    /**
+     * Depth Planes
+     */
+    depth_planes?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Orientation Deg
+     */
+    orientation_deg?: number | null;
+    /**
+     * Segments
+     */
+    segments?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Storey Alignment
+     */
+    storey_alignment?: {
+        [key: string]: JsonValue;
+    } | Array<{
+        [key: string]: JsonValue;
+    }> | null;
+};
+
+/**
+ * FacadeBindingRead
+ */
+export type FacadeBindingRead = {
+    /**
+     * Axis Transform
+     */
+    axis_transform?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Binding Status
+     */
+    binding_status: 'linked' | 'weak' | 'ambiguous' | 'unlinked' | 'conflict' | 'manual';
+    /**
+     * Covered Edge Ids
+     */
+    covered_edge_ids?: Array<string> | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Depth Planes
+     */
+    depth_planes?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Facade View Id
+     */
+    facade_view_id: string;
+    /**
+     * Group Key
+     */
+    group_key: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Issues
+     */
+    issues: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Orientation Deg
+     */
+    orientation_deg?: number | null;
+    /**
+     * Segments
+     */
+    segments?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Storey Alignment
+     */
+    storey_alignment?: {
+        [key: string]: JsonValue;
+    } | Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * FacadeElementQuantity
+ */
+export type FacadeElementQuantity = {
+    /**
+     * Deducted Element Ids
+     */
+    deducted_element_ids: Array<string>;
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Element Kind
+     */
+    element_kind: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone';
+    /**
+     * Global Id
+     */
+    global_id: string | null;
+    /**
+     * L Drip M
+     */
+    l_drip_m?: number | null;
+    /**
+     * L Mullions M
+     */
+    l_mullions_m?: number | null;
+    /**
+     * L Reveals M
+     */
+    l_reveals_m?: number | null;
+    /**
+     * L Transoms M
+     */
+    l_transoms_m?: number | null;
+    /**
+     * Length M
+     */
+    length_m?: number | null;
+    /**
+     * Material Label
+     */
+    material_label: string | null;
+    /**
+     * Pcs
+     */
+    pcs?: number | null;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * S Deducted M2
+     */
+    s_deducted_m2: number;
+    /**
+     * S Gross M2
+     */
+    s_gross_m2: number;
+    /**
+     * S Net M2
+     */
+    s_net_m2: number;
+    /**
+     * S Reveals M2
+     */
+    s_reveals_m2?: number | null;
+    /**
+     * Spandrel
+     */
+    spandrel?: boolean | null;
+    /**
+     * Status
+     */
+    status?: 'accepted';
+    /**
+     * System
+     */
+    system: string;
+    /**
+     * Window Type Key
+     */
+    window_type_key?: string | null;
+};
+
+/**
+ * FacadeElementReclassifyRequest
+ */
+export type FacadeElementReclassifyRequest = {
+    /**
+     * Element Kind
+     */
+    element_kind?: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone' | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected' | null;
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown' | null;
+};
+
+/**
+ * FacadeElementV2
+ *
+ * Элемент с устойчивым ключом в пределах вида. Геометрия в долях листа и мм.
+ */
+export type FacadeElementV2 = {
+    /**
+     * Bbox
+     */
+    bbox?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Decided At
+     */
+    decided_at?: string | null;
+    /**
+     * Decided By
+     */
+    decided_by?: string | null;
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Element Kind
+     */
+    element_kind: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone';
+    /**
+     * Fill Rgb
+     */
+    fill_rgb?: [
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Floor
+     */
+    floor?: number | null;
+    /**
+     * Hatch Signature
+     */
+    hatch_signature?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Height Mm
+     */
+    height_mm?: number | null;
+    /**
+     * Legend Key
+     */
+    legend_key?: string | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Polygon
+     */
+    polygon?: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Source Kind
+     */
+    source_kind?: 'observed' | 'matched_legend' | 'manual_override';
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected';
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown';
+    /**
+     * U0 Mm
+     */
+    u0_mm?: number | null;
+    /**
+     * U1 Mm
+     */
+    u1_mm?: number | null;
+    /**
+     * View Id
+     */
+    view_id?: string | null;
+    /**
+     * Width Mm
+     */
+    width_mm?: number | null;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm?: number | null;
+};
+
+/**
  * FacadeFloor
  *
  * Подпись этажа («2 этаж», «тех. пространство»); `mark_mm` - отметка на той же высоте.
@@ -21141,6 +22463,35 @@ export type FacadeFloor = {
 };
 
 /**
+ * FacadeIssue
+ *
+ * Замечание генератора по файлу или по виду.
+ */
+export type FacadeIssue = {
+    /**
+     * Bbox
+     */
+    bbox?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Page Index
+     */
+    page_index?: number | null;
+};
+
+/**
  * FacadeIssueRead
  */
 export type FacadeIssueRead = {
@@ -21165,6 +22516,108 @@ export type FacadeIssueRead = {
      * Page Index
      */
     page_index: number | null;
+};
+
+/**
+ * FacadeLegendItemRead
+ */
+export type FacadeLegendItemRead = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Fill Rgb
+     */
+    fill_rgb?: [
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Finish Thickness Mm
+     */
+    finish_thickness_mm?: number | null;
+    /**
+     * Hatch Signature
+     */
+    hatch_signature?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Legend Key
+     */
+    legend_key: string;
+    /**
+     * Material Label
+     */
+    material_label?: string;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Source Kind
+     */
+    source_kind?: 'observed' | 'matched_legend' | 'manual_override';
+    /**
+     * Status
+     */
+    status: 'candidate' | 'accepted' | 'rejected';
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown';
+};
+
+/**
+ * FacadeLegendPatch
+ */
+export type FacadeLegendPatch = {
+    /**
+     * Finish Thickness Mm
+     */
+    finish_thickness_mm?: number | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected' | null;
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown' | null;
 };
 
 /**
@@ -21205,6 +22658,32 @@ export type FacadeMark = {
      * Value Mm
      */
     value_mm: number;
+};
+
+/**
+ * FacadeTakeoffRead
+ */
+export type FacadeTakeoffRead = {
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Objects
+     */
+    objects: Array<VorObjectRead>;
+    /**
+     * Unavailable
+     */
+    unavailable: Array<VorKindUnavailableRead>;
+    /**
+     * Views
+     */
+    views: Array<FacadeViewTakeoff>;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
 };
 
 /**
@@ -21249,13 +22728,28 @@ export type FacadeViewRead = {
      */
     decided_by: string | null;
     /**
+     * Elements V2
+     */
+    elements_v2?: Array<FacadeElementV2>;
+    /**
      * Floors
      */
     floors: Array<FacadeFloor>;
     /**
+     * Ground Line Points
+     */
+    ground_line_points?: Array<[
+        number,
+        number
+    ]>;
+    /**
      * Id
      */
     id: string;
+    /**
+     * Issues V2
+     */
+    issues_v2?: Array<FacadeIssue>;
     /**
      * Job Id
      */
@@ -21308,6 +22802,104 @@ export type FacadeViewRead = {
      * Windows
      */
     windows: Array<FacadeWindow>;
+};
+
+/**
+ * FacadeViewTakeoff
+ */
+export type FacadeViewTakeoff = {
+    /**
+     * Axes Label
+     */
+    axes_label: string;
+    /**
+     * Binding Status
+     */
+    binding_status: 'linked' | 'weak' | 'ambiguous' | 'unlinked' | 'conflict' | 'manual';
+    /**
+     * Curtain Walls
+     */
+    curtain_walls: Array<CurtainTotal>;
+    /**
+     * Elements
+     */
+    elements: Array<FacadeElementQuantity>;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Incomplete
+     */
+    incomplete: boolean;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * L Drip M
+     */
+    l_drip_m: number;
+    /**
+     * L Reveals M
+     */
+    l_reveals_m: number;
+    /**
+     * Multiplier
+     */
+    multiplier?: 1;
+    /**
+     * Page Index
+     */
+    page_index: number;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * S Reveals M2
+     */
+    s_reveals_m2: number | null;
+    /**
+     * S Silhouette M2
+     */
+    s_silhouette_m2: number | null;
+    /**
+     * S Unclassified M2
+     */
+    s_unclassified_m2: number | null;
+    /**
+     * Section
+     */
+    section: string | null;
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * Status
+     */
+    status?: 'accepted';
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * View Id
+     */
+    view_id: string;
+    /**
+     * View Key
+     */
+    view_key: string;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+    /**
+     * Windows
+     */
+    windows: Array<WindowTotal>;
 };
 
 /**
@@ -21458,10 +23050,18 @@ export type FacadesJobRead = {
  */
 export type FacadesRead = {
     /**
+     * Bindings
+     */
+    bindings?: Array<FacadeBindingRead>;
+    /**
      * Issues
      */
     issues: Array<FacadeIssueRead>;
     job: FacadesJobRead | null;
+    /**
+     * Legend Items
+     */
+    legend_items?: Array<FacadeLegendItemRead>;
     /**
      * Result Job Id
      */
@@ -21941,6 +23541,13 @@ export type HttpValidationError = {
 };
 
 /**
+ * HoldReason
+ *
+ * Причины, по которым нельзя автоматически сопоставить элементы АР и КР.
+ */
+export type HoldReason = 'AXES_TOO_FEW' | 'AXES_ONE_DIRECTION' | 'AXES_UNCONFIRMED_AR' | 'AXES_UNCONFIRMED_KR' | 'AXES_RESIDUAL_EXCEEDED' | 'AXES_AMBIGUOUS_SEAT' | 'AXES_SHARED_WITH_OTHER_BUILDING' | 'SCALE_UNCONFIRMED' | 'MULTIPLE_CORPS_ON_VIEW' | 'UNSUPPORTED_ROTATION' | 'SHEET_TEAR_AMBIGUOUS' | 'LEVEL_MISSING_AR' | 'LEVEL_MISSING_KR' | 'FLOOR_IDENTITY_CONFLICT' | 'UNREAD_KR_SHEET_OR_VOLUME' | 'PARTIAL_SHEET_COVERAGE' | 'TWIN_SECTION_AMBIGUOUS' | 'INVALID_PLAN_EXTENT' | 'TRACK_C_ELEMENT_MISSING';
+
+/**
  * InferenceKind
  *
  * Какое решение принято на шаге. Виды общие для любой дисциплины.
@@ -22106,7 +23713,7 @@ export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancell
  * Реальны legacy_import и pdf_geometry_extract. Остальные объявлены как контракт и
  * не исполняются.
  */
-export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release' | 'project_volumes' | 'cad_model_ifc' | 'cad_monolith_source' | 'cad_mask_ifc';
+export type JobType = 'legacy_import' | 'pdf_geometry_extract' | 'cad_pdf_convert' | 'cad_mep_route' | 'cad_walls' | 'cad_outline_review' | 'cad_ai_review' | 'cad_ai_vor_map' | 'cad_floor3d_dxf' | 'cad_zones' | 'cad_sections' | 'cad_facades' | 'cad_monolith' | 'cad_style_preview' | 'cad_eom_route' | 'model_ifc_import' | 'sheet_passport_extract' | 'doc_questions_search' | 'sheet_register_extract' | 'plan_align' | 'tender_base_release' | 'project_volumes' | 'cad_model_ifc' | 'cad_monolith_source' | 'cad_mask_ifc' | 'cad_ifc_verify';
 
 /**
  * JointSide
@@ -22136,6 +23743,8 @@ export type JointSide = {
      */
     revision_id: string;
 };
+
+export type JsonValue = unknown;
 
 /**
  * LengthUnit
@@ -24826,6 +26435,10 @@ export type ProjectAiPipelineRead = {
      */
     active: boolean;
     /**
+     * Automatic
+     */
+    automatic?: boolean;
+    /**
      * Available
      */
     available: boolean;
@@ -25362,6 +26975,528 @@ export type ReadinessResponse = {
      * Status
      */
     status: 'ok' | 'degraded';
+};
+
+/**
+ * RebarAuditCellRead
+ */
+export type RebarAuditCellRead = {
+    /**
+     * Acrc1 Mm
+     */
+    acrc1_mm: number | null;
+    /**
+     * Area M2
+     */
+    area_m2: number;
+    /**
+     * As Governing Mm2 Per M
+     */
+    as_governing_mm2_per_m: number | null;
+    /**
+     * As Min Mm2 Per M
+     */
+    as_min_mm2_per_m: number | null;
+    /**
+     * As Prov Mm2 Per M
+     */
+    as_prov_mm2_per_m: number | null;
+    /**
+     * As Req Mm2 Per M
+     */
+    as_req_mm2_per_m: number | null;
+    /**
+     * Cell Id
+     */
+    cell_id: string;
+    /**
+     * Constructive Excess Kg M2
+     */
+    constructive_excess_kg_m2: number;
+    /**
+     * Constructive Excess Tonnes
+     */
+    constructive_excess_tonnes: number;
+    /**
+     * Deficit Kg M2
+     */
+    deficit_kg_m2: number;
+    /**
+     * Deficit Tonnes
+     */
+    deficit_tonnes: number;
+    /**
+     * Economic Excess Kg M2
+     */
+    economic_excess_kg_m2: number;
+    /**
+     * Economic Excess Tonnes
+     */
+    economic_excess_tonnes: number;
+    /**
+     * K A
+     */
+    k_a: number | null;
+    /**
+     * Punching Util
+     */
+    punching_util: number | null;
+    /**
+     * Reasons
+     */
+    reasons: Array<string>;
+    /**
+     * Status
+     */
+    status: 'red' | 'yellow' | 'green' | 'grey';
+};
+
+/**
+ * RebarAuditMetadata
+ */
+export type RebarAuditMetadata = {
+    /**
+     * Coord Unit
+     */
+    coord_unit: 'm' | 'mm';
+    /**
+     * Includes Gamma F
+     */
+    includes_gamma_f: boolean;
+    /**
+     * Load Combination
+     */
+    load_combination: string;
+    /**
+     * Local Axes
+     */
+    local_axes: string;
+    /**
+     * Moment Unit
+     */
+    moment_unit: 'kNm/m' | 'tm/m' | 'Nm/m';
+    /**
+     * Sign Convention
+     */
+    sign_convention: string;
+    /**
+     * Software
+     */
+    software: 'LIRA-SAPR' | 'SCAD++';
+    /**
+     * Software Version
+     */
+    software_version: string;
+};
+
+/**
+ * RebarAuditModeARequest
+ */
+export type RebarAuditModeARequest = {
+    /**
+     * Mode
+     */
+    mode?: 'mode_a_mitc4';
+    plate: RebarAuditPlate;
+    provenance: RebarAuditProvenance;
+    /**
+     * Provided Rebar
+     */
+    provided_rebar?: RebarAuditProvided | {
+        [key: string]: unknown | RebarAuditProvided;
+    } | null;
+    slab: RebarAuditSection;
+};
+
+/**
+ * RebarAuditModeBRequest
+ *
+ * Таблица усилий в осях армирования. Положительные Mx и My растягивают низ.
+ */
+export type RebarAuditModeBRequest = {
+    /**
+     * Apply Gamma F
+     */
+    apply_gamma_f?: number | null;
+    /**
+     * File Format
+     */
+    file_format: 'csv' | 'json';
+    metadata: RebarAuditMetadata;
+    /**
+     * Mode
+     */
+    mode?: 'mode_b_import';
+    provenance: RebarAuditProvenance;
+    /**
+     * Provided Rebar
+     */
+    provided_rebar?: RebarAuditProvided | {
+        [key: string]: unknown | RebarAuditProvided;
+    } | null;
+    slab: RebarAuditSection;
+    /**
+     * Table Text
+     */
+    table_text: string;
+};
+
+/**
+ * RebarAuditPlate
+ */
+export type RebarAuditPlate = {
+    /**
+     * Boundary
+     */
+    boundary?: 'simple' | 'clamped' | null;
+    /**
+     * E Modulus Kpa
+     */
+    e_modulus_kpa: number;
+    /**
+     * Fixed Rx Nodes
+     */
+    fixed_rx_nodes?: Array<number> | null;
+    /**
+     * Fixed Ry Nodes
+     */
+    fixed_ry_nodes?: Array<number> | null;
+    /**
+     * Fixed W Nodes
+     */
+    fixed_w_nodes?: Array<number> | null;
+    /**
+     * Load Q Kpa
+     */
+    load_q_kpa: number;
+    /**
+     * Mesh
+     */
+    mesh: RebarAuditRectMesh | RebarAuditPolygonMesh;
+    /**
+     * Nu
+     */
+    nu: number;
+    /**
+     * Point Loads
+     */
+    point_loads?: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Span L M
+     */
+    span_l_m: number;
+    /**
+     * Support Gaps M
+     */
+    support_gaps_m?: Array<number>;
+    /**
+     * Supports
+     */
+    supports: Array<RebarAuditSupport>;
+    /**
+     * Thickness M
+     */
+    thickness_m: number;
+    /**
+     * Winkler K Kpa M
+     */
+    winkler_k_kpa_m?: number;
+};
+
+/**
+ * RebarAuditPolygonMesh
+ */
+export type RebarAuditPolygonMesh = {
+    /**
+     * Openings Xy M
+     */
+    openings_xy_m?: Array<Array<[
+        number,
+        number
+    ]>>;
+    /**
+     * Outer Xy M
+     */
+    outer_xy_m: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Snap Coords X
+     */
+    snap_coords_x?: Array<number>;
+    /**
+     * Snap Coords Y
+     */
+    snap_coords_y?: Array<number>;
+    /**
+     * Target H M
+     */
+    target_h_m: number;
+};
+
+/**
+ * RebarAuditProvenance
+ */
+export type RebarAuditProvenance = {
+    /**
+     * Masks Job Id
+     */
+    masks_job_id: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Slab Global Id
+     */
+    slab_global_id: string;
+};
+
+/**
+ * RebarAuditProvided
+ *
+ * Армирование по направлениям и граням в мм²/м.
+ */
+export type RebarAuditProvided = {
+    /**
+     * Governed By Anchorage
+     */
+    governed_by_anchorage?: boolean;
+    /**
+     * X Bot
+     */
+    x_bot: number;
+    /**
+     * X Top
+     */
+    x_top: number;
+    /**
+     * Y Bot
+     */
+    y_bot: number;
+    /**
+     * Y Top
+     */
+    y_top: number;
+};
+
+/**
+ * RebarAuditRectMesh
+ */
+export type RebarAuditRectMesh = {
+    /**
+     * Extra X
+     */
+    extra_x?: Array<number>;
+    /**
+     * Extra Y
+     */
+    extra_y?: Array<number>;
+    /**
+     * Lx M
+     */
+    lx_m: number;
+    /**
+     * Ly M
+     */
+    ly_m: number;
+    /**
+     * Nx
+     */
+    nx: number;
+    /**
+     * Ny
+     */
+    ny: number;
+    /**
+     * Openings Rect
+     */
+    openings_rect?: Array<[
+        number,
+        number,
+        number,
+        number
+    ]>;
+    /**
+     * Skew Factor
+     */
+    skew_factor?: number;
+};
+
+/**
+ * RebarAuditResponse
+ */
+export type RebarAuditResponse = {
+    /**
+     * Applied A Mm
+     */
+    applied_a_mm: number;
+    /**
+     * Applied Gamma B
+     */
+    applied_gamma_b: number;
+    /**
+     * Applied Gamma F
+     */
+    applied_gamma_f: number;
+    /**
+     * Cells
+     */
+    cells: Array<RebarAuditCellRead>;
+    /**
+     * Core Version
+     */
+    core_version: string;
+    /**
+     * Issues
+     */
+    issues: Array<string>;
+    /**
+     * Legal Disclaimer
+     */
+    legal_disclaimer: string;
+    /**
+     * Masks Job Id
+     */
+    masks_job_id: string;
+    /**
+     * Mode
+     */
+    mode: 'mode_a_mitc4' | 'mode_b_import';
+    /**
+     * Not Checked Scope Note
+     */
+    not_checked_scope_note: string;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Rules Version
+     */
+    rules_version: string;
+    /**
+     * Slab Global Id
+     */
+    slab_global_id: string;
+    /**
+     * Software
+     */
+    software: 'LIRA-SAPR' | 'SCAD++' | null;
+    /**
+     * Software Version
+     */
+    software_version: string | null;
+    /**
+     * Source Sha256
+     */
+    source_sha256: string | null;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Submission Ready
+     */
+    submission_ready: false;
+    summary: RebarAuditSummaryRead;
+    /**
+     * Worker Exit Code
+     */
+    worker_exit_code: number;
+};
+
+/**
+ * RebarAuditSection
+ */
+export type RebarAuditSection = {
+    /**
+     * A Mm
+     */
+    a_mm: number;
+    /**
+     * Concrete Grade
+     */
+    concrete_grade: 'B20' | 'B25' | 'B30' | 'B35' | 'B40';
+    /**
+     * Gamma B
+     */
+    gamma_b?: number;
+    /**
+     * H Mm
+     */
+    h_mm: number;
+    /**
+     * Steel Grade
+     */
+    steel_grade: 'A400' | 'A500' | 'A500C';
+};
+
+/**
+ * RebarAuditSummaryRead
+ */
+export type RebarAuditSummaryRead = {
+    /**
+     * Area M2
+     */
+    area_m2: {
+        [key: string]: number;
+    };
+    /**
+     * Constructive Excess Tonnes
+     */
+    constructive_excess_tonnes: number;
+    /**
+     * Counts
+     */
+    counts: {
+        [key: string]: number;
+    };
+    /**
+     * Deficit Tonnes
+     */
+    deficit_tonnes: number;
+    /**
+     * Economic Excess Tonnes
+     */
+    economic_excess_tonnes: number;
+    /**
+     * Total Cells
+     */
+    total_cells: number;
+    /**
+     * Undefined Deficit Cells
+     */
+    undefined_deficit_cells: number;
+};
+
+/**
+ * RebarAuditSupport
+ */
+export type RebarAuditSupport = {
+    /**
+     * Excluded Reason
+     */
+    excluded_reason?: string | null;
+    /**
+     * Kind
+     */
+    kind: 'wall' | 'pylon' | 'column' | 'edge_simple' | 'edge_clamped';
+    /**
+     * Segment Or Polygon M
+     */
+    segment_or_polygon_m: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Support Id
+     */
+    support_id: string;
 };
 
 /**
@@ -29274,6 +31409,136 @@ export type Vertex = {
 };
 
 /**
+ * VorElementContribution
+ *
+ * Вклад элемента в объект сверки с адресом на листе и в выгрузке IFC.
+ */
+export type VorElementContribution = {
+    /**
+     * Assumption Ids
+     */
+    assumption_ids?: Array<string>;
+    /**
+     * Axes Label
+     */
+    axes_label?: string | null;
+    /**
+     * Bbox Pt
+     */
+    bbox_pt?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Building Key
+     */
+    building_key?: string | null;
+    /**
+     * Clash Fingerprints
+     */
+    clash_fingerprints?: Array<string>;
+    /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
+     * Discipline
+     */
+    discipline: 'KR' | 'AR' | 'COMMON';
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Elevation Mm
+     */
+    elevation_mm?: number | null;
+    /**
+     * Evidence Id
+     */
+    evidence_id?: string | null;
+    /**
+     * Global Id
+     */
+    global_id?: string | null;
+    /**
+     * Ifc Build Id
+     */
+    ifc_build_id?: string | null;
+    /**
+     * Ifc Entity
+     */
+    ifc_entity?: string | null;
+    /**
+     * Ifc Namespace
+     */
+    ifc_namespace?: string | null;
+    /**
+     * Job Id
+     */
+    job_id?: string | null;
+    max_clash_severity?: ClashSeverity | null;
+    /**
+     * Open Remark Ids
+     */
+    open_remark_ids?: Array<string>;
+    /**
+     * Page Index
+     */
+    page_index?: number | null;
+    /**
+     * Quantities
+     */
+    quantities?: Array<VorQuantityRead>;
+    /**
+     * Resolution Source
+     */
+    resolution_source?: string | null;
+    /**
+     * Revision Id
+     */
+    revision_id?: string | null;
+    /**
+     * Section
+     */
+    section?: string | null;
+    /**
+     * Sheet Label
+     */
+    sheet_label?: string | null;
+    /**
+     * Sheet State
+     */
+    sheet_state?: 'done' | 'review' | 'running' | 'failed' | 'idle' | null;
+    /**
+     * Source Authority
+     */
+    source_authority?: string | null;
+    /**
+     * Storey Floor
+     */
+    storey_floor?: number | null;
+    /**
+     * Storey Label
+     */
+    storey_label?: string | null;
+    /**
+     * View
+     */
+    view?: number | null;
+    /**
+     * View Approved
+     */
+    view_approved?: boolean | null;
+    /**
+     * View Key
+     */
+    view_key?: string | null;
+};
+
+/**
  * VorFillExportRead
  *
  * Выгруженный файл: копия формы Заказчика с колонками Quantor.
@@ -29312,6 +31577,10 @@ export type VorFillItemRead = {
      */
     awaiting?: boolean;
     /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
      * Customer Quantity
      */
     customer_quantity: number | null;
@@ -29324,6 +31593,10 @@ export type VorFillItemRead = {
      */
     difference_percent: number | null;
     /**
+     * Disciplines
+     */
+    disciplines?: Array<'KR' | 'AR' | 'COMMON'>;
+    /**
      * Group Keys
      */
     group_keys: Array<string>;
@@ -29332,6 +31605,10 @@ export type VorFillItemRead = {
      */
     incomplete: boolean;
     item: CadVorItemRead;
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
     /**
      * Missing Group Keys
      */
@@ -29357,9 +31634,17 @@ export type VorFillItemRead = {
      */
     status: 'match' | 'differs' | 'no_quantor' | 'unit_mismatch' | 'no_customer';
     /**
+     * Trace Count
+     */
+    trace_count?: number;
+    /**
      * Unit
      */
     unit: 'm3' | 'm2' | 'm' | 'pcs' | null;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
 };
 
 /**
@@ -29409,7 +31694,7 @@ export type VorKindUnavailableRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
     /**
      * Reason
      */
@@ -29419,10 +31704,25 @@ export type VorKindUnavailableRead = {
 /**
  * VorObjectRead
  *
- * Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП, слой кровли,
- * гидроизоляция мокрых помещений или вида подземных частей одного состава и основания.
+ * Объект сверки Quantor с количествами, источниками и сведениями о проверке.
  */
 export type VorObjectRead = {
+    /**
+     * Completeness Flags
+     */
+    completeness_flags?: Array<'missing_height' | 'missing_thickness' | 'missing_material' | 'lintel_no_volume' | 'window_infill_unassigned' | 'unaccepted_sheet' | 'unapproved_view' | 'open_remark' | 'open_clash_critical' | 'open_clash_major' | 'kr_ar_conflict' | 'hold_do_not_guess' | 'skill_assumption' | 'unknown_floor_assignment' | 'overview_overlap_risk' | 'unverified_slab_hole' | 'missing_ifc_export' | 'double_allocation_risk' | 'unit_mismatch' | 'split_unavailable' | 'key_fallback_block_name'>;
+    /**
+     * Contributions
+     */
+    contributions?: Array<VorElementContribution>;
+    /**
+     * Discipline
+     */
+    discipline?: 'KR' | 'AR' | 'COMMON' | null;
+    /**
+     * Door Height Source
+     */
+    door_height_source?: 'observed' | 'derived' | 'assumption' | 'manual' | null;
     /**
      * Group Key
      */
@@ -29434,7 +31734,11 @@ export type VorObjectRead = {
     /**
      * Kind
      */
-    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground';
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
     /**
      * Note
      */
@@ -29444,6 +31748,10 @@ export type VorObjectRead = {
      */
     quantities: Array<VorQuantityRead>;
     /**
+     * Source Authority
+     */
+    source_authority?: string | null;
+    /**
      * Sources
      */
     sources: Array<VorObjectSourceRead>;
@@ -29452,6 +31760,14 @@ export type VorObjectRead = {
      * Title
      */
     title: string;
+    /**
+     * Trace Count
+     */
+    trace_count?: number;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
 };
 
 /**
@@ -29515,6 +31831,46 @@ export type VorQuantityRead = {
 };
 
 /**
+ * VorReadinessRead
+ *
+ * Счётчики групп, включая причины, для которых нет отдельного флага неполноты.
+ */
+export type VorReadinessRead = {
+    /**
+     * By Flag
+     */
+    by_flag?: {
+        [key: string]: number;
+    };
+    /**
+     * By Status
+     */
+    by_status?: {
+        [key: string]: number;
+    };
+    /**
+     * Double Allocation Count
+     */
+    double_allocation_count: number;
+    /**
+     * Kr Ar Conflicts
+     */
+    kr_ar_conflicts: number;
+    /**
+     * Suppressed Ar Count
+     */
+    suppressed_ar_count: number;
+    /**
+     * Total Objects
+     */
+    total_objects: number;
+    /**
+     * Unlinked Objects
+     */
+    unlinked_objects: number;
+};
+
+/**
  * VorSourceFloorRead
  *
  * Этаж листа и вклад листа на нём.
@@ -29535,6 +31891,63 @@ export type VorSourceFloorRead = {
      * Quantities
      */
     quantities: Array<VorQuantityRead>;
+};
+
+/**
+ * VorTraceEntryRead
+ *
+ * Связь позиции ВОР с конкретным элементом через группу сверки.
+ */
+export type VorTraceEntryRead = {
+    contribution: VorElementContribution;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kind
+     */
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+    /**
+     * Vor Item Id
+     */
+    vor_item_id?: string | null;
+};
+
+/**
+ * VorTracePageRead
+ *
+ * Страница вкладов элементов. Общее число записей относится ко всей выборке.
+ */
+export type VorTracePageRead = {
+    /**
+     * Entries
+     */
+    entries: Array<VorTraceEntryRead>;
+    /**
+     * Limit
+     */
+    limit: number;
+    /**
+     * Offset
+     */
+    offset: number;
+    /**
+     * Total
+     */
+    total: number;
 };
 
 /**
@@ -29673,6 +32086,24 @@ export type WallsRoomOpening = {
      * Width Mm
      */
     width_mm: number;
+};
+
+/**
+ * WindowTotal
+ */
+export type WindowTotal = {
+    /**
+     * M2
+     */
+    m2?: number;
+    /**
+     * Pcs
+     */
+    pcs?: number;
+    /**
+     * Window Type Key
+     */
+    window_type_key: string;
 };
 
 /**
@@ -34067,6 +36498,40 @@ export type DownloadCadModelIfcResponses = {
 
 export type DownloadCadModelIfcResponse = DownloadCadModelIfcResponses[keyof DownloadCadModelIfcResponses];
 
+export type DownloadCadModelIfcReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/ifc/{job_id}/report';
+};
+
+export type DownloadCadModelIfcReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadModelIfcReportError = DownloadCadModelIfcReportErrors[keyof DownloadCadModelIfcReportErrors];
+
+export type DownloadCadModelIfcReportResponses = {
+    /**
+     * Отчёт проверки IFC
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadModelIfcReportResponse = DownloadCadModelIfcReportResponses[keyof DownloadCadModelIfcReportResponses];
+
 export type ReadCadBuildingMasksData = {
     body?: never;
     path: {
@@ -34320,6 +36785,40 @@ export type DownloadCadMaskIfcResponses = {
 };
 
 export type DownloadCadMaskIfcResponse = DownloadCadMaskIfcResponses[keyof DownloadCadMaskIfcResponses];
+
+export type DownloadCadMaskIfcReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/building3d/masks/ifc/{job_id}/report';
+};
+
+export type DownloadCadMaskIfcReportErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadMaskIfcReportError = DownloadCadMaskIfcReportErrors[keyof DownloadCadMaskIfcReportErrors];
+
+export type DownloadCadMaskIfcReportResponses = {
+    /**
+     * Отчёт проверки IFC
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadMaskIfcReportResponse = DownloadCadMaskIfcReportResponses[keyof DownloadCadMaskIfcReportResponses];
 
 export type ReadCadSheetBuildingData = {
     body?: never;
@@ -34667,6 +37166,224 @@ export type WriteCadBuildingSnapshotResponses = {
 
 export type WriteCadBuildingSnapshotResponse = WriteCadBuildingSnapshotResponses[keyof WriteCadBuildingSnapshotResponses];
 
+export type ReadCadClashesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes';
+};
+
+export type ReadCadClashesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadClashesError = ReadCadClashesErrors[keyof ReadCadClashesErrors];
+
+export type ReadCadClashesResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashReportRead;
+};
+
+export type ReadCadClashesResponse = ReadCadClashesResponses[keyof ReadCadClashesResponses];
+
+export type DownloadCadClashesBcfzipData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/bcfzip';
+};
+
+export type DownloadCadClashesBcfzipErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesBcfzipError = DownloadCadClashesBcfzipErrors[keyof DownloadCadClashesBcfzipErrors];
+
+export type DownloadCadClashesBcfzipResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesBcfzipResponse = DownloadCadClashesBcfzipResponses[keyof DownloadCadClashesBcfzipResponses];
+
+export type DownloadCadClashesHtmlData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/html';
+};
+
+export type DownloadCadClashesHtmlErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesHtmlError = DownloadCadClashesHtmlErrors[keyof DownloadCadClashesHtmlErrors];
+
+export type DownloadCadClashesHtmlResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesHtmlResponse = DownloadCadClashesHtmlResponses[keyof DownloadCadClashesHtmlResponses];
+
+export type RunCadClashesData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/run';
+};
+
+export type RunCadClashesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RunCadClashesError = RunCadClashesErrors[keyof RunCadClashesErrors];
+
+export type RunCadClashesResponses = {
+    /**
+     * Successful Response
+     */
+    202: ClashRunRead;
+};
+
+export type RunCadClashesResponse = RunCadClashesResponses[keyof RunCadClashesResponses];
+
+export type DownloadCadClashesXlsxData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/xlsx';
+};
+
+export type DownloadCadClashesXlsxErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DownloadCadClashesXlsxError = DownloadCadClashesXlsxErrors[keyof DownloadCadClashesXlsxErrors];
+
+export type DownloadCadClashesXlsxResponses = {
+    /**
+     * Successful Response
+     */
+    200: Blob | File;
+};
+
+export type DownloadCadClashesXlsxResponse = DownloadCadClashesXlsxResponses[keyof DownloadCadClashesXlsxResponses];
+
+export type DismissCadClashData = {
+    body: ClashDismissWrite;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Fingerprint
+         */
+        fingerprint: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/dismiss';
+};
+
+export type DismissCadClashErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DismissCadClashError = DismissCadClashErrors[keyof DismissCadClashErrors];
+
+export type DismissCadClashResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashDecisionRead;
+};
+
+export type DismissCadClashResponse = DismissCadClashResponses[keyof DismissCadClashResponses];
+
+export type PromoteCadClashData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Fingerprint
+         */
+        fingerprint: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/promote';
+};
+
+export type PromoteCadClashErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PromoteCadClashError = PromoteCadClashErrors[keyof PromoteCadClashErrors];
+
+export type PromoteCadClashResponses = {
+    /**
+     * Successful Response
+     */
+    200: ClashDecisionRead;
+};
+
+export type PromoteCadClashResponse = PromoteCadClashResponses[keyof PromoteCadClashResponses];
+
 export type ReadCadEomJobData = {
     body?: never;
     path: {
@@ -34831,6 +37548,43 @@ export type ReadCadFacadesResponses = {
 
 export type ReadCadFacadesResponse = ReadCadFacadesResponses[keyof ReadCadFacadesResponses];
 
+export type ListCadFacadeBindingsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/bindings';
+};
+
+export type ListCadFacadeBindingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadFacadeBindingsError = ListCadFacadeBindingsErrors[keyof ListCadFacadeBindingsErrors];
+
+export type ListCadFacadeBindingsResponses = {
+    /**
+     * Response List Cad Facade Bindings
+     *
+     * Successful Response
+     */
+    200: Array<FacadeBindingRead>;
+};
+
+export type ListCadFacadeBindingsResponse = ListCadFacadeBindingsResponses[keyof ListCadFacadeBindingsResponses];
+
 export type CreateCadFacadesJobData = {
     body: FacadesJobCreate;
     path: {
@@ -34861,6 +37615,116 @@ export type CreateCadFacadesJobResponses = {
 
 export type CreateCadFacadesJobResponse = CreateCadFacadesJobResponses[keyof CreateCadFacadesJobResponses];
 
+export type ListCadFacadeLegendData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/legend';
+};
+
+export type ListCadFacadeLegendErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadFacadeLegendError = ListCadFacadeLegendErrors[keyof ListCadFacadeLegendErrors];
+
+export type ListCadFacadeLegendResponses = {
+    /**
+     * Response List Cad Facade Legend
+     *
+     * Successful Response
+     */
+    200: Array<FacadeLegendItemRead>;
+};
+
+export type ListCadFacadeLegendResponse = ListCadFacadeLegendResponses[keyof ListCadFacadeLegendResponses];
+
+export type PatchCadFacadeLegendData = {
+    body: FacadeLegendPatch;
+    path: {
+        /**
+         * Legend Item Id
+         */
+        legend_item_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/legend/{legend_item_id}';
+};
+
+export type PatchCadFacadeLegendErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PatchCadFacadeLegendError = PatchCadFacadeLegendErrors[keyof PatchCadFacadeLegendErrors];
+
+export type PatchCadFacadeLegendResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeLegendItemRead;
+};
+
+export type PatchCadFacadeLegendResponse = PatchCadFacadeLegendResponses[keyof PatchCadFacadeLegendResponses];
+
+export type ReadCadFacadeTakeoffData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Reveal Depth Mm
+         */
+        reveal_depth_mm?: number | null;
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/takeoff';
+};
+
+export type ReadCadFacadeTakeoffErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadCadFacadeTakeoffError = ReadCadFacadeTakeoffErrors[keyof ReadCadFacadeTakeoffErrors];
+
+export type ReadCadFacadeTakeoffResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeTakeoffRead;
+};
+
+export type ReadCadFacadeTakeoffResponse = ReadCadFacadeTakeoffResponses[keyof ReadCadFacadeTakeoffResponses];
+
 export type DecideCadFacadeViewsData = {
     body: FacadesDecide;
     path: {
@@ -34890,6 +37754,78 @@ export type DecideCadFacadeViewsResponses = {
 };
 
 export type DecideCadFacadeViewsResponse = DecideCadFacadeViewsResponses[keyof DecideCadFacadeViewsResponses];
+
+export type PutCadFacadeBindingData = {
+    body: FacadeBindingManualRequest;
+    path: {
+        /**
+         * View Id
+         */
+        view_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/views/{view_id}/binding';
+};
+
+export type PutCadFacadeBindingErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PutCadFacadeBindingError = PutCadFacadeBindingErrors[keyof PutCadFacadeBindingErrors];
+
+export type PutCadFacadeBindingResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeBindingRead;
+};
+
+export type PutCadFacadeBindingResponse = PutCadFacadeBindingResponses[keyof PutCadFacadeBindingResponses];
+
+export type ReclassifyCadFacadeElementData = {
+    body: FacadeElementReclassifyRequest;
+    path: {
+        /**
+         * View Id
+         */
+        view_id: string;
+        /**
+         * Element Id
+         */
+        element_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/views/{view_id}/elements/{element_id}';
+};
+
+export type ReclassifyCadFacadeElementErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReclassifyCadFacadeElementError = ReclassifyCadFacadeElementErrors[keyof ReclassifyCadFacadeElementErrors];
+
+export type ReclassifyCadFacadeElementResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeElementV2;
+};
+
+export type ReclassifyCadFacadeElementResponse = ReclassifyCadFacadeElementResponses[keyof ReclassifyCadFacadeElementResponses];
 
 export type ListCadFinishTemplatesData = {
     body?: never;
@@ -38877,6 +41813,66 @@ export type StartPlanAlignResponses = {
 
 export type StartPlanAlignResponse = StartPlanAlignResponses[keyof StartPlanAlignResponses];
 
+export type AuditRebarModeAData = {
+    body: RebarAuditModeARequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/rebar-audit/mode-a';
+};
+
+export type AuditRebarModeAErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditRebarModeAError = AuditRebarModeAErrors[keyof AuditRebarModeAErrors];
+
+export type AuditRebarModeAResponses = {
+    /**
+     * Successful Response
+     */
+    200: RebarAuditResponse;
+};
+
+export type AuditRebarModeAResponse = AuditRebarModeAResponses[keyof AuditRebarModeAResponses];
+
+export type AuditRebarModeBData = {
+    body: RebarAuditModeBRequest;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/rebar-audit/mode-b';
+};
+
+export type AuditRebarModeBErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditRebarModeBError = AuditRebarModeBErrors[keyof AuditRebarModeBErrors];
+
+export type AuditRebarModeBResponses = {
+    /**
+     * Successful Response
+     */
+    200: RebarAuditResponse;
+};
+
+export type AuditRebarModeBResponse = AuditRebarModeBResponses[keyof AuditRebarModeBResponses];
+
 export type ListProjectRevisionsData = {
     body?: never;
     path: {
@@ -41758,6 +44754,138 @@ export type DownloadVorFillResponses = {
      */
     200: unknown;
 };
+
+export type ReadVorItemTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Vor Item Id
+         */
+        vor_item_id: string;
+    };
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         */
+        status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+        /**
+         * Floor
+         */
+        floor?: number | null;
+    };
+    url: '/api/v1/projects/{project_id}/vor/items/{vor_item_id}/trace';
+};
+
+export type ReadVorItemTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorItemTraceError = ReadVorItemTraceErrors[keyof ReadVorItemTraceErrors];
+
+export type ReadVorItemTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorTracePageRead;
+};
+
+export type ReadVorItemTraceResponse = ReadVorItemTraceResponses[keyof ReadVorItemTraceResponses];
+
+export type ReadVorObjectTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Group Key
+         */
+        group_key: string;
+    };
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         */
+        status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+        /**
+         * Floor
+         */
+        floor?: number | null;
+    };
+    url: '/api/v1/projects/{project_id}/vor/objects/{group_key}/trace';
+};
+
+export type ReadVorObjectTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorObjectTraceError = ReadVorObjectTraceErrors[keyof ReadVorObjectTraceErrors];
+
+export type ReadVorObjectTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorTracePageRead;
+};
+
+export type ReadVorObjectTraceResponse = ReadVorObjectTraceResponses[keyof ReadVorObjectTraceResponses];
+
+export type ReadVorReadinessData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/vor/readiness';
+};
+
+export type ReadVorReadinessErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorReadinessError = ReadVorReadinessErrors[keyof ReadVorReadinessErrors];
+
+export type ReadVorReadinessResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorReadinessRead;
+};
+
+export type ReadVorReadinessResponse = ReadVorReadinessResponses[keyof ReadVorReadinessResponses];
 
 export type ReadRevisionData = {
     body?: never;

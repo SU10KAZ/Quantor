@@ -1021,3 +1021,55 @@ def test_lone_level_of_the_sheet_name_is_checked_against_the_labels(page: pymupd
     lines = _stamp("План несущих конструкций на отм. +31.000")
     (view,) = levels.plan_views(page, lines, _record())["views"]
     assert (view["tops_mm"], view["reason"]) == ([], "stamp_disputed")
+
+
+def _fill_sheet() -> dict[str, Any]:
+    row = _record()
+    row["sheet"] = {
+        "kind": "foundation",
+        "mode": "vector_fill",
+        "title": "Фрагмент фундаментной плиты. Верх на отм. −3,200",
+    }
+    row["elements"][0]["class"] = "foundation"
+    row["diagnostics"].clear()
+    return row
+
+
+def test_single_fill_reads_matching_top_and_depth(page: pymupdf.Page) -> None:
+    lines = _stack(170, 190, ["−3,200"], "t=450")
+    view = levels.plan_views(page, lines, _fill_sheet())["views"][0]
+    assert view["tops_mm"] == [-3200]
+    assert view["source"] == "label"
+    assert view["plates"]["s1"] == {
+        "mm": 450,
+        "top_mm": -3200,
+        "source": "label",
+        "labels_mm": [450],
+        "label_pt": [170, 190, 200, 200],
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["conflict", "other_level", "hole", "overlap", "unknown", "lower", "existing"]
+)
+def test_single_fill_refuses_ambiguous_evidence(page: pymupdf.Page, case: str) -> None:
+    row = _fill_sheet()
+    plate = row["elements"][0]
+    lines = _stack(170, 190, ["−3,200"], "t=450")
+    if case == "conflict":
+        lines += _stack(260, 190, ["−3,200"], "t=300")
+    elif case == "other_level":
+        lines = _stack(170, 190, ["−3,400"], "t=450")
+    elif case == "hole":
+        plate["polygons_pt"][0] += _box(160, 150, 210, 220)[0]
+    elif case == "overlap":
+        row["elements"].append({**plate, "id": "s2"})
+    elif case == "unknown":
+        lines = _stack(170, 190, [], "t=450")
+    elif case == "lower":
+        row["sheet"]["title"] = "Фрагмент фундаментной плиты. Низ на отм. −3,200"
+    elif case == "existing":
+        row["diagnostics"]["plates"] = {"s1": {"mm": None, "reason": "labels_conflict"}}
+    view = levels.plan_views(page, lines, row)["views"][0]
+    assert not view["tops_mm"]
+    assert view["plates"]["s1"]["mm"] is None

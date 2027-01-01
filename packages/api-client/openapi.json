@@ -2142,7 +2142,11 @@
               "finish",
               "roof",
               "waterproofing",
-              "underground"
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
             ],
             "title": "Kind",
             "type": "string"
@@ -2179,7 +2183,11 @@
               "finish",
               "roof",
               "waterproofing",
-              "underground"
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
             ],
             "title": "Kind",
             "type": "string"
@@ -3468,6 +3476,134 @@
         "title": "CadBaseSlabRead",
         "type": "object"
       },
+      "CadBuilding3dDoorRead": {
+        "description": "Проём и полотно в мм этажа. У исключённой двери нет тела для выгрузки.",
+        "properties": {
+          "excluded_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "marker_row",
+                  "without_finish",
+                  "no_gap",
+                  "height_missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Reason"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "kind": {
+            "default": "door",
+            "enum": [
+              "door",
+              "lift_door"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "leaf_shell": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leaf Shell"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "opening_height_mm": {
+            "title": "Opening Height Mm",
+            "type": "integer"
+          },
+          "opening_id": {
+            "title": "Opening Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Shell",
+            "type": "array"
+          },
+          "swing_direction": {
+            "default": "unknown",
+            "enum": [
+              "in",
+              "out",
+              "left",
+              "right",
+              "sliding",
+              "unknown"
+            ],
+            "title": "Swing Direction",
+            "type": "string"
+          },
+          "width_mm": {
+            "title": "Width Mm",
+            "type": "integer"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "integer"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opening_id",
+          "shell",
+          "z_bottom_mm",
+          "z_top_mm",
+          "opening_height_mm",
+          "width_mm"
+        ],
+        "title": "CadBuilding3dDoorRead",
+        "type": "object"
+      },
       "CadBuilding3dFloorRead": {
         "description": "Этаж здания: адрес листа, отметки и контур плиты в мм системы DXF.",
         "properties": {
@@ -3614,6 +3750,13 @@
             ],
             "title": "Document Id"
           },
+          "doors": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dDoorRead"
+            },
+            "title": "Doors",
+            "type": "array"
+          },
           "elevation_known": {
             "title": "Elevation Known",
             "type": "boolean"
@@ -3682,6 +3825,13 @@
             "title": "Levels",
             "type": "array"
           },
+          "lintels": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dLintelRead"
+            },
+            "title": "Lintels",
+            "type": "array"
+          },
           "offset_mm": {
             "maxItems": 2,
             "minItems": 2,
@@ -3695,6 +3845,17 @@
             ],
             "title": "Offset Mm",
             "type": "array"
+          },
+          "opening_floor_z_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Floor Z Mm"
           },
           "outline": {
             "items": {
@@ -3759,6 +3920,13 @@
           "slab_thickness_mm": {
             "title": "Slab Thickness Mm",
             "type": "integer"
+          },
+          "stairs": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairRead"
+            },
+            "title": "Stairs",
+            "type": "array"
           },
           "typical_of": {
             "anyOf": [
@@ -4032,6 +4200,146 @@
         "title": "CadBuilding3dLevelZoneRead",
         "type": "object"
       },
+      "CadBuilding3dLiftShaftRead": {
+        "description": "Пустота шахты в системе здания. Неизвестная отметка приямка остаётся пустой.",
+        "properties": {
+          "continuous": {
+            "default": false,
+            "title": "Continuous",
+            "type": "boolean"
+          },
+          "enclosing_wall_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enclosing Wall Ids",
+            "type": "array"
+          },
+          "height_assumed": {
+            "default": false,
+            "title": "Height Assumed",
+            "type": "boolean"
+          },
+          "lift_door_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lift Door Ids",
+            "type": "array"
+          },
+          "missing_slab_openings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Slab Openings",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shaft_id": {
+            "title": "Shaft Id",
+            "type": "string"
+          },
+          "storey_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Storey Keys",
+            "type": "array"
+          },
+          "z_bottom_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Bottom Mm"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          },
+          "zone_shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Zone Shell",
+            "type": "array"
+          }
+        },
+        "required": [
+          "shaft_id",
+          "zone_shell",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dLiftShaftRead",
+        "type": "object"
+      },
+      "CadBuilding3dLintelRead": {
+        "description": "Надпроёмная часть до верха стены. В монолите входит в тело стены.",
+        "properties": {
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "host_is_monolith": {
+            "default": false,
+            "title": "Host Is Monolith",
+            "type": "boolean"
+          },
+          "opening_id": {
+            "title": "Opening Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "rule_derived",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Shell",
+            "type": "array"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "integer"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "opening_id",
+          "shell",
+          "z_bottom_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dLintelRead",
+        "type": "object"
+      },
       "CadBuilding3dRead": {
         "properties": {
           "floors": {
@@ -4046,6 +4354,13 @@
               "$ref": "#/components/schemas/CadBuilding3dGroupRead"
             },
             "title": "Groups",
+            "type": "array"
+          },
+          "lift_shafts": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dLiftShaftRead"
+            },
+            "title": "Lift Shafts",
             "type": "array"
           },
           "reduced_sheets": {
@@ -4209,9 +4524,236 @@
         "title": "CadBuilding3dServiceSheetRead",
         "type": "object"
       },
+      "CadBuilding3dStairFlightRead": {
+        "properties": {
+          "end_xy_mm": {
+            "items": {
+              "type": "number"
+            },
+            "title": "End Xy Mm",
+            "type": "array"
+          },
+          "flight_id": {
+            "title": "Flight Id",
+            "type": "string"
+          },
+          "inferred_step_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Inferred Step Indices",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "riser_count": {
+            "title": "Riser Count",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "lower",
+              "upper",
+              "single"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "start_xy_mm": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Start Xy Mm",
+            "type": "array"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "tread_count": {
+            "title": "Tread Count",
+            "type": "integer"
+          },
+          "width_mm": {
+            "title": "Width Mm",
+            "type": "number"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "number"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "flight_id",
+          "role",
+          "start_xy_mm",
+          "end_xy_mm",
+          "z_bottom_mm",
+          "z_top_mm",
+          "width_mm",
+          "riser_count",
+          "tread_count"
+        ],
+        "title": "CadBuilding3dStairFlightRead",
+        "type": "object"
+      },
+      "CadBuilding3dStairLandingRead": {
+        "properties": {
+          "landing_id": {
+            "title": "Landing Id",
+            "type": "string"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "shell_mm": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Shell Mm",
+            "type": "array"
+          },
+          "thickness_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Mm"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "landing_id",
+          "shell_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dStairLandingRead",
+        "type": "object"
+      },
+      "CadBuilding3dStairRead": {
+        "description": "Лестница от нижнего этажа к верхнему, все координаты в системе здания.",
+        "properties": {
+          "accepted": {
+            "default": false,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "assumptions": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairFlightRead"
+            },
+            "title": "Flights",
+            "type": "array"
+          },
+          "from_storey_key": {
+            "title": "From Storey Key",
+            "type": "string"
+          },
+          "landings": {
+            "items": {
+              "$ref": "#/components/schemas/CadBuilding3dStairLandingRead"
+            },
+            "title": "Landings",
+            "type": "array"
+          },
+          "resolution_source": {
+            "default": "skill_assumption",
+            "title": "Resolution Source",
+            "type": "string"
+          },
+          "rule_package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Package Sha256"
+          },
+          "slab_opening_verified": {
+            "default": false,
+            "title": "Slab Opening Verified",
+            "type": "boolean"
+          },
+          "stair_id": {
+            "title": "Stair Id",
+            "type": "string"
+          },
+          "to_storey_key": {
+            "title": "To Storey Key",
+            "type": "string"
+          },
+          "z_bottom_mm": {
+            "title": "Z Bottom Mm",
+            "type": "number"
+          },
+          "z_top_mm": {
+            "title": "Z Top Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "stair_id",
+          "from_storey_key",
+          "to_storey_key",
+          "z_bottom_mm",
+          "z_top_mm"
+        ],
+        "title": "CadBuilding3dStairRead",
+        "type": "object"
+      },
       "CadBuilding3dWallRead": {
         "description": "Конструкция этажа для общего вида: кольца в целых мм системы DXF.",
         "properties": {
+          "height_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Basis"
+          },
           "height_pending": {
             "default": false,
             "title": "Height Pending",
@@ -4246,6 +4788,39 @@
             "title": "Kind",
             "type": "string"
           },
+          "material": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material"
+          },
+          "material_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Source"
+          },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Source"
+          },
           "shell": {
             "items": {
               "items": {
@@ -4255,6 +4830,17 @@
             },
             "title": "Shell",
             "type": "array"
+          },
+          "thickness_nominal_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thickness Nominal Mm"
           },
           "top_mm": {
             "anyOf": [
@@ -10734,6 +11320,63 @@
         "title": "CadGapAxesRead",
         "type": "object"
       },
+      "CadGuideAnswer": {
+        "additionalProperties": false,
+        "description": "Один вопрос в пределах неизменной публикации. Замечание передаётся вместе с рамкой.",
+        "properties": {
+          "expected_version": {
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "question": {
+            "maxLength": 32,
+            "pattern": "^(step|frame|mask):[0-9]+$",
+            "title": "Question",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "question",
+          "expected_version"
+        ],
+        "title": "CadGuideAnswer",
+        "type": "object"
+      },
+      "CadGuideProgress": {
+        "description": "Ноль — сверено, положительное число — номер сохранённой рамки.",
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Answers",
+            "type": "object"
+          },
+          "snapshot_id": {
+            "format": "uuid",
+            "title": "Snapshot Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "snapshot_id",
+          "version",
+          "answers"
+        ],
+        "title": "CadGuideProgress",
+        "type": "object"
+      },
       "CadHeightsRead": {
         "description": "Высоты листа с источниками. Не определилось — `None` («требует ввода»), не 0.",
         "properties": {
@@ -11819,6 +12462,16 @@
           },
           "report": {
             "$ref": "#/components/schemas/CadMaskIfcReport"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadModelIfcVerificationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -11880,6 +12533,17 @@
       "CadMaskIfcReport": {
         "description": "Отчёт выгрузки одного тома: по нему видно, насколько файл полон.",
         "properties": {
+          "beams_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams M3"
+          },
           "elements": {
             "additionalProperties": {
               "type": "integer"
@@ -11971,6 +12635,11 @@
           "verticals_m3": {
             "title": "Verticals M3",
             "type": "number"
+          },
+          "view_definition": {
+            "default": "CoordinationView",
+            "title": "View Definition",
+            "type": "string"
           },
           "views_exported": {
             "title": "Views Exported",
@@ -12802,6 +13471,16 @@
           },
           "report": {
             "$ref": "#/components/schemas/CadModelIfcReport"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadModelIfcVerificationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12906,6 +13585,11 @@
             },
             "title": "Unmapped Kinds",
             "type": "array"
+          },
+          "view_definition": {
+            "default": "CoordinationView",
+            "title": "View Definition",
+            "type": "string"
           }
         },
         "required": [
@@ -12945,6 +13629,130 @@
           "reason"
         ],
         "title": "CadModelIfcSkippedRead",
+        "type": "object"
+      },
+      "CadModelIfcVerificationRead": {
+        "description": "Проверка готового файла. Успех задания допускает замечания к файлу.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "disallowed_entities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Disallowed Entities",
+            "type": "array"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "moscow_content_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moscow Content Verified"
+          },
+          "moscow_entities_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moscow Entities Ok"
+          },
+          "moscow_reference_view_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moscow Reference View Ok"
+          },
+          "moscow_schema_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moscow Schema Ok"
+          },
+          "report_ready": {
+            "default": false,
+            "title": "Report Ready",
+            "type": "boolean"
+          },
+          "schema_issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Schema Issues",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "submission_ready": {
+            "const": false,
+            "default": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "created_at"
+        ],
+        "title": "CadModelIfcVerificationRead",
         "type": "object"
       },
       "CadMonolithAxesRead": {
@@ -14056,6 +14864,16 @@
             "title": "Extraction Mode",
             "type": "string"
           },
+          "guide_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadGuideProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "has_axes": {
             "default": false,
             "title": "Has Axes",
@@ -14190,6 +15008,16 @@
               }
             ],
             "title": "Expected Updated At"
+          },
+          "guide_answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CadGuideAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "mask_status": {
             "enum": [
@@ -19720,6 +20548,77 @@
         "title": "CadSectionCheckRead",
         "type": "object"
       },
+      "CadSheetBeamRead": {
+        "description": "Часть балки в той же сетке, что и плита. Сечение включает толщину перекрытия.",
+        "properties": {
+          "bottom_mm": {
+            "title": "Bottom Mm",
+            "type": "integer"
+          },
+          "height_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Height Mm",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "polygons_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Polygons M",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "top_mm": {
+            "title": "Top Mm",
+            "type": "integer"
+          },
+          "volume_m3": {
+            "exclusiveMinimum": 0.0,
+            "title": "Volume M3",
+            "type": "number"
+          },
+          "width_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Width Mm",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "polygons_m",
+          "top_mm",
+          "bottom_mm",
+          "width_mm",
+          "height_mm",
+          "volume_m3",
+          "source"
+        ],
+        "title": "CadSheetBeamRead",
+        "type": "object"
+      },
       "CadSheetBuildingRead": {
         "description": "Черновая 3D-модель одного тома по маскам КР. Корпус не назначается.",
         "properties": {
@@ -19728,6 +20627,11 @@
             "default": false,
             "title": "Accepted",
             "type": "boolean"
+          },
+          "beams_m3": {
+            "default": 0.0,
+            "title": "Beams M3",
+            "type": "number"
           },
           "document_id": {
             "format": "uuid",
@@ -19777,6 +20681,13 @@
             "title": "Job Id",
             "type": "string"
           },
+          "local_previews": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetLocalPreviewRead"
+            },
+            "title": "Local Previews",
+            "type": "array"
+          },
           "masks_sha256": {
             "title": "Masks Sha256",
             "type": "string"
@@ -19794,6 +20705,13 @@
           "omitted_zones": {
             "$ref": "#/components/schemas/CadSheetOmittedRead",
             "description": "Участки плит другой толщины"
+          },
+          "plan_previews": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetPlanPreviewRead"
+            },
+            "title": "Plan Previews",
+            "type": "array"
           },
           "reference": {
             "anyOf": [
@@ -19937,6 +20855,28 @@
       "CadSheetBuildingSplitRead": {
         "description": "Объёмы модели по приёмке листов; null — тел этого вида в части нет.",
         "properties": {
+          "beams_accepted_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams Accepted M3"
+          },
+          "beams_review_m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Beams Review M3"
+          },
           "slabs_accepted_m3": {
             "anyOf": [
               {
@@ -19994,6 +20934,13 @@
       "CadSheetFloorRead": {
         "description": "Один этаж вида: плиты и вертикали, идущие от отметки `top_mm` вверх.",
         "properties": {
+          "beams": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetBeamRead"
+            },
+            "title": "Beams",
+            "type": "array"
+          },
           "floor": {
             "anyOf": [
               {
@@ -20297,6 +21244,74 @@
         "title": "CadSheetLevelsWrite",
         "type": "object"
       },
+      "CadSheetLocalPreviewRead": {
+        "description": "Отдельная сетка для просмотра. В смету, общие координаты и IFC не входит.",
+        "properties": {
+          "floors": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetFloorRead"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "shapes_m": {
+            "additionalProperties": {
+              "items": {
+                "items": {
+                  "items": {
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Shapes M",
+            "type": "object"
+          },
+          "verticals_m": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/CadSheetVerticalRead"
+              },
+              "type": "array"
+            },
+            "title": "Verticals M",
+            "type": "object"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/CadSheetViewRead"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reference",
+          "views",
+          "floors",
+          "shapes_m",
+          "verticals_m"
+        ],
+        "title": "CadSheetLocalPreviewRead",
+        "type": "object"
+      },
       "CadSheetOmittedRead": {
         "description": "Что есть на листах, а телами не нарисовано.",
         "properties": {
@@ -20321,6 +21336,68 @@
           "without_volume"
         ],
         "title": "CadSheetOmittedRead",
+        "type": "object"
+      },
+      "CadSheetPlanPreviewRead": {
+        "description": "План без высотной привязки. Координаты XY в метрах только в осях листа.",
+        "properties": {
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "outlines_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Outlines M",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "title",
+          "floor",
+          "outlines_m"
+        ],
+        "title": "CadSheetPlanPreviewRead",
         "type": "object"
       },
       "CadSheetRisersOut": {
@@ -20391,6 +21468,13 @@
         "properties": {
           "area_m2": {
             "title": "Area M2",
+            "type": "number"
+          },
+          "beam_deduction_m3": {
+            "default": 0.0,
+            "description": "Часть бетона плиты, уже отнесённая к полному сечению балок",
+            "minimum": 0.0,
+            "title": "Beam Deduction M3",
             "type": "number"
           },
           "holes": {
@@ -33621,7 +34705,7 @@
       },
       "CalcProduct": {
         "additionalProperties": false,
-        "description": "Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0080).",
+        "description": "Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0087).",
         "properties": {
           "article": {
             "anyOf": [
@@ -39655,6 +40739,783 @@
         "title": "CheckStatus",
         "type": "string"
       },
+      "ClashDecisionRead": {
+        "properties": {
+          "clash_fingerprint": {
+            "title": "Clash Fingerprint",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "dismiss_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismiss Reason"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "remark_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark Key"
+          },
+          "remark_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remark Revision Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ClashDecisionState"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "clash_fingerprint",
+          "state",
+          "dismiss_reason",
+          "remark_revision_id",
+          "remark_key",
+          "decided_by",
+          "decided_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ClashDecisionRead",
+        "type": "object"
+      },
+      "ClashDecisionState": {
+        "enum": [
+          "draft",
+          "promoted",
+          "dismissed"
+        ],
+        "title": "ClashDecisionState",
+        "type": "string"
+      },
+      "ClashDismissWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ClashDismissWrite",
+        "type": "object"
+      },
+      "ClashHoldEntryRead": {
+        "properties": {
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/HoldReason"
+          },
+          "registration_status": {
+            "const": "HOLD_DO_NOT_GUESS",
+            "default": "HOLD_DO_NOT_GUESS",
+            "title": "Registration Status",
+            "type": "string"
+          },
+          "status": {
+            "const": "hold",
+            "default": "hold",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "reason",
+          "detail"
+        ],
+        "title": "ClashHoldEntryRead",
+        "type": "object"
+      },
+      "ClashInputSnapshotRead": {
+        "properties": {
+          "ar_revision_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Ar Revision Ids",
+            "type": "array"
+          },
+          "input_counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Input Counts",
+            "type": "array"
+          },
+          "kr_revision_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Kr Revision Ids",
+            "type": "array"
+          }
+        },
+        "title": "ClashInputSnapshotRead",
+        "type": "object"
+      },
+      "ClashItemRead": {
+        "properties": {
+          "ar_bbox_pt": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Bbox Pt"
+          },
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area M2"
+          },
+          "axes_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axes Label"
+          },
+          "bbox_mm": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Mm"
+          },
+          "clash_fingerprint": {
+            "pattern": "^[0-9a-f]{24}$",
+            "title": "Clash Fingerprint",
+            "type": "string"
+          },
+          "clash_id": {
+            "pattern": "^CL-[0-9]{4,}$",
+            "title": "Clash Id",
+            "type": "string"
+          },
+          "clash_type": {
+            "$ref": "#/components/schemas/ClashType"
+          },
+          "cx_mm": {
+            "title": "Cx Mm",
+            "type": "number"
+          },
+          "cy_mm": {
+            "title": "Cy Mm",
+            "type": "number"
+          },
+          "decision_state": {
+            "$ref": "#/components/schemas/ClashDecisionState",
+            "default": "draft"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "global_id_ar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id Ar"
+          },
+          "global_id_kr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id Kr"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_bbox_pt": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Bbox Pt"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "measured_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Value"
+          },
+          "previous_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Fingerprint"
+          },
+          "recommendation": {
+            "title": "Recommendation",
+            "type": "string"
+          },
+          "registration_status": {
+            "const": "PROVEN",
+            "default": "PROVEN",
+            "title": "Registration Status",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/ClashSeverity"
+          },
+          "status": {
+            "const": "confirmed",
+            "default": "confirmed",
+            "title": "Status",
+            "type": "string"
+          },
+          "tolerance_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance Value"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "clash_id",
+          "clash_fingerprint",
+          "clash_type",
+          "severity",
+          "cx_mm",
+          "cy_mm",
+          "description",
+          "recommendation"
+        ],
+        "title": "ClashItemRead",
+        "type": "object"
+      },
+      "ClashReportRead": {
+        "properties": {
+          "clashes": {
+            "items": {
+              "$ref": "#/components/schemas/ClashItemRead"
+            },
+            "title": "Clashes",
+            "type": "array"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "holds": {
+            "items": {
+              "$ref": "#/components/schemas/ClashHoldEntryRead"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ClashInputSnapshotRead"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": "cad_clash_report.v1",
+            "default": "cad_clash_report.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "skipped_checks": {
+            "items": {
+              "$ref": "#/components/schemas/ClashSkippedCheckRead"
+            },
+            "title": "Skipped Checks",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stored_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Stored Version",
+            "type": "integer"
+          },
+          "submission_ready": {
+            "const": false,
+            "default": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ClashSummaryRead"
+          }
+        },
+        "required": [
+          "project_id",
+          "inputs",
+          "summary",
+          "clashes",
+          "holds",
+          "skipped_checks"
+        ],
+        "title": "ClashReportRead",
+        "type": "object"
+      },
+      "ClashRunRead": {
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "queued": {
+            "const": false,
+            "default": false,
+            "title": "Queued",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "ClashRunRead",
+        "type": "object"
+      },
+      "ClashSeverity": {
+        "enum": [
+          "blocker",
+          "major",
+          "minor",
+          "info"
+        ],
+        "title": "ClashSeverity",
+        "type": "string"
+      },
+      "ClashSkippedCheckRead": {
+        "properties": {
+          "ar_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ar Sheet Ref"
+          },
+          "clash_type": {
+            "$ref": "#/components/schemas/ClashType"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "floor_label": {
+            "title": "Floor Label",
+            "type": "string"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kr_sheet_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Sheet Ref"
+          },
+          "reason": {
+            "const": "SKIPPED_NO_INPUT",
+            "default": "SKIPPED_NO_INPUT",
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "const": "skipped_no_input",
+            "default": "skipped_no_input",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "floor_label",
+          "group_key",
+          "elevation_mm",
+          "ar_sheet_ref",
+          "kr_sheet_ref",
+          "clash_type",
+          "detail"
+        ],
+        "title": "ClashSkippedCheckRead",
+        "type": "object"
+      },
+      "ClashSummaryRead": {
+        "properties": {
+          "by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ClashSeverity"
+            },
+            "title": "By Severity",
+            "type": "object"
+          },
+          "by_type": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ClashType"
+            },
+            "title": "By Type",
+            "type": "object"
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "held_floors": {
+            "title": "Held Floors",
+            "type": "integer"
+          },
+          "proven_floors": {
+            "title": "Proven Floors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proven_floors",
+          "held_floors",
+          "confirmed",
+          "by_type",
+          "by_severity"
+        ],
+        "title": "ClashSummaryRead",
+        "type": "object"
+      },
+      "ClashType": {
+        "enum": [
+          "MONOLITH_CONCRETE_OFFSET",
+          "MASONRY_IN_KR_CONCRETE",
+          "MASONRY_UNSUPPORTED",
+          "AXIS_OFFSET",
+          "LEVEL_OR_SLAB_THICKNESS_MISMATCH",
+          "KR_OLDER_THAN_AR",
+          "DOOR_IN_KR_CONCRETE",
+          "DOOR_OPENING_MISMATCH",
+          "SHAFT_BLOCKED_BY_SLAB",
+          "SHAFT_VERTICAL_DISCONTINUITY",
+          "STAIR_OPENING_MISMATCH",
+          "OPENING_LEVEL_MISMATCH"
+        ],
+        "title": "ClashType",
+        "type": "string"
+      },
       "ClassDef": {
         "additionalProperties": false,
         "description": "Класс элемента. Слой evidence и слой сети описываются раздельно даже для одного объекта.",
@@ -39951,6 +41812,58 @@
           "split_sha256"
         ],
         "title": "CorpusRef",
+        "type": "object"
+      },
+      "CurtainTotal": {
+        "properties": {
+          "l_mullions_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Mullions M"
+          },
+          "l_transoms_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Transoms M"
+          },
+          "m2": {
+            "default": 0,
+            "title": "M2",
+            "type": "number"
+          },
+          "spandrel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spandrel"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "system",
+          "spandrel"
+        ],
+        "title": "CurtainTotal",
         "type": "object"
       },
       "DataPolicy": {
@@ -41920,6 +43833,893 @@
         "title": "FacadeAxis",
         "type": "object"
       },
+      "FacadeBindingManualRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "axis_transform": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis Transform"
+          },
+          "covered_edge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Edge Ids"
+          },
+          "depth_planes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Planes"
+          },
+          "group_key": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Group Key",
+            "type": "string"
+          },
+          "orientation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orientation Deg"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          },
+          "storey_alignment": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Alignment"
+          }
+        },
+        "required": [
+          "group_key"
+        ],
+        "title": "FacadeBindingManualRequest",
+        "type": "object"
+      },
+      "FacadeBindingRead": {
+        "properties": {
+          "axis_transform": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis Transform"
+          },
+          "binding_status": {
+            "enum": [
+              "linked",
+              "weak",
+              "ambiguous",
+              "unlinked",
+              "conflict",
+              "manual"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "covered_edge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Edge Ids"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "depth_planes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Planes"
+          },
+          "facade_view_id": {
+            "format": "uuid",
+            "title": "Facade View Id",
+            "type": "string"
+          },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issues"
+          },
+          "orientation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orientation Deg"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          },
+          "storey_alignment": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Alignment"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "facade_view_id",
+          "group_key",
+          "binding_status",
+          "issues",
+          "decided_by",
+          "decided_at",
+          "updated_at",
+          "created_at"
+        ],
+        "title": "FacadeBindingRead",
+        "type": "object"
+      },
+      "FacadeElementQuantity": {
+        "properties": {
+          "deducted_element_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deducted Element Ids",
+            "type": "array"
+          },
+          "element_id": {
+            "title": "Element Id",
+            "type": "string"
+          },
+          "element_kind": {
+            "enum": [
+              "window",
+              "curtain_wall",
+              "balcony",
+              "loggia",
+              "balcony_door",
+              "entrance_door",
+              "plinth",
+              "blind_area",
+              "belt_course",
+              "cornice",
+              "parapet",
+              "cladding_zone"
+            ],
+            "title": "Element Kind",
+            "type": "string"
+          },
+          "global_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id"
+          },
+          "l_drip_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Drip M"
+          },
+          "l_mullions_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Mullions M"
+          },
+          "l_reveals_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Reveals M"
+          },
+          "l_transoms_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "L Transoms M"
+          },
+          "length_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length M"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "pcs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pcs"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "s_deducted_m2": {
+            "title": "S Deducted M2",
+            "type": "number"
+          },
+          "s_gross_m2": {
+            "title": "S Gross M2",
+            "type": "number"
+          },
+          "s_net_m2": {
+            "title": "S Net M2",
+            "type": "number"
+          },
+          "s_reveals_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Reveals M2"
+          },
+          "spandrel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spandrel"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "title": "System",
+            "type": "string"
+          },
+          "window_type_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Type Key"
+          }
+        },
+        "required": [
+          "element_id",
+          "element_kind",
+          "global_id",
+          "system",
+          "material_label",
+          "s_gross_m2",
+          "s_deducted_m2",
+          "s_net_m2",
+          "deducted_element_ids"
+        ],
+        "title": "FacadeElementQuantity",
+        "type": "object"
+      },
+      "FacadeElementReclassifyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "element_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "window",
+                  "curtain_wall",
+                  "balcony",
+                  "loggia",
+                  "balcony_door",
+                  "entrance_door",
+                  "plinth",
+                  "blind_area",
+                  "belt_course",
+                  "cornice",
+                  "parapet",
+                  "cladding_zone"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Element Kind"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "candidate",
+                  "accepted",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nvf",
+                  "sftk",
+                  "brick",
+                  "panel",
+                  "stucco",
+                  "metal_cassette",
+                  "stone",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "title": "FacadeElementReclassifyRequest",
+        "type": "object"
+      },
+      "FacadeElementV2": {
+        "description": "Элемент с устойчивым ключом в пределах вида. Геометрия в долях листа и мм.",
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "element_id": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Element Id",
+            "type": "string"
+          },
+          "element_kind": {
+            "enum": [
+              "window",
+              "curtain_wall",
+              "balcony",
+              "loggia",
+              "balcony_door",
+              "entrance_door",
+              "plinth",
+              "blind_area",
+              "belt_course",
+              "cornice",
+              "parapet",
+              "cladding_zone"
+            ],
+            "title": "Element Kind",
+            "type": "string"
+          },
+          "fill_rgb": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rgb"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "hatch_signature": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hatch Signature"
+          },
+          "height_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Mm"
+          },
+          "legend_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legend Key"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "polygon": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Polygon",
+            "type": "array"
+          },
+          "source_kind": {
+            "default": "observed",
+            "enum": [
+              "observed",
+              "matched_legend",
+              "manual_override"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "status": {
+            "default": "candidate",
+            "enum": [
+              "candidate",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "default": "unknown",
+            "enum": [
+              "nvf",
+              "sftk",
+              "brick",
+              "panel",
+              "stucco",
+              "metal_cassette",
+              "stone",
+              "unknown"
+            ],
+            "title": "System",
+            "type": "string"
+          },
+          "u0_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "U0 Mm"
+          },
+          "u1_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "U1 Mm"
+          },
+          "view_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Id"
+          },
+          "width_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Mm"
+          },
+          "z_bottom_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Bottom Mm"
+          },
+          "z_top_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Top Mm"
+          }
+        },
+        "required": [
+          "element_id",
+          "element_kind"
+        ],
+        "title": "FacadeElementV2",
+        "type": "object"
+      },
       "FacadeFloor": {
         "description": "Подпись этажа («2 этаж», «тех. пространство»); `mark_mm` - отметка на той же высоте.",
         "properties": {
@@ -41988,6 +44788,63 @@
         "title": "FacadeFloor",
         "type": "object"
       },
+      "FacadeIssue": {
+        "description": "Замечание генератора по файлу или по виду.",
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "page_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Index"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "FacadeIssue",
+        "type": "object"
+      },
       "FacadeIssueRead": {
         "properties": {
           "bbox": {
@@ -42044,6 +44901,265 @@
           "bbox"
         ],
         "title": "FacadeIssueRead",
+        "type": "object"
+      },
+      "FacadeLegendItemRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "fill_rgb": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rgb"
+          },
+          "finish_thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Thickness Mm"
+          },
+          "hatch_signature": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hatch Signature"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "legend_key": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Legend Key",
+            "type": "string"
+          },
+          "material_label": {
+            "default": "",
+            "title": "Material Label",
+            "type": "string"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "default": "observed",
+            "enum": [
+              "observed",
+              "matched_legend",
+              "manual_override"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "candidate",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "default": "unknown",
+            "enum": [
+              "nvf",
+              "sftk",
+              "brick",
+              "panel",
+              "stucco",
+              "metal_cassette",
+              "stone",
+              "unknown"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "legend_key",
+          "label",
+          "id",
+          "job_id",
+          "revision_id",
+          "status",
+          "decided_by",
+          "decided_at",
+          "created_at"
+        ],
+        "title": "FacadeLegendItemRead",
+        "type": "object"
+      },
+      "FacadeLegendPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "finish_thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Thickness Mm"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "candidate",
+                  "accepted",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nvf",
+                  "sftk",
+                  "brick",
+                  "panel",
+                  "stucco",
+                  "metal_cassette",
+                  "stone",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "title": "FacadeLegendPatch",
         "type": "object"
       },
       "FacadeMark": {
@@ -42121,6 +45237,51 @@
           "bbox"
         ],
         "title": "FacadeMark",
+        "type": "object"
+      },
+      "FacadeTakeoffRead": {
+        "properties": {
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/VorObjectRead"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "$ref": "#/components/schemas/VorKindUnavailableRead"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeViewTakeoff"
+            },
+            "title": "Views",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "views",
+          "incomplete",
+          "warnings",
+          "objects",
+          "unavailable"
+        ],
+        "title": "FacadeTakeoffRead",
         "type": "object"
       },
       "FacadeViewRead": {
@@ -42217,6 +45378,13 @@
             ],
             "title": "Decided By"
           },
+          "elements_v2": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeElementV2"
+            },
+            "title": "Elements V2",
+            "type": "array"
+          },
           "floors": {
             "items": {
               "$ref": "#/components/schemas/FacadeFloor"
@@ -42224,10 +45392,34 @@
             "title": "Floors",
             "type": "array"
           },
+          "ground_line_points": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Ground Line Points",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "issues_v2": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeIssue"
+            },
+            "title": "Issues V2",
+            "type": "array"
           },
           "job_id": {
             "format": "uuid",
@@ -42347,6 +45539,182 @@
           "decided_at"
         ],
         "title": "FacadeViewRead",
+        "type": "object"
+      },
+      "FacadeViewTakeoff": {
+        "properties": {
+          "axes_label": {
+            "title": "Axes Label",
+            "type": "string"
+          },
+          "binding_status": {
+            "enum": [
+              "linked",
+              "weak",
+              "ambiguous",
+              "unlinked",
+              "conflict",
+              "manual"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "curtain_walls": {
+            "items": {
+              "$ref": "#/components/schemas/CurtainTotal"
+            },
+            "title": "Curtain Walls",
+            "type": "array"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeElementQuantity"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "incomplete": {
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "l_drip_m": {
+            "title": "L Drip M",
+            "type": "number"
+          },
+          "l_reveals_m": {
+            "title": "L Reveals M",
+            "type": "number"
+          },
+          "multiplier": {
+            "const": 1,
+            "default": 1,
+            "title": "Multiplier",
+            "type": "integer"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "s_reveals_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Reveals M2"
+          },
+          "s_silhouette_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Silhouette M2"
+          },
+          "s_unclassified_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S Unclassified M2"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "const": "accepted",
+            "default": "accepted",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "view_id": {
+            "format": "uuid",
+            "title": "View Id",
+            "type": "string"
+          },
+          "view_key": {
+            "title": "View Key",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WindowTotal"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision_id",
+          "job_id",
+          "page_index",
+          "view_id",
+          "view_key",
+          "seq",
+          "title",
+          "axes_label",
+          "section",
+          "group_key",
+          "binding_status",
+          "elements",
+          "windows",
+          "curtain_walls",
+          "s_silhouette_m2",
+          "s_unclassified_m2",
+          "l_reveals_m",
+          "l_drip_m",
+          "s_reveals_m2",
+          "incomplete",
+          "warnings"
+        ],
+        "title": "FacadeViewTakeoff",
         "type": "object"
       },
       "FacadeWindow": {
@@ -42613,6 +45981,13 @@
       "FacadesRead": {
         "description": "Последнее задание ревизии, кандидаты видов и замечания артефакта выполненного задания.",
         "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeBindingRead"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/FacadeIssueRead"
@@ -42629,6 +46004,13 @@
                 "type": "null"
               }
             ]
+          },
+          "legend_items": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeLegendItemRead"
+            },
+            "title": "Legend Items",
+            "type": "array"
           },
           "result_job_id": {
             "anyOf": [
@@ -43520,6 +46902,32 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HoldReason": {
+        "description": "Причины, по которым нельзя автоматически сопоставить элементы АР и КР.",
+        "enum": [
+          "AXES_TOO_FEW",
+          "AXES_ONE_DIRECTION",
+          "AXES_UNCONFIRMED_AR",
+          "AXES_UNCONFIRMED_KR",
+          "AXES_RESIDUAL_EXCEEDED",
+          "AXES_AMBIGUOUS_SEAT",
+          "AXES_SHARED_WITH_OTHER_BUILDING",
+          "SCALE_UNCONFIRMED",
+          "MULTIPLE_CORPS_ON_VIEW",
+          "UNSUPPORTED_ROTATION",
+          "SHEET_TEAR_AMBIGUOUS",
+          "LEVEL_MISSING_AR",
+          "LEVEL_MISSING_KR",
+          "FLOOR_IDENTITY_CONFLICT",
+          "UNREAD_KR_SHEET_OR_VOLUME",
+          "PARTIAL_SHEET_COVERAGE",
+          "TWIN_SECTION_AMBIGUOUS",
+          "INVALID_PLAN_EXTENT",
+          "TRACK_C_ELEMENT_MISSING"
+        ],
+        "title": "HoldReason",
+        "type": "string"
+      },
       "InferenceKind": {
         "description": "Какое решение принято на шаге. Виды общие для любой дисциплины.",
         "enum": [
@@ -43884,7 +47292,8 @@
           "project_volumes",
           "cad_model_ifc",
           "cad_monolith_source",
-          "cad_mask_ifc"
+          "cad_mask_ifc",
+          "cad_ifc_verify"
         ],
         "title": "JobType",
         "type": "string"
@@ -43961,6 +47370,7 @@
         "title": "JointSide",
         "type": "object"
       },
+      "JsonValue": {},
       "LengthUnit": {
         "description": "Единица, в которой человек вводит известный размер.\n\nВнутренний канон — миллиметр: именно в нём проставлены размеры на строительных\nчертежах. Введённое значение сохраняется вместе с единицей — как доказательство\nтого, что именно набрал человек.",
         "enum": [
@@ -48956,6 +52366,11 @@
             "title": "Active",
             "type": "boolean"
           },
+          "automatic": {
+            "default": false,
+            "title": "Automatic",
+            "type": "boolean"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -49989,6 +53404,1060 @@
           "schema_revision"
         ],
         "title": "ReadinessResponse",
+        "type": "object"
+      },
+      "RebarAuditCellRead": {
+        "additionalProperties": false,
+        "properties": {
+          "acrc1_mm": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acrc1 Mm"
+          },
+          "area_m2": {
+            "exclusiveMinimum": 0.0,
+            "title": "Area M2",
+            "type": "number"
+          },
+          "as_governing_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Governing Mm2 Per M"
+          },
+          "as_min_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Min Mm2 Per M"
+          },
+          "as_prov_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Prov Mm2 Per M"
+          },
+          "as_req_mm2_per_m": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Req Mm2 Per M"
+          },
+          "cell_id": {
+            "minLength": 1,
+            "title": "Cell Id",
+            "type": "string"
+          },
+          "constructive_excess_kg_m2": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Kg M2",
+            "type": "number"
+          },
+          "constructive_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Tonnes",
+            "type": "number"
+          },
+          "deficit_kg_m2": {
+            "minimum": 0.0,
+            "title": "Deficit Kg M2",
+            "type": "number"
+          },
+          "deficit_tonnes": {
+            "minimum": 0.0,
+            "title": "Deficit Tonnes",
+            "type": "number"
+          },
+          "economic_excess_kg_m2": {
+            "minimum": 0.0,
+            "title": "Economic Excess Kg M2",
+            "type": "number"
+          },
+          "economic_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Economic Excess Tonnes",
+            "type": "number"
+          },
+          "k_a": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K A"
+          },
+          "punching_util": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Punching Util"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "red",
+              "yellow",
+              "green",
+              "grey"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cell_id",
+          "area_m2",
+          "status",
+          "reasons",
+          "as_prov_mm2_per_m",
+          "as_req_mm2_per_m",
+          "as_min_mm2_per_m",
+          "as_governing_mm2_per_m",
+          "k_a",
+          "punching_util",
+          "acrc1_mm",
+          "deficit_kg_m2",
+          "constructive_excess_kg_m2",
+          "economic_excess_kg_m2",
+          "deficit_tonnes",
+          "constructive_excess_tonnes",
+          "economic_excess_tonnes"
+        ],
+        "title": "RebarAuditCellRead",
+        "type": "object"
+      },
+      "RebarAuditMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "coord_unit": {
+            "enum": [
+              "m",
+              "mm"
+            ],
+            "title": "Coord Unit",
+            "type": "string"
+          },
+          "includes_gamma_f": {
+            "title": "Includes Gamma F",
+            "type": "boolean"
+          },
+          "load_combination": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Load Combination",
+            "type": "string"
+          },
+          "local_axes": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Local Axes",
+            "type": "string"
+          },
+          "moment_unit": {
+            "enum": [
+              "kNm/m",
+              "tm/m",
+              "Nm/m"
+            ],
+            "title": "Moment Unit",
+            "type": "string"
+          },
+          "sign_convention": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Sign Convention",
+            "type": "string"
+          },
+          "software": {
+            "enum": [
+              "LIRA-SAPR",
+              "SCAD++"
+            ],
+            "title": "Software",
+            "type": "string"
+          },
+          "software_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Software Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "software",
+          "software_version",
+          "moment_unit",
+          "coord_unit",
+          "sign_convention",
+          "local_axes",
+          "load_combination",
+          "includes_gamma_f"
+        ],
+        "title": "RebarAuditMetadata",
+        "type": "object"
+      },
+      "RebarAuditModeARequest": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "mode_a_mitc4",
+            "default": "mode_a_mitc4",
+            "title": "Mode",
+            "type": "string"
+          },
+          "plate": {
+            "$ref": "#/components/schemas/RebarAuditPlate"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RebarAuditProvenance"
+          },
+          "provided_rebar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditProvided"
+              },
+              {
+                "patternProperties": {
+                  "\\S": {
+                    "$ref": "#/components/schemas/RebarAuditProvided"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 256
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provided Rebar"
+          },
+          "slab": {
+            "$ref": "#/components/schemas/RebarAuditSection"
+          }
+        },
+        "required": [
+          "provenance",
+          "slab",
+          "plate"
+        ],
+        "title": "RebarAuditModeARequest",
+        "type": "object"
+      },
+      "RebarAuditModeBRequest": {
+        "additionalProperties": false,
+        "description": "Таблица усилий в осях армирования. Положительные Mx и My растягивают низ.",
+        "properties": {
+          "apply_gamma_f": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Gamma F"
+          },
+          "file_format": {
+            "enum": [
+              "csv",
+              "json"
+            ],
+            "title": "File Format",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/RebarAuditMetadata"
+          },
+          "mode": {
+            "const": "mode_b_import",
+            "default": "mode_b_import",
+            "title": "Mode",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RebarAuditProvenance"
+          },
+          "provided_rebar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditProvided"
+              },
+              {
+                "patternProperties": {
+                  "\\S": {
+                    "$ref": "#/components/schemas/RebarAuditProvided"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 256
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provided Rebar"
+          },
+          "slab": {
+            "$ref": "#/components/schemas/RebarAuditSection"
+          },
+          "table_text": {
+            "maxLength": 3500000,
+            "minLength": 1,
+            "title": "Table Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "slab",
+          "metadata",
+          "file_format",
+          "table_text"
+        ],
+        "title": "RebarAuditModeBRequest",
+        "type": "object"
+      },
+      "RebarAuditPlate": {
+        "additionalProperties": false,
+        "properties": {
+          "boundary": {
+            "anyOf": [
+              {
+                "enum": [
+                  "simple",
+                  "clamped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boundary"
+          },
+          "e_modulus_kpa": {
+            "exclusiveMinimum": 0.0,
+            "title": "E Modulus Kpa",
+            "type": "number"
+          },
+          "fixed_rx_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Rx Nodes"
+          },
+          "fixed_ry_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Ry Nodes"
+          },
+          "fixed_w_nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed W Nodes"
+          },
+          "load_q_kpa": {
+            "title": "Load Q Kpa",
+            "type": "number"
+          },
+          "mesh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebarAuditRectMesh"
+              },
+              {
+                "$ref": "#/components/schemas/RebarAuditPolygonMesh"
+              }
+            ],
+            "title": "Mesh"
+          },
+          "nu": {
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": -1.0,
+            "title": "Nu",
+            "type": "number"
+          },
+          "point_loads": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Point Loads",
+            "type": "array"
+          },
+          "span_l_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Span L M",
+            "type": "number"
+          },
+          "support_gaps_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Support Gaps M",
+            "type": "array"
+          },
+          "supports": {
+            "items": {
+              "$ref": "#/components/schemas/RebarAuditSupport"
+            },
+            "title": "Supports",
+            "type": "array"
+          },
+          "thickness_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Thickness M",
+            "type": "number"
+          },
+          "winkler_k_kpa_m": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Winkler K Kpa M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mesh",
+          "span_l_m",
+          "thickness_m",
+          "e_modulus_kpa",
+          "nu",
+          "load_q_kpa",
+          "supports"
+        ],
+        "title": "RebarAuditPlate",
+        "type": "object"
+      },
+      "RebarAuditPolygonMesh": {
+        "additionalProperties": false,
+        "properties": {
+          "openings_xy_m": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            "title": "Openings Xy M",
+            "type": "array"
+          },
+          "outer_xy_m": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "minItems": 3,
+            "title": "Outer Xy M",
+            "type": "array"
+          },
+          "snap_coords_x": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Snap Coords X",
+            "type": "array"
+          },
+          "snap_coords_y": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Snap Coords Y",
+            "type": "array"
+          },
+          "target_h_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Target H M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "outer_xy_m",
+          "target_h_m"
+        ],
+        "title": "RebarAuditPolygonMesh",
+        "type": "object"
+      },
+      "RebarAuditProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "masks_job_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Masks Job Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "slab_global_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Slab Global Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "masks_job_id",
+          "slab_global_id"
+        ],
+        "title": "RebarAuditProvenance",
+        "type": "object"
+      },
+      "RebarAuditProvided": {
+        "additionalProperties": false,
+        "description": "Армирование по направлениям и граням в мм²/м.",
+        "properties": {
+          "governed_by_anchorage": {
+            "default": false,
+            "title": "Governed By Anchorage",
+            "type": "boolean"
+          },
+          "x_bot": {
+            "minimum": 0.0,
+            "title": "X Bot",
+            "type": "number"
+          },
+          "x_top": {
+            "minimum": 0.0,
+            "title": "X Top",
+            "type": "number"
+          },
+          "y_bot": {
+            "minimum": 0.0,
+            "title": "Y Bot",
+            "type": "number"
+          },
+          "y_top": {
+            "minimum": 0.0,
+            "title": "Y Top",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x_top",
+          "y_top",
+          "x_bot",
+          "y_bot"
+        ],
+        "title": "RebarAuditProvided",
+        "type": "object"
+      },
+      "RebarAuditRectMesh": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_x": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Extra X",
+            "type": "array"
+          },
+          "extra_y": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Extra Y",
+            "type": "array"
+          },
+          "lx_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Lx M",
+            "type": "number"
+          },
+          "ly_m": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ly M",
+            "type": "number"
+          },
+          "nx": {
+            "exclusiveMinimum": 0.0,
+            "title": "Nx",
+            "type": "integer"
+          },
+          "ny": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ny",
+            "type": "integer"
+          },
+          "openings_rect": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "title": "Openings Rect",
+            "type": "array"
+          },
+          "skew_factor": {
+            "default": 0.0,
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": -1.0,
+            "title": "Skew Factor",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lx_m",
+          "ly_m",
+          "nx",
+          "ny"
+        ],
+        "title": "RebarAuditRectMesh",
+        "type": "object"
+      },
+      "RebarAuditResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_a_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "Applied A Mm",
+            "type": "number"
+          },
+          "applied_gamma_b": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Applied Gamma B",
+            "type": "number"
+          },
+          "applied_gamma_f": {
+            "maximum": 2.0,
+            "minimum": 1.0,
+            "title": "Applied Gamma F",
+            "type": "number"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/RebarAuditCellRead"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "core_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Core Version",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "legal_disclaimer": {
+            "title": "Legal Disclaimer",
+            "type": "string"
+          },
+          "masks_job_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Masks Job Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "mode_a_mitc4",
+              "mode_b_import"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "not_checked_scope_note": {
+            "pattern": "\\S",
+            "title": "Not Checked Scope Note",
+            "type": "string"
+          },
+          "revision_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "rules_version": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Rules Version",
+            "type": "string"
+          },
+          "slab_global_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Slab Global Id",
+            "type": "string"
+          },
+          "software": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LIRA-SAPR",
+                  "SCAD++"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Software"
+          },
+          "software_version": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Software Version"
+          },
+          "source_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sha256"
+          },
+          "status": {
+            "pattern": "^(OK|HOLD|OUT_OF_LINEAR_RANGE|IMPORT_REJECTED)$",
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_ready": {
+            "const": false,
+            "title": "Submission Ready",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RebarAuditSummaryRead"
+          },
+          "worker_exit_code": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Worker Exit Code",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision_id",
+          "masks_job_id",
+          "slab_global_id",
+          "mode",
+          "rules_version",
+          "core_version",
+          "source_sha256",
+          "software",
+          "software_version",
+          "applied_gamma_f",
+          "applied_gamma_b",
+          "applied_a_mm",
+          "submission_ready",
+          "legal_disclaimer",
+          "not_checked_scope_note",
+          "worker_exit_code",
+          "status",
+          "issues",
+          "cells",
+          "summary"
+        ],
+        "title": "RebarAuditResponse",
+        "type": "object"
+      },
+      "RebarAuditSection": {
+        "additionalProperties": false,
+        "properties": {
+          "a_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "A Mm",
+            "type": "number"
+          },
+          "concrete_grade": {
+            "enum": [
+              "B20",
+              "B25",
+              "B30",
+              "B35",
+              "B40"
+            ],
+            "title": "Concrete Grade",
+            "type": "string"
+          },
+          "gamma_b": {
+            "default": 0.9,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "title": "Gamma B",
+            "type": "number"
+          },
+          "h_mm": {
+            "exclusiveMinimum": 0.0,
+            "title": "H Mm",
+            "type": "number"
+          },
+          "steel_grade": {
+            "enum": [
+              "A400",
+              "A500",
+              "A500C"
+            ],
+            "title": "Steel Grade",
+            "type": "string"
+          }
+        },
+        "required": [
+          "h_mm",
+          "a_mm",
+          "concrete_grade",
+          "steel_grade"
+        ],
+        "title": "RebarAuditSection",
+        "type": "object"
+      },
+      "RebarAuditSummaryRead": {
+        "additionalProperties": false,
+        "properties": {
+          "area_m2": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "red",
+                "yellow",
+                "green",
+                "grey"
+              ]
+            },
+            "title": "Area M2",
+            "type": "object"
+          },
+          "constructive_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Constructive Excess Tonnes",
+            "type": "number"
+          },
+          "counts": {
+            "additionalProperties": {
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "red",
+                "yellow",
+                "green",
+                "grey"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "deficit_tonnes": {
+            "minimum": 0.0,
+            "title": "Deficit Tonnes",
+            "type": "number"
+          },
+          "economic_excess_tonnes": {
+            "minimum": 0.0,
+            "title": "Economic Excess Tonnes",
+            "type": "number"
+          },
+          "total_cells": {
+            "minimum": 0.0,
+            "title": "Total Cells",
+            "type": "integer"
+          },
+          "undefined_deficit_cells": {
+            "minimum": 0.0,
+            "title": "Undefined Deficit Cells",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_cells",
+          "counts",
+          "area_m2",
+          "undefined_deficit_cells",
+          "deficit_tonnes",
+          "constructive_excess_tonnes",
+          "economic_excess_tonnes"
+        ],
+        "title": "RebarAuditSummaryRead",
+        "type": "object"
+      },
+      "RebarAuditSupport": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded_reason": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Reason"
+          },
+          "kind": {
+            "enum": [
+              "wall",
+              "pylon",
+              "column",
+              "edge_simple",
+              "edge_clamped"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "segment_or_polygon_m": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "minItems": 1,
+            "title": "Segment Or Polygon M",
+            "type": "array"
+          },
+          "support_id": {
+            "maxLength": 256,
+            "pattern": "\\S",
+            "title": "Support Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "support_id",
+          "kind",
+          "segment_or_polygon_m"
+        ],
+        "title": "RebarAuditSupport",
         "type": "object"
       },
       "RecognitionArtifactRead": {
@@ -57277,6 +61746,369 @@
         "title": "Vertex",
         "type": "object"
       },
+      "VorElementContribution": {
+        "description": "Вклад элемента в объект сверки с адресом на листе и в выгрузке IFC.",
+        "properties": {
+          "assumption_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumption Ids",
+            "type": "array"
+          },
+          "axes_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axes Label"
+          },
+          "bbox_pt": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox Pt"
+          },
+          "building_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Key"
+          },
+          "clash_fingerprints": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clash Fingerprints",
+            "type": "array"
+          },
+          "completeness_flags": {
+            "default": [],
+            "items": {
+              "enum": [
+                "missing_height",
+                "missing_thickness",
+                "missing_material",
+                "lintel_no_volume",
+                "window_infill_unassigned",
+                "unaccepted_sheet",
+                "unapproved_view",
+                "open_remark",
+                "open_clash_critical",
+                "open_clash_major",
+                "kr_ar_conflict",
+                "hold_do_not_guess",
+                "skill_assumption",
+                "unknown_floor_assignment",
+                "overview_overlap_risk",
+                "unverified_slab_hole",
+                "missing_ifc_export",
+                "double_allocation_risk",
+                "unit_mismatch",
+                "split_unavailable",
+                "key_fallback_block_name"
+              ],
+              "type": "string"
+            },
+            "title": "Completeness Flags",
+            "type": "array"
+          },
+          "discipline": {
+            "enum": [
+              "KR",
+              "AR",
+              "COMMON"
+            ],
+            "title": "Discipline",
+            "type": "string"
+          },
+          "element_id": {
+            "title": "Element Id",
+            "type": "string"
+          },
+          "elevation_mm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation Mm"
+          },
+          "evidence_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Id"
+          },
+          "global_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Global Id"
+          },
+          "ifc_build_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifc Build Id"
+          },
+          "ifc_entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifc Entity"
+          },
+          "ifc_namespace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ifc Namespace"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "max_clash_severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClashSeverity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_remark_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Remark Ids",
+            "type": "array"
+          },
+          "page_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Index"
+          },
+          "quantities": {
+            "items": {
+              "$ref": "#/components/schemas/VorQuantityRead"
+            },
+            "title": "Quantities",
+            "type": "array"
+          },
+          "resolution_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Source"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "sheet_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet Label"
+          },
+          "sheet_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "done",
+                  "review",
+                  "running",
+                  "failed",
+                  "idle"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sheet State"
+          },
+          "source_authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Authority"
+          },
+          "storey_floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Floor"
+          },
+          "storey_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Label"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View"
+          },
+          "view_approved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Approved"
+          },
+          "view_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Key"
+          }
+        },
+        "required": [
+          "element_id",
+          "discipline"
+        ],
+        "title": "VorElementContribution",
+        "type": "object"
+      },
       "VorFillExportRead": {
         "description": "Выгруженный файл: копия формы Заказчика с колонками Quantor.",
         "properties": {
@@ -57326,6 +62158,37 @@
             "title": "Awaiting",
             "type": "boolean"
           },
+          "completeness_flags": {
+            "default": [],
+            "items": {
+              "enum": [
+                "missing_height",
+                "missing_thickness",
+                "missing_material",
+                "lintel_no_volume",
+                "window_infill_unassigned",
+                "unaccepted_sheet",
+                "unapproved_view",
+                "open_remark",
+                "open_clash_critical",
+                "open_clash_major",
+                "kr_ar_conflict",
+                "hold_do_not_guess",
+                "skill_assumption",
+                "unknown_floor_assignment",
+                "overview_overlap_risk",
+                "unverified_slab_hole",
+                "missing_ifc_export",
+                "double_allocation_risk",
+                "unit_mismatch",
+                "split_unavailable",
+                "key_fallback_block_name"
+              ],
+              "type": "string"
+            },
+            "title": "Completeness Flags",
+            "type": "array"
+          },
           "customer_quantity": {
             "anyOf": [
               {
@@ -57359,6 +62222,19 @@
             ],
             "title": "Difference Percent"
           },
+          "disciplines": {
+            "default": [],
+            "items": {
+              "enum": [
+                "KR",
+                "AR",
+                "COMMON"
+              ],
+              "type": "string"
+            },
+            "title": "Disciplines",
+            "type": "array"
+          },
           "group_keys": {
             "items": {
               "type": "string"
@@ -57372,6 +62248,24 @@
           },
           "item": {
             "$ref": "#/components/schemas/CadVorItemRead"
+          },
+          "kr_ar_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kr_confirmed",
+                  "ar_only",
+                  "ar_suppressed_by_kr",
+                  "conflict_hold",
+                  "not_applicable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Ar Status"
           },
           "missing_group_keys": {
             "items": {
@@ -57431,6 +62325,11 @@
             "title": "Status",
             "type": "string"
           },
+          "trace_count": {
+            "default": 0,
+            "title": "Trace Count",
+            "type": "integer"
+          },
           "unit": {
             "anyOf": [
               {
@@ -57447,6 +62346,25 @@
               }
             ],
             "title": "Unit"
+          },
+          "verification_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "assumed",
+                  "review_pending",
+                  "incomplete",
+                  "clash_open",
+                  "hold_do_not_guess"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Status"
           }
         },
         "required": [
@@ -57549,7 +62467,11 @@
               "finish",
               "roof",
               "waterproofing",
-              "underground"
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
             ],
             "title": "Kind",
             "type": "string"
@@ -57567,8 +62489,80 @@
         "type": "object"
       },
       "VorObjectRead": {
-        "description": "Объект сверки Quantor: группа конструкций, тип двери, слой отделки МОП, слой кровли,\nгидроизоляция мокрых помещений или вида подземных частей одного состава и основания.",
+        "description": "Объект сверки Quantor с количествами, источниками и сведениями о проверке.",
         "properties": {
+          "completeness_flags": {
+            "default": [],
+            "items": {
+              "enum": [
+                "missing_height",
+                "missing_thickness",
+                "missing_material",
+                "lintel_no_volume",
+                "window_infill_unassigned",
+                "unaccepted_sheet",
+                "unapproved_view",
+                "open_remark",
+                "open_clash_critical",
+                "open_clash_major",
+                "kr_ar_conflict",
+                "hold_do_not_guess",
+                "skill_assumption",
+                "unknown_floor_assignment",
+                "overview_overlap_risk",
+                "unverified_slab_hole",
+                "missing_ifc_export",
+                "double_allocation_risk",
+                "unit_mismatch",
+                "split_unavailable",
+                "key_fallback_block_name"
+              ],
+              "type": "string"
+            },
+            "title": "Completeness Flags",
+            "type": "array"
+          },
+          "contributions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/VorElementContribution"
+            },
+            "title": "Contributions",
+            "type": "array"
+          },
+          "discipline": {
+            "anyOf": [
+              {
+                "enum": [
+                  "KR",
+                  "AR",
+                  "COMMON"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discipline"
+          },
+          "door_height_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "observed",
+                  "derived",
+                  "assumption",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Door Height Source"
+          },
           "group_key": {
             "title": "Group Key",
             "type": "string"
@@ -57584,10 +62578,32 @@
               "finish",
               "roof",
               "waterproofing",
-              "underground"
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "kr_ar_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kr_confirmed",
+                  "ar_only",
+                  "ar_suppressed_by_kr",
+                  "conflict_hold",
+                  "not_applicable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Ar Status"
           },
           "note": {
             "anyOf": [
@@ -57606,6 +62622,17 @@
             },
             "title": "Quantities",
             "type": "array"
+          },
+          "source_authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Authority"
           },
           "sources": {
             "items": {
@@ -57627,6 +62654,30 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "trace_count": {
+            "default": 0,
+            "title": "Trace Count",
+            "type": "integer"
+          },
+          "verification_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "assumed",
+                  "review_pending",
+                  "incomplete",
+                  "clash_open",
+                  "hold_do_not_guess"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Status"
           }
         },
         "required": [
@@ -57764,6 +62815,89 @@
         "title": "VorQuantityRead",
         "type": "object"
       },
+      "VorReadinessRead": {
+        "description": "Счётчики групп, включая причины, для которых нет отдельного флага неполноты.",
+        "properties": {
+          "by_flag": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "missing_height",
+                "missing_thickness",
+                "missing_material",
+                "lintel_no_volume",
+                "window_infill_unassigned",
+                "unaccepted_sheet",
+                "unapproved_view",
+                "open_remark",
+                "open_clash_critical",
+                "open_clash_major",
+                "kr_ar_conflict",
+                "hold_do_not_guess",
+                "skill_assumption",
+                "unknown_floor_assignment",
+                "overview_overlap_risk",
+                "unverified_slab_hole",
+                "missing_ifc_export",
+                "double_allocation_risk",
+                "unit_mismatch",
+                "split_unavailable",
+                "key_fallback_block_name"
+              ]
+            },
+            "title": "By Flag",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "verified",
+                "assumed",
+                "review_pending",
+                "incomplete",
+                "clash_open",
+                "hold_do_not_guess"
+              ]
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "double_allocation_count": {
+            "title": "Double Allocation Count",
+            "type": "integer"
+          },
+          "kr_ar_conflicts": {
+            "title": "Kr Ar Conflicts",
+            "type": "integer"
+          },
+          "suppressed_ar_count": {
+            "title": "Suppressed Ar Count",
+            "type": "integer"
+          },
+          "total_objects": {
+            "title": "Total Objects",
+            "type": "integer"
+          },
+          "unlinked_objects": {
+            "title": "Unlinked Objects",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_objects",
+          "kr_ar_conflicts",
+          "suppressed_ar_count",
+          "unlinked_objects",
+          "double_allocation_count"
+        ],
+        "title": "VorReadinessRead",
+        "type": "object"
+      },
       "VorSourceFloorRead": {
         "description": "Этаж листа и вклад листа на нём.\n\nВклад типового листа делится на его этажи поровну - так же, как он на них умножен; вместе этажи\nдают вклад листа точно. Уровень без номера (кровля, технический этаж) - `floor` пуст.",
         "properties": {
@@ -57796,6 +62930,127 @@
           "quantities"
         ],
         "title": "VorSourceFloorRead",
+        "type": "object"
+      },
+      "VorTraceEntryRead": {
+        "description": "Связь позиции ВОР с конкретным элементом через группу сверки.",
+        "properties": {
+          "contribution": {
+            "$ref": "#/components/schemas/VorElementContribution"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "construction",
+              "door",
+              "finish",
+              "roof",
+              "waterproofing",
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "kr_ar_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kr_confirmed",
+                  "ar_only",
+                  "ar_suppressed_by_kr",
+                  "conflict_hold",
+                  "not_applicable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Ar Status"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verification_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "assumed",
+                  "review_pending",
+                  "incomplete",
+                  "clash_open",
+                  "hold_do_not_guess"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Status"
+          },
+          "vor_item_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vor Item Id"
+          }
+        },
+        "required": [
+          "group_key",
+          "kind",
+          "title",
+          "contribution"
+        ],
+        "title": "VorTraceEntryRead",
+        "type": "object"
+      },
+      "VorTracePageRead": {
+        "description": "Страница вкладов элементов. Общее число записей относится ко всей выборке.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/VorTraceEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "entries"
+        ],
+        "title": "VorTracePageRead",
         "type": "object"
       },
       "WallParams": {
@@ -58046,6 +63301,29 @@
           "line"
         ],
         "title": "WallsRoomOpening",
+        "type": "object"
+      },
+      "WindowTotal": {
+        "properties": {
+          "m2": {
+            "default": 0,
+            "title": "M2",
+            "type": "number"
+          },
+          "pcs": {
+            "default": 0,
+            "title": "Pcs",
+            "type": "integer"
+          },
+          "window_type_key": {
+            "title": "Window Type Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_type_key"
+        ],
+        "title": "WindowTotal",
         "type": "object"
       },
       "WorkerRead": {
@@ -65152,7 +70430,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Поставить выгрузку модели «Здания» в IFC; активное задание возвращается",
+        "summary": "Поставить выгрузку модели «Здания» в IFC или вернуть активную того же профиля",
         "tags": [
           "cad-model-ifc"
         ]
@@ -65207,6 +70485,60 @@
           }
         },
         "summary": "Файл IFC готовой выгрузки",
+        "tags": [
+          "cad-model-ifc"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/ifc/{job_id}/report": {
+      "get": {
+        "operationId": "download_cad_model_ifc_report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Отчёт проверки IFC"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Скачать отчёт проверки выгрузки IFC",
         "tags": [
           "cad-model-ifc"
         ]
@@ -65651,6 +70983,60 @@
           }
         },
         "summary": "Файл IFC черновой выгрузки тома по маскам",
+        "tags": [
+          "cad-mask-ifc"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/building3d/masks/ifc/{job_id}/report": {
+      "get": {
+        "operationId": "download_cad_mask_ifc_report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Отчёт проверки IFC"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Скачать отчёт проверки черновой выгрузки тома в IFC",
         "tags": [
           "cad-mask-ifc"
         ]
@@ -66219,6 +71605,341 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/clashes": {
+      "get": {
+        "operationId": "read_cad_clashes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashReportRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Отчёт не изменился"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Последняя сохранённая сверка АР и КР",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/bcfzip": {
+      "get": {
+        "operationId": "download_cad_clashes_bcfzip",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Коллизии АР и КР в формате BCF 2.1",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/html": {
+      "get": {
+        "operationId": "download_cad_clashes_html",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Автономный отчёт о коллизиях для просмотра и печати",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/run": {
+      "post": {
+        "operationId": "run_cad_clashes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Принять запрос на сверку АР и КР без постановки задания",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/xlsx": {
+      "get": {
+        "operationId": "download_cad_clashes_xlsx",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Сверка АР и КР в Excel",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/dismiss": {
+      "post": {
+        "operationId": "dismiss_cad_clash",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fingerprint",
+            "required": true,
+            "schema": {
+              "title": "Fingerprint",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClashDismissWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashDecisionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Отклонить коллизию с указанием причины",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/clashes/{fingerprint}/promote": {
+      "post": {
+        "operationId": "promote_cad_clash",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "fingerprint",
+            "required": true,
+            "schema": {
+              "title": "Fingerprint",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClashDecisionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Создать замечание по подтверждённой коллизии",
+        "tags": [
+          "cad-clashes"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/eom/job": {
       "get": {
         "operationId": "read_cad_eom_job",
@@ -66486,6 +72207,70 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/facades/bindings": {
+      "get": {
+        "operationId": "list_cad_facade_bindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FacadeBindingRead"
+                  },
+                  "title": "Response List Cad Facade Bindings",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Привязки фасадов к зданию по проекту или ревизии",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/facades/jobs": {
       "post": {
         "operationId": "create_cad_facades_job",
@@ -66539,6 +72324,210 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/facades/legend": {
+      "get": {
+        "operationId": "list_cad_facade_legend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FacadeLegendItemRead"
+                  },
+                  "title": "Response List Cad Facade Legend",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Легенда материалов фасадов проекта или ревизии",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/legend/{legend_item_id}": {
+      "patch": {
+        "operationId": "patch_cad_facade_legend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legend_item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legend Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeLegendPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeLegendItemRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Исправить или проверить образец легенды фасада",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/takeoff": {
+      "get": {
+        "operationId": "read_cad_facade_takeoff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reveal_depth_mm",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reveal Depth Mm"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeTakeoffRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Площади принятых фасадов и объекты сверки ВОР",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/facades/views/decide": {
       "post": {
         "operationId": "decide_cad_facade_views",
@@ -66587,6 +72576,141 @@
           }
         },
         "summary": "Принять, отклонить или вернуть в кандидаты виды фасадов (решение человека)",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/views/{view_id}/binding": {
+      "put": {
+        "operationId": "put_cad_facade_binding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeBindingManualRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeBindingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Сохранить ручную привязку вида фасада к зданию",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/views/{view_id}/elements/{element_id}": {
+      "patch": {
+        "operationId": "reclassify_cad_facade_element",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "element_id",
+            "required": true,
+            "schema": {
+              "title": "Element Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeElementReclassifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeElementV2"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Изменить классификацию элемента фасада",
         "tags": [
           "cad-facades"
         ]
@@ -68790,7 +74914,7 @@
             "name": "group_key",
             "required": true,
             "schema": {
-              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|(?:roof|wet)\\|[0-9a-f]{10}|underground\\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\\|[0-9a-f]{10})$",
+              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|[0-9]{1,4}(?:\\.[0-9]{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,12}\\|[0-9]{1,5}x(?:[0-9]{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|(?:roof|wet)\\|[0-9a-f]{10}|underground\\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\\|[0-9a-f]{10}|kr\\|[A-Za-z0-9_.:|+-]{1,125}|infill\\|[A-Za-z0-9_.:|+-]{1,121}|lift_door\\|[A-Za-z0-9_.:|+-]{1,118}|lift_shaft\\|[A-Za-z0-9_.:|+-]{1,117}|stair_flight\\|[A-Za-z0-9_.:|+-]{1,115}|stair_landing\\|[A-Za-z0-9_.:|+-]{1,114}|facade\\|[A-Za-z0-9_.:|+-]{1,121})$",
               "title": "Group Key",
               "type": "string"
             }
@@ -68858,7 +74982,7 @@
             "name": "group_key",
             "required": true,
             "schema": {
-              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|\\d{1,4}(?:\\.\\d{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,10}\\|\\d{1,5}x(?:\\d{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|(?:roof|wet)\\|[0-9a-f]{10}|underground\\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\\|[0-9a-f]{10})$",
+              "pattern": "^(?:(?:masonry|monolith_wall|monolith_pylon|monolith_column|frame_partition|floor_slab)\\|[0-9]{1,4}(?:\\.[0-9]{1,3})?\\|[a-z_]{0,40}(?:\\|lintel)?|door\\|[0-9a-f]{0,12}\\|[0-9]{1,5}x(?:[0-9]{1,5}|n)|finish\\|(?:floor|walls|ceiling)\\|[0-9a-f]{10}|(?:roof|wet)\\|[0-9a-f]{10}|underground\\|(?:slab|slope|step|edge|shelf|wall|yard_wall|deck_step)\\|[0-9a-f]{10}|kr\\|[A-Za-z0-9_.:|+-]{1,125}|infill\\|[A-Za-z0-9_.:|+-]{1,121}|lift_door\\|[A-Za-z0-9_.:|+-]{1,118}|lift_shaft\\|[A-Za-z0-9_.:|+-]{1,117}|stair_flight\\|[A-Za-z0-9_.:|+-]{1,115}|stair_landing\\|[A-Za-z0-9_.:|+-]{1,114}|facade\\|[A-Za-z0-9_.:|+-]{1,121})$",
               "title": "Group Key",
               "type": "string"
             }
@@ -73350,6 +79474,112 @@
         "summary": "Запустить совмещение планов с уровнями по осям CAD; активное задание возвращается",
         "tags": [
           "plan-alignments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/rebar-audit/mode-a": {
+      "post": {
+        "operationId": "audit_rebar_mode_a",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebarAuditModeARequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebarAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Проверить армирование по линейному расчёту плиты MITC4",
+        "tags": [
+          "rebar-audit"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/rebar-audit/mode-b": {
+      "post": {
+        "operationId": "audit_rebar_mode_b",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebarAuditModeBRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RebarAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Проверить армирование по таблице усилий ЛИРА-САПР или SCAD++",
+        "tags": [
+          "rebar-audit"
         ]
       }
     },
@@ -78255,6 +84485,277 @@
           }
         },
         "summary": "Скачать выгруженный заполненный ВОР (XLSX)",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/items/{vor_item_id}/trace": {
+      "get": {
+        "operationId": "read_vor_item_trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vor_item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vor Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "verified",
+                    "assumed",
+                    "review_pending",
+                    "incomplete",
+                    "clash_open",
+                    "hold_do_not_guess"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "floor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Floor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorTracePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Вклады элементов в позицию действующей ВОР",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/objects/{group_key}/trace": {
+      "get": {
+        "operationId": "read_vor_object_trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_key",
+            "required": true,
+            "schema": {
+              "title": "Group Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "verified",
+                    "assumed",
+                    "review_pending",
+                    "incomplete",
+                    "clash_open",
+                    "hold_do_not_guess"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "floor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Floor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorTracePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Вклады элементов в объект сверки ВОР",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/readiness": {
+      "get": {
+        "operationId": "read_vor_readiness",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorReadinessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Готовность объектов к сверке ВОР и причины неполноты",
         "tags": [
           "cad-vor",
           "cad-vor"

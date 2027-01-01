@@ -26,6 +26,7 @@ from app.contracts.cad_monolith import (
     MonolithTotalFile,
 )
 from app.models.sheet import Region, Sheet
+from app.services import cad_stairs
 
 _EXCLUDE_BLOCK_TYPES: Final = frozenset({"stamp", "table"})
 _LEGEND_BLOCK_TYPES: Final = frozenset({"text", "table"})
@@ -650,6 +651,7 @@ _MARKER_NOTE: Final = "Проверьте марки осей"
 _MULTI_BUILDING_NOTE: Final = "На виде марки нескольких корпусов"
 VIEW_AXES_NOTE: Final = "Проверьте оси отдельных видов"
 _PERIMETER_NOTE: Final = "Не найден устойчивый замкнутый периметр плиты"
+_OPENINGS_NOTE: Final = "Проверьте возможные проёмы: показаны отдельно, из плиты не вычтены"
 _NO_VIEW_NOTE: Final = "Вид не построен"
 _NOTE_ITEMS: Final = 10
 
@@ -681,6 +683,7 @@ _RECOMPUTED_FORMS: Final = {
     _MULTI_BUILDING_NOTE: rf": {_PLACE}\. Проверьте, чьи оси вошли в сетку",
     VIEW_AXES_NOTE: "",
     _PERIMETER_NOTE: "",
+    _OPENINGS_NOTE: "",
     _NO_VIEW_NOTE: rf": {_one_of([*_VIEW_REASONS.values(), _NO_VIEW_REASON])}",
 }
 RECOMPUTED_NOTE_PREFIXES: Final = tuple(_RECOMPUTED_FORMS)
@@ -758,8 +761,8 @@ def check_plan_masks(
         notes.append("Край плиты начерчен средней линией, толстой обведены только стены: проверьте")
     if page.diagnostics.opening_review_failed:
         notes.append("Не удалось проверить дополнительные знаки проёмов на плане")
-    if page.diagnostics.opening_reviews:
-        notes.append("Проверьте возможные проёмы: показаны отдельно, из плиты не вычтены")
+    if cad_stairs.unpaired_opening_reviews(page.diagnostics):
+        notes.append(_OPENINGS_NOTE)
     for roi_key, profile in page.diagnostics.view_profiles.items():
         if profile.review_truncated:
             notes.append(

@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory(prefix="quantor-style-") as directory:
     manifest["sources"] = sources
     (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
     env = os.environ.copy()
+    env["CLAUDE_CODE_DISABLE_ADVISOR_TOOL"] = "1"
     home = Path.home()
     env["PATH"] = os.pathsep.join([str(home / ".local/bin"), env["PATH"]])
     schema = (root / "schema.json").read_text(encoding="utf-8")

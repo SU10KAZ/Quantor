@@ -3,16 +3,24 @@
 import { useMemo, useState } from 'react';
 
 import { cadErrorText } from '@/lib/cad/errors';
-import type { IFacadePaintData } from '@/lib/cad/facades-painter';
+import {
+  FACADE_LAYERS,
+  readFacadeLayerColors,
+  type FacadeLayer,
+  type IFacadePaintData,
+} from '@/lib/cad/facades-painter';
 import {
   useCadFacades,
   useDecideCadFacadeViews,
   useStartCadFacades,
 } from '@/lib/cad/facades-queries';
+import type { IFacadeElementRef } from '@/lib/cad/facades-v2';
 import { readSectionColors } from '@/lib/cad/sections-painter';
 import { useTheme } from '@/lib/theme';
 
-import type { IWorkspaceCadFacades } from './types';
+import type { ICadFacadesPanelProps } from './facades-v2-types';
+
+const ALL_LAYERS: ReadonlySet<FacadeLayer> = new Set(FACADE_LAYERS);
 
 interface IInput {
   projectId: string;
@@ -29,7 +37,7 @@ interface IInput {
 
 export interface IWorkspaceCadFacadesState {
   /** Раздел «Фасады»; `null` - ревизия не открыта. */
-  readonly side: IWorkspaceCadFacades | null;
+  readonly side: ICadFacadesPanelProps | null;
   /** Данные слоя разметки; `null` - вкладка «Фасады» закрыта или на листе видов нет. */
   readonly paintData: IFacadePaintData | null;
 }
@@ -50,7 +58,7 @@ export const useWorkspaceCadFacades = ({
   const theme = useTheme();
   const colors = useMemo(() => {
     void theme;
-    return readSectionColors();
+    return { sections: readSectionColors(), layers: readFacadeLayerColors() };
   }, [theme]);
 
   const query = useCadFacades(projectId, revisionId, load);
@@ -58,6 +66,8 @@ export const useWorkspaceCadFacades = ({
   const decide = useDecideCadFacadeViews(projectId, revisionId);
   const [selected, setSelected] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
+  const [layers, setLayers] = useState(ALL_LAYERS);
+  const [activeElement, setActiveElement] = useState<IFacadeElementRef | null>(null);
 
   const data = query.data ?? null;
   const pageViews = useMemo(
@@ -70,8 +80,11 @@ export const useWorkspaceCadFacades = ({
 
   const paintData = useMemo<IFacadePaintData | null>(() => {
     if (!active || !shown || pageViews.length === 0) return null;
-    return { views: pageViews, colors, activeId: activeViewId };
-  }, [active, shown, pageViews, colors, activeViewId]);
+    const base = { views: pageViews, colors: colors.sections, activeId: activeViewId };
+    // Элементов оболочки на листе нет - разметка прежняя.
+    if (!pageViews.some((view) => (view.elements_v2?.length ?? 0) > 0)) return base;
+    return { ...base, layers, layerColors: colors.layers, activeElement };
+  }, [active, shown, pageViews, colors, activeViewId, layers, activeElement]);
 
   if (revisionId === null) return { side: null, paintData: null };
 
@@ -81,7 +94,7 @@ export const useWorkspaceCadFacades = ({
       ? cadErrorText(start.error)
       : null;
 
-  const side: IWorkspaceCadFacades = {
+  const side: ICadFacadesPanelProps = {
     status: query.isError ? 'error' : data === null ? 'loading' : 'ready',
     data,
     loadError: query.isError ? cadErrorText(query.error) : null,
@@ -102,6 +115,13 @@ export const useWorkspaceCadFacades = ({
     onSelectView: setSelected,
     onPanelShown: setShown,
     onOpenPage,
+    v2: {
+      projectId,
+      layers,
+      onLayers: setLayers,
+      activeElement,
+      onSelectElement: setActiveElement,
+    },
   };
   return { side, paintData };
 };

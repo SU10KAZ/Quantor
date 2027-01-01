@@ -10,6 +10,7 @@ import { BottomNav } from '@/components/shell/BottomNav';
 import { TopBar } from '@/components/shell/TopBar';
 import { VorFillScreen } from '@/components/vor-fill/VorFillScreen';
 import { queryKeys } from '@/lib/queries';
+import { jobQueueKey } from '@/lib/jobs/queue-queries';
 import { sessionQueryKey } from '@/lib/session';
 
 import Building3dRoute from './projects/[projectId]/building3d/page';
@@ -71,6 +72,7 @@ const client = (loaded: boolean): QueryClient => {
   if (loaded) {
     queryClient.setQueryData(queryKeys.meta, META);
     queryClient.setQueryData(sessionQueryKey, SESSION);
+    queryClient.setQueryData(jobQueueKey(), { items: [], total: 0 });
     // Их спрашивает нижняя полоса, которая гидрируется раньше страницы.
     queryClient.setQueryData(queryKeys.documents('p1'), { items: [DOCUMENT], total: 1 });
     queryClient.setQueryData(queryKeys.projectRevisions('p1'), [REVISION]);

@@ -47,6 +47,8 @@ interface Props {
   issue?: IFrameIssue;
   rechecking?: boolean;
   hidden?: boolean;
+  initialText?: string;
+  onText?: (text: string) => void;
   onCancel: () => void;
   onSave: (text: string) => void;
 }
@@ -61,10 +63,20 @@ export function MaskFramePopover({
   issue,
   rechecking,
   hidden,
+  initialText,
+  onText,
   onCancel,
   onSave,
 }: Props) {
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(initialText ?? '');
+  useLayoutEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
   const card = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
@@ -136,7 +148,10 @@ export function MaskFramePopover({
             maxLength={1000}
             value={comment}
             readOnly={busy}
-            onChange={(event) => setComment(event.target.value)}
+            onChange={(event) => {
+              setComment(event.target.value);
+              onText?.(event.target.value);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();

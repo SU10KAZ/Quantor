@@ -11,7 +11,7 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from httpx import AsyncClient
@@ -313,6 +313,24 @@ def test_plan_section_for_a_summary_source_is_the_sheet_itself() -> None:
     source = sheet(0, titled("1", "3"), summary=True)
     plan = cad_window_levels.plan_section(source, [source, sheet(1, titled("1", "3"))])
     assert plan.group_label is None and plan.targets == [source] and plan.skipped == []
+
+
+@pytest.mark.parametrize("kind", ["door", "lift_door"])
+def test_manual_door_height_only_applies_to_its_section(kind: Literal["door", "lift_door"]) -> None:
+    source = sheet(0, titled("1", "3"))
+    same = sheet(1, titled("1", "3"))
+    summary = sheet(2, source.title, summary=True)
+    other = sheet(3, titled("2", "3"))
+    plan = cad_window_levels.plan_door_height(
+        source, [source, same, summary, other], kind=kind, opening_height_mm=2150
+    )
+    assert (plan.kind, plan.opening_height_mm, plan.source) == (kind, 2150, "manual")
+    assert plan.targets == [source, same]
+    assert plan.skipped == [(summary, "summary_sheet"), (other, "other_group")]
+    blocked = cad_window_levels.plan_door_height(summary, [same], kind=kind, opening_height_mm=2150)
+    assert blocked.targets == [] and blocked.skipped == [(summary, "summary_sheet")]
+    with pytest.raises(ValueError):
+        cad_window_levels.plan_door_height(source, [], kind=kind, opening_height_mm=0)
 
 
 def _ref(walls_key: str | None, stamp_title: str | None = None) -> cad_building3d.SheetRef:

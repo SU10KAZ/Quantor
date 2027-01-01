@@ -37,7 +37,7 @@ export const HouseThumbnail: FC<IHouseThumbnailProps> = ({
       enabled={enabled}
       waiting={waiting}
       loading={<Skeleton className="h-[60%] w-[36%] rounded-[var(--radius-sm)]" />}
-      empty={<NoPicture>{hasSheets && 'Модель ещё не построена'}</NoPicture>}
+      empty={<NoPicture>{hasSheets && 'Нет снимка модели'}</NoPicture>}
       failed={() => <NoPicture>Картинка не загрузилась</NoPicture>}
     />
   </span>

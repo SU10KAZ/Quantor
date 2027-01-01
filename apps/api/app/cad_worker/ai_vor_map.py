@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, Final
 
 import structlog
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,7 +36,7 @@ from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import AiPromptVersion, CadVorDocument, CadVorItem, Job
-from app.services import cad, jobs, vor_fill
+from app.services import ai_loop, cad, jobs, vor_fill
 from app.storage.base import ObjectStorage
 
 log = structlog.get_logger(__name__)
@@ -86,15 +85,7 @@ _KIND_NAMES: Final[Mapping[str, str]] = {
 
 
 def pilot_for_project(project_id: uuid.UUID, settings: Settings) -> AiLoopPilot | None:
-    """Пилот ИИ из настройки `cad_ai_loop`, если он включён для этого проекта; иначе None."""
-    if not settings.cad_ai_loop:
-        return None
-    try:
-        pilot = AiLoopPilot.model_validate_json(settings.cad_ai_loop)
-    except ValidationError:
-        log.error("cad_ai_loop_pilot_invalid")
-        return None
-    return pilot if pilot.project_id == project_id else None
+    return ai_loop.review_profile(project_id, settings)
 
 
 def is_relevant(item: CadVorItem) -> bool:

@@ -64,7 +64,7 @@ MAX_SOURCE_SHIFT_MM: Final = 1e9
 MAX_POLYLINES_PER_VIEW: Final = 100_000
 MAX_ELEMENTS_PER_VIEW: Final = 100_000
 MAX_POLYLINE_POINTS: Final = 20_000
-# Изделия кабельных трасс (ADR-0080).
+# Изделия кабельных трасс (ADR-0087).
 MAX_VIEW_PRODUCTS: Final = 500
 MAX_VIEW_CEILINGS: Final = 50
 # Мельче - десятки тысяч деталей на линию: отрисовка зависает.
@@ -460,7 +460,7 @@ class CalcProductProp(_Strict):
 
 
 class CalcProduct(_Strict):
-    """Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0080)."""
+    """Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0087)."""
 
     key: ProductKey
     form: ProductForm

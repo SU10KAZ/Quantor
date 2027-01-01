@@ -4,7 +4,7 @@ Revision ID: 0067_tender_calc_sources
 Revises: 0066_cad_remark_threads
 Create Date: 2026-12-26
 
-ADR-0079: столбец `tender_calc_versions.sources` — свод листов из `sources.json` пакета; сами
+ADR-0086: столбец `tender_calc_versions.sources` — свод листов из `sources.json` пакета; сами
 файлы листов лежат в объектном хранилище. У прежних версий список пуст.
 
 Откат удаляет столбец; файлы листов в хранилище остаются.

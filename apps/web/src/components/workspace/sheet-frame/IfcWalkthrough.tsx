@@ -1,17 +1,23 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
+import { useCompact } from '@/lib/use-compact';
+import { useGuideQueue } from './useGuideQueue';
+import { GuideViewport } from './GuideViewport';
+import { GuideActions } from './GuideActions';
+import { GuideLinks } from './GuideLinks';
 import { Button } from '@/components/ui';
 import { maskApprovalBlock, maskCheckBlock } from '@/components/workspace/cad/mask-approval';
-import type {
-  IWorkspaceCadMonolith,
-  IWorkspaceSheetApproval,
-} from '@/components/workspace/cad/types';
-import { ifcGuide } from '@/lib/cad/ifc-guide';
-import { reviewSteps } from '@/lib/cad/manual-mask-review';
-import { maskRect } from '@/lib/cad/mask-review';
-import type { NormalizedRect } from '@/lib/viewer/coordinates';
+import type { IWorkspaceCadMonolith } from '@/components/workspace/cad/types';
+import {
+  type IQuestion,
+  answersOf,
+  questions,
+  unanswered,
+  targetBox,
+} from '@/lib/cad/ifc-questions';
 
 import { viewportSize } from './regions';
 import type { useSheetScreen } from './useSheetScreen';
@@ -19,111 +25,95 @@ import { isTyping, sheetStepOf } from './sheet-keys';
 
 type Mask = IWorkspaceCadMonolith;
 type Review = NonNullable<Mask['review']>;
-interface Stop {
-  key: string;
-  step: number | null;
-  title: string;
-  hint: string;
-  id?: string;
-  frame?: number;
-}
-
-function route(masks: Mask['masks'], frames: Mask['sheet']['review_frames']): Stop[] {
-  const stops: Stop[] = [];
-  if (!masks) return stops;
-  frames?.forEach((frame, i) => {
-    if (!frame.resolved)
-      stops.push({
-        key: 'frame' + i,
-        step: null,
-        frame: i,
-        title: 'Замечание №' + (i + 1),
-        hint: frame.comment,
-      });
-  });
-  ifcGuide(masks).forEach(({ title, hint, targets }, step) => {
-    stops.push({ key: 'step' + step, step, title, hint });
-    targets.forEach(({ id, cause, detail }, index) => {
-      stops.push({
-        key: 'mask:' + id,
-        id,
-        step,
-        title: cause,
-        hint: [title + ' · место ' + (index + 1) + ' из ' + targets.length, detail]
-          .filter(Boolean)
-          .join(' · '),
-      });
-    });
-  });
-  stops.push({
-    key: 'finish',
-    step: reviewSteps.length,
-    title: 'Решение по листу',
-    hint: 'Сверьте лист целиком. Приёмка относится к контурам КР. После приёмки для пересчёта тома потребуется вернуть лист на проверку.',
-  });
-  return stops;
-}
-
-// Рамка того же элемента на повёрнутой странице. За краем PDF ничего не сохраняем.
-export function targetBox(mask: Pick<Mask, 'masks'>, id?: string): NormalizedRect | null {
-  const data = mask.masks;
-  if (!id || !data) return null;
-  const matches = data.elements.filter((el) => el.id === id);
-  if (matches.length !== 1 || !matches[0]) return null;
-  const rect = maskRect(data, matches[0]);
-  if (!rect) return null;
-  const { x, y, width, height } = rect;
-  const box: NormalizedRect = [
-    Math.max(0, x),
-    Math.max(0, y),
-    Math.min(1, x + width),
-    Math.min(1, y + height),
-  ];
-  return box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1] ? box : null;
-}
+type Screen = ReturnType<typeof useSheetScreen>;
+export type GuideView = 'split' | 'plan' | '3d';
 
 interface Props {
+  projectId: string;
+  screen: Screen;
   mask: Mask;
   review: Review;
-  approval: IWorkspaceSheetApproval | null;
-  canDecide: boolean;
-  ready: boolean;
-  split: boolean;
-  onFit: () => void;
-  onExit: () => void;
+  footer: HTMLElement | null;
+  onTools: (element: HTMLDivElement | null) => void;
+  view: GuideView;
+  onView: (mode: GuideView) => void;
+  navigation: HTMLElement;
+  onExit: (back: boolean) => void;
 }
 
+const tap = 'min-h-11 min-w-11 shrink-0 whitespace-nowrap';
 export function IfcWalkthrough({
+  projectId,
+  screen,
   mask,
   review,
-  approval,
-  canDecide,
-  ready,
-  split,
-  onFit,
+  footer,
+  onTools,
+  view,
+  onView,
+  navigation,
   onExit,
 }: Props) {
+  const compact = useCompact();
+  const { camera, viewportSheet, approval, cad } = screen;
   const { sheet, masks } = mask;
-  const stops = useMemo(() => route(masks, sheet.review_frames), [masks, sheet.review_frames]);
-  const [cursor, setCursor] = useState('');
-  const index = Math.max(
-    0,
-    stops.findIndex((item) => item.key === cursor),
+  const queue = useGuideQueue(projectId, screen, sheet, review.snapshotId);
+  const progress = queue.progress ?? review;
+  const stops = useMemo(
+    () => questions(masks, sheet, review.snapshotId),
+    [masks, sheet, review.snapshotId],
   );
-  const stop = stops[index];
-  // Не меняем текущую цель, когда к началу очереди добавился сохранённый комментарий.
-  if (cursor === '' && stop) setCursor(stop.key);
+  const answers = answersOf(sheet, review.snapshotId);
+  const todo = unanswered(stops, answers);
+  const [cursor, setCursor] = useState(() =>
+    review.recovered ? review.recovered.question || 'finish' : '',
+  );
+  const frameIndex = Number(screen.searchParams.get('frameIndex') ?? -1);
+  const linkedFrame =
+    screen.searchParams.get('frameVersion') === sheet.updated_at
+      ? sheet.review_frames?.[frameIndex]
+      : undefined;
+  const linked = !cursor && linkedFrame && !linkedFrame.resolved;
+  const reviewedFrame = linked && !stops.some((q) => q.frame === frameIndex);
+  const stop: IQuestion | undefined = reviewedFrame
+    ? {
+        key: 'preview',
+        step: null,
+        frame: frameIndex,
+        title: 'Рамка №' + (frameIndex + 1),
+        hint: linkedFrame.comment,
+      }
+    : (stops.find((q) => (linked ? q.frame === frameIndex : q.key === cursor)) ??
+      todo ??
+      stops.at(-1));
+  const index = stop ? stops.indexOf(stop) : 0;
   const final = stop?.key === 'finish';
   const accepted = sheet.mask_status === 'approved';
-  const draft = review.draft || review.drawing;
-  const busy = !!draft || mask.updating;
-  const problem = !ready ? 'Открываем PDF…' : maskCheckBlock(mask);
+  const count = stops.filter((q) => answers[q.key] !== undefined).length;
+  const answered = stop && answers[stop.key] !== undefined;
+  const busy = !!(queue.loading || review.draft || review.drawing || mask.updating);
+  const canWrite = !!(
+    screen.cadMode.allowed &&
+    approval?.byMask &&
+    review.answer &&
+    review.snapshotId
+  );
+  const split = !!cad.mask3d && cad.beside;
+  const failed = screen.renderError || screen.errorCode || screen.content.isError;
+  const problem = failed
+    ? 'Не удалось открыть PDF.'
+    : !viewportSheet || !screen.backend || screen.loading
+      ? 'Открываем PDF…'
+      : (maskCheckBlock(mask) ?? (!stop ? 'Проверьте версию листа.' : null));
   const locked = busy || !!problem;
-  const box = useMemo(() => targetBox({ masks }, stop?.id), [masks, stop?.id]);
+  const box = useMemo(() => targetBox(masks, stop?.id), [masks, stop?.id]);
   const shown = useRef('');
   const [all, setAll] = useState(false);
   const [confirmation, setConfirmation] = useState('');
   const confirm = confirmation !== '' && confirmation === sheet.updated_at;
+  const onFit = () => {
+    if (viewportSheet) camera.fitPage(viewportSheet, viewportSize());
+  };
   const show = () => {
     if (!stop || locked) return;
     review.show(stop.step);
@@ -133,46 +123,81 @@ export function IfcWalkthrough({
       mask.onFitMask?.(stop.id);
     } else onFit();
   };
-  // Данные страницы и геометрия PDF приходят независимо. При зуме камеру не трогаем.
   useEffect(() => {
     if (!stop || locked || accepted) return;
-    const token = [sheet.updated_at, stop.key, split].join('/');
+    const token = [sheet.updated_at, stop.key, split, view].join('/');
     if (shown.current === token) return;
     shown.current = token;
     show();
   });
   useEffect(() => {
     const resize = () => {
-      if (!locked && !accepted) {
-        if (all || !mask.visible) onFit();
-        else if (stop?.id && box && mask.focusId === stop.id) mask.onFitMask?.(stop.id);
-        else if (stop?.frame != null) review.locateFrame(stop.frame);
-        else onFit();
-      }
+      if (locked || accepted || view === '3d') return;
+      if (all || !mask.visible) onFit();
+      else if (stop?.id && box && mask.focusId === stop.id) mask.onFitMask?.(stop.id);
+      else if (stop?.frame != null) review.locateFrame(stop.frame);
+      else onFit();
     };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   });
-  const move = (delta: number) => {
-    const next = stops[index + delta];
-    if (!next || locked || accepted) return;
+  const go = (key: string) => {
     setConfirmation('');
     setAll(false);
-    setCursor(next.key);
+    setCursor(key);
   };
-  const close = approval?.closes ?? [];
-  const canWrite = canDecide && approval?.byMask;
-  const current = stop?.id && mask.focusId === stop.id;
+  const resumed = useRef(false);
+  useEffect(() => {
+    const draft = review.recovered;
+    if (
+      resumed.current ||
+      !draft ||
+      !canWrite ||
+      locked ||
+      accepted ||
+      linked ||
+      !review.startAnswerFrame
+    )
+      return;
+    const q = stops.find((s) => s.key === (draft.question || 'finish'));
+    if (!q) return;
+    resumed.current = true;
+    if (stop?.key !== q.key) return;
+    review.startAnswerFrame(draft.question, draft.rect);
+  });
+  const move = (delta: number) => {
+    if (reviewedFrame) return;
+    const next = stops[index + delta];
+    if (next && !locked && !accepted) go(next.key);
+  };
+  const current = !!stop?.id && mask.focusId === stop.id;
   const note = () => {
+    if (reviewedFrame) return;
     if (review.drawing) review.cancelFrame();
-    else if (!accepted && canWrite && !locked) {
+    else if (!accepted && canWrite && !locked && stop) {
       setConfirmation('');
-      if (current && mask.visible && box && review.startFrameAt) review.startFrameAt(box);
-      else review.startFrame();
+      if (view === '3d') onView('split');
+      review.startAnswerFrame?.(final ? '' : stop.key, current && mask.visible ? box : null);
     }
   };
+  // Сохранённая рамка — ответ на текущий вопрос. Кнопки навигации сами ничего не пишут.
+  const annotating = useRef<string | null>(null);
   useEffect(() => {
+    if (review.draft || review.drawing) {
+      annotating.current = stop?.key ?? null;
+      return;
+    }
+    if (mask.updating) return;
+    const previous = annotating.current;
+    annotating.current = null;
+    if (previous && previous === stop?.key && answers[previous] && !mask.updateError)
+      go(todo?.key ?? 'finish');
+  });
+  // Новый контур уже виден после отрисовки. До неё меняем и обработчик M,
+  // иначе быстрое нажатие берёт рамку предыдущего вопроса или открывает обводку.
+  useLayoutEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('[role=menu]')) return;
       if (
         e.code === 'KeyM' &&
         !e.defaultPrevented &&
@@ -202,235 +227,266 @@ export function IfcWalkthrough({
     return () => window.removeEventListener('keydown', key, true);
   });
   const block = maskApprovalBlock(mask);
-  const title = accepted ? 'Лист принят' : (stop?.title ?? 'Проверка IFC');
+  const close = approval?.closes ?? [];
   const specific = stop?.id || stop?.frame != null;
+  const showTarget = specific && (all || !mask.visible || (!!stop?.id && !current));
+  const fitTarget = () => {
+    if (showTarget) show();
+    else onFit();
+    setAll(!showTarget);
+  };
+  const answer = () => {
+    if (!stop || locked || !canWrite || final || answered) return;
+    const next = unanswered(stops, answers, stop.key)?.key ?? 'finish';
+    review.answer?.(stop.key, () => go(next));
+  };
+  const action = () => {
+    if (!approval || locked || !canWrite || !final || todo || block || approval.block) return;
+    if (close.length && !confirm) {
+      setConfirmation(sheet.updated_at);
+      return;
+    }
+    approval.onApprove(queue.after);
+  };
+
   return (
-    <section
-      aria-label="Проверка IFC"
-      className="shrink-0 border-t border-border-strong bg-surface text-text"
-    >
-      <div className="flex h-1 gap-0.5" aria-hidden="true">
-        {reviewSteps.map(({ title }, i) => (
-          <span
-            key={title}
-            className={
-              'flex-1 ' +
-              (accepted || i < (stop?.step ?? -1)
-                ? 'bg-success'
-                : i === stop?.step
-                  ? 'bg-accent'
-                  : 'bg-border')
-            }
-          />
-        ))}
-      </div>
-      <div className="mx-auto grid max-w-[1680px] gap-2 px-3 py-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6 lg:px-5 lg:py-3">
-        <div
-          className="max-h-[22dvh] min-w-0 overflow-auto text-sm [overflow-wrap:anywhere]"
-          aria-live="polite"
-        >
-          <p className="text-xs font-medium text-muted">
-            Лист {sheet.page_index} · В томе принято {review.accepted} из {review.total}
-            {!accepted && stop && (
-              <>
-                {' '}
-                ·{' '}
-                {stop.step === null
-                  ? 'Комментарии'
-                  : final
-                    ? 'Итог'
-                    : 'Этап ' + (stop.step + 1) + ' из ' + reviewSteps.length}{' '}
-                · Шаг {index + 1} из {stops.length}
-                <span className="max-lg:hidden"> · ← → шаги{canWrite && ' · M / Ь замечание'}</span>
-              </>
+    <>
+      {createPortal(
+        <>
+          <div className="min-w-0 px-1 max-lg:flex-1">
+            {queue.file && (
+              <span
+                className="block truncate max-w-[24vw] text-muted max-lg:hidden"
+                title={queue.file}
+              >
+                {queue.file}
+              </span>
             )}
-          </p>
-          <h2 className="my-0.5 text-base font-semibold">{title}</h2>
-          {accepted ? (
-            <p>
-              {approval?.nextLabel
-                ? 'Можно перейти к следующему листу.'
-                : 'В очереди тома больше нет доступных листов.'}
-            </p>
-          ) : review.drawing ? (
-            <p>Обведите место замечания на PDF. Esc отменяет рамку.</p>
-          ) : review.draft ? (
-            <p>Введите комментарий в поле на листе и сохраните его.</p>
-          ) : problem ? (
-            <p role="status">{problem}</p>
-          ) : (
+            <strong className="block leading-tight">
+              Лист {sheet.page_index} ·{' '}
+              {accepted
+                ? 'Принят'
+                : !stop
+                  ? 'Проверка IFC'
+                  : reviewedFrame
+                    ? 'Замечание'
+                    : final
+                      ? 'Итог'
+                      : 'Вопрос ' + (index + 1) + ' из ' + Math.max(stops.length - 1, 0)}
+            </strong>
+            <div className="text-muted leading-tight">
+              {canWrite ? 'Ответов ' + count : 'Только просмотр'} · Принято {progress.accepted} из{' '}
+              {progress.total}
+            </div>
+          </div>
+          {!accepted && !reviewedFrame && (
             <>
-              <p>
-                {stop?.id &&
-                  (box
-                    ? current && mask.visible
-                      ? 'Сверьте синий контур с PDF. '
-                      : 'Верните выделение кнопкой «К месту». '
-                    : 'Точной привязки нет. ')}
-                {stop?.hint}
-              </p>
-              {stop?.id && <p className="text-xs text-muted">Элемент {stop.id}</p>}
-              {final && close.length > 0 && (
-                <div className="text-warning">
-                  <strong>Приёмка закроет замечания · {close.length}</strong>
-                  {close.map((text) => (
-                    <p key={text}>{text}</p>
-                  ))}
-                </div>
-              )}
-              {final && block && <p>{block}</p>}
+              <Button
+                compact
+                className={tap}
+                aria-label="Предыдущий вопрос"
+                disabled={locked || !index}
+                onClick={() => move(-1)}
+              >
+                ←
+              </Button>
+              <Button
+                compact
+                className={tap}
+                aria-label="Следующий вопрос"
+                disabled={locked || !stop || final}
+                onClick={() => move(1)}
+              >
+                →
+              </Button>
             </>
           )}
-          {!split && (
-            <p className="text-xs text-muted">3D для этого листа недоступно. Сверяйте с PDF.</p>
-          )}
-          {!canWrite && !accepted && <p>Только просмотр</p>}
-          {mask.updateError && (
-            <p role="alert" className="text-danger">
-              {mask.updateError}
-            </p>
+          <GuideActions
+            compact={compact}
+            busy={busy}
+            onExit={() => onExit(false)}
+            next={
+              queue.next && queue.onNext
+                ? {
+                    label: (accepted ? 'Далее' : 'Отложить') + ' · ' + queue.next,
+                    onClick: queue.onNext,
+                  }
+                : undefined
+            }
+            pdf={
+              !split || view !== '3d'
+                ? {
+                    fit: fitTarget,
+                    available: !!viewportSheet,
+                    target: !!showTarget,
+                    visible: mask.visible,
+                    toggle: () => mask.onVisibleChange(!mask.visible),
+                  }
+                : undefined
+            }
+          />
+          {!compact && !split && <span className="shrink-0">3D недоступно</span>}
+        </>,
+        navigation,
+      )}
+      <GuideViewport
+        screen={screen}
+        mask={mask}
+        split={split}
+        busy={busy}
+        compact={compact}
+        view={view}
+        onTools={onTools}
+        onView={(mode) => {
+          setAll(false);
+          onView(mode);
+        }}
+        fitTarget={fitTarget}
+        showTarget={!!showTarget}
+      />
+      {accepted && !queue.next && <GuideLinks projectId={projectId} />}
+      {final && todo && (
+        <Button className={tap + ' w-full'} compact disabled={locked} onClick={() => go(todo.key)}>
+          К пропущенному
+        </Button>
+      )}
+      {(queue.error || mask.updateError || (!busy && problem)) && (
+        <div role="alert" className="flex items-center gap-2 px-3 py-1 text-sm text-danger">
+          {queue.error || mask.updateError || problem}
+          {failed ? (
+            <Button compact onClick={() => window.location.reload()}>
+              Повторить
+            </Button>
+          ) : (
+            (mask.masksError || mask.updateError) && (
+              <Button compact disabled={busy} onClick={review.retryLoad}>
+                Обновить
+              </Button>
+            )
           )}
         </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center justify-center gap-1 text-xs lg:justify-end">
-            <Button compact disabled={busy} onClick={onExit}>
-              К листу
-            </Button>
-            {!accepted && (
-              <>
-                <Button
-                  compact
-                  disabled={locked}
-                  onClick={() => mask.onVisibleChange(!mask.visible)}
-                >
-                  {mask.visible ? 'Только PDF' : 'С контурами'}
-                </Button>
-                <Button
-                  compact
-                  disabled={locked}
-                  onClick={() => {
-                    if (specific && (all || !mask.visible || (!!stop?.id && !current))) {
-                      show();
-                      setAll(false);
-                    } else {
-                      onFit();
-                      setAll(true);
-                    }
-                  }}
-                >
-                  {specific && (all || !mask.visible || (!!stop?.id && !current))
-                    ? 'К месту'
-                    : 'Весь лист'}
-                </Button>
-              </>
-            )}
-            {approval?.nextLabel && (
-              <Button compact disabled={busy} onClick={approval.onNext}>
-                {accepted ? 'Следующий лист' : close.length ? 'Дальше без приёмки' : 'Отложить'}
-              </Button>
-            )}
-          </div>
-          {!accepted && (
-            <div className="flex items-center justify-center gap-1 lg:justify-end">
-              <Button className="min-h-11" disabled={locked || !index} onClick={() => move(-1)}>
-                ← Назад
-              </Button>
-              {canWrite && (
-                <Button
-                  className="min-h-11"
-                  disabled={!!review.draft || mask.updating || (!review.drawing && !!problem)}
-                  onClick={note}
-                  aria-keyshortcuts="M"
-                  title="Замечание · M / Ь"
-                >
-                  {review.drawing ? 'Отмена' : 'Замечание'}
-                </Button>
-              )}
-              {final ? (
-                canWrite && (
-                  <Button
-                    variant="primary"
-                    className="min-h-11 min-w-28"
-                    disabled={locked || !!block || !!approval.block}
-                    onClick={(e) => {
-                      if (e.detail > 1) return;
-                      if (close.length && !confirm) {
-                        setConfirmation(sheet.updated_at);
-                        return;
-                      }
-                      approval.onApprove();
-                    }}
-                  >
-                    {mask.updating ? 'Сохраняем…' : confirm ? 'Закрыть и принять' : 'Принять лист'}
-                  </Button>
-                )
-              ) : (
-                <Button
-                  variant="primary"
-                  className="min-h-11 min-w-24 lg:min-w-36"
-                  disabled={locked || !stop}
-                  onClick={(e) => {
-                    if (e.detail <= 1) move(1);
-                  }}
-                >
-                  Дальше →
-                </Button>
+      )}
+      {canWrite && !accepted && stops.length > 1 && (
+        <progress
+          className="block h-1 w-full accent-accent"
+          aria-label="Ответы по листу"
+          max={stops.length - 1}
+          value={count}
+        />
+      )}
+      {footer &&
+        createPortal(
+          <section
+            aria-label="Проверка IFC"
+            className="mx-auto flex w-full max-w-[1640px] flex-col items-center gap-2 px-3 py-2 md:flex-row md:justify-between md:gap-5 md:px-5"
+          >
+            <div
+              aria-live="polite"
+              className="max-h-[18dvh] w-full min-w-0 overflow-y-auto overscroll-contain text-sm [overflow-wrap:anywhere]"
+            >
+              <h2 className="font-semibold">
+                {accepted
+                  ? 'Лист принят'
+                  : review.drawing
+                    ? 'Где расхождение? Обведите участок на PDF.'
+                    : review.draft
+                      ? 'Что нужно исправить? Укажите в комментарии.'
+                      : stop?.title}
+              </h2>
+              {!accepted && !review.drawing && !review.draft && (
+                <>
+                  {stop?.id && (
+                    <span>
+                      {box
+                        ? current && mask.visible
+                          ? 'Сверьте синий контур. '
+                          : 'Верните выделение кнопкой «К месту». '
+                        : 'Нет однозначной привязки. '}
+                      Элемент {stop.id} ·{' '}
+                    </span>
+                  )}
+                  {stop?.hint}
+                  {final && todo && <p>Сначала ответьте на пропущенные вопросы.</p>}
+                  {final && block && !todo && <p>{block}</p>}
+                  {final && !!close.length && (
+                    <div className="text-warning">
+                      <strong>Приёмка закроет замечания · {close.length}</strong>
+                      {close.map((text) => (
+                        <p key={text}>{text}</p>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          )}
-        </div>
-      </div>
-    </section>
+            {reviewedFrame && (
+              <Button className={tap} disabled={locked} onClick={() => go(todo?.key ?? 'finish')}>
+                Продолжить проверку
+              </Button>
+            )}
+            {!accepted && !reviewedFrame && canWrite && !review.draft && (
+              <div className="flex shrink-0 flex-wrap justify-center gap-2">
+                {final && !todo && !!close.length && !review.drawing ? (
+                  <Button
+                    className={tap}
+                    disabled={locked}
+                    onClick={() => {
+                      if (queue.next && queue.onNext) queue.onNext();
+                      else onExit(true);
+                    }}
+                  >
+                    Оставить на доработке
+                  </Button>
+                ) : (
+                  <Button
+                    className={tap}
+                    disabled={!review.drawing && locked}
+                    onClick={note}
+                    aria-keyshortcuts="M"
+                    title="Замечание · M / Ь"
+                  >
+                    {review.drawing ? 'Отмена' : 'Есть замечание'}
+                  </Button>
+                )}
+                {!review.drawing &&
+                  (final ? (
+                    <Button
+                      className={tap}
+                      variant="primary"
+                      disabled={locked || !!todo || !!block || !!approval?.block}
+                      onClick={(e) => {
+                        if (e.detail <= 1) action();
+                      }}
+                    >
+                      {mask.updating
+                        ? 'Сохраняем…'
+                        : confirm
+                          ? 'Закрыть и принять'
+                          : 'Принять лист'}
+                    </Button>
+                  ) : (
+                    <Button
+                      className={tap + ' min-w-28'}
+                      variant="primary"
+                      disabled={locked || !!answered}
+                      onClick={(e) => {
+                        if (e.detail <= 1) answer();
+                      }}
+                    >
+                      {mask.updating
+                        ? 'Сохраняем…'
+                        : answered
+                          ? answers[stop.key]
+                            ? 'Отмечено'
+                            : 'Сверено ✓'
+                          : 'Сверено'}
+                    </Button>
+                  ))}
+              </div>
+            )}
+          </section>,
+          footer,
+        )}
+    </>
   );
-}
-
-export function sheetGuideOf(screen: ReturnType<typeof useSheetScreen>) {
-  const {
-    shown,
-    measuring,
-    editControls,
-    searchParams,
-    mask,
-    decision,
-    setQuery,
-    approval,
-    viewportSheet,
-    backend,
-    renderError,
-    errorCode,
-    content,
-    loading,
-    cadMode,
-    cad,
-    camera,
-  } = screen;
-  const onAction: typeof decision.onAction = (kind, button) => {
-    if (kind === 'check' && mask?.review && !mask.review.draft && !mask.review.drawing) {
-      setQuery({ guide: 'ifc', screen: 'cad' });
-    } else decision.onAction(kind, button);
-  };
-  const enabled =
-    shown && !measuring.on && !editControls.editing && searchParams.get('guide') === 'ifc';
-  const footer =
-    enabled && mask?.review && mask.sheet.has_masks ? (
-      <IfcWalkthrough
-        key={mask.sheet.id + ':' + mask.review.snapshotId}
-        mask={mask}
-        review={mask.review}
-        approval={approval}
-        ready={
-          !!viewportSheet && !!backend && !renderError && !errorCode && !content.isError && !loading
-        }
-        canDecide={cadMode.allowed}
-        split={!!cad.mask3d && cad.beside}
-        onFit={() => {
-          if (viewportSheet) camera.fitPage(viewportSheet, viewportSize());
-        }}
-        onExit={() => {
-          mask.review?.show(null);
-          setQuery({ guide: null, side: null });
-        }}
-      />
-    ) : null;
-  return { guided: footer !== null, footer, onAction };
 }

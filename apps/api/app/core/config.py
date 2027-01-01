@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from pydantic import AliasChoices, AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -145,6 +146,11 @@ class Settings(BaseSettings):
     # Предел адресного пространства конвертации (RLIMIT_AS раннера). 3072 не хватало крупным листам
     # (1 этаж корпуса с подземкой — `std::bad_alloc`); 6144 — как в compose и deploy/README.
     cad_max_memory_mb: int = Field(default=6144, ge=256, le=16384)
+    # Аудит армирования (ADR-0079) выполняется в отдельном HTTP-сервисе.
+    cad_rebar_audit_worker_url: str = ""
+    cad_rebar_audit_timeout_s: int = Field(default=30, gt=0)
+    cad_rebar_audit_memory_mb: int = Field(default=1024, gt=0)
+    cad_rebar_audit_max_nodes: int = Field(default=20000, gt=0)
     # Генераторы CAD (трассы и зоны `cad_mep`, конструкции `cad_walls`) живут в репозитории движка
     # и закреплены в `tools/cad_engine/pins.json` (раздел `generators`, ADR-0036 п. 8, ADR-0038).
     # API читает оттуда только версию генератора и sha256 параметров; пусто — pins.json в корне
@@ -164,6 +170,14 @@ class Settings(BaseSettings):
     cad_review_timeout_seconds: int = Field(default=480, ge=30, le=1800)
     # ИИ-проверка вида (`cad_ai_review`): JSON пилота `AiLoopPilot`; SSH - `cad_review_ssh_config`.
     cad_ai_loop: str = ""
+    # Отдельные профили ручного запуска. Права на автоход они не дают.
+    cad_ai_manual_profiles: str = ""
+    # Отдельное разрешение на автоматические обращения. Без профиля проекта не действует.
+    cad_ai_auto_projects: frozenset[UUID] = frozenset()
+    # В общем режиме для новых КР вместо накопительного бюджета пилота применяем
+    # лимит одновременных заданий. Автоход платной проверки и планы АР не меняются.
+    pipeline_auto_kr_all: bool = False
+    pipeline_auto_facades: bool = False
     cad_ai_timeout_seconds: int = Field(default=900, ge=60, le=3600)
     # Автопайплайн (S0-A): JSON пилота `PipelineAutoPilot`; пусто или невалидно - выключен.
     pipeline_auto: str = ""
@@ -194,6 +208,8 @@ class Settings(BaseSettings):
     # Свой интерпретатор: ifcopenshell и trimesh стоят отдельно от закреплённых пакетов движка
     # (lock `tools/cad_model/`), окружение остальных генераторов не меняется. Пусто — как у движка.
     cad_model_python: str = ""
+    # Проверка выгрузки IFC тем же интерпретатором. Пусто — скрипт из tools/ifc_bridge.
+    cad_ifc_verify_runner: str = ""
     # Разбор IFC тяжелее остальных заданий CAD: свой предел памяти (адресного пространства)
     # процесса генератора. Пять облегчённых IFC Капельского (76 МБ, 21 тыс. элементов,
     # 1,5 млн треугольников): пик 1,7 ГБ, проходят и при 3072. Выше памяти контейнера

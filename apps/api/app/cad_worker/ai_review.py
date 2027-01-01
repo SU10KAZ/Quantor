@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import structlog
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -112,15 +111,7 @@ def _with_tail(message: str, tail: str) -> str:
 
 
 def pilot_for(walls: Job, settings: Settings) -> AiLoopPilot | None:
-    """Пилот ИИ-проверки, если задание конструкций принадлежит его проекту; иначе None."""
-    if not settings.cad_ai_loop:
-        return None
-    try:
-        pilot = AiLoopPilot.model_validate_json(settings.cad_ai_loop)
-    except ValidationError:
-        log.error("cad_ai_loop_pilot_invalid")
-        return None
-    return pilot if walls.project_id == pilot.project_id else None
+    return ai_loop.review_profile(walls.project_id, settings)
 
 
 def _view_of(walls: Job) -> tuple[int, int] | None:
@@ -466,6 +457,7 @@ async def _prepare(
     (root / "prompt.txt").write_bytes((prompt.text + PACK_PROMPT_BLOCK).encode())
     manifest = {
         **payload,
+        "project_id": str(job.project_id),
         **prompt_ref,
         "schema": "quantor.cad_ai_review.v1",
         "input_sha256": revision.source_sha256,

@@ -34,6 +34,7 @@ const localShape = (spec: SceneFloor) => {
     surfaceOnly: spec.surfaceOnly,
     levels: spec.levels.map(level),
     maskVerticals: spec.maskVerticals?.map(level),
+    maskBeams: spec.maskBeams?.map((beam) => ({ ...beam, top: y(beam.top) })),
     stairs: spec.stairs?.map((s) => ({
       ...level(s),
       inferred: s.inferred,

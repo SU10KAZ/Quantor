@@ -12,13 +12,14 @@ from functools import partial
 from typing import Final
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.cad_mask_ifc import CadMaskIfcFileRead, CadMaskIfcRead, CadMaskIfcReport
 from app.contracts.cad_model_ifc import CadModelIfcSkippedRead
 from app.contracts.cad_slab_preview import SheetFrame
 from app.core.config import Settings
+from app.core.logging import get_logger
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode
 from app.models import Job, Project
@@ -27,6 +28,8 @@ from app.services import jobs as jobs_service
 from app.services import projects as projects_service
 from app.storage.base import ObjectStorage
 from app.storage.keys import cad_mask_ifc_key
+
+log = get_logger(__name__)
 
 FILE_NAME: Final = "model-preliminary.ifc"
 EMPTY_MESSAGES: Final[dict[SheetFrame, str]] = {
@@ -41,12 +44,22 @@ _FRAME: Final[TypeAdapter[SheetFrame]] = TypeAdapter(SheetFrame)
 
 
 async def schedule(
-    session: AsyncSession, *, project: Project, revision_id: uuid.UUID, frame: SheetFrame
+    session: AsyncSession,
+    *,
+    project: Project,
+    revision_id: uuid.UUID,
+    frame: SheetFrame,
+    view_definition: str = cad_model_ifc_job.VIEW_COORDINATION,
 ) -> Job:
-    """Ставит выгрузку тома; активная в той же системе координат возвращается.
+    """Ставит выгрузку тома; активная в той же системе координат и того же профиля возвращается.
 
     Проект под блокировкой: два запроса подряд не поставят два задания.
     """
+    if view_definition not in (
+        cad_model_ifc_job.VIEW_COORDINATION,
+        cad_model_ifc_job.VIEW_REFERENCE_12,
+    ):
+        raise ValueError("unsupported_view_definition")
     await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     active = await session.scalar(
         select(Job)
@@ -55,6 +68,11 @@ async def schedule(
             Job.project_id == project.id,
             Job.payload["revision_id"].astext == str(revision_id),
             Job.payload["frame"].astext == frame,
+            # Задания, поставленные до появления профиля, ключа не содержат.
+            func.coalesce(
+                Job.payload["view_definition"].astext, cad_model_ifc_job.VIEW_COORDINATION
+            )
+            == view_definition,
             Job.status.in_(_ACTIVE),
         )
         .order_by(Job.created_at.desc())
@@ -71,6 +89,7 @@ async def schedule(
             "project_id": str(project.id),
             "revision_id": str(revision_id),
             "frame": frame,
+            "view_definition": view_definition,
         },
     )
 
@@ -82,7 +101,9 @@ async def latest(
     frame: SheetFrame,
     *,
     status: JobStatus | None = None,
+    view_definition: str | None = None,
 ) -> Job | None:
+    """Последняя выгрузка тома в системе координат; без профиля - среди файлов всех профилей."""
     query = select(Job).where(
         Job.workspace_id == project.workspace_id,
         Job.project_id == project.id,
@@ -92,6 +113,14 @@ async def latest(
     )
     if status is not None:
         query = query.where(Job.status == status)
+    if view_definition is not None:
+        # Как в `schedule`: задание без ключа профиля - CoordinationView.
+        query = query.where(
+            func.coalesce(
+                Job.payload["view_definition"].astext, cad_model_ifc_job.VIEW_COORDINATION
+            )
+            == view_definition
+        )
     job: Job | None = await session.scalar(
         query.order_by(Job.created_at.desc(), Job.id.desc()).limit(1)
     )
@@ -119,11 +148,23 @@ def report_of(job: Job) -> CadMaskIfcReport | None:
         return None
 
 
-def _file_of(job: Job | None) -> CadMaskIfcFileRead | None:
+async def _file_of(
+    session: AsyncSession, project: Project, job: Job | None, *, include_verification: bool
+) -> CadMaskIfcFileRead | None:
     report = None if job is None else report_of(job)
     if job is None or report is None:
         return None
-    return CadMaskIfcFileRead(job_id=job.id, created_at=job.created_at, report=report)
+    verification = None
+    if include_verification:
+        verification = await cad_model_ifc_job.find_verification(session, project, job)
+    return CadMaskIfcFileRead(
+        job_id=job.id,
+        created_at=job.created_at,
+        report=report,
+        verification=(
+            None if verification is None else cad_model_ifc_job._verification_of(verification)
+        ),
+    )
 
 
 async def read(
@@ -132,15 +173,26 @@ async def read(
     job: Job,
     revision_id: uuid.UUID,
     frame: SheetFrame,
+    *,
+    include_verification: bool = False,
 ) -> CadMaskIfcRead:
-    """Состояние последней выгрузки тома и последний готовый файл: отказ повтора его не прячет."""
-    ready = await latest(session, project, revision_id, frame, status=JobStatus.SUCCEEDED)
+    """Состояние выгрузки тома и последний готовый файл её профиля: отказ повтора его не прячет."""
+    ready = await latest(
+        session,
+        project,
+        revision_id,
+        frame,
+        status=JobStatus.SUCCEEDED,
+        view_definition=str(
+            job.payload.get("view_definition") or cad_model_ifc_job.VIEW_COORDINATION
+        ),
+    )
     return CadMaskIfcRead(
         job_id=job.id,
         status=job.status,
         created_at=job.created_at,
         error_message=job.error_message,
-        file=_file_of(ready),
+        file=await _file_of(session, project, ready, include_verification=include_verification),
     )
 
 
@@ -162,6 +214,7 @@ async def _export(
     plan = await asyncio.to_thread(cad_mask_ifc.plan_masks, model, frame)
     if not plan.buildings:
         raise DomainError(ErrorCode.CAD_MODEL_IFC_EMPTY, EMPTY_MESSAGES[frame])
+    view_definition = str(job.payload.get("view_definition") or cad_model_ifc_job.VIEW_COORDINATION)
     result, stored = await cad_model_ifc_job.write_ifc(
         storage,
         job,
@@ -169,6 +222,7 @@ async def _export(
         project=project,
         key=cad_mask_ifc_key(project.id, job.id, job.attempt),
         filename=FILE_NAME,
+        view_definition=view_definition,
         description=f"{cad_mask_ifc.PRELIMINARY}. Система координат: {plan.coordinates}",
         empty_message=EMPTY_MESSAGES[frame],
     )
@@ -196,8 +250,41 @@ async def _export(
         notes=list(plan.notes),
         slabs_m3=model.slabs_m3,
         verticals_m3=model.verticals_m3,
+        beams_m3=model.beams_m3,
         size=stored.size,
         sha256=stored.sha256,
+        view_definition=view_definition,
+    )
+
+
+async def _enqueue_verification(session: AsyncSession, job: Job, settings: Settings) -> None:
+    """Ставит проверку файла этой попытки; уже поставленная не дублируется."""
+    if job.project_id is None or job.workspace_id is None:
+        return
+    if not await cad_model_ifc_job.verify_enabled(session, settings, job.workspace_id):
+        return
+    report = report_of(job)
+    if report is None:
+        return
+    active = await session.scalar(
+        cad_model_ifc_job._verifications(job).where(Job.status.in_(_ACTIVE)).limit(1)
+    )
+    if active is not None:
+        return
+    await jobs_service.enqueue(
+        session,
+        job_type=JobType.CAD_IFC_VERIFY,
+        workspace_id=job.workspace_id,
+        project_id=job.project_id,
+        idempotency_key=f"cad_ifc_verify:{job.id}:{job.attempt}",
+        payload={
+            "project_id": str(job.project_id),
+            "export_job_id": str(job.id),
+            "export_attempt": job.attempt,
+            "ifc_key": cad_mask_ifc_key(job.project_id, job.id, job.attempt),
+            "ifc_sha256": report.sha256,
+            "view_definition": report.view_definition,
+        },
     )
 
 
@@ -205,10 +292,23 @@ async def execute_cad_mask_ifc(
     session: AsyncSession, job: Job, storage: ObjectStorage, settings: Settings
 ) -> Job:
     """Тело задания. Неготовый том - отказ с текстом сборки модели, прежние файлы остаются."""
-    return await cad_model_ifc_job.run_export(
+    finished = await cad_model_ifc_job.run_export(
         session,
         job,
         partial(_export, session, job, storage, settings),
         stage="mask_ifc",
         event="cad_mask_ifc_failed",
     )
+    if finished.status is JobStatus.SUCCEEDED:
+        # Выгрузка уже зафиксирована. Сбой очереди проверки не отменяет выдачу файла.
+        job_id = finished.id
+        try:
+            await _enqueue_verification(session, finished, settings)
+            await session.commit()
+        except Exception as error:
+            log.warning(
+                "cad_ifc_verify_enqueue_failed", job_id=str(job_id), error_type=type(error).__name__
+            )
+            await session.rollback()
+            await session.refresh(finished)
+    return finished

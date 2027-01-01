@@ -54,6 +54,8 @@ COPY tools/cad_engine/pins.json /app/tools/cad_engine/pins.json
 # docker-compose.yml из образа того же коммита, а не из копии, правленной руками.
 COPY deploy/docker-compose.yml deploy/update.sh /app/deploy/
 
+# В томе только Unix-сокет исполнителя. API и воркер подключают его для чтения.
+RUN install -d -m 700 -o quantor -g quantor /app/cad-ipc
 USER quantor
 
 EXPOSE 8000

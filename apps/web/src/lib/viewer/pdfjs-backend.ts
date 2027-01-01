@@ -81,6 +81,19 @@ export class PdfJsRenderBackend implements RenderBackend {
     };
   }
 
+  async drawingText(pageIndex: number) {
+    const page = await this.page(pageIndex);
+    const view = page.getViewport({ scale: 1 });
+    const text = await page.getTextContent();
+    return text.items.flatMap((item) => {
+      if (!('str' in item) || !item.str.trim()) return [];
+      const [x, y] = view.convertToViewportPoint(item.transform[4], item.transform[5]);
+      return x !== undefined && y !== undefined && Number.isFinite(x + y)
+        ? [{ x, y, t: item.str.trim() }]
+        : [];
+    });
+  }
+
   async render({
     pageIndex,
     scale,

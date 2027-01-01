@@ -32,7 +32,7 @@ export const QueueBoard: FC<IQueueBoardProps> = ({ projectId, onProjectChange })
   const canRead = permissions?.includes(QUEUE_ACCESS_PERMISSION) ?? false;
   const canManage = permissions?.includes(JOBS_MANAGE_PERMISSION) ?? false;
 
-  const queue = useJobQueue(projectId ?? undefined);
+  const queue = useJobQueue(projectId ?? undefined, canRead);
   const cancel = useCancelJobs();
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -116,10 +116,12 @@ export const QueueBoard: FC<IQueueBoardProps> = ({ projectId, onProjectChange })
   return (
     <div className="flex flex-col gap-[var(--s-5)]">
       <div className="flex flex-col gap-[var(--s-4)] md:flex-row md:flex-wrap md:items-center">
-        <p data-testid="queue-counts" className="m-0 text-sm text-muted">
-          выполняется {counts.running} · в очереди {counts.queued}
-          {total > items.length && ` · показаны первые ${items.length} из ${total}`}
-        </p>
+        {!queue.isPending && !queue.isError && (
+          <p data-testid="queue-counts" className="m-0 text-sm text-muted">
+            выполняется {counts.running} · в очереди {counts.queued}
+            {total > items.length && ` · показаны первые ${items.length} из ${total}`}
+          </p>
+        )}
         <label className="flex min-w-0 items-center gap-[var(--s-3)] text-sm md:ml-auto">
           <span className="shrink-0 text-muted">Проект</span>
           <select

@@ -21,7 +21,6 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Final, Literal
 
 from pydantic import TypeAdapter, ValidationError
@@ -31,7 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_constructions import WallsOpening
 from app.contracts.cad_facades import FacadeAxis, FacadeWindow
 from app.contracts.cad_floor3d import WallsOpeningExtras
-from app.models import CadFacadeView, DocumentRevision
+from app.models import CadFacadeView
+from app.services.cad_facade_sources import latest_included_revisions
 
 # Наибольшее отклонение оси вида от перевода по наименьшим квадратам (при трёх и более осях).
 AXES_FIT_TOLERANCE_MM: Final = 150.0
@@ -713,32 +713,16 @@ _AXES_ADAPTER: Final = TypeAdapter(list[FacadeAxis])
 _WINDOWS_ADAPTER: Final = TypeAdapter(list[FacadeWindow])
 
 
-async def _latest_revisions(session: AsyncSession, project_id: uuid.UUID) -> list[uuid.UUID]:
-    """По одной последней ревизии каждого документа среди ревизий проекта, у которых есть виды."""
-    rows = await session.execute(
-        select(CadFacadeView.revision_id, DocumentRevision.document_id, DocumentRevision.created_at)
-        .join(DocumentRevision, DocumentRevision.id == CadFacadeView.revision_id)
-        .where(CadFacadeView.project_id == project_id)
-        .distinct()
-    )
-    latest: dict[uuid.UUID, tuple[datetime, uuid.UUID]] = {}
-    for revision_id, document_id, created_at in rows.all():
-        current = latest.get(document_id)
-        if current is None or (created_at, revision_id) > current:
-            latest[document_id] = (created_at, revision_id)
-    return [revision_id for _created, revision_id in latest.values()]
-
-
 async def load_views(
     session: AsyncSession, *, workspace_id: uuid.UUID, project_id: uuid.UUID
 ) -> LoadedViews:
     """Виды фасадов проекта: принятые и кандидаты, векторные, с привязкой и окнами.
 
-    Берутся только виды последней ревизии каждого документа (из ревизий, у которых есть виды):
+    Берутся только виды последней ревизии каждого включённого в расчёт документа:
     виды старых ревизий не используются. Отклонённые, растровые, без привязки по отметкам и без
     окон не берутся. Строка с данными вне контракта пропускается и считается в `invalid`.
     """
-    revisions = await _latest_revisions(session, project_id)
+    revisions = await latest_included_revisions(session, project_id)
     if not revisions:
         return LoadedViews([])
     rows = await session.execute(

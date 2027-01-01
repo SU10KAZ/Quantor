@@ -248,4 +248,20 @@ describe('CadFacadesPanel', () => {
     );
     expect(screen.getByRole('button', { name: 'Разобрать фасады' })).toBeTruthy();
   });
+
+  it('только просмотр: запуска и решений нет, виды, окна и фильтр остаются', () => {
+    const { unmount } = render(<CadFacadesPanel {...props()} canEdit={false} />);
+    expect(
+      screen.queryByRole('button', { name: /^(Разобрать|Принять|Отклонить|Вернуть)/ }),
+    ).toBeNull();
+    expect(screen.getAllByTestId('facade-view').length).toBe(2);
+    expect(screen.getAllByTestId('facade-window').length).toBe(4);
+    expect(screen.getByRole('button', { name: 'Проверить 2' })).toBeTruthy();
+    unmount();
+
+    const data = read({ job: null, result_job_id: null, views: [] });
+    render(<CadFacadesPanel {...props({ data })} canEdit={false} />);
+    expect(screen.queryByRole('button', { name: 'Разобрать фасады' })).toBeNull();
+    expect(screen.getByText('Фасады ещё не разбирались.')).toBeTruthy();
+  });
 });

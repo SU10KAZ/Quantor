@@ -5,13 +5,17 @@ import { projectSections } from '@/lib/project-sections';
 
 import { BottomNav } from './BottomNav';
 
-const mocks = vi.hoisted(() => ({ pathname: '/projects', admin: false }));
+const mocks = vi.hoisted(() => ({ pathname: '/projects', admin: false, ifc: false }));
 
 vi.mock('next/navigation', () => ({ usePathname: () => mocks.pathname }));
 vi.mock('@/lib/session', () => ({ useHasPermission: () => mocks.admin }));
 vi.mock('@/components/projects/useProjectSections', () => ({
   useProjectSections: (projectId: string) => ({
-    sections: projectSections(projectId, { 'cad.export': true }, '/sheet'),
+    sections: projectSections(
+      projectId,
+      { 'cad.export': true, 'cad.ifc_export': mocks.ifc },
+      '/sheet',
+    ),
     remarks: 7,
   }),
 }));
@@ -24,6 +28,7 @@ const links = (name: string) =>
 beforeEach(() => {
   mocks.pathname = '/projects';
   mocks.admin = false;
+  mocks.ifc = false;
 });
 
 describe('нижняя полоса', () => {
@@ -55,6 +60,17 @@ describe('нижняя полоса', () => {
       ['Замечания7', null],
     ]);
     expect(screen.queryByRole('navigation', { name: 'Разделы портала' })).toBeNull();
+  });
+
+  it('старый адрес IFC отмечает «Здание»', () => {
+    mocks.ifc = true;
+    mocks.pathname = '/projects/p1/ifc';
+    render(<BottomNav />);
+    const link = screen.getByRole('link', { name: 'Здание' });
+    expect(link).toHaveTextContent('Здание');
+    expect(link).toHaveAttribute('href', '/projects/p1/building3d');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Обзор' })).not.toHaveAttribute('aria-current');
   });
 
   it('на рабочей области листа полосы нет: низ занят её кнопками', () => {

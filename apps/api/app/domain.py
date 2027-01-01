@@ -507,6 +507,8 @@ class JobType(StrEnum):
     # Черновик одного тома КР по маскам в IFC, «предварительно, не принято»: отдельно от принятой
     # модели, со своими маршрутами и ключом файла.
     CAD_MASK_IFC = "cad_mask_ifc"
+    # Проверка готовой выгрузки «Здания» отдельным процессом в cad-worker.
+    CAD_IFC_VERIFY = "cad_ifc_verify"
 
 
 # Приоритет захвата заданий (ранг: меньше - раньше). Короткие дочерние CAD-задания (секунды-минута)
@@ -533,19 +535,22 @@ HEAVY_JOB_TYPES: frozenset[JobType] = frozenset(
         JobType.CAD_OUTLINE_REVIEW,
         JobType.CAD_AI_VOR_MAP,
         JobType.MODEL_IFC_IMPORT,
+        JobType.CAD_IFC_VERIFY,
     }
 )  # ранг 2; все прочие типы - ранг 1
-# Метка преобразования, поставленного автозапуском: в очереди оно ждёт позади ручных запусков.
+# Метка автозапуска: тома КР и листы АР ждут позади ручных запусков.
 # Верхний уровень payload, а не `params`: ключ идемпотентности и хеш параметров от неё не зависят.
 AUTO_START_KEY = "auto_start"
 
 
 def job_claim_rank(job_type: str, *, auto_start: bool = False) -> int:
-    """Ранг захвата: 0 - срочное, 1 - обычное, 2 - тяжёлое, 3 - тяжёлое от автозапуска."""
+    """Ранг: 0 - срочное, 1 - обычное, 2 - тяжёлое, далее автозапуск КР (3) и листов (4)."""
+    if auto_start and job_type == JobType.CAD_MONOLITH:
+        return 3
     if job_type in URGENT_JOB_TYPES:
         return 0
     if job_type in HEAVY_JOB_TYPES:
-        return 3 if auto_start else 2
+        return 4 if auto_start else 2
     return 1
 
 

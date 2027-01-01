@@ -152,6 +152,44 @@ jobs:
       - name: Время по файлам
         run: python ../../scripts/ci_test_shard.py times junit.xml
 
+  ifc:
+    name: Ядро IFC и интеграция с порталом
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: .:tools:apps/api
+      MYPYPATH: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Установка зависимостей
+        run: |
+          pip install pytest==9.1.1 ruff==0.16.6 mypy==2.3.1
+          pip install pydantic==2.13.5 ifcopenshell==0.8.5 pymupdf==1.28.2
+      - run: ruff check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: ruff format --check tools/ifc_core tools/ifc_bridge tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: mypy --strict --explicit-package-bases tools/ifc_core tools/ifc_bridge tools/ifc_skills tests/ifc_skills
+      - run: pytest -q tests/ifc_core tests/ifc_bridge tools/ifc_skills tests/ifc_skills
+
+  structural:
+    name: Расчёт плит MITC4 и сходимость
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: .:tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Установка зависимостей
+        run: pip install numpy==2.6.0 scipy==1.18.1 pytest==9.1.1 ruff==0.16.6 mypy==2.3.1
+      - run: ruff check tools/ifc_structural tests/ifc_structural
+      - run: ruff format --check tools/ifc_structural tests/ifc_structural
+      - run: mypy --strict --explicit-package-bases tools/ifc_structural tests/ifc_structural
+      - run: pytest -q tests/ifc_structural
+
   vision:
     name: ML-контур, датасет и лицензии
     # torch — CPU-сборка той же версии, что на GPU-машине: mypy видит типы, обучение проверяется

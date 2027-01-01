@@ -24,7 +24,13 @@ from app.contracts.cad_summary import (
     CadProjectSummaryRead,
 )
 from app.errors import not_found
-from app.services import cad_first_run, cad_floor_states, cad_queue, cad_summary
+from app.services import (
+    cad_building_prebuild,
+    cad_first_run,
+    cad_floor_states,
+    cad_queue,
+    cad_summary,
+)
 from app.services import projects as projects_service
 
 router = APIRouter(
@@ -90,9 +96,18 @@ async def read_cad_floor_states(
     )
     if project is None:
         raise not_found("Проект")
-    return await cad_floor_states.build_floors(
+    floors = await cad_floor_states.build_floors(
         session, workspace_id=context.tenant, project_id=project_id
     )
+    if not floors.sheets_running and (floors.sheets_done or floors.sheets_review):
+        has_kr = any(s.section == "kr" for s in floors.unknown_floor) or any(
+            s.section == "kr"
+            for group in floors.groups
+            for floor in group.floors
+            for s in floor.sheets
+        )
+        cad_building_prebuild.schedule(context.tenant, project_id, has_kr=has_kr)
+    return floors
 
 
 @router.get(

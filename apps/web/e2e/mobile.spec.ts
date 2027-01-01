@@ -1,5 +1,19 @@
 import { expect, test } from '@playwright/test';
 
+// Для действий с проектами нужен явный сеанс инженера. Тесты других ролей задают свой ответ.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        auth_mode: 'local',
+        permissions: ['project.read', 'project.create', 'document.read', 'document.upload'],
+        user: { display_name: 'Инженер', email: 'engineer@example.invalid' },
+      },
+    }),
+  );
+});
+
 /**
  * Портал на телефоне.
  *
@@ -170,10 +184,14 @@ test.describe('телефон: контролы', () => {
     });
 
     const remove = dialog.getByRole('button', { name: /Убрать/ });
+    // WebKit во время появления диалога отдаёт промежуточную высоту после transform.
+    // Проверяем фактическую высоту после анимации, порог для касания не меняем.
+    await expect
+      .poll(async () => (await remove.boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(MIN_TAP);
     const box = await remove.boundingBox();
 
     expect(box).not.toBeNull();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(MIN_TAP);
     expect(
       Math.abs((box?.width ?? 0) - (box?.height ?? 0)),
       'крестик должен быть квадратным',
@@ -275,7 +293,27 @@ test.describe('IFC из карточки', () => {
                   ],
                 }
               : u.endsWith('/masks')
-                ? { project_id: project.id, sources: [source] }
+                ? {
+                    project_id: project.id,
+                    sources: [
+                      {
+                        ...source,
+                        sheets: [
+                          {
+                            id: 's8',
+                            revision_id: source.revision_id,
+                            page_index: 8,
+                            title: 'Технический этаж',
+                            has_masks: true,
+                            mask_status: 'needs_review',
+                            qa_notes: [],
+                            counts: {},
+                            building_keys: [],
+                          },
+                        ],
+                      },
+                    ],
+                  }
                 : u.endsWith('/masks/sheets')
                   ? {
                       ...source,
@@ -313,10 +351,11 @@ test.describe('IFC из карточки', () => {
     await expect(page.getByText('Стр. 8')).toBeVisible();
     await expect(page.getByText(/Выделите область схемы/)).toBeVisible();
     expect(await page.evaluate(horizontalOverflow)).toBeLessThanOrEqual(0);
-    await page.getByRole('button', { name: 'Модель здания' }).click();
-    await expect(page.getByText('Принято листов · 0 из 1')).toBeVisible();
-    await page.getByRole('button', { name: 'Черновик КР' }).click();
-    await page.getByRole('button', { name: 'Открыть лист' }).click();
+    await page.getByRole('link', { name: '3D-модель', exact: true }).click();
+    await expect(page.getByText('Принято листов: 0 из 1')).toBeVisible();
+    await page.getByRole('button', { name: 'Ещё по зданию' }).click();
+    await page.getByRole('menuitem', { name: 'Листы КР' }).click();
+    await page.getByRole('button', { name: /^(Проверить|Открыть) лист 8 →/ }).click();
     await expect(page).toHaveURL(/revision=22222222-2222-4222-8222-222222222222&page=2&tab=cad/);
   });
 });

@@ -20,7 +20,8 @@ interface IOverviewProgressProps {
   readonly step: NextStep;
   /** Открыта обработка со своими кнопками: главной кнопки у страницы тогда нет. */
   readonly quiet: boolean;
-  readonly onUpload: () => void;
+  readonly guide?: boolean;
+  readonly onUpload?: (() => void) | undefined;
   readonly onCompute: (documentId: string) => void;
 }
 
@@ -39,10 +40,11 @@ export const OverviewProgress: FC<IOverviewProgressProps> = ({
   counts,
   step,
   quiet,
+  guide = false,
   onUpload,
   onCompute,
 }) => {
-  const { open, pending } = useOpenSheet(projectId);
+  const { open, pending, error } = useOpenSheet(projectId, guide);
   const [errors, setErrors] = useState(false);
   const variant = quiet ? 'default' : 'primary';
 
@@ -70,7 +72,11 @@ export const OverviewProgress: FC<IOverviewProgressProps> = ({
               onClick={() => open(step.sheet)}
               className={MAIN}
             >
-              {pending === sheetKey(step.sheet) ? 'Открываем…' : 'Проверить следующий лист'}
+              {pending === sheetKey(step.sheet)
+                ? 'Открываем…'
+                : onUpload
+                  ? 'Проверить следующий лист'
+                  : 'Открыть следующий лист'}
               <IconChevronRight width={16} height={16} />
             </Button>
             <span className="min-w-0 text-md text-muted [overflow-wrap:anywhere] max-md:w-full max-md:text-center md:max-w-[240px] md:flex-1">
@@ -83,7 +89,10 @@ export const OverviewProgress: FC<IOverviewProgressProps> = ({
             Посмотреть ошибки
           </Button>
         )}
-        {step.kind === 'compute' && (
+        {step.kind === 'compute' && !onUpload && (
+          <span>Запустить расчёт может участник с правом загрузки.</span>
+        )}
+        {step.kind === 'compute' && onUpload && (
           <Button variant={variant} onClick={() => onCompute(step.documentId)} className={MAIN}>
             Посчитать листы
           </Button>
@@ -106,13 +115,17 @@ export const OverviewProgress: FC<IOverviewProgressProps> = ({
             Открыть листы
           </ButtonLink>
         )}
-        {step.kind === 'upload' && (
+        {step.kind === 'upload' && !onUpload && (
+          <span>Файлы могут добавить участники с правом загрузки.</span>
+        )}
+        {step.kind === 'upload' && onUpload && (
           <Button variant={variant} onClick={onUpload} className={MAIN}>
             Загрузить файлы
           </Button>
         )}
         {step.kind === 'blocked' && <span className="text-md text-muted">{step.reason}</span>}
       </div>
+      {error && <p role="alert">{error}</p>}
       <SheetsDialog
         projectId={projectId}
         title="Листы с ошибкой"

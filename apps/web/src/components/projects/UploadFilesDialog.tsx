@@ -10,6 +10,8 @@ import { getUploadDialogState } from '@/components/projects/uploadDialogState';
 import { UploadQueueList } from '@/components/projects/UploadQueueList';
 import { usePickedFiles, type IExistingStems } from '@/components/projects/usePickedFiles';
 import { Button, Dialog, DialogActions } from '@/components/ui';
+import { monolithVolumesKey } from '@/lib/cad/monolith-volumes';
+import { cadSummaryKey } from '@/lib/cad/queue-queries';
 import { baseName, isRecognizedPackage } from '@/lib/documentSections';
 import { useProjectDocuments } from '@/lib/queries';
 import { stemKey } from '@/lib/uploads/packageFolder';
@@ -69,6 +71,9 @@ export const UploadFilesDialog = ({ projectId, open, onClose }: IUploadFilesDial
       onFileDone: picked.removeDone,
     });
     // Обновляем и карточку, и список: там и там виден ход импорта.
+    // Замена файла может оставить число документов прежним.
+    void queryClient.invalidateQueries({ queryKey: monolithVolumesKey(projectId) });
+    void queryClient.invalidateQueries({ queryKey: cadSummaryKey(projectId) });
     await queryClient.invalidateQueries({ queryKey: ['project', projectId] });
     await queryClient.invalidateQueries({ queryKey: ['projects'] });
   };

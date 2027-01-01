@@ -28,7 +28,7 @@ export type TenderSourceFields = Pick<
 export interface ITenderLayerData extends TenderSourceFields {
   readonly polylines: readonly CalcPolyline[];
   readonly elements: readonly CalcElement[];
-  /** Изделия вида и отнятый у потолка объём (ADR-0080); у старых расчётов их нет. */
+  /** Изделия вида и отнятый у потолка объём (ADR-0087); у старых расчётов их нет. */
   readonly products?: readonly CalcProduct[] | undefined;
   readonly ceilings?: readonly CalcCeiling[] | undefined;
 }

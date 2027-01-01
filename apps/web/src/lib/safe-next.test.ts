@@ -9,12 +9,18 @@ describe('возврат после входа', () => {
     );
   });
 
-  it.each(['https://evil.example', '//evil.example', '/\\evil.example', 'projects', '', null])(
-    '%s не уводит за пределы портала',
-    (raw) => {
-      expect(safeNextPath(raw)).toBe(DEFAULT_NEXT);
-    },
-  );
+  it.each([
+    '/\t/evil.example',
+    '/\n/evil.example',
+    'https://evil.example',
+    '//evil.example',
+    '/\\evil.example',
+    'projects',
+    '',
+    null,
+  ])('%s не уводит за пределы портала', (raw) => {
+    expect(safeNextPath(raw)).toBe(DEFAULT_NEXT);
+  });
 
   it('из повторённого параметра берётся первый', () => {
     expect(safeNextPath(['/calc', '//evil.example'])).toBe('/calc');

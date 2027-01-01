@@ -41,6 +41,33 @@ ROOM_KINDS: Final = ("room_apartment", "room_mop")
 # Ответы, которые считаются подтверждёнными данными проекта; `document` - прочитано из документа.
 _ANSWER_SOURCES: Final = ("document", "manual")
 
+# Контракт ADR-0078 нужен и в образе API без инструментов офлайн-сборки IFC.
+_CAD_VALUE_SOURCES: Final = {
+    "manual": "confirmed",
+    "observed": "auto_parsed",
+    "document": "auto_parsed",
+    "facade": "auto_parsed",
+    "derived": "rule_derived",
+    "derived_stack": "rule_derived",
+    "ai_resolved": "ai_resolved",
+    "ai_coordination": "ai_resolved",
+    "assumption": "skill_assumption",
+    "norm_assumption": "skill_assumption",
+    "inferred": "skill_assumption",
+    "default": "skill_assumption",
+}
+
+
+def map_cad_value_source(source: str) -> str:
+    try:
+        return _CAD_VALUE_SOURCES[source]
+    except KeyError as error:
+        raise ValueError("Неизвестный источник параметра CAD") from error
+
+
+def resolution_source(source: str | None) -> str | None:
+    return None if source is None else map_cad_value_source(source)
+
 
 def _exact_height(value: object) -> int | None:
     if not isinstance(value, dict) or value.get("qualifier") is not None:

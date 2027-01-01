@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 @AGENTS.md
 @docs/ai/rules/tracks.md
 @docs/ai/rules/architecture.md
+@docs/ai/rules/portal-design.md
 @docs/ai/rules/reference.md
 @docs/ai/rules/environment.md
 @docs/ai/rules/calc.md

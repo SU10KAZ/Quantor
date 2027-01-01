@@ -641,7 +641,7 @@
     },
     "CalcProduct": {
       "additionalProperties": false,
-      "description": "Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0080).",
+      "description": "Изделие справочника вида: размеры паспортные, в обмер не входят (ADR-0087).",
       "properties": {
         "article": {
           "anyOf": [

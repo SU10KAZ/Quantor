@@ -24,6 +24,7 @@ import { useUpdateCadMonolithSheet } from './monolith-queries';
 import { cadPipelineKey } from './pipeline-queries';
 import { cadKeys, useCreateCadJob, useRetryCadJob } from './queries';
 import { cadSummaryKey } from './queue-queries';
+import { sheetBuildingKey } from './sheet-building-queries';
 import type { ICadViewParams } from './view-queries';
 
 const PARAMS: ICadViewParams = {
@@ -85,7 +86,7 @@ describe('мутации заданий CAD обновляют конвейер 
     expect(keysOf(spy)).toContainEqual(cadSummaryKey('p1'));
   });
 
-  it('приёмка маски КР обновляет сводку проекта', async () => {
+  it('приёмка маски КР обновляет сводку и 3D своего тома', async () => {
     const { spy, wrapper } = setup();
     const { result } = renderHook(() => useUpdateCadMonolithSheet('p1', 'r1'), { wrapper });
     await act(async () =>
@@ -96,6 +97,7 @@ describe('мутации заданий CAD обновляют конвейер 
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(keysOf(spy)).toContainEqual(cadSummaryKey('p1'));
+    expect(keysOf(spy)).toContainEqual([...sheetBuildingKey('p1'), 'r1']);
   });
 
   it('постройка трасс', async () => {

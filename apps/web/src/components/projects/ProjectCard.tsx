@@ -7,6 +7,7 @@ import { useState, type FC } from 'react';
 import { Skeleton, StatusBadge } from '@/components/ui';
 import { DOCUMENTS_FORMS, SHEETS_FORMS, countOf, formatWhen, projectStatus } from '@/lib/format';
 import { progressSegments, progressTitle } from '@/lib/project-progress';
+import { ifcCheckHref, ifcExportHref, PROJECT_SECTION_LABELS } from '@/lib/project-sections';
 import { useShown } from '@/lib/use-shown';
 
 import { HouseThumbnail } from './overview/HouseThumbnail';
@@ -17,6 +18,7 @@ interface IProjectCardProps {
   readonly counts: CadProjectCountsRead | null;
   /** Счётчики ещё не пришли: их место занято. */
   readonly waiting: boolean;
+  readonly cadEnabled: boolean;
   readonly ifcEnabled?: boolean;
   readonly onShown: () => void;
 }
@@ -27,6 +29,7 @@ export const ProjectCard: FC<IProjectCardProps> = ({
   counts,
   waiting,
   onShown,
+  cadEnabled,
   ifcEnabled,
 }) => {
   const [shown, setShown] = useState(false);
@@ -35,6 +38,7 @@ export const ProjectCard: FC<IProjectCardProps> = ({
     onShown();
   });
   const status = projectStatus(project.last_job);
+  const showModel = cadEnabled && project.sheet_count > 0;
   const checked = counts !== null && counts.sheets_total > 0 ? counts : null;
   const about = [
     countOf(project.document_count, DOCUMENTS_FORMS),
@@ -42,7 +46,7 @@ export const ProjectCard: FC<IProjectCardProps> = ({
   ].filter((part) => part !== null);
 
   return (
-    <li ref={card} className={ifcEnabled ? 'min-w-0 q-ifc-item' : 'min-w-0'}>
+    <li ref={card} className={showModel ? 'min-w-0 q-ifc-item' : 'min-w-0'}>
       <Link
         href={`/projects/${project.id}`}
         // Уход вглубь: страница проекта въезжает справа, список уходит влево.
@@ -91,15 +95,39 @@ export const ProjectCard: FC<IProjectCardProps> = ({
           </span>
         </span>
       </Link>
-      {ifcEnabled && (
-        <Link
-          className="q-ifc-go"
-          prefetch={false}
-          href={'/projects/' + project.id + '/ifc'}
-          aria-label={'Получить IFC · ' + project.name}
-        >
-          Получить IFC
-        </Link>
+      {showModel && (
+        <div className="q-ifc-links">
+          <Link
+            className={ifcEnabled ? 'q-ifc-go min-w-11 flex-none!' : 'q-ifc-go'}
+            href={`/projects/${project.id}/building3d`}
+            prefetch={false}
+            aria-label="3D-модель здания"
+            aria-description={project.name}
+            title={`3D-модель · ${project.name}`}
+          >
+            {ifcEnabled ? '3D' : '3D-модель'}
+          </Link>
+          {ifcEnabled && (
+            <>
+              <Link
+                className="q-ifc-go"
+                prefetch={false}
+                href={ifcCheckHref(project.id)}
+                aria-label={`${PROJECT_SECTION_LABELS.ifc} · ${project.name}`}
+              >
+                {PROJECT_SECTION_LABELS.ifc}
+              </Link>
+              <Link
+                className="q-ifc-go q-ifc-get"
+                prefetch={false}
+                href={ifcExportHref(project.id)}
+                aria-label={'Получить IFC · ' + project.name}
+              >
+                Получить IFC
+              </Link>
+            </>
+          )}
+        </div>
       )}
     </li>
   );

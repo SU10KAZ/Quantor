@@ -12,6 +12,7 @@ interface ICanvasPanesProps {
   /** План и 3D делят область пополам; иначе 3D закрывает план. */
   beside: boolean;
   guided?: boolean;
+  guideView?: 'plan' | 'split' | '3d';
   /** Полоса инструментов и карточка: на плане, а когда 3D его закрывает - поверх 3D. */
   overlay?: ReactNode;
   /** Переключатель источника над 3D. */
@@ -29,12 +30,14 @@ export const CanvasPanes: FC<ICanvasPanesProps> = ({
   scene,
   beside,
   guided,
+  guideView,
   overlay = null,
   sceneTools = null,
   sceneFooter = null,
 }) => {
-  const split = beside && scene !== null;
-  const covered = scene !== null && !split;
+  const planOnly = guided && guideView === 'plan';
+  const split = beside && scene !== null && (!guided || !guideView || guideView === 'split');
+  const covered = scene !== null && !split && !planOnly;
   return (
     <div
       className={cx(
@@ -45,6 +48,7 @@ export const CanvasPanes: FC<ICanvasPanesProps> = ({
     >
       <div
         data-testid="plan-pane"
+        inert={guided && covered}
         className={split ? 'relative min-h-0 min-w-0 flex-1' : 'absolute inset-0'}
       >
         {children}
@@ -53,8 +57,10 @@ export const CanvasPanes: FC<ICanvasPanesProps> = ({
       {scene !== null && (
         <div
           data-testid="scene-pane"
+          inert={planOnly}
           className={cx(
             'flex min-h-0 min-w-0 flex-col',
+            planOnly && 'invisible pointer-events-none',
             split
               ? 'relative flex-1 border-border-strong max-xl:border-t xl:border-l'
               : 'absolute inset-0',

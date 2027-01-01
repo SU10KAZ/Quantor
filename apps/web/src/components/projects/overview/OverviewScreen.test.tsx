@@ -14,6 +14,7 @@ import { OverviewScreen } from './OverviewScreen';
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   cad: true,
+  ifc: false,
   canUpload: true,
   /** Что рисовала сводка: заготовки или сами данные. */
   overview: [] as string[],
@@ -22,6 +23,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof client>()),
+  createCadMonolithJob: vi.fn(),
+  listCadMonolithVolumes: vi.fn(),
   listProjectDocuments: vi.fn(),
   listProjectRevisions: vi.fn(),
   listRevisionSheets: vi.fn(),
@@ -32,7 +35,7 @@ vi.mock('@quantor/api-client', async (importOriginal) => ({
 }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof queries>()),
-  useFeatures: () => ({ 'cad.export': mocks.cad }),
+  useFeatures: () => ({ 'cad.export': mocks.cad, 'cad.ifc_export': mocks.ifc }),
   useMeta: () => ({ isPending: false, failureCount: 0 }),
 }));
 vi.mock('@/lib/session', () => ({ useHasPermission: () => mocks.canUpload }));
@@ -69,6 +72,7 @@ const show = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.cad = true;
+  mocks.ifc = false;
   mocks.canUpload = true;
   mocks.overview = [];
   vi.mocked(client.listProjectDocuments).mockReturnValue(
@@ -77,6 +81,7 @@ beforeEach(() => {
       total: 1,
     }),
   );
+  vi.mocked(client.listCadMonolithVolumes).mockReturnValue(ok([]));
   vi.mocked(client.listProjectRevisions).mockReturnValue(ok([]));
   vi.mocked(client.listRevisionSheets).mockReturnValue(ok({ items: [], total: 0 }));
   vi.mocked(client.readCadQueue).mockReturnValue(ok({ items: [] }));
@@ -97,6 +102,7 @@ describe('развилка «Обзора»', () => {
     show();
     expect(screen.getByRole('main', { name: 'Сводка' })).toBeInTheDocument();
     expect(client.readCadFirstRun).not.toHaveBeenCalled();
+    expect(client.listCadMonolithVolumes).not.toHaveBeenCalled();
   });
 
   it('ход расчёта не пришёл - сводка, а не пустой экран', async () => {
@@ -179,6 +185,30 @@ describe('переходы', () => {
 });
 
 describe('первый запуск', () => {
+  it('есть новый том КР: главная кнопка одна - запуск модели, расчёт АР остаётся рядом', async () => {
+    vi.mocked(client.readCadFirstRun).mockReturnValue(ok(testFirstRun([testRunDocument()])));
+    vi.mocked(client.listCadMonolithVolumes).mockReturnValue(
+      ok([
+        {
+          revision_id: 'kr1',
+          filename: 'КР1.pdf',
+          source_sha256: 'sha',
+          suggested: true,
+          can_start: true,
+          status: null,
+          published_job_id: null,
+          sheet_count: 0,
+        },
+      ]),
+    );
+    show();
+    expect(await screen.findByRole('button', { name: 'Запустить работу' })).toHaveClass(
+      'bg-accent',
+    );
+    expect(screen.getByRole('button', { name: 'Посчитать листы' })).not.toHaveClass('bg-accent');
+    expect(screen.getByRole('region', { name: 'Документы' })).toBeInTheDocument();
+  });
+
   it('расчёт не запущен: не «считаем», а одна кнопка, которая открывает запуск документа', async () => {
     vi.mocked(client.readCadFirstRun).mockReturnValue(
       ok(testFirstRun([testRunDocument({ plans_total: 5, plans_idle: 5 })], { plans_total: 5 })),
@@ -242,6 +272,24 @@ describe('первый запуск', () => {
     const list = await screen.findByRole('region', { name: 'Документы' });
     const link = within(list).getByRole('link', { name: 'Указать масштаб: АР1.pdf' });
     expect(link.getAttribute('href')).toContain('r1');
+  });
+
+  it.each([true, false])('флаг IFC %s - проверка и выгрузка по нему', async (enabled) => {
+    mocks.ifc = enabled;
+    vi.mocked(client.readCadFirstRun).mockReturnValue(ok(testFirstRun([testRunDocument()])));
+    show();
+    await screen.findByRole('button', { name: 'Обычный обзор проекта' });
+    const links = screen
+      .queryAllByRole('link', { name: /IFC/ })
+      .map((link) => [link.textContent, link.getAttribute('href')]);
+    expect(links).toEqual(
+      enabled
+        ? [
+            ['Проверка IFC', '/projects/p1/building3d?check=1'],
+            ['Получить IFC', '/projects/p1/building3d?download=ifc'],
+          ]
+        : [],
+    );
   });
 
   it('без права запуска кнопок запуска нет, причина - словами', async () => {

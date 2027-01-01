@@ -30,11 +30,35 @@ export const siteTokens = {
   upper: '--site-upper',
   parking: '--site-parking',
   mezzanine: '--site-mezzanine',
+  /** Элементы АР; дверь и перемычка - те же токены, что в 3D этажа. */
+  door: '--site-opening',
+  liftDoor: '--cad-layer-7',
+  lintel: '--site-assumed',
+  stair: '--site-step',
+  liftShaft: '--site-lower',
+  /** Оболочка фасада: те же токены, что у слоёв на листе фасада. */
+  facadeCladding: '--cad-layer-8',
+  facadeBand: '--cad-layer-4',
+  facadeCurtain: '--cad-layer-1',
+  facadeWindow: '--cad-layer-9',
+  facadeBalcony: '--cad-layer-6',
 } as const;
 export type SiteTone = keyof typeof siteTokens;
+export type ArTone = 'door' | 'liftDoor' | 'lintel' | 'stair' | 'liftShaft';
+export type FacadeTone =
+  'facadeCladding' | 'facadeBand' | 'facadeCurtain' | 'facadeWindow' | 'facadeBalcony';
 export type SlabTone = Exclude<
   SiteTone,
-  'monolith' | 'masonry' | 'glass' | 'addition' | 'disputed' | 'estimate' | 'edited' | 'stairGap'
+  | 'monolith'
+  | 'masonry'
+  | 'glass'
+  | 'addition'
+  | 'disputed'
+  | 'estimate'
+  | 'edited'
+  | 'stairGap'
+  | ArTone
+  | FacadeTone
 >;
 
 export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>> {
@@ -48,6 +72,24 @@ export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>
 /** Доля акцента у выбранного и наведённого этажа: материал остаётся узнаваемым. */
 export const SELECTED_TINT = 0.3;
 export const HOVER_TINT = 0.35;
+
+/** Янтарный тон тел с непринятых листов; он же в легенде. */
+export const REVIEW_TONE = 'thickening' satisfies SiteTone;
+/** Доля обычного оттенка выбора: полный синий акцент увёл бы янтарный в серо-розовый. */
+export const REVIEW_TINT_SHARE = 0.5;
+
+/** Элемент АР по допущению и непринятый элемент фасада - бледные, как стекло-кандидат. */
+export const AR_CANDIDATE_OPACITY = 0.22;
+/** Шахта лифта - пустота: сквозь неё видны стены и двери. */
+export const LIFT_SHAFT_OPACITY = 0.35;
+
+export const arOpacity = (tone: ArTone | FacadeTone, candidate: boolean): number => {
+  if (candidate) return AR_CANDIDATE_OPACITY;
+  return tone === 'liftShaft' ? LIFT_SHAFT_OPACITY : 1;
+};
+
+/** Цвет слоя «Балки» на плане КР (MONOLITH_LAYERS). */
+export const MASK_BEAM_COLOR = '#4d7c0f';
 
 const TOKENS = { ...siteTokens, accent: '--accent', picked: '--cad-pick', muted: '--muted' };
 const FALLBACK_COLOR = 'gray';

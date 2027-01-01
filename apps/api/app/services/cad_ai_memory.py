@@ -1,16 +1,10 @@
-"""Кросс-листовая и кросс-проектная память ИИ-обводки CAD (ADR-0056).
-
-Все запросы к БД строго изолированы по `workspace_id`. Классы штриховок переиспользуются
-между листами проекта сразу, а между проектами одного пространства — только при наличии
-подтверждения (`verified=True`) и отсутствии конфликта классов.
-"""
+"""Память ИИ-обводки CAD между листами одного проекта в рабочем пространстве."""
 
 from __future__ import annotations
 
 import hashlib
 import math
 import uuid
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
@@ -240,35 +234,14 @@ def match_style_classes_from_rows(
     *,
     project_id: uuid.UUID,
 ) -> tuple[list[CadHatchClass], bool]:
-    """Подбирает классы штриховок для листа из строк памяти пространства.
-
-    Приоритет 1: запись своего проекта (`row.project_id == project_id`).
-    Приоритет 2: записи других проектов того же пространства строго с `verified=True`
-    при отсутствии конфликта `class_name`.
-    """
-    by_key: dict[str, list[CadStyleMemory]] = defaultdict(list)
-    for row in rows:
-        by_key[row.signature_key].append(row)
+    """Подбирает классы штриховок только из памяти текущего проекта."""
+    by_key = {row.signature_key: row.class_name for row in rows if row.project_id == project_id}
 
     matched: list[CadHatchClass] = []
     for sig_key, sig_id, item in extracted:
         if len(matched) >= MAX_HATCH_CLASSES:
             break
-        candidates = by_key.get(sig_key, [])
-        if not candidates:
-            continue
-        chosen_class: str | None = None
-        same_project = next((row for row in candidates if row.project_id == project_id), None)
-        if same_project is not None:
-            chosen_class = same_project.class_name
-        else:
-            trusted = [
-                row for row in candidates if row.project_id != project_id and row.verified is True
-            ]
-            if trusted:
-                distinct = {row.class_name for row in trusted}
-                if len(distinct) == 1:
-                    chosen_class = next(iter(distinct))
+        chosen_class = by_key.get(sig_key)
         if chosen_class is None:
             continue
         try:
@@ -297,7 +270,7 @@ async def lookup_style_classes(
     project_id: uuid.UUID,
     raw_signatures: Mapping[str, object],
 ) -> tuple[list[CadHatchClass], bool]:
-    """Ищет в `cad_style_memory` классы для всех штриховок вида строго в `workspace_id`."""
+    """Ищет классы для всех штриховок вида в пределах проекта и пространства."""
     extracted = extract_hatch_signatures(raw_signatures)
     if not extracted:
         return [], False
@@ -306,6 +279,7 @@ async def lookup_style_classes(
         await session.scalars(
             select(CadStyleMemory).where(
                 CadStyleMemory.workspace_id == workspace_id,
+                CadStyleMemory.project_id == project_id,
                 CadStyleMemory.signature_key.in_(keys),
             )
         )
@@ -322,13 +296,14 @@ def make_lesson_key(remark_type: str, lesson_text: str) -> str:
 def build_review_lesson_upsert_stmt(
     *,
     workspace_id: uuid.UUID,
-    project_id: uuid.UUID | None,
+    project_id: uuid.UUID,
     remark: CadRemark,
     lesson_text: str,
     outcome: Literal["confirmed", "rejected"] = "confirmed",
 ) -> Insert:
     """Строит PostgreSQL upsert для `cad_review_memory` с идемпотентностью по `source_remark_id`."""
-    lesson_key = make_lesson_key(remark.type, lesson_text)
+    # В уникальном ограничении есть только пространство и ключ урока.
+    lesson_key = f"{project_id}:{make_lesson_key(remark.type, lesson_text)}"
     return (
         pg_insert(CadReviewMemory)
         .values(
@@ -343,12 +318,8 @@ def build_review_lesson_upsert_stmt(
         )
         .on_conflict_do_update(
             constraint="uq_cad_review_memory_ws_key",
+            where=CadReviewMemory.project_id == project_id,
             set_={
-                "project_id": (
-                    literal(project_id, type_=pg.UUID(as_uuid=True))
-                    if project_id is not None
-                    else CadReviewMemory.project_id
-                ),
                 "outcome": outcome,
                 "occurrences": case(
                     (CadReviewMemory.source_remark_id == remark.id, CadReviewMemory.occurrences),
@@ -370,8 +341,12 @@ async def record_lessons_from_remarks(
     outcome: Literal["confirmed", "rejected"] = "confirmed",
 ) -> int:
     """Сохраняет замечания длиной >= 10 символов как уроки в `cad_review_memory`."""
+    if project_id is None:
+        return 0
     recorded = 0
     for remark in remarks:
+        if remark.workspace_id != workspace_id or remark.project_id != project_id:
+            continue
         text = remark.comment.strip()
         if len(text) < _MIN_LESSON_LENGTH:
             continue
@@ -391,16 +366,22 @@ async def fetch_relevant_lessons(
     session: AsyncSession,
     *,
     workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
+    project_id: uuid.UUID | None,
     limit: int = 8,
 ) -> list[dict[str, object]]:
-    """Возвращает до `limit` уроков пространства: сначала свой проект, затем частые и свежие."""
-    same_project_order = case((CadReviewMemory.project_id == project_id, 0), else_=1)
+    """Возвращает частые и свежие уроки только из текущего проекта."""
+    if project_id is None:
+        return []
+    key_prefix = f"{project_id}:"
     rows = await session.scalars(
         select(CadReviewMemory)
-        .where(CadReviewMemory.workspace_id == workspace_id)
+        .where(
+            CadReviewMemory.workspace_id == workspace_id,
+            CadReviewMemory.project_id == project_id,
+            # У старых ключей при конфликте менялся проект, но сохранялся исходный текст.
+            CadReviewMemory.lesson_key.startswith(key_prefix),
+        )
         .order_by(
-            same_project_order.asc(),
             CadReviewMemory.occurrences.desc(),
             CadReviewMemory.updated_at.desc(),
         )
@@ -412,7 +393,10 @@ async def fetch_relevant_lessons(
             "outcome": row.outcome,
             "occurrences": row.occurrences,
             "lesson": row.lesson_text,
-            "same_project": row.project_id == project_id,
+            "same_project": True,
         }
         for row in rows
+        if row.workspace_id == workspace_id
+        and row.project_id == project_id
+        and row.lesson_key.startswith(key_prefix)
     ]

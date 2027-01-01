@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import IO, Final
 
@@ -54,26 +55,53 @@ class StepWriter:
     Модель большого здания - сотни МБ текста, поэтому записи в памяти не копятся.
     """
 
-    def __init__(self, out: IO[bytes], *, name: str, moment: datetime) -> None:
+    def __init__(
+        self,
+        out: IO[bytes],
+        *,
+        name: str,
+        moment: datetime,
+        view_definition: str = "CoordinationView",
+    ) -> None:
+        if view_definition not in ("CoordinationView", "ReferenceView_V1.2"):
+            raise ValueError("unsupported_view_definition")
+        self.view_definition = view_definition
+        self._axis_points: dict[str, tuple[float, float]] = {}
         self._out = out
         self._count = 0
         stamp = moment.strftime("%Y-%m-%dT%H:%M:%S")
         out.write(
             (
                 "ISO-10303-21;\nHEADER;\n"
-                "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\n"
+                f"FILE_DESCRIPTION(('ViewDefinition [{view_definition}]'),'2;1');\n"
                 f"FILE_NAME({step_text(name)},'{stamp}',(''),(''),'Quantor','Quantor','');\n"
                 "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
             ).encode("ascii")
         )
 
     def add(self, entity: str) -> str:
+        if self.view_definition == "ReferenceView_V1.2" and entity.startswith("IFCPOLYLINE(("):
+            # Общий писатель сетки передаёт отрезок по двум ссылкам point2.
+            refs = entity.removeprefix("IFCPOLYLINE((").removesuffix("))").split(",")
+            points = [self._axis_points.pop(ref) for ref in refs]
+            return self.indexed_curve(points, closed=False)
         self._count += 1
         self._out.write(f"#{self._count}={entity};\n".encode("ascii"))
         return f"#{self._count}"
 
     def point2(self, x: float, y: float) -> str:
-        return self.add(f"IFCCARTESIANPOINT(({real(x)},{real(y)}))")
+        ref = self.add(f"IFCCARTESIANPOINT(({real(x)},{real(y)}))")
+        if self.view_definition == "ReferenceView_V1.2":
+            self._axis_points[ref] = (x, y)
+        return ref
+
+    def indexed_curve(self, points: Sequence[tuple[float, float]], *, closed: bool) -> str:
+        coords = ",".join(f"({real(x)},{real(y)})" for x, y in points)
+        point_list = self.add(f"IFCCARTESIANPOINTLIST2D(({coords}))")
+        indices = ",".join(str(i) for i in range(1, len(points) + 1))
+        if closed:
+            indices += ",1"
+        return self.add(f"IFCINDEXEDPOLYCURVE({point_list},(IFCLINEINDEX(({indices}))),.F.)")
 
     def placement(self, z: float, relative_to: str | None) -> str:
         origin = self.add(f"IFCCARTESIANPOINT((0.,0.,{real(z)}))")

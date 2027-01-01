@@ -40,6 +40,7 @@ import {
 } from '@/components/workspace/useMeasureDraftEscape';
 import { NEW_PARAM, useNewRemarkLink } from '@/components/workspace/useNewRemarkLink';
 import { cadEnabled } from '@/lib/cad/access';
+import { useFacadesV2Enabled } from '@/lib/cad/facades-v2-queries';
 import { CAD_REMARK_PERMISSION } from '@/lib/cad/remark-thread-queries';
 import { parseWorkspaceJob, sheetPosition } from '@/lib/cad/workspace-url';
 import {
@@ -63,6 +64,7 @@ import { resetSheetPanels, useWorkspaceStore, type LeftTab } from '@/store/works
 export const useSheetScreen = (projectId: string) => {
   const searchParams = useSearchParams();
 
+  const guided = searchParams.get('guide') === 'ifc';
   const revisionId = searchParams.get('revision');
   const selectedRegionId = searchParams.get('region');
 
@@ -92,12 +94,13 @@ export const useSheetScreen = (projectId: string) => {
   const features = useFeatures();
   const takeoff = takeoffAccess(features);
   const cadOn = cadEnabled(features);
-  const activeTab: LeftTab = resolveLeftTab(leftTab, {
+  const facadesV2 = useFacadesV2Enabled();
+  const activeTab: LeftTab = resolveLeftTab(guided ? 'documents' : leftTab, {
     takeoff: takeoff.enabled,
     recognition: overlayVisible,
   });
   // Режим (Листы | CAD) не зависит от левой вкладки: в CAD доступны те же вкладки, что в «Листах».
-  const mode = resolveMode(storedMode, cadOn);
+  const mode = resolveMode(guided ? 'cad' : storedMode, cadOn);
   // Без права на запись инструментов обмера нет; строки, измерения и их свойства видны.
   // Обмер и калибровка требуют точного указателя и клавиатуры: на узком экране только чтение (ADR-0069).
   const compact = useCompact();
@@ -131,7 +134,7 @@ export const useSheetScreen = (projectId: string) => {
   const pages = sheets.data?.items ?? [];
   const address = useSheetAddress({ projectId, pages, mode, guardDrafts });
   const { pageIndex, sheet, activePosition, openTabs, setQuery, goToPage } = address;
-  const { openSheet, activateTab, closeTab, openBuildingFloor } = address;
+  const { openSheet, activateTab, closeTab } = address;
 
   const geometry = usePageGeometry(backend, sheet ? sheet.page_index : null);
 
@@ -248,7 +251,7 @@ export const useSheetScreen = (projectId: string) => {
     viewParam: cadSelection.view,
     tenderParam: searchParams.get('tender'),
     modeParam: searchParams.get('mode'),
-    guided: searchParams.get('guide') === 'ifc' && !control && !cadMode.editing,
+    guided: guided && !control && !cadMode.editing,
     remarkParam: searchParams.get('remark'),
     groupParam: searchParams.get('group'),
     navigate: setQuery,
@@ -258,7 +261,7 @@ export const useSheetScreen = (projectId: string) => {
   const shown = mode === 'cad' && !control;
   // Приёмка листа: одна очередь для АР и КР, лист с контурами КР решают по ним.
   const approval = useSheetApproval({
-    sheets: pipeline.sheets,
+    sheets: guided ? [] : pipeline.sheets,
     masks: cad.monolithSheetsByPageIndex,
     mask: shown ? cad.side.monolith : null,
     volumeRunning: cad.monolithJobActive,
@@ -391,6 +394,7 @@ export const useSheetScreen = (projectId: string) => {
     // Стрелкой двигают и план: начатый контур, рамка, обмер или калибровка пропали бы без вопроса.
     // Сверка этажа держит несохранённый комментарий: из неё клавишами не уходят.
     if (
+      guided ||
       control ||
       hasPlanDraft(cad) ||
       hasMeasureDraft(tools) ||
@@ -452,7 +456,10 @@ export const useSheetScreen = (projectId: string) => {
     decision,
     editControls,
     errorCode,
+    facadesV2,
+    featuresLoaded: Object.keys(features).length > 0,
     floor3d,
+    guided,
     heading,
     hiddenTypes,
     list,
@@ -465,7 +472,6 @@ export const useSheetScreen = (projectId: string) => {
     measure,
     measuring,
     mode,
-    openBuildingFloor,
     openSheet,
     openTabs,
     openedDocument,
