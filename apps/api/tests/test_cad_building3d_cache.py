@@ -102,6 +102,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, sheets: list[b3d.SheetRef]) -> None:
     monkeypatch.setattr(cad_project_levels, "load_project_levels", _no_levels)
     monkeypatch.setattr(cad_axis_coordination_jobs, "load_hints", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _no_model)
+    monkeypatch.setattr(assembly.cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
 
 
 async def _build(storage: CountingStorage) -> CadBuilding3dRead:

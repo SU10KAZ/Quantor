@@ -23,6 +23,7 @@ from app.contracts.cad_floor3d import WallsFloorExtras
 from app.services import (
     cad_axis_coordination_jobs,
     cad_building3d_grid,
+    cad_building3d_typical,
     cad_partitions,
     cad_project_levels,
     cad_site_pins,
@@ -342,6 +343,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, sheets: list[b3d.SheetRef], loads: l
     monkeypatch.setattr(cad_project_levels, "load_project_levels", no_levels)
     monkeypatch.setattr(cad_axis_coordination_jobs, "load_hints", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _no_model)
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     monkeypatch.setattr(fw, "load_views", load_views)
 
 

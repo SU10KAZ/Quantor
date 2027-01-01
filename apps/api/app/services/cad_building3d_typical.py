@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.cad_building3d import CadBuilding3dFloorRead, CadBuilding3dWarningRead
 from app.contracts.cad_constructions import CadSheetFloorTitle
 from app.contracts.cad_monolith import MonolithPagesFile
-from app.models import Document, DocumentRevision, Job
+from app.models import Document, DocumentRevision
 from app.services import cad, cad_monolith, cad_project_levels, sheet_passports
 from app.services import cad_building3d as b3d
 from app.services.cad_floor_title import floors_text, format_floor_title
@@ -72,14 +72,18 @@ def tops_of(document: MonolithPagesFile) -> dict[tuple[str, int], int]:
     return {key: next(iter(tops)) for key, tops in found.items() if len(tops) == 1}
 
 
-async def load_tops(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    *,
-    workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
-) -> dict[tuple[str, int], int]:
-    """Отметки плит по опубликованным маскам КР последних ревизий томов, включённых в расчёт."""
+@dataclasses.dataclass(frozen=True)
+class MaskPages:
+    """Страницы опубликованных масок тома КР в хранилище: входят в ключ готового ответа «Здания»."""
+
+    sha256: str
+    key: str
+
+
+async def mask_pages(
+    session: AsyncSession, *, workspace_id: uuid.UUID, project_id: uuid.UUID
+) -> tuple[MaskPages, ...]:
+    """Опубликованные маски КР последних ревизий томов, включённых в расчёт."""
     revisions = [
         r.id for r in await sheet_passports.latest_pdf_revisions(session, project_id=project_id)
     ]
@@ -90,7 +94,7 @@ async def load_tops(
             .where(DocumentRevision.id.in_(revisions), Document.project_id == project_id)
         )
     ).all()
-    merged: dict[tuple[str, int], set[int]] = {}
+    found: set[tuple[str, str]] = set()
     for revision, document in rows:
         if not document.include_in_calc:
             continue
@@ -103,26 +107,41 @@ async def load_tops(
                 revision_id=revision.id,
             ),
         )
-        for key, top_mm in (await _job_tops(storage, job)).items() if job is not None else ():
+        artifact = cad.find_artifact(job, cad_monolith.MONOLITH_PAGES_JSON) if job else None
+        digest, key = (artifact or {}).get("sha256"), (artifact or {}).get("key")
+        if isinstance(digest, str) and isinstance(key, str):
+            found.add((digest, key))
+    return tuple(MaskPages(digest, key) for digest, key in sorted(found))
+
+
+async def load_tops(
+    storage: ObjectStorage, pages: Sequence[MaskPages]
+) -> tuple[dict[tuple[str, int], int], bool]:
+    """Отметки плит по маскам КР и признак, что прочитаны все тома."""
+    merged: dict[tuple[str, int], set[int]] = {}
+    complete = True
+    for item in pages:
+        tops = await _page_tops(storage, item)
+        if tops is None:
+            complete = False
+            continue
+        for key, top_mm in tops.items():
             merged.setdefault(key, set()).add(top_mm)
-    return {key: next(iter(tops)) for key, tops in merged.items() if len(tops) == 1}
+    return {key: next(iter(tops)) for key, tops in merged.items() if len(tops) == 1}, complete
 
 
-async def _job_tops(storage: ObjectStorage, job: Job) -> dict[tuple[str, int], int]:
-    artifact = cad.find_artifact(job, cad_monolith.MONOLITH_PAGES_JSON)
-    digest, key = (artifact or {}).get("sha256"), (artifact or {}).get("key")
-    if not isinstance(digest, str) or not isinstance(key, str):
-        return {}
+async def _page_tops(storage: ObjectStorage, item: MaskPages) -> dict[tuple[str, int], int] | None:
+    digest = item.sha256
     if digest in _cache:
         _cache.move_to_end(digest)
         return _cache[digest]
     try:
-        raw = b"".join([chunk async for chunk in storage.iter_stream(key)])
+        raw = b"".join([chunk async for chunk in storage.iter_stream(item.key)])
         tops = tops_of(MonolithPagesFile.model_validate_json(raw))
     except (ObjectNotFoundError, StorageUnavailableError, ValidationError):
         # Без КР здание строится по прежним правилам: типовые этажи назовёт предупреждение.
-        logger.warning("cad_building3d_kr_levels_unreadable", extra={"job_id": str(job.id)})
-        return {}
+        logger.warning("cad_building3d_kr_levels_unreadable", extra={"sha256": digest})
+        return None
     _cache[digest] = tops
     while len(_cache) > _CACHE_MAX:
         _cache.popitem(last=False)

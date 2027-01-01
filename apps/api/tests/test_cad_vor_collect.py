@@ -199,7 +199,7 @@ async def test_collect_reuses_building_inputs_and_releases_walls(
     monkeypatch.setattr(cad_building3d, "collect_sheets", sheets)
     monkeypatch.setattr(cad_building3d, "_read_frame", AsyncMock(return_value=(plans.FRAME, True)))
     # Масок КР нет: типовые листы остаются как в документации.
-    monkeypatch.setattr(cad_building3d_typical, "load_tops", AsyncMock(return_value={}))
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     # Эталон от штатной сборки по ADR-0065: на общем плане остаётся правая половина.
     expected = await cad_building3d_assembly.build_building3d(
         session, storage, workspace_id=context.tenant, project_id=project.id

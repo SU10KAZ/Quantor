@@ -492,7 +492,11 @@ def apply_project_levels(
             floor = _lifted(floor, target - floor.base_z_mm)
             # Схема КР задаёт только верх плиты. По ней одной чистый пол неизвестен.
             opening_floor = floor.opening_floor_z_mm
-            if before is None and sheet.section == "ar":
+            # Отметка паспорта АР - чистый пол: двери и сети отсчитываются от одной отметки.
+            if sheet.section == "ar" and (
+                before is None
+                or (opening_floor is not None and target == sheet.passport_elevation_mm)
+            ):
                 opening_floor = sheet.passport_elevation_mm
             lifted: dict[str, object] = {
                 "elevation_known": True,
@@ -1110,6 +1114,8 @@ class Assembly:
     building: CadBuilding3dRead
     sheets: Mapping[tuple[uuid.UUID, int, int], tuple[b3d.SheetRef, b3d._SheetFloor]]
     excluded: tuple[calc_sheets.ExcludedSheet, ...]
+    # Отметки КР прочитаны все: ответ без части томов в кеш не кладётся.
+    kr_complete: bool = True
 
 
 async def build_building3d(
@@ -1169,6 +1175,8 @@ class _Inputs:
     project_levels: dict[tuple[str, int], cad_project_levels.ProjectLevel]
     hints: dict[b3d.ViewKey, tuple[cad_axis_coordination_jobs.StoredCoordination, ...]]
     pins: list[SitePin]
+    # Маски КР для высот типовых листов: новые маски меняют этажи, значит и ключ ответа.
+    kr_pages: tuple[cad_building3d_typical.MaskPages, ...]
 
     def version(self, views: cad_facade_windows.LoadedViews) -> str:
         # Не используем repr ORM-объектов из wall_inputs: ключ листа уже учитывает
@@ -1218,13 +1226,17 @@ async def prepared_json(
             return raw
         assembly = await _assemble(session, storage, inputs, views)
         raw = await asyncio.to_thread(_encode, assembly)
-        if all(
-            not item.storage_failed
-            and (item.floor is not None or item.service is not None or sheet.walls_key is None)
-            for sheet, item in assembly.sheets.values()
-        ) and not any(
-            w.code in (b3d_windows.CODE_FAILED, b3d_windows.CODE_VIEWS_FAILED)
-            for w in assembly.building.warnings
+        if (
+            assembly.kr_complete
+            and all(
+                not item.storage_failed
+                and (item.floor is not None or item.service is not None or sheet.walls_key is None)
+                for sheet, item in assembly.sheets.values()
+            )
+            and not any(
+                w.code in (b3d_windows.CODE_FAILED, b3d_windows.CODE_VIEWS_FAILED)
+                for w in assembly.building.warnings
+            )
         ):
             await cache.write("building", key, raw)
         return raw
@@ -1431,6 +1443,9 @@ async def _collect(
         session, workspace_id=workspace_id, project_id=project_id
     )
     pins = await cad_site_pins.active_site_pins(session, project_id=project_id)
+    kr_pages = await cad_building3d_typical.mask_pages(
+        session, workspace_id=workspace_id, project_id=project_id
+    )
     return _Inputs(
         workspace_id,
         project_id,
@@ -1444,6 +1459,7 @@ async def _collect(
         project_levels,
         hints,
         pins,
+        kr_pages,
     )
 
 
@@ -1714,10 +1730,9 @@ async def _assemble(
     loaded = apply_project_levels(
         sheets, loaded, cad_building3d_grid.merged_levels(project_levels, reference)
     )
+    kr_complete = True
     if cad_building3d_typical.needed(loaded):
-        tops = await cad_building3d_typical.load_tops(
-            session, storage, workspace_id=workspace_id, project_id=project_id
-        )
+        tops, kr_complete = await cad_building3d_typical.load_tops(storage, inputs.kr_pages)
         loaded = cad_building3d_typical.spread(
             cad_building3d_typical.anchored(loaded, tops, _lifted), tops
         )
@@ -1901,4 +1916,5 @@ async def _assemble(
             for sheet, item in zip(sheets, loaded, strict=True)
         },
         tuple(inputs.excluded),
+        kr_complete,
     )

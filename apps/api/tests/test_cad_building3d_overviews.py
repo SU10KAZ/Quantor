@@ -492,7 +492,7 @@ async def _building(
     monkeypatch.setattr(cad_project_levels, "load_project_levels", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_axis_coordination_jobs, "load_hints", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _nothing)
-    monkeypatch.setattr(cad_building3d_typical, "load_tops", AsyncMock(return_value={}))
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     body = await assembly.build_building3d(
         cast(AsyncSession, object()),
         storage,

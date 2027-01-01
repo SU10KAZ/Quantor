@@ -1153,7 +1153,7 @@ async def test_building_uses_the_stored_coordination_for_the_target_floor(
     monkeypatch.setattr(cad_site_pins, "active_site_pins", _no_pins)
     monkeypatch.setattr(cad_project_levels, "load_project_levels", _no_levels)
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _no_model)
-    monkeypatch.setattr(cad_building3d_typical, "load_tops", AsyncMock(return_value={}))
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     loader = AsyncMock(return_value=hints)
     monkeypatch.setattr(coord_jobs, "load_hints", loader)
 

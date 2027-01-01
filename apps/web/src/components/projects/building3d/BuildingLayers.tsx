@@ -104,7 +104,8 @@ export const BuildingLayers: FC<IBuildingLayersProps> = ({
     <PanelGroup title="Показать">
       <KindChecks kinds={KINDS} off={off} onOff={onOff} />
     </PanelGroup>
-    {arKinds.length > 0 && (
+    {/* Слой АР и фасад прячутся вместе со стенами: галочки без них ничего не показали бы. */}
+    {!wallsHidden && arKinds.length > 0 && (
       <PanelGroup title="Элементы АР">
         <KindChecks
           kinds={arKinds.map((kind) => [kind, AR_TITLES[kind]] as const)}
@@ -113,7 +114,7 @@ export const BuildingLayers: FC<IBuildingLayersProps> = ({
         />
       </PanelGroup>
     )}
-    {facades?.available && (
+    {!wallsHidden && facades?.available && (
       <PanelGroup title="Фасадная оболочка">
         {FACADE_KINDS.map((kind) => (
           <Check

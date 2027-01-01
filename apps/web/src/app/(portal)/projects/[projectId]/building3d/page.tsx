@@ -123,7 +123,8 @@ const Building3dPage = ({ params }: IPageProps) => {
   const mep = !standalone && source === 'mep' && canShowMep;
   const viewKey = searchParams.get('view_key');
   const sheetLink = ['group', 'floor', 'detail', 'view_key'].some((key) => searchParams.has(key));
-  const withoutKr = masks.isSuccess && !hasSources && !preview && !site;
+  // Список томов КР не прочитался ни разу - тоже АР: сообщение об ошибке стоит над моделью.
+  const withoutKr = masks.data ? !hasSources && !preview && !site : masks.isError;
   const bySheets =
     !standalone &&
     canShowMep &&

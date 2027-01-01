@@ -537,7 +537,7 @@ async def test_response_lists_service_sheets_and_follows_the_stack_height(
     # Ручные привязки корпусов (ADR-0052) читаются из базы: в этом тесте базы нет.
     monkeypatch.setattr(cad_site_pins, "active_site_pins", _no_pins)
     monkeypatch.setattr(cad_project_levels, "load_project_levels", _no_levels)
-    monkeypatch.setattr(cad_building3d_typical, "load_tops", AsyncMock(return_value={}))
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     monkeypatch.setattr(cad_axis_coordination_jobs, "load_hints", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _no_model)
     body = await assembly.build_building3d(
@@ -601,7 +601,7 @@ async def test_response_lists_unplaced_summary_sheet_as_service_sheet(
     monkeypatch.setattr(assembly, "collect_missing_plans", no_missing)
     monkeypatch.setattr(cad_site_pins, "active_site_pins", _no_pins)
     monkeypatch.setattr(cad_project_levels, "load_project_levels", _no_levels)
-    monkeypatch.setattr(cad_building3d_typical, "load_tops", AsyncMock(return_value={}))
+    monkeypatch.setattr(cad_building3d_typical, "mask_pages", AsyncMock(return_value=()))
     monkeypatch.setattr(cad_axis_coordination_jobs, "load_hints", AsyncMock(return_value={}))
     monkeypatch.setattr(cad_building3d_grid, "load_model_reference", _no_model)
     body = await assembly.build_building3d(

@@ -9,7 +9,7 @@ import type * as queries from '@/lib/queries';
 
 import Building3dPage from './page';
 
-const url = vi.hoisted(() => ({ query: '', replace: vi.fn(), ifc: false }));
+const url = vi.hoisted(() => ({ query: '', replace: vi.fn(), ifc: false, calcs: false }));
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: url.replace }),
@@ -58,11 +58,12 @@ vi.mock('@/components/projects/building3d/MaskSheets', () => ({
 vi.mock('@/components/projects/building3d/BuildingViewerLazy', async () => {
   const { useBuildingChrome } =
     await import('@/components/projects/building3d/shell/building-chrome');
-  const Viewer = () => {
-    const { snapshotOf, snapshotSpare } = useBuildingChrome();
+  const Viewer = ({ mep }: { mep: boolean }) => {
+    const { menu, snapshotOf, snapshotSpare } = useBuildingChrome();
     return (
       <>
-        <p>Конструкции по листам АР</p>
+        <p>{mep ? 'Сети на листах АР' : 'Конструкции по листам АР'}</p>
+        {menu}
         <p>
           Снимок: {snapshotOf ?? 'нет'}
           {snapshotSpare && ', запасной'}
@@ -88,7 +89,11 @@ vi.mock('@/components/shell/TopBar', () => ({ TopBar: () => null }));
 vi.mock('@/lib/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof queries>()),
   useMeta: () => ({ isSuccess: true }),
-  useFeatures: () => ({ 'cad.export': true, 'cad.ifc_export': url.ifc }),
+  useFeatures: () => ({
+    'cad.export': true,
+    'cad.ifc_export': url.ifc,
+    'tender.exchange': url.calcs,
+  }),
   useProject: () => ({ data: { name: 'ЖК Пример' } }),
 }));
 vi.mock('@quantor/api-client', async (importOriginal) => ({
@@ -106,11 +111,7 @@ const source = (id: string) => ({
   sheets: [],
 });
 
-const open = async (query: string, masks: Partial<client.CadBuildingMasksRead>) => {
-  url.query = query;
-  vi.mocked(client.readCadBuildingMasks).mockResolvedValue({
-    data: { project_id: 'p1', sources: [source('б'), source('а')], preview: null, ...masks },
-  } as never);
+const show = async () => {
   await act(async () => {
     render(
       <QueryClientProvider
@@ -124,9 +125,18 @@ const open = async (query: string, masks: Partial<client.CadBuildingMasksRead>) 
   });
 };
 
+const open = async (query: string, masks: Partial<client.CadBuildingMasksRead>) => {
+  url.query = query;
+  vi.mocked(client.readCadBuildingMasks).mockResolvedValue({
+    data: { project_id: 'p1', sources: [source('б'), source('а')], preview: null, ...masks },
+  } as never);
+  await show();
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   url.ifc = false;
+  url.calcs = false;
   vi.mocked(client.readCadFloorStates).mockResolvedValue({ data: testFloors([]) } as never);
 });
 
@@ -275,4 +285,37 @@ it('флаг выгрузки действует и для прямой ссыл
   await open('download=ifc', {});
   expect(await screen.findByText('Выгрузка IFC недоступна')).toBeVisible();
   expect(screen.queryByText('Выгрузка КР')).toBeNull();
+});
+
+const noKr = { sources: [], assemblies: [] };
+
+it.each([
+  ['source=mep', {}, 'Сети на листах АР'],
+  ['source=mep&group=k4&floor=1&detail=1', {}, 'Сети на листах АР'],
+  ['source=sheets', {}, 'Конструкции по листам АР'],
+  ['group=7&floor=1&detail=1', {}, 'Конструкции по листам АР'],
+  ['', noKr, 'Конструкции по листам АР'],
+  ['', {}, 'Черновик по листам: а,б / все'],
+])('с расчётами адрес «%s» открывает свою модель', async (query, masks, title) => {
+  url.calcs = true;
+  await open(query, masks);
+  expect(await screen.findByText(title)).toBeVisible();
+});
+
+it('из модели КР в меню есть вход в «ВИС»', async () => {
+  url.calcs = true;
+  await open('', {});
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'ВИС (ЭОМ СС)' }));
+  expect(url.replace).toHaveBeenLastCalledWith('/projects/p1/building3d?source=mep', {
+    scroll: false,
+  });
+});
+
+it('тома КР не прочитались - модель по листам АР остаётся под сообщением', async () => {
+  url.calcs = true;
+  url.query = '';
+  vi.mocked(client.readCadBuildingMasks).mockRejectedValue(new Error('сеть'));
+  await show();
+  expect(await screen.findByText('Конструкции по листам АР')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Не удалось проверить контуры КР');
 });

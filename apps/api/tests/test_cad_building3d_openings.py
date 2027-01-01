@@ -196,6 +196,20 @@ def test_missing_sheet_elevation_can_be_resolved_by_ar_passport() -> None:
     assert door.excluded_reason is None and (door.z_bottom_mm, door.z_top_mm) == (3200, 5300)
 
 
+def test_passport_correction_keeps_doors_and_networks_on_one_floor() -> None:
+    """Паспорт АР поправил отметку плана: двери и сети отсчитываются от одного чистого пола."""
+    sheet = replace(
+        _sheet(),
+        wall_inputs=assembly._ArInputs({}, (), None, ()),
+        passport_elevation_mm=BASE + 9000,
+    )
+    item = assembly._ar_sheet_floor(sheet, _raw(), None, None)
+    (moved,) = assembly.apply_project_levels([sheet], [item], {})
+    assert item.floor is not None and item.floor.opening_floor_z_mm != item.floor.base_z_mm
+    assert moved.floor is not None
+    assert moved.floor.floor_z_mm == moved.floor.opening_floor_z_mm == BASE + 9000
+
+
 @pytest.mark.parametrize("top", [BASE - 10, BASE, BASE + 1800])
 def test_host_mark_clips_door_or_excludes_it_with_warning(top: int) -> None:
     raw = _raw()
