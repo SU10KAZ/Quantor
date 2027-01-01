@@ -14,6 +14,8 @@ interface IObjectsProps {
   readonly canLink: boolean;
   readonly emptyText: string;
   readonly onLink: (object: VorObjectRead) => void;
+  /** Открыть трассировку объекта; без обработчика кнопки нет. */
+  readonly onTrace?: (object: VorObjectRead) => void;
 }
 
 export const VorFillObjects: FC<IObjectsProps> = ({
@@ -22,6 +24,7 @@ export const VorFillObjects: FC<IObjectsProps> = ({
   canLink,
   emptyText,
   onLink,
+  onTrace,
 }) => {
   if (objects.length === 0) return <p className="m-0 text-sm text-muted">{emptyText}</p>;
   return (
@@ -44,6 +47,16 @@ export const VorFillObjects: FC<IObjectsProps> = ({
               groupFor={() => object.group_key}
             />
           </span>
+          {onTrace && (
+            <Button
+              compact
+              variant="ghost"
+              aria-label={`Трассировка: ${object.title}`}
+              onClick={() => onTrace(object)}
+            >
+              Трассировка
+            </Button>
+          )}
           {canLink && (
             <Button compact onClick={() => onLink(object)}>
               Связать с ВОР

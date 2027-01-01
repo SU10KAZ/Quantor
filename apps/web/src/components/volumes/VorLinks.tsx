@@ -8,6 +8,8 @@ import { ErrorState, SkeletonRows } from '@/components/ui';
 import { VorFillAiMap } from '@/components/vor-fill/VorFillAiMap';
 import { VorFillObjects } from '@/components/vor-fill/VorFillObjects';
 import { VorFillTable } from '@/components/vor-fill/VorFillTable';
+import { vorItemTitle } from '@/lib/cad/vor';
+import type { IVorShown } from '@/lib/cad/vor-trace-queries';
 import { errorMessage, extractCode, extractMessage } from '@/lib/errors';
 import { OBJECT_KIND_LABELS } from '@/lib/vor-fill/format';
 
@@ -15,6 +17,7 @@ import { ROW_BUTTON } from './cells';
 import { Chevron } from './Chevron';
 import { Lines } from './Lines';
 import type { ILinkTarget } from './VolumeRowDetails';
+import type { VorTraceTarget } from './VorTraceDrawer';
 
 interface IVorLinksProps {
   readonly projectId: string;
@@ -24,7 +27,12 @@ interface IVorLinksProps {
   /** Текущие связи прочитаны: без них окно связи не открыть, «Сохранить» заменяет их все. */
   readonly linksReady: boolean;
   readonly onLink: (target: ILinkTarget) => void;
+  /** Строки после фильтров готовности; `null` - фильтров нет, показывается весь ответ. */
+  readonly shown: IVorShown | null;
+  readonly onTrace: (target: VorTraceTarget) => void;
 }
+
+const HIDDEN_BY_FILTERS = 'По фильтрам ничего не нашлось: измените или сбросьте их';
 
 const HEADING = 'm-0 text-lg font-semibold';
 
@@ -39,6 +47,8 @@ export const VorLinks: FC<IVorLinksProps> = ({
   canEdit,
   linksReady,
   onLink,
+  shown,
+  onTrace,
 }) => {
   const [allOpen, setAllOpen] = useState(false);
   const { data } = fill;
@@ -56,6 +66,10 @@ export const VorLinks: FC<IVorLinksProps> = ({
 
   const link = (object: VorObjectRead): void =>
     onLink({ groupKey: object.group_key, title: object.title });
+  const traceObject = (object: VorObjectRead): void =>
+    onTrace({ kind: 'object', groupKey: object.group_key, title: object.title });
+  const items = shown?.items ?? data.items;
+  const unlinked = shown?.unlinked ?? data.unlinked;
   const canLink = data.has_vor && canEdit && linksReady;
   return (
     <div className="flex flex-col gap-[var(--s-7)]">
@@ -89,7 +103,15 @@ export const VorLinks: FC<IVorLinksProps> = ({
       {data.has_vor && (
         <section aria-label="Позиции ВОР" className="flex flex-col gap-[var(--s-3)]">
           <h2 className={HEADING}>Позиции ВОР</h2>
-          <VorFillTable projectId={projectId} objects={data.objects} items={data.items} />
+          <VorFillTable
+            projectId={projectId}
+            objects={data.objects}
+            items={items}
+            emptyText={data.items.length > 0 ? HIDDEN_BY_FILTERS : undefined}
+            onTrace={(row) =>
+              onTrace({ kind: 'item', id: row.item.id, title: vorItemTitle(row.item) })
+            }
+          />
         </section>
       )}
 
@@ -98,10 +120,15 @@ export const VorLinks: FC<IVorLinksProps> = ({
           <h2 className={HEADING}>Нет в ВОР Заказчика</h2>
           <VorFillObjects
             projectId={projectId}
-            objects={data.unlinked}
+            objects={unlinked}
             canLink={canLink}
-            emptyText="Все объекты Quantor связаны с позициями ВОР"
+            emptyText={
+              data.unlinked.length > 0
+                ? HIDDEN_BY_FILTERS
+                : 'Все объекты Quantor связаны с позициями ВОР'
+            }
             onLink={link}
+            onTrace={traceObject}
           />
         </section>
       )}
@@ -123,6 +150,7 @@ export const VorLinks: FC<IVorLinksProps> = ({
             canLink={canLink}
             emptyText="Объектов нет"
             onLink={link}
+            onTrace={traceObject}
           />
         )}
       </section>

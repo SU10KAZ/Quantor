@@ -7,6 +7,12 @@ import { useMemo, useState, type FC, type ReactNode } from 'react';
 import { ErrorState, SkeletonRows } from '@/components/ui';
 import { VorFillLinkDialog } from '@/components/vor-fill/VorFillLinkDialog';
 import { useCadVorDocuments, useCadVorLinks, vorErrorText } from '@/lib/cad/vor-queries';
+import {
+  filterVorFill,
+  NO_VOR_FILTERS,
+  useVorReadiness,
+  type IVorFilters,
+} from '@/lib/cad/vor-trace-queries';
 import { extractCode } from '@/lib/errors';
 import { formatWhen } from '@/lib/format';
 import { useHasPermission } from '@/lib/session';
@@ -30,6 +36,8 @@ import { VolumesTable } from './VolumesTable';
 import type { VorState } from './VorCells';
 import { VorLinks } from './VorLinks';
 import { VorLoadDialog } from './VorLoadDialog';
+import { VorReadinessBar } from './VorReadinessBar';
+import { VorTraceDrawer, type VorTraceTarget } from './VorTraceDrawer';
 
 // Та же ширина, с которой панель «Откуда» встаёт рядом с таблицей (`xl`).
 const WIDE = '(min-width: 1280px)';
@@ -62,6 +70,8 @@ export const VolumesScreen: FC<{ readonly projectId: string }> = ({ projectId })
   const [originDialog, setOriginDialog] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [target, setTarget] = useState<ILinkTarget | null>(null);
+  const [filters, setFilters] = useState<IVorFilters>(NO_VOR_FILTERS);
+  const [trace, setTrace] = useState<VorTraceTarget | null>(null);
 
   const canUpload = useHasPermission('document.upload');
   const volumes = useProjectVolumes(projectId, true);
@@ -83,6 +93,12 @@ export const VolumesScreen: FC<{ readonly projectId: string }> = ({ projectId })
     [data, index, buildings],
   );
   const floors = useMemo(() => floorSections(sections), [sections]);
+  // Готовность сервер считает по всему проекту: читается только на вкладке, где она видна.
+  const readiness = useVorReadiness(projectId, view === 'vor' && fill.data?.has_vor === true);
+  const shown = useMemo(
+    () => (fill.data?.has_vor ? filterVorFill(fill.data, filters) : null),
+    [fill.data, filters],
+  );
   // Выбор хранится ключом: после пересчёта панель показывает новое число, а не прежнее.
   const origin = findOrigin(sections, selectedKey);
   let vorState: VorState | null = null;
@@ -105,14 +121,31 @@ export const VolumesScreen: FC<{ readonly projectId: string }> = ({ projectId })
   let body: ReactNode = null;
   if (view === 'vor') {
     body = (
-      <VorLinks
-        projectId={projectId}
-        fill={fill}
-        document={document}
-        canEdit={canUpload}
-        linksReady={links.data !== undefined}
-        onLink={setTarget}
-      />
+      <>
+        {fill.data?.has_vor && shown !== null && (
+          <VorReadinessBar
+            readiness={readiness.data ?? null}
+            failed={readiness.isError}
+            fill={fill.data}
+            shown={shown}
+            filters={filters}
+            canExport={canUpload}
+            exporting={exported.pending}
+            onFilters={setFilters}
+            onExport={exported.download}
+          />
+        )}
+        <VorLinks
+          projectId={projectId}
+          fill={fill}
+          document={document}
+          canEdit={canUpload}
+          linksReady={links.data !== undefined}
+          onLink={setTarget}
+          shown={shown}
+          onTrace={setTrace}
+        />
+      </>
     );
   } else if (volumes.isPending) {
     body = <SkeletonRows rows={6} />;
@@ -267,6 +300,15 @@ export const VolumesScreen: FC<{ readonly projectId: string }> = ({ projectId })
         onClose={() => setUploading(false)}
         onOpenLinks={openLinks}
       />
+      {trace !== null && (
+        <VorTraceDrawer
+          key={trace.kind === 'item' ? trace.id : trace.groupKey}
+          projectId={projectId}
+          target={trace}
+          open
+          onClose={() => setTrace(null)}
+        />
+      )}
       {/* Без прочитанных связей окно не открывается: «Сохранить» заменяет их все. */}
       {target !== null && document !== null && links.data !== undefined && (
         <VorFillLinkDialog
