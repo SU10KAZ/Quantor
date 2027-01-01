@@ -31,6 +31,8 @@ from app.services import cad_stairs_ifc
 from app.services.cad_building3d_assembly import wall_resolution_source
 from app.services.cad_building3d_shafts import storey_key
 from app.services.cad_constructions import SLAB_ID
+from app.services.cad_facades_ifc import FacadePanels, FacadePanelSolid
+from app.services.cad_facades_ifc_geom import FacadeGeometryError
 from app.services.cad_waterproofing_geometry import overlap_mm2
 from app.services.model_ifc import (
     HEIGHT_ASSUMED_PROP,
@@ -461,12 +463,20 @@ def _add_shafts(
             storeys[floor.group_key][floor.base_z_mm].append(solid)
 
 
+def facades_enabled(flags: Mapping[str, bool]) -> bool:
+    """Флаги пространства для отбора панелей и записи Reference View (ADR-0082)."""
+    base = ("cad.export", "cad.ifc_export", "cad.ifc_reference_view")
+    return all(flags.get(k, False) for k in (*base, "cad.facades_v2", "cad.ifc_facades"))
+
+
 def plan_model(
     building: CadBuilding3dRead,
     approvals: Mapping[SheetKey, ViewApproval],
     axes: Mapping[str, Sequence[ObjectBaseCoordinationAxis]] | None = None,
     *,
     include_ar_elements: bool = False,
+    include_facades: bool = False,
+    facade_panels: Sequence[FacadePanelSolid] = (),
     include_assumptions_draft: bool = False,
     draft_thickness_mm: float | None = None,
 ) -> ModelPlan:
@@ -513,7 +523,9 @@ def plan_model(
             reason = REASON_NOT_PLACED
         if approval is None or reason is not None:
             skipped.append(SkippedItem(floor.group_label, floor.label, reason or ""))
-            if include_ar_elements and building.lift_shafts and floor.elevation_known:
+            if (
+                include_facades or (include_ar_elements and building.lift_shafts)
+            ) and floor.elevation_known:
                 excluded_storeys.add((floor.group_key, floor.base_z_mm))
             continue
         props = _props(floor, approval)
@@ -558,6 +570,27 @@ def plan_model(
         recalculated += approval.walls_newer
     if include_ar_elements and building.lift_shafts:
         _add_shafts(building, storeys, excluded_storeys, skipped)
+    panels: dict[tuple[str, int], list[FacadePanelSolid]] = defaultdict(list)
+    if include_facades:
+        if isinstance(facade_panels, FacadePanels):
+            skipped.extend(SkippedItem(*item) for item in facade_panels.skipped)
+        approved = labels.keys() - excluded_storeys
+        for panel in facade_panels:
+            group_id = panel.binding.group_key
+            if not panel.accepted or group_id is None:
+                continue
+            if any((group_id, z) not in approved for z in panel.storeys):
+                skipped.append(
+                    SkippedItem(group_id, panel.element.element_id, "facade_storey_unavailable")
+                )
+                continue
+            try:
+                _ = panel.prepared
+            except FacadeGeometryError as error:
+                skipped.append(SkippedItem(group_id, panel.element.element_id, str(error)))
+                continue
+            complete = complete and panel.detail.complete
+            panels[group_id, min(panel.storeys)].append(panel)
     buildings = tuple(
         ModelBuilding(
             key=key,
@@ -569,6 +602,7 @@ def plan_model(
                     label=labels[(key, elevation)],
                     elevation_mm=elevation,
                     solids=tuple(solids),
+                    facades=tuple(panels.get((key, elevation), ())),
                 )
                 for elevation, solids in sorted(levels.items())
             ),
@@ -576,6 +610,8 @@ def plan_model(
         for key, levels in storeys.items()
     )
     notes = ["Окна в файл пока не входят." if include_ar_elements else NOTE_OPENINGS]
+    if panels:
+        notes = [] if include_ar_elements else ["Двери и перемычки в файл пока не входят."]
     notes.extend(stair_notes)
     if plain_slab:
         notes.insert(0, NOTE_SLAB_HOLES)

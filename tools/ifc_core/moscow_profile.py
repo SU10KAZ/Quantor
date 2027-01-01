@@ -37,6 +37,12 @@ INVENTORY_TYPES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("IfcStair", ("IFCSTAIR",)),
     ("IfcStairFlight", ("IFCSTAIRFLIGHT",)),
     ("IfcSpace", ("IFCSPACE",)),
+    ("IfcCurtainWall", ("IFCCURTAINWALL",)),
+    ("IfcCovering", ("IFCCOVERING",)),
+    ("IfcMember", ("IFCMEMBER",)),
+    ("IfcPlate", ("IFCPLATE",)),
+    ("IfcRailing", ("IFCRAILING",)),
+    ("IfcShadingDevice", ("IFCSHADINGDEVICE",)),
 )
 # Резервируем счётчики даже для классов состава вне Reference View.
 _KNOWN_TYPES: Final = RV12_ENTITIES.union(*(types for _, types in INVENTORY_TYPES))

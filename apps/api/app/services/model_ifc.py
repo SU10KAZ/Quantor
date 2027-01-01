@@ -20,11 +20,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO, Any, Final, NamedTuple
+from typing import IO, TYPE_CHECKING, Any, Final, NamedTuple
 
 from app.contracts.tender_exchange import ObjectBaseCoordinationAxis
 from app.services.ifc_grid import _segment, add_grid
 from app.services.ifc_step import IFC_GUID_CHARS, StepWriter, ifc_guid, real, step_text
+
+if TYPE_CHECKING:
+    from app.services.cad_facades_ifc import FacadePanelSolid
 
 
 def _load_validate_polygon() -> Any:
@@ -189,6 +192,7 @@ class ModelStorey:
     label: str
     elevation_mm: float
     solids: Sequence[ModelSolid]
+    facades: Sequence[FacadePanelSolid] = ()
 
 
 @dataclass(frozen=True)
@@ -354,6 +358,7 @@ def _product_shape(
     world: str,
     up: str,
     depth: float,
+    style: str | None = None,
 ) -> str:
     shapes = []
     for contour, rings in profiles:
@@ -365,6 +370,8 @@ def _product_shape(
             else f"IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,{outer})"
         )
         shapes.append(step.add(f"IFCEXTRUDEDAREASOLID({profile},{world},{up},{real(depth)})"))
+        if style is not None:
+            step.add(f"IFCSTYLEDITEM({shapes[-1]},({style}),$)")
     shape = step.add(f"IFCSHAPEREPRESENTATION({body},'Body','SweptSolid',({','.join(shapes)}))")
     return step.add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))")
 
@@ -539,6 +546,7 @@ def model_ifc(
     file_name: str = IFC_NAME,
     view_definition: str = "CoordinationView",
     allow_assumptions: bool = False,
+    include_facades: bool = False,
 ) -> ModelIfc:
     """IFC4 модели в `out`. GlobalId из проекта и ключей сохраняются при повторной выгрузке.
 
@@ -764,6 +772,23 @@ def model_ifc(
                 if reference_view
                 else [ref for _, ref in products.values()]
             )
+            if include_facades and reference_view and storey.facades:
+                from app.services.cad_facades_ifc import write_facades
+
+                elements.extend(
+                    write_facades(
+                        step,
+                        guid,
+                        building.key,
+                        storey,
+                        storey_place,
+                        body,
+                        up,
+                        products,
+                        written,
+                        skipped,
+                    )
+                )
             if elements:
                 step.add(
                     f"IFCRELCONTAINEDINSPATIALSTRUCTURE({guid(*path, 'contains')},$,$,$,"

@@ -551,6 +551,12 @@ def test_moscow_profile_inventory_and_global_ids(
         "IfcStair": 1,
         "IfcStairFlight": 2,
         "IfcSpace": 1,
+        "IfcCurtainWall": 0,
+        "IfcCovering": 0,
+        "IfcMember": 0,
+        "IfcPlate": 0,
+        "IfcRailing": 0,
+        "IfcShadingDevice": 0,
     }
 
 
