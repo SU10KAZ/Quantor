@@ -28,6 +28,7 @@ import {
 import { sheetFloorTone } from '@/lib/cad/building-viewer-colors';
 import { ALL_GROUPS_KEY } from '@/lib/cad/building-viewer-layout';
 import { cadErrorText } from '@/lib/cad/errors';
+import { withFacadeShells } from '@/lib/cad/facade-shell';
 import { shortFloorName } from '@/lib/cad/floor-names';
 import { useModelIfcEnabled } from '@/lib/cad/model-ifc-queries';
 import { floorState, placeOf } from '@/lib/cad/sheet-places';
@@ -49,6 +50,7 @@ import { useBuildingChrome } from './shell/building-chrome';
 import { BuildingShell } from './shell/BuildingShell';
 import { WholeCard } from './shell/WholeCard';
 import { useBuildingCalc } from './useBuildingCalc';
+import { useBuildingFacades } from './useBuildingFacades';
 import { useFloorViewParams } from './useFloorViewParams';
 
 export interface IBuildingViewerSelection {
@@ -126,7 +128,11 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
     () => floors.find((item) => floorKey(item) === selection.floor) ?? null,
     [floors, selection.floor],
   );
-  const drawn = useMemo(() => withoutKinds(floors, off), [floors, off]);
+  const facades = useBuildingFacades(projectId, floors);
+  const drawn = useMemo(
+    () => withFacadeShells(withoutKinds(floors, off), facades.shells, facades.on),
+    [floors, off, facades.shells, facades.on],
+  );
   const tones = useMemo(() => floorTones(drawn), [drawn]);
   const arKinds = useMemo(() => arKindsOf(floors), [floors]);
   const hasKnown = useMemo(() => splitFloors(floors).known.length > 0, [floors]);
@@ -145,8 +151,8 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
   // Состояние листа неизвестно - значит, принятым его не называем.
   const unverified = floors.some((floor) => placeOf(places, floor)?.state !== 'done');
   const canvasReady = hasKnown && canvasError === null;
-  // Снимок для главной - только когда здание пришло целиком и в нём ничего не скрыто.
-  const complete = query.isSuccess && !query.isFetching && off.size === 0;
+  // Снимок для главной - только когда здание пришло целиком, в нём ничего не скрыто и не добавлено.
+  const complete = query.isSuccess && !query.isFetching && off.size === 0 && facades.on.size === 0;
   const snapshotVersion = complete ? `ar:${query.dataUpdatedAt}` : null;
 
   // `null` - выбор снят (повторный щелчок по этажу, щелчок в пустоту).
@@ -306,6 +312,7 @@ export const BuildingViewer: FC<IBuildingViewerProps> = ({
               calc={calc}
               tones={tones}
               arKinds={arKinds}
+              facades={facades}
             />
           )
         }

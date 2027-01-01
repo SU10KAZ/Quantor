@@ -1,7 +1,12 @@
 import type { CadBuilding3dFloorRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
-import { AR_KIND_TONES, arKindsOf } from '@/lib/cad/building-kinds';
+import {
+  AR_KIND_TONES,
+  arKindsOf,
+  FACADE_KIND_TONES,
+  facadeKindsOf,
+} from '@/lib/cad/building-kinds';
 import { sheetFloorTone, siteTokens, type SiteTone } from '@/lib/cad/building-viewer-colors';
 import { wallMaterialOf, type ScenePlan } from '@/lib/cad/building-viewer-geometry';
 
@@ -32,6 +37,11 @@ const LABELS: Readonly<Record<SiteTone, string>> = {
   lintel: 'Перемычки',
   stair: 'Лестницы',
   liftShaft: 'Шахты лифтов',
+  facadeCladding: 'Облицовка фасада',
+  facadeBand: 'Цоколь и пояски',
+  facadeCurtain: 'Витражи',
+  facadeWindow: 'Окна фасада',
+  facadeBalcony: 'Балконы/лоджии',
 };
 
 /** Тона, которые видны в плане сцены по маскам КР. */
@@ -61,7 +71,8 @@ export const floorTones = (floors: readonly CadBuilding3dFloorRead[]): SiteTone[
     glass ||= !!floor.windows?.length;
   }
   const ar = arKindsOf(floors).map((kind) => AR_KIND_TONES[kind]);
-  return [...slabs, ...walls, ...(glass ? (['glass'] as const) : []), ...ar];
+  const facade = facadeKindsOf(floors).map((kind) => FACADE_KIND_TONES[kind]);
+  return [...slabs, ...walls, ...(glass ? (['glass'] as const) : []), ...ar, ...facade];
 };
 
 interface IModelColorsProps {

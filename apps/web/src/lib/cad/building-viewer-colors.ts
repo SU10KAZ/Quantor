@@ -35,9 +35,17 @@ export const siteTokens = {
   lintel: '--site-assumed',
   stair: '--site-step',
   liftShaft: '--site-lower',
+  /** Оболочка фасада: те же токены, что у слоёв на листе фасада. */
+  facadeCladding: '--cad-layer-8',
+  facadeBand: '--cad-layer-4',
+  facadeCurtain: '--cad-layer-1',
+  facadeWindow: '--cad-layer-9',
+  facadeBalcony: '--cad-layer-6',
 } as const;
 export type SiteTone = keyof typeof siteTokens;
 export type ArTone = 'door' | 'liftDoor' | 'lintel' | 'stair' | 'liftShaft';
+export type FacadeTone =
+  'facadeCladding' | 'facadeBand' | 'facadeCurtain' | 'facadeWindow' | 'facadeBalcony';
 export type SlabTone = Exclude<
   SiteTone,
   | 'monolith'
@@ -49,6 +57,7 @@ export type SlabTone = Exclude<
   | 'edited'
   | 'stairGap'
   | ArTone
+  | FacadeTone
 >;
 
 export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>> {
@@ -63,12 +72,12 @@ export interface IBuildingViewerColors extends Readonly<Record<SiteTone, string>
 export const SELECTED_TINT = 0.3;
 export const HOVER_TINT = 0.35;
 
-/** Элемент АР по допущению - бледный, как стекло-кандидат. */
+/** Элемент АР по допущению и непринятый элемент фасада - бледные, как стекло-кандидат. */
 export const AR_CANDIDATE_OPACITY = 0.22;
 /** Шахта лифта - пустота: сквозь неё видны стены и двери. */
 export const LIFT_SHAFT_OPACITY = 0.35;
 
-export const arOpacity = (tone: ArTone, candidate: boolean): number => {
+export const arOpacity = (tone: ArTone | FacadeTone, candidate: boolean): number => {
   if (candidate) return AR_CANDIDATE_OPACITY;
   return tone === 'liftShaft' ? LIFT_SHAFT_OPACITY : 1;
 };

@@ -1,13 +1,19 @@
 import type { FC } from 'react';
 
 import type { SiteTone } from '@/lib/cad/building-viewer-colors';
-import type { ArKind, BuildingKind } from '@/lib/cad/building-kinds';
+import {
+  FACADE_KINDS,
+  type ArKind,
+  type BuildingKind,
+  type FacadeKind,
+} from '@/lib/cad/building-kinds';
 
 import { BuildingCalcRows } from './BuildingCalcRows';
 import { ModelColors } from './ModelColors';
 import { Check } from './shell/Check';
 import { PanelGroup } from './shell/PanelGroup';
 import type { IBuildingCalc } from './useBuildingCalc';
+import type { IBuildingFacades } from './useBuildingFacades';
 
 const KINDS: readonly (readonly [BuildingKind, string])[] = [
   ['monolith', 'Стены и колонны'],
@@ -23,6 +29,15 @@ const AR_TITLES: Readonly<Record<ArKind, string>> = {
   shafts: 'Шахты лифтов',
 };
 
+/** «Окна фасада» - не «Окна» из группы «Показать»: те стоят в проёмах плана этажа. */
+const FACADE_TITLES: Readonly<Record<FacadeKind, string>> = {
+  facade_cladding: 'Облицовка фасада',
+  facade_bands: 'Цоколь и пояски',
+  facade_curtain_walls: 'Витражи',
+  facade_windows: 'Окна фасада',
+  facade_balconies: 'Балконы/лоджии',
+};
+
 const NO_AR: readonly ArKind[] = [];
 
 interface IBuildingLayersProps {
@@ -36,6 +51,8 @@ interface IBuildingLayersProps {
   readonly tones: readonly SiteTone[];
   /** Виды АР, которые есть у показанных этажей; нет ни одного - группы «Элементы АР» нет. */
   readonly arKinds?: readonly ArKind[];
+  /** Слои фасада; нет или флаг выключен - группы «Фасадная оболочка» нет. */
+  readonly facades?: Pick<IBuildingFacades, 'available' | 'on' | 'onOn' | 'note'>;
 }
 
 interface IKindChecksProps extends Pick<IBuildingLayersProps, 'off' | 'onOff'> {
@@ -68,6 +85,7 @@ export const BuildingLayers: FC<IBuildingLayersProps> = ({
   calc,
   tones,
   arKinds = NO_AR,
+  facades,
 }) => (
   <div className="divide-y divide-border">
     <PanelGroup title="Показать">
@@ -80,6 +98,45 @@ export const BuildingLayers: FC<IBuildingLayersProps> = ({
           off={off}
           onOff={onOff}
         />
+      </PanelGroup>
+    )}
+    {facades?.available && (
+      <PanelGroup title="Фасадная оболочка">
+        {FACADE_KINDS.map((kind) => (
+          <Check
+            key={kind}
+            checked={facades.on.has(kind)}
+            onChange={(checked) => {
+              const next = new Set(facades.on);
+              if (checked) next.add(kind);
+              else next.delete(kind);
+              facades.onOn(next);
+            }}
+          >
+            {FACADE_TITLES[kind]}
+          </Check>
+        ))}
+        <p className="flex flex-wrap items-center gap-x-[var(--s-4)] gap-y-[var(--s-1)] text-xs text-muted">
+          <span className="inline-flex items-center gap-[var(--s-2)]">
+            <span
+              aria-hidden="true"
+              className="size-3 rounded-sm border border-border-control bg-muted"
+            />
+            принято
+          </span>
+          <span className="inline-flex items-center gap-[var(--s-2)]">
+            <span
+              aria-hidden="true"
+              className="size-3 rounded-sm border border-dashed border-border-control"
+            />
+            кандидат, бледнее
+          </span>
+        </p>
+        {facades.note !== null && (
+          <p role="status" className="text-xs text-muted">
+            {facades.note}
+          </p>
+        )}
       </PanelGroup>
     )}
     <PanelGroup title="Вид">

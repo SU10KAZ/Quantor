@@ -1,12 +1,11 @@
 'use client';
 
-import type { FacadeViewRead } from '@quantor/api-client';
+import type { FacadeBindingRead, FacadeViewRead } from '@quantor/api-client';
 import type { FC } from 'react';
 
 import { Button, StatusBadge, cx } from '@/components/ui';
 import { IconReset } from '@/components/ui/icons';
 import {
-  EMPTY,
   FACADE_ACCEPT_BLOCKED,
   canAcceptFacade,
   facadeAxesText,
@@ -14,10 +13,13 @@ import {
   facadePlaceText,
   facadeScaleText,
   facadeStatusLabel,
-  markOrEmpty,
   mmOrEmpty,
 } from '@/lib/cad/facades';
+import { bindingDeviationMm, bindingIssueCodes, facadeElementCounts } from '@/lib/cad/facades-v2';
+import { FACADE_BINDING_BADGES, facadeIssueText } from '@/lib/cad/facades-v2-queries';
 
+import { CadFacadeViewTabs, FacadeFloorsList, FacadeWindowsTable } from './CadFacadeViewTabs';
+import type { IFacadeViewExtras } from './facades-v2-types';
 import type { IWorkspaceCadFacades } from './types';
 
 interface ICadFacadeViewRowProps {
@@ -27,17 +29,43 @@ interface ICadFacadeViewRowProps {
   onSelect: IWorkspaceCadFacades['onSelectView'];
   onOpenPage: IWorkspaceCadFacades['onOpenPage'];
   onDecide: IWorkspaceCadFacades['onDecide'];
+  /** Привязка к зданию и площади (ADR-0082); нет ни их, ни элементов оболочки - строка прежняя. */
+  extras?: IFacadeViewExtras;
 }
 
 const TONES = { accepted: 'success', candidate: 'warning', rejected: 'neutral' } as const;
-const TH = 'px-[var(--s-2)] py-[var(--s-1)] text-left font-medium';
-const TD = 'tabular mono px-[var(--s-2)] py-[var(--s-1)]';
+
+/** Привязка вида к 3D: статус, наибольшее отклонение осей, покрытые грани и замечания. */
+const FacadeBindingLine: FC<{ binding: FacadeBindingRead }> = ({ binding }) => {
+  const badge = FACADE_BINDING_BADGES[binding.binding_status];
+  const deviation = bindingDeviationMm(binding);
+  const edges = binding.covered_edge_ids ?? null;
+  const parts = [
+    deviation === null ? null : `отклонение осей до ${mmOrEmpty(deviation)} мм`,
+    edges === null ? null : `граней: ${edges.length}`,
+  ].filter((part): part is string => part !== null);
+  const issues = bindingIssueCodes(binding);
+  return (
+    <div className="flex min-w-0 flex-col gap-[var(--s-1)]" data-testid="facade-binding">
+      <span className="flex flex-wrap items-center gap-[var(--s-2)] text-micro text-muted">
+        3D: <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+        {parts.length > 0 && <span>{parts.join(' · ')}</span>}
+      </span>
+      {issues.length > 0 && (
+        <span className="text-micro text-warning [overflow-wrap:anywhere]">
+          {issues.map(facadeIssueText).join('; ')}
+        </span>
+      )}
+    </div>
+  );
+};
 
 /**
  * Вид фасада: заголовок, оси, тип, привязка по отметкам, число окон и решения человека. Раскрытие -
  * окна (высоты от ±0,000, положение от оси `axis_from`) и отметки с этажами. Щелчок по заголовку
  * открывает страницу вида в рабочей области. Строка после решения остаётся на месте: меняются бейдж
  * и кнопки; кандидат отмечен полосой слева, у принятого и отклонённого одна кнопка «Вернуть».
+ * У вида с оболочкой фасада вместо раскрытия - привязка к 3D, счётчики классов и вкладки состава.
  */
 export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
   view,
@@ -46,7 +74,13 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
   onSelect,
   onOpenPage,
   onDecide,
+  extras,
 }) => {
+  const binding = extras?.bindings.get(view.id) ?? null;
+  const takeoff = extras?.takeoffs.get(view.id) ?? null;
+  const elements = view.elements_v2 ?? [];
+  const counts = facadeElementCounts(elements);
+  const shell = elements.length > 0 || binding !== null || takeoff !== null;
   const acceptable = canAcceptFacade(view);
   const place = facadePlaceText(view);
   const title = view.title.trim() !== '' ? view.title : `Фасад, стр. ${view.page_index + 1}`;
@@ -132,46 +166,38 @@ export const CadFacadeViewRow: FC<ICadFacadeViewRowProps> = ({
         </div>
       </div>
 
-      {(view.windows.length > 0 || view.floors.length > 0 || view.marks.length > 0) && (
+      {binding !== null && <FacadeBindingLine binding={binding} />}
+      {counts.length > 0 && (
+        <p className="text-micro text-muted" data-testid="facade-counts">
+          {counts.map(({ label, count }) => `${label}: ${count}`).join(' · ')}
+        </p>
+      )}
+      {shell && (
+        <CadFacadeViewTabs
+          view={view}
+          takeoff={takeoff}
+          activeElement={extras?.activeElement ?? null}
+          onSelectElement={
+            extras?.onSelectElement
+              ? (element) => {
+                  // Элемент выделяется на своём листе.
+                  if (element !== null) {
+                    onSelect(view.id);
+                    onOpenPage(view.page_index);
+                  }
+                  extras.onSelectElement?.(element);
+                }
+              : undefined
+          }
+        />
+      )}
+      {!shell && (view.windows.length > 0 || view.floors.length > 0 || view.marks.length > 0) && (
         <details className="flex min-w-0 flex-col gap-[var(--s-2)]">
           <summary className="min-h-[32px] cursor-pointer content-center text-xs text-muted max-md:min-h-[44px]">
             Окна и отметки
           </summary>
-          {view.windows.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-micro" aria-label="Окна вида">
-                <thead>
-                  <tr className="text-muted">
-                    <th className={TH}>Низ, мм</th>
-                    <th className={TH}>Верх, мм</th>
-                    <th className={TH}>Ширина, мм</th>
-                    <th className={TH}>От оси {view.axis_from ?? EMPTY}, мм</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {view.windows.map((window, index) => (
-                    <tr key={index} data-testid="facade-window">
-                      <td className={TD}>{mmOrEmpty(window.z_bottom_mm)}</td>
-                      <td className={TD}>{mmOrEmpty(window.z_top_mm)}</td>
-                      <td className={TD}>{mmOrEmpty(window.width_mm)}</td>
-                      <td className={TD}>
-                        {mmOrEmpty(window.u0_mm)}–{mmOrEmpty(window.u1_mm)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {view.floors.length > 0 && (
-            <ul className="m-0 flex list-none flex-col gap-[var(--s-1)] p-0 text-micro">
-              {view.floors.map((floor, index) => (
-                <li key={`${floor.label}:${index}`} data-testid="facade-floor">
-                  {floor.label} · отметка {markOrEmpty(floor.mark_mm ?? floor.label_z_mm)}
-                </li>
-              ))}
-            </ul>
-          )}
+          {view.windows.length > 0 && <FacadeWindowsTable view={view} />}
+          {view.floors.length > 0 && <FacadeFloorsList floors={view.floors} />}
         </details>
       )}
     </li>

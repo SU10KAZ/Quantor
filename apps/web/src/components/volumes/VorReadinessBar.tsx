@@ -66,6 +66,7 @@ const DOMAINS: readonly IOption<VorDomain | 'all'>[] = [
   { value: 'finish', label: 'Отделка' },
   { value: 'roof', label: 'Кровля' },
   { value: 'waterproofing', label: 'Гидроизоляция' },
+  { value: 'facade', label: 'Фасады' },
 ];
 
 const SELECT =

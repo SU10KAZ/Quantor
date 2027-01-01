@@ -181,7 +181,15 @@ export const resolutionSourceText = (source: string): string => RESOLUTION_LABEL
 
 export type VorContour = 'all' | 'KR' | 'AR';
 export type VorDomain =
-  'monolith' | 'masonry' | 'door' | 'lift' | 'stair' | 'finish' | 'roof' | 'waterproofing';
+  | 'monolith'
+  | 'masonry'
+  | 'door'
+  | 'lift'
+  | 'stair'
+  | 'finish'
+  | 'roof'
+  | 'waterproofing'
+  | 'facade';
 
 export interface IVorFilters {
   readonly contour: VorContour;
@@ -296,6 +304,7 @@ const PREFIX_DOMAINS: Readonly<Record<string, VorDomain>> = {
   roof: 'roof',
   wet: 'waterproofing',
   underground: 'waterproofing',
+  facade: 'facade',
 };
 
 const KIND_DOMAINS: Readonly<Partial<Record<VorObjectRead['kind'], VorDomain>>> = {
@@ -307,11 +316,12 @@ const KIND_DOMAINS: Readonly<Partial<Record<VorObjectRead['kind'], VorDomain>>> 
   roof: 'roof',
   waterproofing: 'waterproofing',
   underground: 'waterproofing',
+  facade: 'facade',
 };
 
 const prefixOf = (groupKey: string): string => groupKey.split('|')[0] ?? '';
 
-/** Каркасные перегородки и фасады ни к одному домену списка не относятся: видны только во «Все». */
+/** Каркасные перегородки ни к одному домену списка не относятся: видны только во «Все». */
 const domainOf = (groupKey: string, object: VorObjectRead | undefined): VorDomain | null =>
   (object && KIND_DOMAINS[object.kind]) ?? PREFIX_DOMAINS[prefixOf(groupKey)] ?? null;
 

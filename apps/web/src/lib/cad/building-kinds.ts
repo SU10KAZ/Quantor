@@ -13,6 +13,7 @@ import {
   HOVER_TINT,
   SELECTED_TINT,
   type ArTone,
+  type FacadeTone,
   type IBuildingViewerColors,
 } from './building-viewer-colors';
 import type { IFloorEntry } from './building-viewer-floor';
@@ -39,9 +40,42 @@ export const AR_KIND_TONES: Readonly<Record<ArKind, ArTone>> = {
   shafts: 'liftShaft',
 };
 
-/** Этаж с шахтами, которые через него проходят: сервер присылает шахты на здание целиком. */
+/** Слои оболочки фасада (ADR-0082): строятся из привязанных видов, в ответе здания их нет. */
+export const FACADE_KINDS = [
+  'facade_cladding',
+  'facade_bands',
+  'facade_curtain_walls',
+  'facade_windows',
+  'facade_balconies',
+] as const;
+export type FacadeKind = (typeof FACADE_KINDS)[number];
+
+export const FACADE_KIND_TONES: Readonly<Record<FacadeKind, FacadeTone>> = {
+  facade_cladding: 'facadeCladding',
+  facade_bands: 'facadeBand',
+  facade_curtain_walls: 'facadeCurtain',
+  facade_windows: 'facadeWindow',
+  facade_balconies: 'facadeBalcony',
+};
+
+/** Часть элемента фасада в пределах этажа: след в плане и отметки, мм, в системе контура плиты. */
+export interface IFacadeShell {
+  readonly id: string;
+  readonly kind: FacadeKind;
+  /** Вид или элемент не принят человеком: рисуется бледнее. */
+  readonly candidate: boolean;
+  readonly shell: readonly Point2[];
+  readonly bottomMm: number;
+  readonly topMm: number;
+}
+
+/**
+ * Этаж с шахтами, которые через него проходят (сервер присылает шахты на здание целиком), и с
+ * показанными слоями фасада.
+ */
 export interface IArFloor extends CadBuilding3dFloorRead {
   readonly lift_shafts?: readonly CadBuilding3dLiftShaftRead[];
+  readonly facadeShells?: readonly IFacadeShell[];
 }
 
 const doorKind = (door: CadBuilding3dDoorRead): ArKind =>
@@ -158,15 +192,27 @@ export const arKindsOf = (floors: readonly IArFloor[]): readonly ArKind[] => {
   return AR_KINDS.filter((kind) => known.some((elements) => elements[kind].length > 0));
 };
 
+/** Слои фасада, которые сейчас есть на модели. */
+export const facadeKindsOf = (floors: readonly IArFloor[]): readonly FacadeKind[] => {
+  const known = floors.filter((floor) => floor.elevation_known);
+  return FACADE_KINDS.filter((kind) =>
+    known.some((floor) => floor.facadeShells?.some((shell) => shell.kind === kind)),
+  );
+};
+
+type ModelKind = ArKind | FacadeKind;
+const MODEL_KINDS: readonly ModelKind[] = [...AR_KINDS, ...FACADE_KINDS];
+const MODEL_KIND_TONES = { ...AR_KIND_TONES, ...FACADE_KIND_TONES };
+
 export interface IArGeometry {
-  readonly kind: ArKind;
-  /** Принято по допущению: рисуется бледнее. */
+  readonly kind: ModelKind;
+  /** Принято по допущению или ещё не принято: рисуется бледнее. */
   readonly candidate: boolean;
   readonly geometry: THREE.BufferGeometry;
 }
 
 interface IArSolid {
-  readonly kind: ArKind;
+  readonly kind: ModelKind;
   readonly candidate: boolean;
   readonly id: string;
   readonly shell: readonly Point2[];
@@ -234,7 +280,9 @@ export const arGeometries = (spec: SceneFloor): IArGeometry[] => {
   // У масок КР этих полей нет: их сцена остаётся прежней.
   const floor: Partial<IArFloor> = spec.floor;
   const { doors = [], lintels = [], stairs = [], lift_shafts: shafts = [] } = floor;
-  if (!doors.length && !lintels.length && !stairs.length && !shafts.length) return [];
+  const facade = floor.facadeShells ?? [];
+  const sizes = [doors, lintels, stairs, shafts, facade].map((items) => items.length);
+  if (sizes.every((size) => size === 0)) return [];
   const from = cleanOutline(floor.outline ?? [])?.[0];
   const to = spec.shell[0];
   if (from === undefined || to === undefined) return [];
@@ -285,9 +333,13 @@ export const arGeometries = (spec: SceneFloor): IArGeometry[] => {
     const bottom = lowest ? (shaft.z_bottom_mm ?? base) : base;
     add('shafts', item, bottom, Math.min(shaft.z_top_mm, base + (floor.floor_height_mm ?? 0)));
   }
+  for (const { id, kind, candidate, shell, bottomMm, topMm } of facade) {
+    const [bottom, top] = [height(bottomMm), height(topMm)];
+    solids.push({ id, kind, candidate, shell: shell.map(place), bottom, top });
+  }
 
   const result: IArGeometry[] = [];
-  for (const kind of AR_KINDS) {
+  for (const kind of MODEL_KINDS) {
     for (const candidate of [false, true]) {
       const geometry =
         kind === 'stairs'
@@ -353,7 +405,7 @@ export const createArLayer = () => {
   const style = (key: string, colors: IBuildingViewerColors, look: IArLook): void => {
     for (const { part, mesh } of floors.get(key) ?? []) {
       const { material } = mesh;
-      const tone = AR_KIND_TONES[part.kind];
+      const tone = MODEL_KIND_TONES[part.kind];
       material.color.set(colors[tone]).lerp(accent.set(colors.accent), look.tint);
       material.opacity = Math.min(arOpacity(tone, part.candidate), look.limit);
       const transparent = material.opacity < 1;
