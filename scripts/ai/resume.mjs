@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fail, git, out, read, rel, root, stateDir, statePath } from './base.mjs';
 import { tracks, updatedAt } from './validate.mjs';
+import { printWorkers } from './workers.mjs';
 
 const changedFiles = () => {
   const raw = git('status', '--porcelain', '-z', '--untracked-files=all');
@@ -107,6 +108,7 @@ export const resume = (name) => {
     stateFile = join(stateDir, `${track}.md`);
     const text = read(stateFile);
     updated = updatedAt(text);
+    printWorkers(track);
     out(`\n${text.trimEnd()}`);
   }
   printGit(updated, stateFile);

@@ -98,6 +98,49 @@ test('валидная база проходит check', () => {
   assert.match(result.out, /Общая база в порядке/);
 });
 
+test('resume показывает очередь трека, отличает ожидание от отключения и учитывает сдачу', () => {
+  const root = makeRepo();
+  const save = (path, obj) => put(root, 'private/quantor-ops/' + path, JSON.stringify(obj));
+  const worker = {
+    name: 'TEST-1',
+    tracks: ['alpha'],
+    folder: 'demo',
+    first: 'book',
+    retry: 'second',
+    steps: 10,
+    krSteps: 3,
+  };
+  const resume = () => ai(root, ['resume', 'alpha']).out;
+  save('workers.json', [
+    worker,
+    { ...worker, name: 'OTHER', tracks: ['beta'] },
+    { ...worker, name: 'bad', folder: '../x' },
+  ]);
+  save('book/pc.json', { time: new Date().toISOString(), completed: 3, failed: 0 });
+  save('demo/after/queue.json', { a: { pending: true, follow: true }, b: { pending: false } });
+  save('demo/after/worker.json', { state: 'WAIT_KR', time: new Date().toISOString() });
+  const text = resume();
+  assert.match(text, /TEST-1[\s\S]*Сверка сетей после КР · 3\/10/);
+  assert.match(text, /ждёт первую партию.*задач 1, под наблюдением 1/);
+  assert.doesNotMatch(text, /OTHER|bad/);
+  save('demo/after/worker.json', {
+    state: 'EOM',
+    time: new Date().toISOString(),
+    active: 2,
+    free: 7,
+    ram: 14,
+  });
+  assert.match(resume(), /Активных задач 2, свободно около 7 логических CPU и 14 ГиБ/);
+  save('book/finished.json', { complete_run: true });
+  save('demo/after/worker.json', { state: 'IDLE', time: '2000-01-01' });
+  assert.match(resume(), /Первая партия сохранена[\s\S]*связь не подтверждена/);
+  save('book/finished.json', { complete_run: false, no_grid: ['X'], checks: { X: 1 } });
+  save('second/status.json', { time: new Date().toISOString(), state: 'waiting' });
+  assert.match(resume(), /Без привязки КР томов 1[\s\S]*ждёт свободных ресурсов/);
+  put(root, 'private/quantor-ops/workers.json', '{');
+  assert.doesNotMatch(resume(), /TEST-1/);
+});
+
 test('нет раздела состояния — ошибка', () => {
   const root = makeRepo();
   put(root, 'docs/ai/state/alpha.md', stateText().replace('## Проверка', '## Другое'));
