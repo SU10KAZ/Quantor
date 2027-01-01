@@ -2,7 +2,7 @@
 
 Кандидата выдаёт генератор `cad_facades` (векторы и текст PDF, без растра и OCR), принимает или
 отклоняет человек. Это данные вида фасада, а не измерение: в итоги обмера, таблицы MEP и calc они
-не входят, а окна вида в проёмы плана на этом шаге не переносятся. Принять можно только вид с
+не входят. Принять можно только вид с
 вертикальной привязкой по отметкам (`fitted` или `weak`). Координаты (`bbox`, оси, отметки,
 этажи, окна) - доли отображаемой страницы 0..1 от левого верхнего угла (ADR-0008) и миллиметры
 по привязке генератора; JSONB - данные вида, бинарного содержимого в базе нет.
@@ -74,6 +74,8 @@ class CadFacadeView(Base):
     marks: Mapped[list[Any]] = mapped_column(pg.JSONB, nullable=False)
     floors: Mapped[list[Any]] = mapped_column(pg.JSONB, nullable=False)
     windows: Mapped[list[Any]] = mapped_column(pg.JSONB, nullable=False)
+    elements_v2: Mapped[dict[str, object] | None] = mapped_column(pg.JSONB(none_as_null=True))
+    issues_v2: Mapped[list[dict[str, object]] | None] = mapped_column(pg.JSONB(none_as_null=True))
     window_count: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="candidate", server_default="candidate"

@@ -10,6 +10,7 @@ from app.models.cad_clash_decision import CadClashDecision
 from app.models.cad_construction import CadConstructionProps, CadSheetLevels
 from app.models.cad_decision import CadDecision
 from app.models.cad_draft_height import CadDraftHeight
+from app.models.cad_facade_v2 import CadFacadeBinding, CadFacadeLegendItem
 from app.models.cad_facade_view import CadFacadeView
 from app.models.cad_finish_template import CadFinishTemplate
 from app.models.cad_floor_review import CadFloorReview
@@ -75,6 +76,8 @@ __all__ = [
     "CadConstructionProps",
     "CadDecision",
     "CadDraftHeight",
+    "CadFacadeBinding",
+    "CadFacadeLegendItem",
     "CadFacadeView",
     "CadFinishTemplate",
     "CadFloorReview",

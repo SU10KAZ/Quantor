@@ -21704,6 +21704,256 @@ export type FacadeAxis = {
 };
 
 /**
+ * FacadeBindingManualRequest
+ */
+export type FacadeBindingManualRequest = {
+    /**
+     * Axis Transform
+     */
+    axis_transform?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Covered Edge Ids
+     */
+    covered_edge_ids?: Array<string> | null;
+    /**
+     * Depth Planes
+     */
+    depth_planes?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Orientation Deg
+     */
+    orientation_deg?: number | null;
+    /**
+     * Segments
+     */
+    segments?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Storey Alignment
+     */
+    storey_alignment?: {
+        [key: string]: JsonValue;
+    } | Array<{
+        [key: string]: JsonValue;
+    }> | null;
+};
+
+/**
+ * FacadeBindingRead
+ */
+export type FacadeBindingRead = {
+    /**
+     * Axis Transform
+     */
+    axis_transform?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Binding Status
+     */
+    binding_status: 'linked' | 'weak' | 'ambiguous' | 'unlinked' | 'conflict' | 'manual';
+    /**
+     * Covered Edge Ids
+     */
+    covered_edge_ids?: Array<string> | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Depth Planes
+     */
+    depth_planes?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Facade View Id
+     */
+    facade_view_id: string;
+    /**
+     * Group Key
+     */
+    group_key: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Issues
+     */
+    issues: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Orientation Deg
+     */
+    orientation_deg?: number | null;
+    /**
+     * Segments
+     */
+    segments?: Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Storey Alignment
+     */
+    storey_alignment?: {
+        [key: string]: JsonValue;
+    } | Array<{
+        [key: string]: JsonValue;
+    }> | null;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * FacadeElementReclassifyRequest
+ */
+export type FacadeElementReclassifyRequest = {
+    /**
+     * Element Kind
+     */
+    element_kind?: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone' | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected' | null;
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown' | null;
+};
+
+/**
+ * FacadeElementV2
+ *
+ * Элемент с устойчивым ключом в пределах вида. Геометрия в долях листа и мм.
+ */
+export type FacadeElementV2 = {
+    /**
+     * Bbox
+     */
+    bbox?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Decided At
+     */
+    decided_at?: string | null;
+    /**
+     * Decided By
+     */
+    decided_by?: string | null;
+    /**
+     * Element Id
+     */
+    element_id: string;
+    /**
+     * Element Kind
+     */
+    element_kind: 'window' | 'curtain_wall' | 'balcony' | 'loggia' | 'balcony_door' | 'entrance_door' | 'plinth' | 'blind_area' | 'belt_course' | 'cornice' | 'parapet' | 'cladding_zone';
+    /**
+     * Fill Rgb
+     */
+    fill_rgb?: [
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Floor
+     */
+    floor?: number | null;
+    /**
+     * Hatch Signature
+     */
+    hatch_signature?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Height Mm
+     */
+    height_mm?: number | null;
+    /**
+     * Legend Key
+     */
+    legend_key?: string | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Polygon
+     */
+    polygon?: Array<[
+        number,
+        number
+    ]>;
+    /**
+     * Source Kind
+     */
+    source_kind?: 'observed' | 'matched_legend' | 'manual_override';
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected';
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown';
+    /**
+     * U0 Mm
+     */
+    u0_mm?: number | null;
+    /**
+     * U1 Mm
+     */
+    u1_mm?: number | null;
+    /**
+     * View Id
+     */
+    view_id?: string | null;
+    /**
+     * Width Mm
+     */
+    width_mm?: number | null;
+    /**
+     * Z Bottom Mm
+     */
+    z_bottom_mm?: number | null;
+    /**
+     * Z Top Mm
+     */
+    z_top_mm?: number | null;
+};
+
+/**
  * FacadeFloor
  *
  * Подпись этажа («2 этаж», «тех. пространство»); `mark_mm` - отметка на той же высоте.
@@ -21737,6 +21987,35 @@ export type FacadeFloor = {
 };
 
 /**
+ * FacadeIssue
+ *
+ * Замечание генератора по файлу или по виду.
+ */
+export type FacadeIssue = {
+    /**
+     * Bbox
+     */
+    bbox?: [
+        number,
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Page Index
+     */
+    page_index?: number | null;
+};
+
+/**
  * FacadeIssueRead
  */
 export type FacadeIssueRead = {
@@ -21761,6 +22040,108 @@ export type FacadeIssueRead = {
      * Page Index
      */
     page_index: number | null;
+};
+
+/**
+ * FacadeLegendItemRead
+ */
+export type FacadeLegendItemRead = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Decided At
+     */
+    decided_at: string | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Fill Rgb
+     */
+    fill_rgb?: [
+        number,
+        number,
+        number
+    ] | null;
+    /**
+     * Finish Thickness Mm
+     */
+    finish_thickness_mm?: number | null;
+    /**
+     * Hatch Signature
+     */
+    hatch_signature?: {
+        [key: string]: JsonValue;
+    } | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Job Id
+     */
+    job_id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Legend Key
+     */
+    legend_key: string;
+    /**
+     * Material Label
+     */
+    material_label?: string;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * Revision Id
+     */
+    revision_id: string;
+    /**
+     * Source Kind
+     */
+    source_kind?: 'observed' | 'matched_legend' | 'manual_override';
+    /**
+     * Status
+     */
+    status: 'candidate' | 'accepted' | 'rejected';
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown';
+};
+
+/**
+ * FacadeLegendPatch
+ */
+export type FacadeLegendPatch = {
+    /**
+     * Finish Thickness Mm
+     */
+    finish_thickness_mm?: number | null;
+    /**
+     * Material Label
+     */
+    material_label?: string | null;
+    /**
+     * Reveal Depth Mm
+     */
+    reveal_depth_mm?: number | null;
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'accepted' | 'rejected' | null;
+    /**
+     * System
+     */
+    system?: 'nvf' | 'sftk' | 'brick' | 'panel' | 'stucco' | 'metal_cassette' | 'stone' | 'unknown' | null;
 };
 
 /**
@@ -21845,13 +22226,28 @@ export type FacadeViewRead = {
      */
     decided_by: string | null;
     /**
+     * Elements V2
+     */
+    elements_v2?: Array<FacadeElementV2>;
+    /**
      * Floors
      */
     floors: Array<FacadeFloor>;
     /**
+     * Ground Line Points
+     */
+    ground_line_points?: Array<[
+        number,
+        number
+    ]>;
+    /**
      * Id
      */
     id: string;
+    /**
+     * Issues V2
+     */
+    issues_v2?: Array<FacadeIssue>;
     /**
      * Job Id
      */
@@ -22054,10 +22450,18 @@ export type FacadesJobRead = {
  */
 export type FacadesRead = {
     /**
+     * Bindings
+     */
+    bindings?: Array<FacadeBindingRead>;
+    /**
      * Issues
      */
     issues: Array<FacadeIssueRead>;
     job: FacadesJobRead | null;
+    /**
+     * Legend Items
+     */
+    legend_items?: Array<FacadeLegendItemRead>;
     /**
      * Result Job Id
      */
@@ -22739,6 +23143,8 @@ export type JointSide = {
      */
     revision_id: string;
 };
+
+export type JsonValue = unknown;
 
 /**
  * LengthUnit
@@ -36242,6 +36648,43 @@ export type ReadCadFacadesResponses = {
 
 export type ReadCadFacadesResponse = ReadCadFacadesResponses[keyof ReadCadFacadesResponses];
 
+export type ListCadFacadeBindingsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/bindings';
+};
+
+export type ListCadFacadeBindingsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadFacadeBindingsError = ListCadFacadeBindingsErrors[keyof ListCadFacadeBindingsErrors];
+
+export type ListCadFacadeBindingsResponses = {
+    /**
+     * Response List Cad Facade Bindings
+     *
+     * Successful Response
+     */
+    200: Array<FacadeBindingRead>;
+};
+
+export type ListCadFacadeBindingsResponse = ListCadFacadeBindingsResponses[keyof ListCadFacadeBindingsResponses];
+
 export type CreateCadFacadesJobData = {
     body: FacadesJobCreate;
     path: {
@@ -36272,6 +36715,77 @@ export type CreateCadFacadesJobResponses = {
 
 export type CreateCadFacadesJobResponse = CreateCadFacadesJobResponses[keyof CreateCadFacadesJobResponses];
 
+export type ListCadFacadeLegendData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: {
+        /**
+         * Revision Id
+         */
+        revision_id?: string | null;
+    };
+    url: '/api/v1/projects/{project_id}/cad/facades/legend';
+};
+
+export type ListCadFacadeLegendErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListCadFacadeLegendError = ListCadFacadeLegendErrors[keyof ListCadFacadeLegendErrors];
+
+export type ListCadFacadeLegendResponses = {
+    /**
+     * Response List Cad Facade Legend
+     *
+     * Successful Response
+     */
+    200: Array<FacadeLegendItemRead>;
+};
+
+export type ListCadFacadeLegendResponse = ListCadFacadeLegendResponses[keyof ListCadFacadeLegendResponses];
+
+export type PatchCadFacadeLegendData = {
+    body: FacadeLegendPatch;
+    path: {
+        /**
+         * Legend Item Id
+         */
+        legend_item_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/legend/{legend_item_id}';
+};
+
+export type PatchCadFacadeLegendErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PatchCadFacadeLegendError = PatchCadFacadeLegendErrors[keyof PatchCadFacadeLegendErrors];
+
+export type PatchCadFacadeLegendResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeLegendItemRead;
+};
+
+export type PatchCadFacadeLegendResponse = PatchCadFacadeLegendResponses[keyof PatchCadFacadeLegendResponses];
+
 export type DecideCadFacadeViewsData = {
     body: FacadesDecide;
     path: {
@@ -36301,6 +36815,78 @@ export type DecideCadFacadeViewsResponses = {
 };
 
 export type DecideCadFacadeViewsResponse = DecideCadFacadeViewsResponses[keyof DecideCadFacadeViewsResponses];
+
+export type PutCadFacadeBindingData = {
+    body: FacadeBindingManualRequest;
+    path: {
+        /**
+         * View Id
+         */
+        view_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/views/{view_id}/binding';
+};
+
+export type PutCadFacadeBindingErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PutCadFacadeBindingError = PutCadFacadeBindingErrors[keyof PutCadFacadeBindingErrors];
+
+export type PutCadFacadeBindingResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeBindingRead;
+};
+
+export type PutCadFacadeBindingResponse = PutCadFacadeBindingResponses[keyof PutCadFacadeBindingResponses];
+
+export type ReclassifyCadFacadeElementData = {
+    body: FacadeElementReclassifyRequest;
+    path: {
+        /**
+         * View Id
+         */
+        view_id: string;
+        /**
+         * Element Id
+         */
+        element_id: string;
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/cad/facades/views/{view_id}/elements/{element_id}';
+};
+
+export type ReclassifyCadFacadeElementErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReclassifyCadFacadeElementError = ReclassifyCadFacadeElementErrors[keyof ReclassifyCadFacadeElementErrors];
+
+export type ReclassifyCadFacadeElementResponses = {
+    /**
+     * Successful Response
+     */
+    200: FacadeElementV2;
+};
+
+export type ReclassifyCadFacadeElementResponse = ReclassifyCadFacadeElementResponses[keyof ReclassifyCadFacadeElementResponses];
 
 export type ListCadFinishTemplatesData = {
     body?: never;

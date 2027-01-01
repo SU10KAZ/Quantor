@@ -1,9 +1,4 @@
-"""Фасады АР во вкладке CAD: задание, кандидаты видов и решения человека (ADR-0048).
-
-Маршруты закрыты флагом пространства `cad.export` на сервере; доступ - по пространству, проекту и
-ревизии, чужое - 404. Принятые виды - данные для следующего шага (окна фасада в проёмы плана);
-отклонённые и непринятые кандидаты в расчёт не входят.
-"""
+"""Фасады АР, проверка видов и оболочки (ADR-0048, ADR-0082)."""
 
 from __future__ import annotations
 
@@ -33,10 +28,19 @@ from app.contracts.cad_facades import (
     FacadesJobRead,
     FacadesRead,
 )
+from app.contracts.cad_facades_v2 import (
+    FacadeBindingManualRequest,
+    FacadeBindingRead,
+    FacadeElementReclassifyRequest,
+    FacadeElementV2,
+    FacadeLegendItemRead,
+    FacadeLegendPatch,
+)
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import DocumentRevision, Job, Project
 from app.services import cad as cad_service
-from app.services import cad_facades
+from app.services import cad_facades, feature_flags
+from app.services import cad_facades_v2 as v2
 from app.services import projects as projects_service
 
 router = APIRouter(
@@ -46,20 +50,32 @@ router = APIRouter(
 )
 
 
-async def _scope(
-    session: SessionDep, context: AuthDep, project_id: uuid.UUID, revision_id: uuid.UUID
-) -> tuple[Project, DocumentRevision]:
+async def _project(session: SessionDep, context: AuthDep, project_id: uuid.UUID) -> Project:
     project = await projects_service.get_project(
         session, workspace_id=context.tenant, project_id=project_id
     )
     if project is None:
         raise not_found("Проект")
+    return project
+
+
+async def _scope(
+    session: SessionDep, context: AuthDep, project_id: uuid.UUID, revision_id: uuid.UUID
+) -> tuple[Project, DocumentRevision]:
+    project = await _project(session, context, project_id)
     revision = await cad_service.revision_in_project(
         session, project=project, revision_id=revision_id
     )
     if revision is None:
         raise not_found("Файл")
     return project, revision
+
+
+async def _include_v2(session: SessionDep, context: AuthDep, settings: SettingsDep) -> bool:
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=context.tenant)
+    )
+    return flags[v2.FEATURE]
 
 
 def _job_read(job: Job) -> FacadesJobRead:
@@ -107,6 +123,7 @@ async def create_cad_facades_job(
 @router.get(
     "",
     response_model=FacadesRead,
+    response_model_exclude_unset=True,
     summary="Фасады ревизии: последнее задание, кандидаты видов, замечания генератора",
     dependencies=[require(Permission.DOCUMENT_READ)],
 )
@@ -116,12 +133,15 @@ async def read_cad_facades(
     session: SessionDep,
     context: AuthDep,
     storage: StorageDep,
+    include_v2: Annotated[bool, Depends(_include_v2)],
 ) -> FacadesRead:
-    await _scope(session, context, project_id, revision_id)
+    project, _ = await _scope(session, context, project_id, revision_id)
     latest, done = await cad_facades.latest_jobs(
         session, workspace_id=context.tenant, project_id=project_id, revision_id=revision_id
     )
-    views = await cad_facades.list_views(session, project_id=project_id, revision_id=revision_id)
+    views = await cad_facades.list_views(
+        session, workspace_id=context.tenant, project_id=project_id, revision_id=revision_id
+    )
     issues: list[FacadeIssueRead] = []
     if done is not None:
         attempt = cad_service.result_of(done).get("attempt")
@@ -146,18 +166,23 @@ async def read_cad_facades(
                 )
                 for item in document.issues
             ]
-    return FacadesRead(
+    result = FacadesRead(
         revision_id=revision_id,
         job=None if latest is None else _job_read(latest),
         result_job_id=None if done is None else done.id,
-        views=[cad_facades.view_read(row) for row in views],
+        views=[cad_facades.view_read(row, include_v2=include_v2) for row in views],
         issues=issues,
     )
+    if include_v2:
+        result.legend_items = await v2.list_legend(session, project, revision_id)
+        result.bindings = await v2.list_bindings(session, project, revision_id)
+    return result
 
 
 @router.post(
     "/views/decide",
     response_model=FacadesDecided,
+    response_model_exclude_unset=True,
     summary="Принять, отклонить или вернуть в кандидаты виды фасадов (решение человека)",
     dependencies=[require(Permission.DOCUMENT_UPLOAD)],
 )
@@ -166,12 +191,9 @@ async def decide_cad_facade_views(
     body: FacadesDecide,
     session: SessionDep,
     context: AuthDep,
+    include_v2: Annotated[bool, Depends(_include_v2)],
 ) -> FacadesDecided:
-    project = await projects_service.get_project(
-        session, workspace_id=context.tenant, project_id=project_id
-    )
-    if project is None:
-        raise not_found("Проект")
+    await _project(session, context, project_id)
     rows = await cad_facades.decide(
         session,
         workspace_id=context.tenant,
@@ -180,11 +202,117 @@ async def decide_cad_facade_views(
         decision=body.decision,
         user_id=context.principal.user_id,
     )
-    result = FacadesDecided(views=[cad_facades.view_read(row) for row in rows])
+    result = FacadesDecided(
+        views=[cad_facades.view_read(row, include_v2=include_v2) for row in rows]
+    )
     await session.commit()
     return result
 
 
-# Отдельная группа под общим требованием опознания; флаг пространства - на самом `router`.
+# Общий роутер уже требует cad.export. Для операций с оболочкой добавляем второй флаг.
+v2_router = APIRouter(dependencies=[require_feature(v2.FEATURE)])
+_ProjectDep = Annotated[Project, Depends(_project)]
+
+
+async def _check_revision(
+    session: SessionDep, project: _ProjectDep, revision_id: uuid.UUID | None = None
+) -> uuid.UUID | None:
+    if revision_id is not None:
+        revision = await cad_service.revision_in_project(
+            session, project=project, revision_id=revision_id
+        )
+        if revision is None:
+            raise not_found("Файл")
+    return revision_id
+
+
+_RevisionDep = Annotated[uuid.UUID | None, Depends(_check_revision)]
+
+
+@v2_router.get(
+    "/legend",
+    summary="Легенда материалов фасадов проекта или ревизии",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def list_cad_facade_legend(
+    session: SessionDep,
+    project: _ProjectDep,
+    revision_id: _RevisionDep,
+) -> list[FacadeLegendItemRead]:
+    return await v2.list_legend(session, project, revision_id)
+
+
+@v2_router.patch(
+    "/legend/{legend_item_id}",
+    summary="Исправить или проверить образец легенды фасада",
+    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+)
+async def patch_cad_facade_legend(
+    legend_item_id: uuid.UUID,
+    body: FacadeLegendPatch,
+    session: SessionDep,
+    context: AuthDep,
+    project: _ProjectDep,
+) -> FacadeLegendItemRead:
+    result = await v2.patch_legend(
+        session, project, legend_item_id, body, context.principal.user_id
+    )
+    await session.commit()
+    return result
+
+
+@v2_router.patch(
+    "/views/{view_id}/elements/{element_id}",
+    summary="Изменить классификацию элемента фасада",
+    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+)
+async def reclassify_cad_facade_element(
+    view_id: uuid.UUID,
+    element_id: str,
+    body: FacadeElementReclassifyRequest,
+    session: SessionDep,
+    context: AuthDep,
+    project: _ProjectDep,
+) -> FacadeElementV2:
+    result = await v2.reclassify_element(
+        session, project, view_id, element_id, body, context.principal.user_id
+    )
+    await session.commit()
+    return result
+
+
+@v2_router.get(
+    "/bindings",
+    summary="Привязки фасадов к зданию по проекту или ревизии",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def list_cad_facade_bindings(
+    session: SessionDep,
+    project: _ProjectDep,
+    revision_id: _RevisionDep,
+) -> list[FacadeBindingRead]:
+    return await v2.list_bindings(session, project, revision_id)
+
+
+@v2_router.put(
+    "/views/{view_id}/binding",
+    summary="Сохранить ручную привязку вида фасада к зданию",
+    dependencies=[require(Permission.DOCUMENT_UPLOAD)],
+)
+async def put_cad_facade_binding(
+    view_id: uuid.UUID,
+    body: FacadeBindingManualRequest,
+    session: SessionDep,
+    context: AuthDep,
+    project: _ProjectDep,
+) -> FacadeBindingRead:
+    result = await v2.save_manual_binding(
+        session, project, view_id, body, context.principal.user_id
+    )
+    await session.commit()
+    return result
+
+
+router.include_router(v2_router)
 qa_router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_authenticated)])
 qa_router.include_router(router)

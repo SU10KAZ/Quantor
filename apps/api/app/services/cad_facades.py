@@ -1,12 +1,7 @@
-"""Задание «Фасады» (`cad_facades`): виды фасадов АР по векторам и тексту PDF, решения человека.
+"""Задание «Фасады», публикация и решения по видам (ADR-0048, ADR-0082).
 
-Генератор `cad_facades/run_facades.py` движка (PyMuPDF, Shapely) запускает только cad-worker
-подпроцессом; сюда он не импортируется. Версия генератора и sha256 параметров - пин `cad_facades`
-из pins.json. Результат - кандидаты `cad_facade_views`; в расчёт попадает только принятое человеком,
-а окна вида в проёмы плана на этом шаге не переносятся (ADR-0048, следующий шаг).
-
-Повторный запуск для той же ревизии заменяет строки прежних заданий, а решения переносятся на
-новые строки с теми же (страница, заголовок, оси вида).
+Генератор запускает cad-worker. Сопоставление окон с планом и перенос в здание выполняют
+cad_facade_windows.py и cad_building3d_windows.py.
 """
 
 from __future__ import annotations
@@ -18,17 +13,18 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.cad_facades import FacadesFile, FacadeViewRead
+from app.contracts.cad_facades import FacadesFile, FacadeViewFile, FacadeViewRead
 from app.core.config import Settings
 from app.domain import JobStatus, JobType
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import CadFacadeView, DocumentRevision, Job, Project
 from app.services import cad as cad_service
+from app.services import cad_facades_v2 as v2
 from app.services import cad_pins
 from app.services import jobs as jobs_service
 
@@ -169,13 +165,21 @@ async def latest_jobs(
 _DecisionKey = tuple[int, str, str | None, str | None, str]
 
 
-def _decision_key(
-    page_index: int, title: str, axis_from: str | None, axis_to: str | None, fingerprint: str
-) -> _DecisionKey:
-    return (page_index, title, axis_from, axis_to, fingerprint)
+def _decision_key(row: CadFacadeView) -> _DecisionKey:
+    fingerprint = _fingerprint(
+        row.scale_status,
+        row.mm_per_pt,
+        row.window_count,
+        row.windows,
+        row.marks,
+        row.axes,
+        row.elements_v2,
+        row.issues_v2,
+    )
+    return row.page_index, row.title, row.axis_from, row.axis_to, fingerprint
 
 
-def _rounded(values: Any) -> list[float] | None:
+def _rounded(values: object) -> list[float] | None:
     """Доли страницы до 1e-6: отпечаток не зависит от шума записи."""
     if not isinstance(values, list):
         return None
@@ -186,9 +190,11 @@ def _fingerprint(
     scale_status: str,
     mm_per_pt: float | None,
     window_count: int,
-    windows: list[dict[str, Any]],
-    marks: list[dict[str, Any]],
-    axes: list[dict[str, Any]],
+    windows: list[dict[str, object]],
+    marks: list[dict[str, object]],
+    axes: list[dict[str, object]],
+    elements_v2: dict[str, object] | None = None,
+    issues_v2: list[dict[str, object]] | None = None,
 ) -> str:
     """Отпечаток чисел вида: решение переносится, только если они не изменились.
 
@@ -197,7 +203,7 @@ def _fingerprint(
     вида `(label, label_full, x)`: окна `bbox` и оси - входы сопоставления с планом (ADR-0048).
     """
     scale = None if mm_per_pt is None else round(mm_per_pt, 3)
-    payload = {
+    payload: dict[str, object] = {
         "scale_status": scale_status,
         "mm_per_pt": scale,
         "window_count": window_count,
@@ -211,8 +217,83 @@ def _fingerprint(
         "axes": [[a.get("label"), a.get("label_full"), _rounded([a.get("x")])] for a in axes],
         "marks": [[m.get("value_mm"), m.get("used")] for m in marks],
     }
+    if elements_v2 is not None:
+        payload["elements_v2"] = {k: v for k, v in elements_v2.items() if k != "overrides"}
+        payload["issues_v2"] = issues_v2
     text = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _new_view(
+    view: FacadeViewFile,
+    seq: int,
+    job_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    document: FacadesFile,
+) -> CadFacadeView:
+    row = CadFacadeView(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        project_id=project_id,
+        job_id=job_id,
+        revision_id=revision_id,
+        seq=seq,
+        page_index=view.page_index,
+        view_key=view.id,
+        title=view.title,
+        axis_from=view.axis_from,
+        axis_to=view.axis_to,
+        corps=view.corps,
+        section=view.section,
+        body=view.body,
+        scale_status=view.scale.status,
+        mm_per_pt=view.scale.mm_per_pt,
+        residual_mm=view.scale.residual_mm,
+        bbox=list(view.bbox),
+        axes=[item.model_dump(mode="json") for item in view.axes],
+        marks=[item.model_dump(mode="json") for item in view.marks],
+        floors=[item.model_dump(mode="json") for item in view.floors],
+        windows=[item.model_dump(mode="json") for item in view.windows],
+        window_count=len(view.windows),
+        status="candidate",
+    )
+    v2.populate_view(row, document, view)
+    return row
+
+
+def _carry_decisions(
+    previous: list[CadFacadeView],
+    new: list[CadFacadeView],
+) -> dict[uuid.UUID, CadFacadeView]:
+    """Только однозначная пара с неизменными входными данными в пределах ревизии."""
+    old_keys = [_decision_key(row) for row in previous]
+    new_keys = [_decision_key(row) for row in new]
+    old_counts, new_counts = Counter(old_keys), Counter(new_keys)
+    by_key = dict(zip(old_keys, previous, strict=True))
+    matches: dict[uuid.UUID, CadFacadeView] = {}
+    for key, row in zip(new_keys, new, strict=True):
+        if old_counts[key] != 1 or new_counts[key] != 1:
+            continue
+        old = by_key[key]
+        same_location = (old.corps, old.section, old.bbox, old.floors) == (
+            row.corps,
+            row.section,
+            row.bbox,
+            row.floors,
+        )
+        if same_location:
+            matches[old.id] = row
+        elif row.elements_v2 is not None:
+            continue
+        if old.elements_v2 and row.elements_v2 and old.elements_v2.get("overrides"):
+            row.elements_v2["overrides"] = old.elements_v2["overrides"]
+        if old.status == "accepted" and row.scale_status not in ACCEPTABLE_SCALES:
+            continue
+        if old.status != "candidate" and old.decided_by is not None and old.decided_at is not None:
+            row.status, row.decided_by, row.decided_at = old.status, old.decided_by, old.decided_at
+    return matches
 
 
 async def publish_views(
@@ -224,158 +305,78 @@ async def publish_views(
     revision_id: uuid.UUID,
     document: FacadesFile,
 ) -> int:
-    """Строки видов задания; строки прежних заданий ревизии заменяются, решения переносятся.
-
-    Задание по части страниц (`payload.page_indexes`) заменяет только строки этих страниц; строки
-    других страниц и их решения остаются. Задание по всем страницам заменяет все строки ревизии.
-    Прежние строки читаются с блокировкой, чтобы параллельное решение не потерялось.
-
-    Решение переносится на новую строку с тем же ключом: (страница, заголовок, оси вида, отпечаток
-    чисел вида); статус, автор и время копируются. Изменились числа (привязка, масштаб, окна,
-    использованные отметки) - не переносится. Ключ должен быть однозначным среди прежних строк
-    (решённых или нет) и среди новых, иначе решение не переносится; `accepted` не переносится на
-    вид без привязки по отметкам. Решения к исчезнувшим строкам теряются.
-    Вызывается в транзакции записи успеха задания. Возвращает число новых строк.
-    """
+    """В транзакции успеха задания заменяем только запрошенные страницы под блокировкой."""
     pages = job.payload.get("page_indexes")
-    scope = [CadFacadeView.page_index.in_([int(item) for item in pages])] if pages else []
+    query = select(CadFacadeView).where(
+        CadFacadeView.workspace_id == workspace_id,
+        CadFacadeView.project_id == project_id,
+        CadFacadeView.revision_id == revision_id,
+    )
+    if pages:
+        query = query.where(CadFacadeView.page_index.in_(pages))
     previous = list(
-        (
-            await session.scalars(
-                select(CadFacadeView)
-                .where(
-                    CadFacadeView.project_id == project_id,
-                    CadFacadeView.revision_id == revision_id,
-                    CadFacadeView.job_id != job.id,
-                    *scope,
-                )
-                .order_by(CadFacadeView.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).all()
-    )
-    old_counts = Counter(
-        _decision_key(
-            old.page_index,
-            old.title,
-            old.axis_from,
-            old.axis_to,
-            _fingerprint(
-                old.scale_status,
-                old.mm_per_pt,
-                old.window_count,
-                old.windows,
-                old.marks,
-                old.axes,
-            ),
+        await session.scalars(
+            query.order_by(CadFacadeView.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        for old in previous
     )
-    carried: dict[_DecisionKey, tuple[str, uuid.UUID, datetime]] = {}
+    new = [
+        _new_view(view, seq, job.id, workspace_id, project_id, revision_id, document)
+        for seq, view in enumerate(document.views)
+    ]
+    matches = _carry_decisions(previous, new)
+    bindings = await v2.carry_bindings(session, workspace_id, project_id, matches)
     for old in previous:
-        if old.status != "candidate" and old.decided_by is not None and old.decided_at is not None:
-            key = _decision_key(
-                old.page_index,
-                old.title,
-                old.axis_from,
-                old.axis_to,
-                _fingerprint(
-                    old.scale_status,
-                    old.mm_per_pt,
-                    old.window_count,
-                    old.windows,
-                    old.marks,
-                    old.axes,
-                ),
-            )
-            carried[key] = (old.status, old.decided_by, old.decided_at)
         await session.delete(old)
     await session.flush()
-
-    new_dumps = [
-        (
-            [item.model_dump(mode="json") for item in view.windows],
-            [item.model_dump(mode="json") for item in view.marks],
-            [item.model_dump(mode="json") for item in view.axes],
-        )
-        for view in document.views
-    ]
-    new_keys = [
-        _decision_key(
-            view.page_index,
-            view.title,
-            view.axis_from,
-            view.axis_to,
-            _fingerprint(
-                view.scale.status,
-                view.scale.mm_per_pt,
-                len(view.windows),
-                new_dumps[number][0],
-                new_dumps[number][1],
-                new_dumps[number][2],
-            ),
-        )
-        for number, view in enumerate(document.views)
-    ]
-    new_counts = Counter(new_keys)
-    for seq, view in enumerate(document.views):
-        key = new_keys[seq]
-        decision = None if old_counts[key] > 1 or new_counts[key] > 1 else carried.get(key)
-        if (
-            decision is not None
-            and decision[0] == "accepted"
-            and view.scale.status not in ACCEPTABLE_SCALES
-        ):
-            decision = None
-        session.add(
-            CadFacadeView(
-                workspace_id=workspace_id,
-                project_id=project_id,
-                job_id=job.id,
-                revision_id=revision_id,
-                seq=seq,
-                page_index=view.page_index,
-                view_key=view.id,
-                title=view.title,
-                axis_from=view.axis_from,
-                axis_to=view.axis_to,
-                corps=view.corps,
-                section=view.section,
-                body=view.body,
-                scale_status=view.scale.status,
-                mm_per_pt=view.scale.mm_per_pt,
-                residual_mm=view.scale.residual_mm,
-                bbox=list(view.bbox),
-                axes=[item.model_dump(mode="json") for item in view.axes],
-                marks=new_dumps[seq][1],
-                floors=[item.model_dump(mode="json") for item in view.floors],
-                windows=new_dumps[seq][0],
-                window_count=len(view.windows),
-                status="candidate" if decision is None else decision[0],
-                decided_by=None if decision is None else decision[1],
-                decided_at=None if decision is None else decision[2],
-            )
-        )
+    await v2.publish_legend(
+        session,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        revision_id=revision_id,
+        job_id=job.id,
+        document=document,
+        partial=bool(pages),
+    )
+    session.add_all(new)
     await session.flush()
-    return len(document.views)
+    if bindings:
+        session.add_all(bindings)
+        await session.flush()
+    return len(new)
 
 
 async def list_views(
-    session: AsyncSession, *, project_id: uuid.UUID, revision_id: uuid.UUID
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    workspace_id: uuid.UUID | None = None,
 ) -> list[CadFacadeView]:
+    query = select(CadFacadeView).where(
+        CadFacadeView.project_id == project_id, CadFacadeView.revision_id == revision_id
+    )
+    if workspace_id is not None:
+        query = query.where(CadFacadeView.workspace_id == workspace_id)
     rows = await session.scalars(
-        select(CadFacadeView)
-        .where(CadFacadeView.project_id == project_id, CadFacadeView.revision_id == revision_id)
-        .order_by(CadFacadeView.page_index, CadFacadeView.seq, CadFacadeView.id)
-        .execution_options(populate_existing=True)
+        query.order_by(
+            CadFacadeView.page_index, CadFacadeView.seq, CadFacadeView.id
+        ).execution_options(populate_existing=True)
     )
     return list(rows.all())
 
 
-def view_read(row: CadFacadeView) -> FacadeViewRead:
+def view_read(row: CadFacadeView, *, include_v2: bool = True) -> FacadeViewRead:
     """Строка -> ответ API; статус и вложенные данные проверяются моделью."""
-    return FacadeViewRead.model_validate(row, from_attributes=True)
+    fields = {
+        name: getattr(row, name)
+        for name in FacadeViewRead.model_fields
+        if name not in ("elements_v2", "issues_v2", "ground_line_points")
+    }
+    if include_v2:
+        fields.update(v2.read_fields(row))
+    return FacadeViewRead.model_validate(fields)
 
 
 def _decidable(row: CadFacadeView) -> str | None:

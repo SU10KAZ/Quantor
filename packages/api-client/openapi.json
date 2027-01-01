@@ -42954,6 +42954,693 @@
         "title": "FacadeAxis",
         "type": "object"
       },
+      "FacadeBindingManualRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "axis_transform": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis Transform"
+          },
+          "covered_edge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Edge Ids"
+          },
+          "depth_planes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Planes"
+          },
+          "group_key": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Group Key",
+            "type": "string"
+          },
+          "orientation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orientation Deg"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          },
+          "storey_alignment": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Alignment"
+          }
+        },
+        "required": [
+          "group_key"
+        ],
+        "title": "FacadeBindingManualRequest",
+        "type": "object"
+      },
+      "FacadeBindingRead": {
+        "properties": {
+          "axis_transform": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axis Transform"
+          },
+          "binding_status": {
+            "enum": [
+              "linked",
+              "weak",
+              "ambiguous",
+              "unlinked",
+              "conflict",
+              "manual"
+            ],
+            "title": "Binding Status",
+            "type": "string"
+          },
+          "covered_edge_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered Edge Ids"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "depth_planes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Planes"
+          },
+          "facade_view_id": {
+            "format": "uuid",
+            "title": "Facade View Id",
+            "type": "string"
+          },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issues": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issues"
+          },
+          "orientation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orientation Deg"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segments"
+          },
+          "storey_alignment": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "items": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/JsonValue"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storey Alignment"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "facade_view_id",
+          "group_key",
+          "binding_status",
+          "issues",
+          "decided_by",
+          "decided_at",
+          "updated_at",
+          "created_at"
+        ],
+        "title": "FacadeBindingRead",
+        "type": "object"
+      },
+      "FacadeElementReclassifyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "element_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "window",
+                  "curtain_wall",
+                  "balcony",
+                  "loggia",
+                  "balcony_door",
+                  "entrance_door",
+                  "plinth",
+                  "blind_area",
+                  "belt_course",
+                  "cornice",
+                  "parapet",
+                  "cladding_zone"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Element Kind"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "candidate",
+                  "accepted",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nvf",
+                  "sftk",
+                  "brick",
+                  "panel",
+                  "stucco",
+                  "metal_cassette",
+                  "stone",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "title": "FacadeElementReclassifyRequest",
+        "type": "object"
+      },
+      "FacadeElementV2": {
+        "description": "Элемент с устойчивым ключом в пределах вида. Геометрия в долях листа и мм.",
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "element_id": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Element Id",
+            "type": "string"
+          },
+          "element_kind": {
+            "enum": [
+              "window",
+              "curtain_wall",
+              "balcony",
+              "loggia",
+              "balcony_door",
+              "entrance_door",
+              "plinth",
+              "blind_area",
+              "belt_course",
+              "cornice",
+              "parapet",
+              "cladding_zone"
+            ],
+            "title": "Element Kind",
+            "type": "string"
+          },
+          "fill_rgb": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rgb"
+          },
+          "floor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor"
+          },
+          "hatch_signature": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hatch Signature"
+          },
+          "height_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Mm"
+          },
+          "legend_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legend Key"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "polygon": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Polygon",
+            "type": "array"
+          },
+          "source_kind": {
+            "default": "observed",
+            "enum": [
+              "observed",
+              "matched_legend",
+              "manual_override"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "status": {
+            "default": "candidate",
+            "enum": [
+              "candidate",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "default": "unknown",
+            "enum": [
+              "nvf",
+              "sftk",
+              "brick",
+              "panel",
+              "stucco",
+              "metal_cassette",
+              "stone",
+              "unknown"
+            ],
+            "title": "System",
+            "type": "string"
+          },
+          "u0_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "U0 Mm"
+          },
+          "u1_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "U1 Mm"
+          },
+          "view_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Id"
+          },
+          "width_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Mm"
+          },
+          "z_bottom_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Bottom Mm"
+          },
+          "z_top_mm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z Top Mm"
+          }
+        },
+        "required": [
+          "element_id",
+          "element_kind"
+        ],
+        "title": "FacadeElementV2",
+        "type": "object"
+      },
       "FacadeFloor": {
         "description": "Подпись этажа («2 этаж», «тех. пространство»); `mark_mm` - отметка на той же высоте.",
         "properties": {
@@ -43022,6 +43709,63 @@
         "title": "FacadeFloor",
         "type": "object"
       },
+      "FacadeIssue": {
+        "description": "Замечание генератора по файлу или по виду.",
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "maxItems": 4,
+                "minItems": 4,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bbox"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "page_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Index"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "FacadeIssue",
+        "type": "object"
+      },
       "FacadeIssueRead": {
         "properties": {
           "bbox": {
@@ -43078,6 +43822,265 @@
           "bbox"
         ],
         "title": "FacadeIssueRead",
+        "type": "object"
+      },
+      "FacadeLegendItemRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "fill_rgb": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 255.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fill Rgb"
+          },
+          "finish_thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Thickness Mm"
+          },
+          "hatch_signature": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hatch Signature"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "legend_key": {
+            "minLength": 1,
+            "pattern": "^[^\\x00]+$",
+            "title": "Legend Key",
+            "type": "string"
+          },
+          "material_label": {
+            "default": "",
+            "title": "Material Label",
+            "type": "string"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "source_kind": {
+            "default": "observed",
+            "enum": [
+              "observed",
+              "matched_legend",
+              "manual_override"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "candidate",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "system": {
+            "default": "unknown",
+            "enum": [
+              "nvf",
+              "sftk",
+              "brick",
+              "panel",
+              "stucco",
+              "metal_cassette",
+              "stone",
+              "unknown"
+            ],
+            "title": "System",
+            "type": "string"
+          }
+        },
+        "required": [
+          "legend_key",
+          "label",
+          "id",
+          "job_id",
+          "revision_id",
+          "status",
+          "decided_by",
+          "decided_at",
+          "created_at"
+        ],
+        "title": "FacadeLegendItemRead",
+        "type": "object"
+      },
+      "FacadeLegendPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "finish_thickness_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Thickness Mm"
+          },
+          "material_label": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Material Label"
+          },
+          "reveal_depth_mm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reveal Depth Mm"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "candidate",
+                  "accepted",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nvf",
+                  "sftk",
+                  "brick",
+                  "panel",
+                  "stucco",
+                  "metal_cassette",
+                  "stone",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          }
+        },
+        "title": "FacadeLegendPatch",
         "type": "object"
       },
       "FacadeMark": {
@@ -43251,6 +44254,13 @@
             ],
             "title": "Decided By"
           },
+          "elements_v2": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeElementV2"
+            },
+            "title": "Elements V2",
+            "type": "array"
+          },
           "floors": {
             "items": {
               "$ref": "#/components/schemas/FacadeFloor"
@@ -43258,10 +44268,34 @@
             "title": "Floors",
             "type": "array"
           },
+          "ground_line_points": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Ground Line Points",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "issues_v2": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeIssue"
+            },
+            "title": "Issues V2",
+            "type": "array"
           },
           "job_id": {
             "format": "uuid",
@@ -43647,6 +44681,13 @@
       "FacadesRead": {
         "description": "Последнее задание ревизии, кандидаты видов и замечания артефакта выполненного задания.",
         "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeBindingRead"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/FacadeIssueRead"
@@ -43663,6 +44704,13 @@
                 "type": "null"
               }
             ]
+          },
+          "legend_items": {
+            "items": {
+              "$ref": "#/components/schemas/FacadeLegendItemRead"
+            },
+            "title": "Legend Items",
+            "type": "array"
           },
           "result_job_id": {
             "anyOf": [
@@ -45022,6 +46070,7 @@
         "title": "JointSide",
         "type": "object"
       },
+      "JsonValue": {},
       "LengthUnit": {
         "description": "Единица, в которой человек вводит известный размер.\n\nВнутренний канон — миллиметр: именно в нём проставлены размеры на строительных\nчертежах. Введённое значение сохраняется вместе с единицей — как доказательство\nтого, что именно набрал человек.",
         "enum": [
@@ -69387,6 +70436,70 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/facades/bindings": {
+      "get": {
+        "operationId": "list_cad_facade_bindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FacadeBindingRead"
+                  },
+                  "title": "Response List Cad Facade Bindings",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Привязки фасадов к зданию по проекту или ревизии",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/facades/jobs": {
       "post": {
         "operationId": "create_cad_facades_job",
@@ -69440,6 +70553,133 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cad/facades/legend": {
+      "get": {
+        "operationId": "list_cad_facade_legend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FacadeLegendItemRead"
+                  },
+                  "title": "Response List Cad Facade Legend",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Легенда материалов фасадов проекта или ревизии",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/legend/{legend_item_id}": {
+      "patch": {
+        "operationId": "patch_cad_facade_legend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legend_item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Legend Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeLegendPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeLegendItemRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Исправить или проверить образец легенды фасада",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/cad/facades/views/decide": {
       "post": {
         "operationId": "decide_cad_facade_views",
@@ -69488,6 +70728,141 @@
           }
         },
         "summary": "Принять, отклонить или вернуть в кандидаты виды фасадов (решение человека)",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/views/{view_id}/binding": {
+      "put": {
+        "operationId": "put_cad_facade_binding",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeBindingManualRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeBindingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Сохранить ручную привязку вида фасада к зданию",
+        "tags": [
+          "cad-facades"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cad/facades/views/{view_id}/elements/{element_id}": {
+      "patch": {
+        "operationId": "reclassify_cad_facade_element",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "View Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "element_id",
+            "required": true,
+            "schema": {
+              "title": "Element Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacadeElementReclassifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacadeElementV2"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Изменить классификацию элемента фасада",
         "tags": [
           "cad-facades"
         ]
