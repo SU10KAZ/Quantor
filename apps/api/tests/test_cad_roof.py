@@ -1791,8 +1791,9 @@ async def test_new_layer_fields_over_the_api_and_in_the_export(
             return [str(r[6].value) for r in sheet.iter_rows() if r[6].value is not None]
 
         note = "в т. ч. завод 300 мм — из состава, по всей границе участка: 24,00 м²"
-        # Без связи - в блоке «нет в ВОР», со связью - в строке Заказчика.
-        assert sum(note in text for text in await exported()) == 1
+        # Без связи — в блоке «нет в ВОР» (строки м³ и м², ADR-0081 п. 8),
+        # со связью — в строке Заказчика.
+        assert sum(note in text for text in await exported()) == 2
         linked = await api.put(
             f"/api/v1/projects/{project_id}/cad/vor/links/{key}",
             json={"vor_item_ids": [items[0]["id"]]},

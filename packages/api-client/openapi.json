@@ -60018,6 +60018,89 @@
         "title": "VorQuantityRead",
         "type": "object"
       },
+      "VorReadinessRead": {
+        "description": "Счётчики групп, включая причины, для которых нет отдельного флага неполноты.",
+        "properties": {
+          "by_flag": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "missing_height",
+                "missing_thickness",
+                "missing_material",
+                "lintel_no_volume",
+                "window_infill_unassigned",
+                "unaccepted_sheet",
+                "unapproved_view",
+                "open_remark",
+                "open_clash_critical",
+                "open_clash_major",
+                "kr_ar_conflict",
+                "hold_do_not_guess",
+                "skill_assumption",
+                "unknown_floor_assignment",
+                "overview_overlap_risk",
+                "unverified_slab_hole",
+                "missing_ifc_export",
+                "double_allocation_risk",
+                "unit_mismatch",
+                "split_unavailable",
+                "key_fallback_block_name"
+              ]
+            },
+            "title": "By Flag",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "verified",
+                "assumed",
+                "review_pending",
+                "incomplete",
+                "clash_open",
+                "hold_do_not_guess"
+              ]
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "double_allocation_count": {
+            "title": "Double Allocation Count",
+            "type": "integer"
+          },
+          "kr_ar_conflicts": {
+            "title": "Kr Ar Conflicts",
+            "type": "integer"
+          },
+          "suppressed_ar_count": {
+            "title": "Suppressed Ar Count",
+            "type": "integer"
+          },
+          "total_objects": {
+            "title": "Total Objects",
+            "type": "integer"
+          },
+          "unlinked_objects": {
+            "title": "Unlinked Objects",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_objects",
+          "kr_ar_conflicts",
+          "suppressed_ar_count",
+          "unlinked_objects",
+          "double_allocation_count"
+        ],
+        "title": "VorReadinessRead",
+        "type": "object"
+      },
       "VorSourceFloorRead": {
         "description": "Этаж листа и вклад листа на нём.\n\nВклад типового листа делится на его этажи поровну - так же, как он на них умножен; вместе этажи\nдают вклад листа точно. Уровень без номера (кровля, технический этаж) - `floor` пуст.",
         "properties": {
@@ -60050,6 +60133,127 @@
           "quantities"
         ],
         "title": "VorSourceFloorRead",
+        "type": "object"
+      },
+      "VorTraceEntryRead": {
+        "description": "Связь позиции ВОР с конкретным элементом через группу сверки.",
+        "properties": {
+          "contribution": {
+            "$ref": "#/components/schemas/VorElementContribution"
+          },
+          "group_key": {
+            "title": "Group Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "construction",
+              "door",
+              "finish",
+              "roof",
+              "waterproofing",
+              "underground",
+              "kr_monolith",
+              "lift",
+              "stair",
+              "facade"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "kr_ar_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kr_confirmed",
+                  "ar_only",
+                  "ar_suppressed_by_kr",
+                  "conflict_hold",
+                  "not_applicable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kr Ar Status"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "verification_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "assumed",
+                  "review_pending",
+                  "incomplete",
+                  "clash_open",
+                  "hold_do_not_guess"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Status"
+          },
+          "vor_item_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vor Item Id"
+          }
+        },
+        "required": [
+          "group_key",
+          "kind",
+          "title",
+          "contribution"
+        ],
+        "title": "VorTraceEntryRead",
+        "type": "object"
+      },
+      "VorTracePageRead": {
+        "description": "Страница вкладов элементов. Общее число записей относится ко всей выборке.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/VorTraceEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "entries"
+        ],
+        "title": "VorTracePageRead",
         "type": "object"
       },
       "WallParams": {
@@ -80935,6 +81139,277 @@
           }
         },
         "summary": "Скачать выгруженный заполненный ВОР (XLSX)",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/items/{vor_item_id}/trace": {
+      "get": {
+        "operationId": "read_vor_item_trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "vor_item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vor Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "verified",
+                    "assumed",
+                    "review_pending",
+                    "incomplete",
+                    "clash_open",
+                    "hold_do_not_guess"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "floor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Floor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorTracePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Вклады элементов в позицию действующей ВОР",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/objects/{group_key}/trace": {
+      "get": {
+        "operationId": "read_vor_object_trace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_key",
+            "required": true,
+            "schema": {
+              "title": "Group Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "verified",
+                    "assumed",
+                    "review_pending",
+                    "incomplete",
+                    "clash_open",
+                    "hold_do_not_guess"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "floor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Floor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorTracePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Вклады элементов в объект сверки ВОР",
+        "tags": [
+          "cad-vor",
+          "cad-vor"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/vor/readiness": {
+      "get": {
+        "operationId": "read_vor_readiness",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VorReadinessRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Готовность объектов к сверке ВОР и причины неполноты",
         "tags": [
           "cad-vor",
           "cad-vor"

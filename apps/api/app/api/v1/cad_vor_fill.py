@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Final
@@ -33,11 +34,26 @@ from app.contracts.ai_vor_map import (
     AiVorMapUnmatchedRead,
 )
 from app.contracts.cad_vor import CadVorSheetColumnsRead
-from app.contracts.vor_fill import VorFillExportRead, VorFillRead, VorObjectKind, VorObjectRead
+from app.contracts.vor_fill import (
+    VorFillExportRead,
+    VorFillRead,
+    VorObjectKind,
+    VorObjectRead,
+    VorTraceEntryRead,
+    VorTracePageRead,
+    VorVerificationStatus,
+)
 from app.domain import JobStatus
 from app.errors import DomainError, ErrorCode, not_found
 from app.models import CadVorDocument, CadVorItem, Job, Project
-from app.services import cad_summary, project_volumes, vor_fill, vor_fill_export
+from app.services import (
+    cad_summary,
+    feature_flags,
+    project_volumes,
+    vor_fill,
+    vor_fill_export,
+    vor_trace,
+)
 from app.services import cad_vor as vor_service
 from app.services import projects as projects_service
 from app.storage.base import ObjectNotFoundError, StorageUnavailableError
@@ -124,6 +140,159 @@ async def read_vor_fill(
     project = await _project(session, context, project_id)
     read, _document = await _build(session, storage, settings, context, project)
     return read
+
+
+async def _trace_read(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+    *,
+    item_id: uuid.UUID | None = None,
+    group_key: str | None = None,
+) -> VorFillRead:
+    project = await _project(session, context, project_id)
+    document_id: uuid.UUID | None = None
+    if item_id is not None:
+        document_id = await session.scalar(
+            select(CadVorItem.document_id)
+            .join(CadVorDocument, CadVorDocument.id == CadVorItem.document_id)
+            .where(
+                CadVorDocument.workspace_id == context.tenant,
+                CadVorDocument.project_id == project.id,
+                CadVorItem.id == item_id,
+            )
+        )
+        if document_id is None:
+            raise not_found("Позиция ВОР")
+    read, _ = await _build(session, storage, settings, context, project)
+    keys: set[str] | None = None
+    if item_id is not None:
+        if read.document_id != document_id:
+            raise not_found("Позиция ВОР")
+        keys = {key for row in read.items if row.item.id == item_id for key in row.group_keys}
+    elif group_key is not None:
+        if not any(obj.group_key == group_key for obj in read.objects):
+            raise not_found("Объект сверки")
+        keys = {group_key}
+    flags = await feature_flags.as_mapping(
+        session, settings, feature_flags.EvaluationContext(workspace_id=context.tenant)
+    )
+    objects = await vor_trace.prepare_objects(
+        session,
+        storage,
+        project,
+        read.objects,
+        kr_authority=flags["vor.kr_authority"],
+        with_clashes=flags["cad.clashes"],
+        selected_keys=keys,
+    )
+    return read.model_copy(update={"objects": objects})
+
+
+def _trace_entries(objects: list[VorObjectRead]) -> Iterator[VorTraceEntryRead]:
+    for obj in objects:
+        if not any(part.global_id for part in obj.contributions):
+            yield from vor_trace.build_trace_entries([obj])
+            continue
+        # У типового листа один element_id может иметь разные GlobalId на разных этажах.
+        for part in obj.contributions:
+            guid = vor_trace.exported_guid(part)
+            yield from vor_trace.build_trace_entries(
+                [obj.model_copy(update={"contributions": (part,)})],
+                ifc_guid_map={part.element_id: guid} if guid else {},
+                ifc_namespace=part.ifc_namespace,
+                ifc_build_id=part.ifc_build_id,
+            )
+
+
+def _trace_page(
+    read: VorFillRead,
+    item_id: uuid.UUID | None,
+    limit: int,
+    offset: int,
+    status: VorVerificationStatus | None,
+    floor: int | None,
+) -> VorTracePageRead:
+    risks = vor_trace.detect_double_allocation_risks(
+        read.items, {obj.group_key: obj for obj in read.objects}
+    )
+    page = vor_trace.paginate_trace(
+        _trace_entries(read.objects),
+        limit=limit,
+        offset=offset,
+        status_filter=status,
+        floor_filter=floor,
+    )
+    for entry in page.entries:
+        entry.vor_item_id = item_id
+        part = entry.contribution
+        if entry.group_key in risks and "double_allocation_risk" not in part.completeness_flags:
+            part.completeness_flags = (*part.completeness_flags, "double_allocation_risk")
+    return page
+
+
+@router.get(
+    "/projects/{project_id}/vor/items/{vor_item_id}/trace",
+    response_model=VorTracePageRead,
+    summary="Вклады элементов в позицию действующей ВОР",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_vor_item_trace(
+    project_id: uuid.UUID,
+    vor_item_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+    limit: int = 200,
+    offset: int = 0,
+    status: VorVerificationStatus | None = None,
+    floor: int | None = None,
+) -> VorTracePageRead:
+    read = await _trace_read(project_id, session, context, storage, settings, item_id=vor_item_id)
+    return _trace_page(read, vor_item_id, limit, offset, status, floor)
+
+
+@router.get(
+    "/projects/{project_id}/vor/objects/{group_key:path}/trace",
+    response_model=VorTracePageRead,
+    summary="Вклады элементов в объект сверки ВОР",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_vor_object_trace(
+    project_id: uuid.UUID,
+    group_key: str,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+    limit: int = 200,
+    offset: int = 0,
+    status: VorVerificationStatus | None = None,
+    floor: int | None = None,
+) -> VorTracePageRead:
+    read = await _trace_read(project_id, session, context, storage, settings, group_key=group_key)
+    linked = [row.item.id for row in read.items if group_key in row.group_keys]
+    return _trace_page(read, linked[0] if len(linked) == 1 else None, limit, offset, status, floor)
+
+
+@router.get(
+    "/projects/{project_id}/vor/readiness",
+    response_model=vor_trace.VorReadinessRead,
+    summary="Готовность объектов к сверке ВОР и причины неполноты",
+    dependencies=[require(Permission.DOCUMENT_READ)],
+)
+async def read_vor_readiness(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthDep,
+    storage: StorageDep,
+    settings: SettingsDep,
+) -> vor_trace.VorReadinessRead:
+    read = await _trace_read(project_id, session, context, storage, settings)
+    return vor_trace.build_readiness(read)
 
 
 async def _read_all(storage: StorageDep, key: str) -> bytes:

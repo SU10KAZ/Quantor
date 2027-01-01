@@ -30543,6 +30543,46 @@ export type VorQuantityRead = {
 };
 
 /**
+ * VorReadinessRead
+ *
+ * Счётчики групп, включая причины, для которых нет отдельного флага неполноты.
+ */
+export type VorReadinessRead = {
+    /**
+     * By Flag
+     */
+    by_flag?: {
+        [key: string]: number;
+    };
+    /**
+     * By Status
+     */
+    by_status?: {
+        [key: string]: number;
+    };
+    /**
+     * Double Allocation Count
+     */
+    double_allocation_count: number;
+    /**
+     * Kr Ar Conflicts
+     */
+    kr_ar_conflicts: number;
+    /**
+     * Suppressed Ar Count
+     */
+    suppressed_ar_count: number;
+    /**
+     * Total Objects
+     */
+    total_objects: number;
+    /**
+     * Unlinked Objects
+     */
+    unlinked_objects: number;
+};
+
+/**
  * VorSourceFloorRead
  *
  * Этаж листа и вклад листа на нём.
@@ -30563,6 +30603,63 @@ export type VorSourceFloorRead = {
      * Quantities
      */
     quantities: Array<VorQuantityRead>;
+};
+
+/**
+ * VorTraceEntryRead
+ *
+ * Связь позиции ВОР с конкретным элементом через группу сверки.
+ */
+export type VorTraceEntryRead = {
+    contribution: VorElementContribution;
+    /**
+     * Group Key
+     */
+    group_key: string;
+    /**
+     * Kind
+     */
+    kind: 'construction' | 'door' | 'finish' | 'roof' | 'waterproofing' | 'underground' | 'kr_monolith' | 'lift' | 'stair' | 'facade';
+    /**
+     * Kr Ar Status
+     */
+    kr_ar_status?: 'kr_confirmed' | 'ar_only' | 'ar_suppressed_by_kr' | 'conflict_hold' | 'not_applicable' | null;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Verification Status
+     */
+    verification_status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+    /**
+     * Vor Item Id
+     */
+    vor_item_id?: string | null;
+};
+
+/**
+ * VorTracePageRead
+ *
+ * Страница вкладов элементов. Общее число записей относится ко всей выборке.
+ */
+export type VorTracePageRead = {
+    /**
+     * Entries
+     */
+    entries: Array<VorTraceEntryRead>;
+    /**
+     * Limit
+     */
+    limit: number;
+    /**
+     * Offset
+     */
+    offset: number;
+    /**
+     * Total
+     */
+    total: number;
 };
 
 /**
@@ -43058,6 +43155,138 @@ export type DownloadVorFillResponses = {
      */
     200: unknown;
 };
+
+export type ReadVorItemTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Vor Item Id
+         */
+        vor_item_id: string;
+    };
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         */
+        status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+        /**
+         * Floor
+         */
+        floor?: number | null;
+    };
+    url: '/api/v1/projects/{project_id}/vor/items/{vor_item_id}/trace';
+};
+
+export type ReadVorItemTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorItemTraceError = ReadVorItemTraceErrors[keyof ReadVorItemTraceErrors];
+
+export type ReadVorItemTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorTracePageRead;
+};
+
+export type ReadVorItemTraceResponse = ReadVorItemTraceResponses[keyof ReadVorItemTraceResponses];
+
+export type ReadVorObjectTraceData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+        /**
+         * Group Key
+         */
+        group_key: string;
+    };
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         */
+        status?: 'verified' | 'assumed' | 'review_pending' | 'incomplete' | 'clash_open' | 'hold_do_not_guess' | null;
+        /**
+         * Floor
+         */
+        floor?: number | null;
+    };
+    url: '/api/v1/projects/{project_id}/vor/objects/{group_key}/trace';
+};
+
+export type ReadVorObjectTraceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorObjectTraceError = ReadVorObjectTraceErrors[keyof ReadVorObjectTraceErrors];
+
+export type ReadVorObjectTraceResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorTracePageRead;
+};
+
+export type ReadVorObjectTraceResponse = ReadVorObjectTraceResponses[keyof ReadVorObjectTraceResponses];
+
+export type ReadVorReadinessData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{project_id}/vor/readiness';
+};
+
+export type ReadVorReadinessErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReadVorReadinessError = ReadVorReadinessErrors[keyof ReadVorReadinessErrors];
+
+export type ReadVorReadinessResponses = {
+    /**
+     * Successful Response
+     */
+    200: VorReadinessRead;
+};
+
+export type ReadVorReadinessResponse = ReadVorReadinessResponses[keyof ReadVorReadinessResponses];
 
 export type ReadRevisionData = {
     body?: never;
